@@ -9,6 +9,7 @@ mod control;
 mod core_bin;
 mod files;
 mod hc;
+mod i18n;
 mod keys;
 mod layout;
 mod layout_sync;
@@ -106,6 +107,7 @@ fn prepare_wsl_check() -> Result<(), String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    i18n::install();
     #[cfg(target_os = "macos")]
     macos_check::startup(&args);
     #[cfg(windows)]

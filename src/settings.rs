@@ -369,6 +369,9 @@ fn resolve(p: &Palette, overrides: &BTreeMap<String, String>) -> Theme {
 pub struct Person {
     /// How big the whole app is drawn (1 = as designed). The zoom keys change it.
     pub zoom: f32,
+    /// The interface language: "en" (default) or "zh-CN" (i18n.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
     pub sounds: Sounds,
     #[serde(skip_serializing_if = "NotificationDelivery::is_in_app")]
     pub notifications: NotificationDelivery,
@@ -487,6 +490,7 @@ impl Default for Person {
     fn default() -> Self {
         Person {
             zoom: 1.0,
+            language: None,
             sounds: Sounds::default(),
             notifications: NotificationDelivery::default(),
             core: None,
@@ -553,6 +557,8 @@ pub struct Settings {
     pub ui_font_size: f32,
     /// How big the whole app is drawn (1 = as designed). The zoom keys change it.
     pub zoom: f32,
+    /// The interface language code (see i18n.rs).
+    pub language: String,
     /// The theme showing: a preset or a file in themes/.
     pub theme: String,
     /// The layout's theme for each appearance (the same one twice when it names one).
@@ -611,6 +617,7 @@ impl Default for Settings {
             ui_font_family: "Geist".into(),
             ui_font_size: 13.0,
             zoom: 1.0,
+            language: "en".into(),
             theme: DEFAULT_DARK.into(),
             theme_light: DEFAULT_LIGHT.into(),
             theme_dark: DEFAULT_DARK.into(),
@@ -657,6 +664,7 @@ impl Settings {
             ui_font_family: look.ui_font.clone().or(person.ui_font.clone()).unwrap_or(d.ui_font_family),
             ui_font_size: d.ui_font_size,
             zoom: person.zoom,
+            language: crate::i18n::normalize(person.language.as_deref().unwrap_or("en")).to_owned(),
             theme: if dark { theme_dark.clone() } else { theme_light.clone() },
             theme_light,
             theme_dark,
@@ -946,6 +954,7 @@ pub fn set(s: Settings) -> bool {
         OptionAsAlt::Left => Some(gpui_macos::OptionAsAlt::Left),
         OptionAsAlt::Right => Some(gpui_macos::OptionAsAlt::Right),
     });
+    crate::i18n::set_language(&s.language);
     CURRENT.with(|c| {
         // Read the theme even when the settings are the same: its file may
         // have new colors under the same name.

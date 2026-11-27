@@ -810,7 +810,7 @@ fn materialize_node(
     // flattening them here would throw away the very thing it needs. See
     // [`ChildSpecs`].
     let children: Children = if let Some((current, list)) = frame_text {
-        smallvec::smallvec![SharedString::from(list[current].clone()).into_any_element()]
+        smallvec::smallvec![SharedString::from(crate::translate_text(&list[current])).into_any_element()]
     } else if takes_typed_children(&component)
         || matches!(component, Component::Registered(_))
     {
@@ -1304,7 +1304,7 @@ fn materialize_text_run(value: String, parts: Box<MaterializeParts>) -> AnyEleme
     // holding it.
     warn_unhonoured_a11y(&behavior, "text", &[]);
     warn_without_surface("text", &refinement, &states, &children);
-    SharedString::from(value).into_any_element()
+    SharedString::from(crate::translate_text(&value)).into_any_element()
 }
 
 #[inline(never)]
@@ -4008,7 +4008,7 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
             behavior.tooltip = args
                 .first()
                 .and_then(|value| value.as_str().ok())
-                .map(SharedString::from);
+                .map(|s| SharedString::from(crate::translate_text(s)));
         }
         "open_delay" => behavior.open_delay = milliseconds(args),
         "close_delay" => behavior.close_delay = milliseconds(args),
