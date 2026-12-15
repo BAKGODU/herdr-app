@@ -97,6 +97,7 @@ pub(crate) fn menus(layouts: &[String], shown: Option<&str>) -> Vec<Menu> {
         Menu::new(tr("File")).items([
             command("New Tab", "tab.new"),
             command("New Space", "space.new"),
+            command("Open Folder…", "space.open"),
             MenuItem::separator(),
             command("Split Right", "pane.split:right"),
             command("Split Down", "pane.split:down"),

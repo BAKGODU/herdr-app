@@ -3529,6 +3529,14 @@ impl AppWindow {
             self.ask_name(name, args, window, cx);
             return json!({ "asked": "name" });
         }
+        if name == "space.open" {
+            // HERDR 한국어 판: 폴더 선택 창은 사람에게만 엽니다. 스크립트는 폴더를 직접 넘깁니다.
+            if !person {
+                return json!({ "error": "space.open asks the person for a folder; scripts use space.new {folder}" });
+            }
+            self.ask_folder(window, cx);
+            return json!({ "asked": "folder" });
+        }
         if let Some(arg) = crate::commands::missing(command, &args) {
             return json!({ "error": format!("{name} needs {arg}") });
         }
@@ -3621,6 +3629,23 @@ impl AppWindow {
             _ => return Ok(None),
         };
         Ok(Some(launch))
+    }
+
+    /// HERDR 한국어 판: 폴더 선택 창(이 컴퓨터)에서 고른 폴더로 새 스페이스를 엽니다(space.open).
+    /// 고르지 않고 닫으면 아무것도 하지 않습니다.
+    fn ask_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false, directories: true, multiple: false, prompt: Some(herdr_shell::translate_text("Open").into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(path) = picked.await.ok().and_then(Result::ok).flatten().and_then(|p| p.into_iter().next()) else { return };
+            // WSL 을 쓰는 Windows 에서는 리눅스 경로로 바꿉니다(wsl 을 부르므로 창 스레드 밖에서).
+            let folder = cx.background_executor().spawn(async move { crate::wsl::linux_path_if_active(&path) }).await;
+            let _ = this.update_in(cx, |this, window, cx| match folder {
+                Ok(folder) => this.run("space.new", json!({ "folder": folder, "machine": "" }), window, cx),
+                Err(error) => this.command_error("space.open", &error, window, cx),
+            });
+        }).detach();
     }
 
     /// Asks the person for a new name (space.rename, tab.rename, pane.rename), then runs it with it.
@@ -8728,6 +8753,28 @@ export default class extends View {
             assert!(this.run_as("pane.rename", json!({ "pane": "p1" }), false, window, cx).get("error").is_some(), "scripts get no prompt");
             this.run("pane.rename", json!({}), window, cx);
             assert_eq!(this.overlays.iter().filter(|o| o.id == "rename").count(), 1, "a person is asked");
+        }));
+    }
+
+    // HERDR 한국어 판: space.open 은 사람에게만 폴더 선택 창을 엽니다.
+    #[test]
+    fn scripts_pass_the_folder_themselves() {
+        in_own_process("space_open_is_for_the_person");
+    }
+
+    #[gpui::test]
+    fn space_open_is_for_the_person(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("space_open_is_for_the_person") {
+            return;
+        }
+        let (view, cx) = open_window(cx, "unused", "", json!({
+            "id": "root", "type": "block", "content": { "tab": "active" }
+        }));
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            let r = this.run_as("space.open", json!({}), false, window, cx);
+            assert!(r.get("error").and_then(serde_json::Value::as_str).is_some_and(|e| e.contains("space.new {folder}")), "{r}");
+            assert!(this.model.spaces.is_empty(), "nothing is made for a script");
         }));
     }
 

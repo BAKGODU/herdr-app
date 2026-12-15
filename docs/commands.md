@@ -31,6 +31,12 @@ Make a space: its name (default: none, so it's called after where its first term
 | `machine` | no |
 | `focus` | no |
 
+## `space.open`
+
+Ask the person for a folder on this computer (the system's folder picker) and make a space there, as space.new {folder}. Scripts and agents use space.new {folder}.
+
+No arguments.
+
 ## `space.close`
 
 Close a space and end its terminals (asks first unless confirmed).

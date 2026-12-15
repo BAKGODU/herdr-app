@@ -11,6 +11,7 @@ tab kill
 maximize fullscreen
 move go
 workspace kill
+workspace folder directory project
 look switch
 new version default restore herdr's
 clone copy customize
