@@ -995,7 +995,7 @@ What's about the user, never a look:
   precedence as fonts.
 - `appearance`: `"light"` or `"dark"` always; absent, the system's. A layout
   with a light and a dark theme shows the matching one.
-- `language`: the interface language, `"en"` (default), `"zh-CN"` or `"ko"`
+- `language`: the interface language, `"en"` (default) or `"ko"`
   (Settings → Look). Text Herdr ships is shown in it; text without a
   translation stays in English.
 - `updates`: `"auto"` (default) checks hourly, downloads and stages app updates,

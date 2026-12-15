@@ -12,9 +12,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock, RwLock};
 
 /// The languages the settings offer: (code in settings.json, name in its own language).
-pub const LANGUAGES: &[(&str, &str)] = &[("en", "English"), ("zh-CN", "简体中文"), ("ko", "한국어")];
+pub const LANGUAGES: &[(&str, &str)] = &[("en", "English"), ("ko", "한국어")];
 
-const ZH_CN: &str = include_str!("../defaults/i18n/zh-CN.json");
 const KO: &str = include_str!("../defaults/i18n/ko.json");
 
 static CURRENT: RwLock<String> = RwLock::new(String::new());
@@ -55,10 +54,8 @@ fn load(json: &str) -> Table {
 }
 
 fn table_for(code: &str) -> Option<&'static Table> {
-    static ZH: OnceLock<Table> = OnceLock::new();
     static KO_TABLE: OnceLock<Table> = OnceLock::new();
     match code {
-        "zh-CN" => Some(ZH.get_or_init(|| load(ZH_CN))),
         "ko" => Some(KO_TABLE.get_or_init(|| load(KO))),
         _ => None,
     }
@@ -174,22 +171,22 @@ pub fn translate(text: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn zh(s: &str) -> Option<String> {
-        lookup(table_for("zh-CN").unwrap(), s)
+    fn ko(s: &str) -> Option<String> {
+        lookup(table_for("ko").unwrap(), s)
     }
 
     #[test]
     fn exact_and_upper_cased_text_translate() {
-        assert_eq!(zh("Look").as_deref(), Some("外观"));
-        assert_eq!(zh("LOOK").as_deref(), Some("外观"));
-        assert_eq!(zh("no such text anywhere"), None);
+        assert_eq!(ko("Look").as_deref(), Some("화면"));
+        assert_eq!(ko("LOOK").as_deref(), Some("화면"));
+        assert_eq!(ko("no such text anywhere"), None);
     }
 
     #[test]
     fn patterns_fill_their_holes() {
-        let t = load(r#"{"patterns": {"Remove {}? Its terminals keep running there.": "移除 {}?", "{} agents": "{} 个 Agent", "{}/{} checkouts": "{}/{}"}}"#);
-        assert_eq!(lookup(&t, "Remove vps? Its terminals keep running there.").as_deref(), Some("移除 vps?"));
-        assert_eq!(lookup(&t, "3 agents").as_deref(), Some("3 个 Agent"));
+        let t = load(r#"{"patterns": {"Remove {}? Its terminals keep running there.": "{} 제거?", "{} agents": "에이전트 {}개", "{}/{} checkouts": "{}/{}"}}"#);
+        assert_eq!(lookup(&t, "Remove vps? Its terminals keep running there.").as_deref(), Some("vps 제거?"));
+        assert_eq!(lookup(&t, "3 agents").as_deref(), Some("에이전트 3개"));
         assert_eq!(lookup(&t, "1/5 checkouts").as_deref(), Some("1/5"));
         assert_eq!(lookup(&t, "agents"), None);
     }
@@ -197,12 +194,11 @@ mod tests {
     #[test]
     fn other_languages_fall_back_to_english() {
         assert_eq!(normalize("fr"), "en");
-        assert_eq!(normalize("zh-cn"), "zh-CN");
     }
 
     #[test]
     fn the_shipped_table_loads() {
-        let t = table_for("zh-CN").unwrap();
+        let t = table_for("ko").unwrap();
         assert!(!t.exact.is_empty());
     }
 
