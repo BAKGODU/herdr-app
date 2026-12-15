@@ -6,6 +6,7 @@
 | 정의로 이동 | Cmd 로 밑줄 · 클릭, 다른 파일이면 그 파일을 열어 이름 선택 |
 | 호버 | 마우스를 올리면 형식 · 설명 |
 | 자동 완성 | 입력하는 동안 후보 |
+| 색 | 확장자 · 파일 이름으로 언어를 골라 칠함(약 200개 언어) |
 
 <br>
 
@@ -17,25 +18,59 @@
 
 ## 언어별 서버
 
-| 언어 | 확장자 | 서버 |
+| 언어 | 파일 | 서버 |
 |---|---|---|
 | Python | py · pyi | basedpyright |
 | Terraform | tf · tfvars | terraform-ls |
 | YAML | yaml · yml | yaml-language-server |
+| Helm | 차트 `templates` 아래 yaml · tpl | helm-ls |
+| Dockerfile | `Dockerfile` · `Dockerfile.*` · `*.dockerfile` | docker-langserver |
+| Java | java | jdtls |
 | TypeScript · JS | ts · tsx · js · jsx · mjs 등 | `tsc --lsp`(TypeScript 7) |
 | Bash | sh · bash | bash-language-server + shellcheck |
 | JSON | json · jsonc | vscode-json-language-server |
+| HTML · CSS | html · css · scss · less | vscode-langservers-extracted |
+| Go | go | gopls |
+| Rust | rs | rust-analyzer |
+| C · C++ · ObjC | c · h · cpp · hpp · m · mm 등 | clangd |
+| Swift | swift | sourcekit-lsp |
+| Kotlin | kt · kts | kotlin-language-server |
+| Ruby | rb · `Gemfile` · `Rakefile` 등 | ruby-lsp |
+| Lua | lua | lua-language-server |
+| TOML | toml | taplo |
+| Markdown | md · markdown | marksman |
+| PHP | php | intelephense |
+| Zig | zig | zls |
 
 <br>
 
 - **설치**
   ```bash
   brew install basedpyright terraform-ls yaml-language-server typescript \
-    bash-language-server shellcheck vscode-langservers-extracted
+    bash-language-server shellcheck vscode-langservers-extracted \
+    helm-ls dockerfile-language-server jdtls rust-analyzer lua-language-server taplo
   node --version
   ```
   - 설치가 node 의 의존 패키지(llhttp 등)만 올리면 node 가 실행되지 않습니다.
   - `node --version` 이 실패하면 `brew upgrade node` 로 맞춥니다.
+  - jdtls 는 OpenJDK 와 화면 라이브러리 등 의존 패키지 25개를 같이 설치합니다.
+  - clangd · sourcekit-lsp 는 Xcode 명령행 도구에 들어 있습니다.
+  - 그 밖의 언어는 쓸 때 `brew install gopls kotlin-language-server ruby-lsp marksman zls` 로 설치합니다.
+  - PHP 서버는 brew 에 없어 `npm install -g intelephense` 로 설치합니다.
+- **rust-analyzer 는 brew 판을 씁니다.**
+  - rustup 구성 요소의 실행 폴더(`/opt/homebrew/opt/rustup/bin`)가 로그인 셸 PATH 에 없으면 Finder 로 띄운 Herdr 가 찾지 못합니다.
+  - Herdr 는 기동할 때 로그인 셸의 PATH 를 읽어 서버를 찾습니다(`src/core_bin.rs` 의 `fill_path`).
+- **YAML 스키마**
+  - `.gitlab-ci.yml` 은 gitlab.com 의 GitLab CI 스키마로 키를 검사합니다.
+  - compose 같은 파일은 schemastore.org 목록에서 파일 이름에 맞는 스키마를 받아 검사합니다.
+  - 스키마는 인터넷에서 받아 옵니다.
+  - GitLab 의 `!reference` 태그는 오류로 표시하지 않습니다.
+- **Helm**
+  - `Chart.yaml` 옆 `templates` 폴더의 yaml · tpl 은 helm-ls 가 맡습니다.
+  - 그 밖의 yaml 은 yaml-language-server 가 맡습니다.
+- **Java**
+  - 프로젝트마다 작업 폴더(`~/Library/Caches/herdr-app/jdtls/<폴더 이름>-<해시>`)를 둡니다.
+  - 처음 열면 프로젝트를 읽느라 오류 밑줄이 늦게 나옵니다.
 - **설정**
   - 언어마다 명령 · 서버 설정을 바꾸거나 끄는 법은 `defaults/AGENTS.md` 의 `lsp` 항목에 있습니다.
   - 서버가 없는 언어는 편집기가 원래대로 동작합니다.
@@ -47,15 +82,42 @@
 <br>
 <br>
 
+## 편집기 표시
+
+| 항목 | 동작 |
+|---|---|
+| 색 | two-face(bat 의 언어 묶음)로 칠함 |
+| md 파일 | 미리보기로 열림, 줄을 지정해 열면 편집 화면 |
+| 줄바꿈 | 코드 파일은 끔, 글 파일은 켬 |
+| 폴더 열기 | 파일 패널 머리의 폴더 단추 · 빈 패널의 단추 |
+
+<br>
+
+- **색을 칠할 언어를 찾는 순서**
+  - 확장자, 파일 이름(`Dockerfile` · `Makefile` · `Jenkinsfile`), 마지막 점 뒤, 첫 점 앞 순서로 찾습니다.
+  - `mjs` · `cjs` 는 JS, `mts` · `cts` 는 TS, `Containerfile` 은 Dockerfile 로 칠합니다.
+- **줄바꿈 기본값**
+  - 글 파일은 md · txt · rst · adoc · org · tex 와 확장자 없는 파일입니다.
+  - 확장자가 없어도 `Dockerfile` · `Makefile` · `Jenkinsfile` 같은 코드 파일은 줄바꿈을 끕니다.
+  - 편집기의 줄바꿈 단추로 파일마다 바꿉니다.
+- **폴더 열기**
+  - 단추는 `space.open`(Cmd-Shift-O) 을 불러 고른 폴더로 새 스페이스를 엽니다.
+  - 기본 파일 패널과 Power Tools 탐색기 모두에 있습니다.
+
+<br>
+<br>
+
 ## 코드
 
 | 자리 | 하는 일 |
 |---|---|
 | `crates/herdr-shell/src/lsp.rs` | 서버 실행 · 주고받기 · 문서 동기화 · 공급자 |
-| `src/lsp_servers.rs` | 확장자로 서버 고르기 · settings.json 읽기 |
+| `src/lsp_servers.rs` | 파일로 서버 고르기 · settings.json 읽기 |
 | `crates/herdr-shell/src/entities.rs` | 편집기를 만들 때 서버 붙이기 |
 | `crates/herdr-shell/src/engine/quickjs/entity_api.rs` | `show_document` 이벤트 |
-| `scripts/powertools/file-editor-lsp.patch` | Power Tools 편집기 패치 |
+| `crates/herdr-shell/src/syntax.rs` | 색을 칠할 언어 고르기 |
+| `defaults/mods/files/main.js` | 기본 파일 패널의 폴더 열기 단추 |
+| `scripts/powertools/` | Power Tools 편집기 · 탐색기 패치 |
 
 <br>
 
@@ -63,6 +125,12 @@
   - 편집기는 줄 안의 위치를 글자 수로, 서버는 UTF-16 으로 셉니다.
   - `lsp.rs` 의 `Encoding` 이 둘을 바꾸고, 서버에는 UTF-16 만 제안합니다.
   - mod 에 넘기는 다른 파일의 위치도 UTF-16(JS 문자열 단위)입니다.
+- **실제 경로로 열기**
+  - 문서는 링크를 푼 실제 경로로 서버에 엽니다.
+  - jdtls 는 `/tmp` 아래 파일을 `/private/tmp` 주소로 답하므로, 연 주소와 다르면 오류가 버려집니다.
+- **설정 답**
+  - 서버가 묻는 설정 칸이 없으면 빈 객체로 답합니다.
+  - CSS 서버는 `null` 을 받으면 검사를 하지 못합니다.
 - **오류를 받는 두 방식**
   - 대부분의 서버는 오류를 스스로 보냅니다(`textDocument/publishDiagnostics`).
   - TypeScript 7 은 물어야 답하므로(`textDocument/diagnostic`), 글을 보낼 때마다 묻습니다.
@@ -70,36 +138,58 @@
   - 편집기의 글 번호(`document_revision`)가 바뀌면 0.15초 뒤 글 전체를 보냅니다.
   - mod 가 파일을 다시 읽어 넣는 `set_value` 는 바뀜 이벤트가 없어서 글 번호로 잡습니다.
   - 글 번호를 읽는 함수는 `vendor/gpui-kit/crates/base/src/input/base/state.rs` 에 추가했습니다.
+- **언어 정의 라이선스**
+  - two-face 의 언어 정의 가운데 고지가 필요한 라이선스 70개를 `licenses/two-face-syntaxes.txt` 에 모았습니다.
+  - two-face 버전을 올리면 아래 프로그램을 빈 cargo 프로젝트에서 돌려 이 파일을 다시 만듭니다.
+    ```rust
+    // Cargo.toml: two-face = { version = "=<버전>", default-features = false, features = ["syntect-fancy"] }
+    fn main() {
+        let mut out = String::from("two-face syntax definitions (bat <bat 버전>) that require acknowledgement\n\n");
+        for l in two_face::acknowledgement::listing().for_syntaxes() {
+            out.push_str(&format!("--- {} ({:?}) ---\n{}\n\n", l.rel_path.display(), l.ty, l.text.trim()));
+        }
+        print!("{out}");
+    }
+    ```
+  - 그다음 `licenses/inventory.json` 의 버전을 맞추고 `THIRD-PARTY-NOTICES` 를 `just notices` 로 다시 만듭니다.
 
 <br>
 <br>
 
-## Power Tools 편집기 패치
+## Power Tools 패치
 
 | 항목 | 값 |
 |---|---|
 | 원본 | [stefanoginella/herdr-powertools](https://github.com/stefanoginella/herdr-powertools) |
 | 기준 커밋 | `304c7c7`(2026-12-14) |
-| 대상 | `packages/file-editor/mods/file-editor/main.js` |
+| 편집기 | `packages/file-editor/mods/file-editor/main.js` |
+| 탐색기 | `packages/file-explorer/mods/file-explorer/main.js` |
 
 <br>
 
-- **바꾸는 것**
+- **편집기 패치(`file-editor.patch`)**
   - 이 맥의 파일을 통째로 열 때 `EditorState.new` 에 `path` 를 넘깁니다.
   - 원격 머신의 파일과 잘려 보이는 큰 파일은 넘기지 않습니다.
   - 다른 파일의 정의(`show_document`)는 같은 탭의 편집기에서 엽니다.
   - `path` 를 모르는 본가 Herdr 에서는 옵션을 빼고 원래대로 동작합니다.
+  - md 파일은 미리보기로 열고, 코드 파일은 줄바꿈 없이 엽니다.
+  - 앱의 언어 묶음이 아는 TypeScript · TOML · Vue · Svelte 는 별칭 없이 넘깁니다.
+- **탐색기 패치(`file-explorer.patch`)**
+  - 머리와 빈 패널에 폴더 열기 단추를 둡니다.
 - **설치한 mod 에 적용**
   ```bash
   cd <레포 폴더>
-  patch -p1 -d ~/.config/herdr-app/mods/file-editor < scripts/powertools/file-editor-lsp.patch
+  patch -p1 -d ~/.config/herdr-app/mods/file-editor < scripts/powertools/file-editor.patch
+  patch -p1 -d ~/.config/herdr-app/mods/file-explorer < scripts/powertools/file-explorer.patch
   ~/.local/bin/herdr-app check ~/.config/herdr-app/mods/file-editor
+  ~/.local/bin/herdr-app check ~/.config/herdr-app/mods/file-explorer
   ```
 - **원본을 새로 받았을 때**
   ```bash
-  patch -p1 --dry-run -d <원본 클론>/packages/file-editor/mods/file-editor < scripts/powertools/file-editor-lsp.patch
+  patch -p1 --dry-run -d <원본 클론>/packages/file-editor/mods/file-editor < scripts/powertools/file-editor.patch
+  patch -p1 --dry-run -d <원본 클론>/packages/file-explorer/mods/file-explorer < scripts/powertools/file-explorer.patch
   ```
-  - 맞지 않으면 원본 `main.js` 의 `EditorState.new({` 자리에 패치의 두 덩어리를 손으로 옮깁니다.
+  - 맞지 않으면 원본 `main.js` 의 같은 자리(`HERDR ko` 주석이 붙은 줄)에 패치의 덩어리를 손으로 옮깁니다.
   - 옮긴 뒤 `diff -u --label a/main.js --label b/main.js <원본> <고친 것>` 으로 패치를 다시 만듭니다.
 
 <br>
@@ -113,9 +203,16 @@
   ```
   - 파이썬으로 띄운 가짜 서버로 오류 · 동기화 · 설정 답 · 정의 · 자동 완성을 봅니다.
   - 오류를 보내는 서버와 물어야 답하는 서버를 모두 봅니다.
-- **설치한 서버 6개**
+- **설치한 서버**
   ```bash
   cargo test --locked -p herdr-shell --lib lsp::tests::real_language_servers -- --ignored --nocapture
   ```
   - 언어마다 틀린 파일에 오류가 오는지, Python 은 다른 파일의 정의를 찾는지 봅니다.
+  - 설치하지 않은 서버는 건너뛰고 마지막에 목록을 찍습니다.
+  - `.gitlab-ci.yml` · compose 는 스키마를 받아야 하므로 인터넷이 필요합니다.
   - 서버가 있어야 하므로 평소 테스트에서는 건너뜁니다.
+- **색**
+  ```bash
+  cargo test --locked -p herdr-shell --lib syntax::
+  ```
+  - 자주 쓰는 언어 · 파일 이름 36가지에 색이 칠해지는지 봅니다.

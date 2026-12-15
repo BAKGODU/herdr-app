@@ -197,14 +197,16 @@ fn frame(message: &Value) -> Vec<u8> {
 }
 
 /// `workspace/configuration` 의 항목 하나: 설정에서 `section`(점으로 나눈 경로)이 가리키는 값.
+/// 없으면 빈 객체로 답합니다. VS Code 처럼 늘 객체를 받는다고 여기는 서버가 있습니다(CSS 서버는 null 이면 검사를 못 합니다).
 fn configuration(settings: Option<&Value>, section: Option<&str>) -> Value {
-    let Some(settings) = settings else { return Value::Null };
+    let empty = || Value::Object(Default::default());
+    let Some(settings) = settings else { return empty() };
     let Some(section) = section.filter(|s| !s.is_empty()) else { return settings.clone() };
     section
         .split('.')
         .try_fold(settings, |value, key| value.get(key))
         .cloned()
-        .unwrap_or(Value::Null)
+        .unwrap_or_else(empty)
 }
 
 enum Phase {
@@ -769,7 +771,9 @@ impl CompletionProvider for Provider {
 ///
 /// 돌려준 [`Document`] 와 구독은 편집기 기록(entities.rs)이 들고 있다가 같이 버립니다.
 pub(crate) fn attach(editor: &Entity<EditorState>, path: &str, cx: &mut App) -> Option<(Rc<Document>, Subscription)> {
-    let path = Path::new(path);
+    // 링크를 푼 실제 경로로 엽니다. 실제 경로로 답하는 서버가 있습니다(jdtls 는 /tmp 를 /private/tmp 로 답합니다).
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
+    let path = real.as_path();
     let command = RESOLVER.get().and_then(|resolve| resolve(path))?;
     let uri = path_to_uri(path)?;
     let server = server_for(&command, &project_root(path), cx)?;
@@ -896,9 +900,9 @@ mod tests {
             configuration(Some(&settings), Some("basedpyright.analysis")),
             json!({ "typeCheckingMode": "standard" })
         );
-        assert_eq!(configuration(Some(&settings), Some("python")), Value::Null);
+        assert_eq!(configuration(Some(&settings), Some("python")), json!({}));
         assert_eq!(configuration(Some(&settings), None), settings);
-        assert_eq!(configuration(None, Some("x")), Value::Null);
+        assert_eq!(configuration(None, Some("x")), json!({}));
     }
 
     #[test]
@@ -974,6 +978,7 @@ while True:
 "#;
 
     /// 시험마다 고르는 서버. 고르기는 한 번만 정해지므로 가짜 서버와 실제 서버를 한 함수에 둡니다.
+    /// 앱의 `src/lsp_servers.rs` 와 같은 서버를 같은 방식으로 고릅니다(시험용 사본).
     fn test_servers(path: &Path) -> Option<ServerCommand> {
         let command = |words: &[&str], id: &str| ServerCommand {
             program: words[0].into(),
@@ -982,6 +987,13 @@ while True:
             init_options: None,
             settings: None,
         };
+        let name = path.file_name()?.to_str()?;
+        if name == "Dockerfile" {
+            return Some(command(&["docker-langserver", "--stdio"], "dockerfile"));
+        }
+        if path.parent()?.file_name().is_some_and(|n| n == "templates") {
+            return Some(command(&["helm_ls", "serve"], "helm"));
+        }
         Some(match path.extension()?.to_str()? {
             fake @ ("herdrfake" | "herdrpull") => ServerCommand {
                 init_options: Some(json!({ "pull": fake == "herdrpull" })),
@@ -990,10 +1002,30 @@ while True:
             },
             "py" => command(&["basedpyright-langserver", "--stdio"], "python"),
             "tf" => command(&["terraform-ls", "serve"], "terraform"),
-            "yaml" => command(&["yaml-language-server", "--stdio"], "yaml"),
+            "yaml" | "yml" => ServerCommand {
+                settings: Some(json!({ "yaml": {
+                    "validate": true,
+                    "schemaStore": { "enable": true, "url": "https://www.schemastore.org/api/json/catalog.json" },
+                    "schemas": { "https://gitlab.com/gitlab-org/gitlab/-/raw/master/app/assets/javascripts/editor/schema/ci.json":
+                        [".gitlab-ci.yml", "*.gitlab-ci.yml", "**/.gitlab-ci.yml", "**/*.gitlab-ci.yml"] },
+                    "customTags": ["!reference sequence"]
+                } })),
+                ..command(&["yaml-language-server", "--stdio"], "yaml")
+            },
             "ts" => command(&["tsc", "--lsp", "--stdio"], "typescript"),
             "sh" => command(&["bash-language-server", "start"], "shellscript"),
             "json" => command(&["vscode-json-language-server", "--stdio"], "json"),
+            "java" => {
+                let data = std::env::temp_dir().join(format!("herdr-lsp-jdtls-{}", std::process::id()));
+                command(&["jdtls", "-data", data.to_str()?], "java")
+            }
+            "lua" => command(&["lua-language-server"], "lua"),
+            "toml" => command(&["taplo", "lsp", "stdio"], "toml"),
+            "rs" => command(&["rust-analyzer"], "rust"),
+            "c" => command(&["clangd"], "c"),
+            "swift" => command(&["sourcekit-lsp"], "swift"),
+            "css" => command(&["vscode-css-language-server", "--stdio"], "css"),
+            "html" => command(&["vscode-html-language-server", "--stdio"], "html"),
             _ => return None,
         })
     }
@@ -1165,21 +1197,48 @@ export default class Code extends View {{
         set_server_resolver(test_servers);
         let dir = std::env::temp_dir().join(format!("herdr-lsp-real-{}", std::process::id()));
         std::fs::create_dir_all(dir.join(".git")).unwrap();
-        let samples = [
-            ("a.py", "from b import helper\nhelper(1)\nundefined_name\n"),
-            ("main.tf", "resource \"x\" \"y\" {\n  a = \n}\n"),
-            ("x.yaml", "a: [1, 2\n"),
-            ("x.ts", "const n: number = \"s\";\n"),
-            ("x.sh", "#!/bin/bash\necho $1\n"),
-            ("x.json", "{\"a\": 1,,}\n"),
+        // (파일, 틀린 글, 오류를 기다리는 시간(초)). 0 초는 서버가 뜨는지만 봅니다(HTML 서버는 오류 검사가 없습니다).
+        let samples: &[(&str, &str, usize)] = &[
+            ("a.py", "from b import helper\nhelper(1)\nundefined_name\n", 60),
+            ("main.tf", "resource \"x\" \"y\" {\n  a = \n}\n", 60),
+            ("x.yaml", "a: [1, 2\n", 60),
+            ("x.ts", "const n: number = \"s\";\n", 60),
+            ("x.sh", "#!/bin/bash\necho $1\n", 60),
+            ("x.json", "{\"a\": 1,,}\n", 60),
+            ("Dockerfile", "FROM alpine\nRUNN echo hi\n", 60),
+            ("chart/templates/deploy.yaml", "metadata:\n  name: {{ .Values.name\n", 60),
+            // 스키마를 schemastore.org · gitlab.com 에서 받아 옵니다.
+            (".gitlab-ci.yml", "build:\n  scrpit: make\n", 60),
+            ("compose.yaml", "services:\n  web:\n    imagee: nginx\n", 60),
+            ("Main.java", "public class Main { void f() { int x = \"s\"; } }\n", 180),
+            ("x.lua", "local x = \nfoo(\n", 60),
+            ("x.toml", "a = \n", 60),
+            ("src/main.rs", "fn main() { let x: i32 = \"s\"; }\n", 120),
+            ("x.c", "int main(void) { return missing; }\n", 60),
+            ("x.swift", "let x: Int = \"s\"\n", 60),
+            ("x.css", "a { colr: red; }\n", 60),
+            ("x.html", "<p>hi</p>\n", 0),
         ];
         std::fs::write(dir.join("b.py"), "def helper(x: int) -> int:\n    return x\n").unwrap();
+        std::fs::create_dir_all(dir.join("chart/templates")).unwrap();
+        std::fs::write(dir.join("chart/Chart.yaml"), "apiVersion: v2\nname: x\nversion: 0.1.0\n").unwrap();
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"x\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+        let installed = |program: &str| {
+            std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+        };
+        let mut skipped = Vec::new();
         let window = cx.add_window(|_, _| Empty);
         let mut cx = gpui::VisualTestContext::from_window(*window, cx);
         let mut missing = Vec::new();
         let mut kept = Vec::new();
-        for (name, text) in samples {
+        for &(name, text, seconds) in samples {
             let path = dir.join(name);
+            let program = test_servers(&path).map(|c| c.program).unwrap_or_default();
+            if !installed(&program) {
+                skipped.push(format!("{name}: {program} is not installed"));
+                continue;
+            }
             std::fs::write(&path, text).unwrap();
             let editor = cx.update(|window, cx| gpui::AppContext::new(cx, |cx| EditorState::new(window, cx)));
             cx.update(|window, cx| editor.update(cx, |state, cx| state.set_value(text, window, cx)));
@@ -1194,10 +1253,12 @@ export default class Code extends View {{
                     })
                 })
             };
-            if wait_up_to(&mut cx, 3000, |cx| !found(cx).is_empty()) {
+            if seconds == 0 {
+                println!("{name}: started");
+            } else if wait_up_to(&mut cx, seconds * 50, |cx| !found(cx).is_empty()) {
                 println!("{name}: {:?}", found(&mut cx));
             } else {
-                missing.push(format!("{name}: no diagnostics in 60 seconds"));
+                missing.push(format!("{name}: no diagnostics in {seconds} seconds"));
             }
             if name == "a.py" {
                 let text = cx.update(|_, cx| editor.read(cx).text().clone());
@@ -1205,7 +1266,8 @@ export default class Code extends View {{
                 let links = finished(&mut cx, asked);
                 let target = links.first().and_then(|l| uri_to_path(&l.target_uri));
                 println!("a.py: helper is defined in {target:?}");
-                if target.as_deref() != Some(dir.join("b.py").as_path()) {
+                // 문서를 실제 경로로 열므로 정의도 실제 경로로 옵니다(맥의 임시 폴더는 /var → /private/var 링크).
+                if target != std::fs::canonicalize(dir.join("b.py")).ok() {
                     missing.push(format!("a.py: definition went to {target:?}"));
                 }
             }
@@ -1214,6 +1276,8 @@ export default class Code extends View {{
         drop(kept);
         SERVERS.with(|servers| servers.borrow_mut().clear());
         let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("herdr-lsp-jdtls-{}", std::process::id())));
+        println!("skipped: {skipped:#?}");
         assert!(missing.is_empty(), "{missing:#?}");
     }
 }

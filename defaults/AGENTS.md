@@ -997,18 +997,26 @@ What's about the user, never a look:
 - `appearance`: `"light"` or `"dark"` always; absent, the system's. A layout
   with a light and a dark theme shows the matching one.
 - `lsp`: language servers for code editors made with `path` (see `EditorState`
-  below). Built in, by file extension: Python (`basedpyright-langserver --stdio`),
-  Terraform (`terraform-ls serve`), YAML (`yaml-language-server --stdio`),
-  TypeScript and JavaScript (`tsc --lsp --stdio`, TypeScript 7), Bash
-  (`bash-language-server start`, errors from `shellcheck`) and JSON
-  (`vscode-json-language-server --stdio`). Install the servers yourself;
-  Homebrew has them all. A missing server leaves the editor as it was.
+  below). Built in, by file extension or file name: Python (`basedpyright`),
+  Terraform (`terraform-ls`), YAML (`yaml-language-server`, with the GitLab CI
+  schema for `.gitlab-ci.yml` and schemastore.org for compose and the like),
+  Helm templates (`helm_ls`, a `templates` folder beside `Chart.yaml`),
+  Dockerfile (`docker-langserver`), Java (`jdtls`, a work folder per project in
+  the user cache), TypeScript and JavaScript (`tsc --lsp --stdio`, TypeScript 7),
+  Bash (`bash-language-server`, errors from `shellcheck`), JSON, HTML and CSS
+  (`vscode-langservers-extracted`), Go (`gopls`), Rust (`rust-analyzer`), C, C++
+  and Objective-C (`clangd`), Swift (`sourcekit-lsp`), Kotlin
+  (`kotlin-language-server`), Ruby (`ruby-lsp`), Lua (`lua-language-server`),
+  TOML (`taplo`), Markdown (`marksman`), PHP (`intelephense`) and Zig (`zls`);
+  the exact commands are in `src/lsp_servers.rs`. Install the servers yourself;
+  a missing server leaves the editor as it was.
   `{"lsp": {"python": {"command": [...], "settings": {...}, "init": {...}}}}`
   changes a language's command, the settings the server asks for, or its
   initialization options; `"python": null` turns it off. Another language: give
-  `extensions` and `command` (`language_id` defaults to the key). Read when an
-  editor opens. A server runs until Herdr quits and is shared by the files of
-  one project (the nearest git checkout): after changing `settings`, reopen Herdr.
+  `extensions` or `names` (file names, one `*` allowed, as `"Dockerfile.*"`) and
+  `command` (`language_id` defaults to the key). Read when an editor opens. A
+  server runs until Herdr quits and is shared by the files of one project (the
+  nearest git checkout): after changing `settings`, reopen Herdr.
 - `language`: the interface language, `"en"` (default) or `"ko"`
   (Settings → Look). Text Herdr ships is shown in it; text without a
   translation stays in English.
