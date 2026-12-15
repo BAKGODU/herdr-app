@@ -75,6 +75,8 @@ syntect = { version = "5.3.0", default-features = false, features = [
     "default-syntaxes",
     "regex-fancy",
 ] }
+# HERDR 한국어 판: bat 의 언어 묶음(Dockerfile · Terraform · TypeScript · TOML 등 약 200개). syntect 기본은 약 50개입니다.
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 smol = "2"
 # HERDR: 언어 서버와 주고받는 메시지 형식. gpui-base 와 같은 판이어야 공급자 타입이 맞습니다.
 lsp-types = { version = "0.97.0", features = ["proposed"] }

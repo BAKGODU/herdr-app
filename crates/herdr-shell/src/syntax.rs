@@ -12,7 +12,9 @@ use syntect::{
 
 /// Loading the default syntax definitions deserializes a few megabytes, so share
 /// one set across every highlighter instance.
-static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
+/// HERDR 한국어 판: syntect 기본 묶음 대신 bat 의 묶음(two-face)을 씁니다.
+/// Dockerfile · Terraform · TypeScript · TOML 처럼 기본 묶음에 없는 언어도 색이 칠해집니다.
+static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
 
 /// A small, WASM-compatible example adapter for Base's parser-independent
 /// highlighting API. Syntect identifies scopes; the application-owned resolver
@@ -78,10 +80,25 @@ impl SyntectHighlighter {
     }
 }
 
+/// HERDR 한국어 판: 편집기는 확장자 대신 파일 이름을 넘기기도 합니다(`Dockerfile.lambda`, `main.tf`).
+/// 이름 전체 → 마지막 점 뒤(확장자) → 첫 점 앞(`Dockerfile`) 순서로 찾습니다.
 fn find_syntax(language: &str) -> Option<&'static SyntaxReference> {
-    SYNTAX_SET
-        .find_syntax_by_token(language)
-        .or_else(|| SYNTAX_SET.find_syntax_by_extension(language))
+    let by = |token: &str| {
+        SYNTAX_SET
+            .find_syntax_by_token(token)
+            .or_else(|| SYNTAX_SET.find_syntax_by_extension(token))
+    };
+    // 문법 파일에 없는 흔한 별칭입니다.
+    let alias = |token: &str| match token.to_ascii_lowercase().as_str() {
+        "mjs" | "cjs" => Some("js"),
+        "mts" | "cts" => Some("ts"),
+        "containerfile" => Some("Dockerfile"),
+        _ => None,
+    };
+    let by = |token: &str| by(token).or_else(|| alias(token).and_then(by));
+    by(language)
+        .or_else(|| language.rsplit_once('.').and_then(|(_, extension)| by(extension)))
+        .or_else(|| language.split_once('.').filter(|(stem, _)| !stem.is_empty()).and_then(|(stem, _)| by(stem)))
 }
 
 impl InputHighlighter for SyntectHighlighter {
@@ -355,6 +372,61 @@ mod tests {
             .map(|(range, name)| (text[range].trim(), name))
             .filter(|(text, _)| !text.is_empty())
             .collect()
+    }
+
+    // HERDR 한국어 판: 많이 쓰는 언어마다 주석 · 문자열 · 키워드 중 하나 이상이 칠해지는지 봅니다.
+    // 편집기는 파일 이름을 그대로 넘기기도 하므로 이름(`Dockerfile.lambda`)으로도 찾습니다.
+    #[test]
+    fn common_languages_and_file_names_are_colored() {
+        let cases: &[(&str, &str, &str)] = &[
+            ("Dockerfile", "# base\nFROM node:26 AS web\nRUN npm ci\n", "keyword"),
+            ("Dockerfile.lambda", "FROM python:3.14\nCOPY app/ /srv\n", "keyword"),
+            ("tf", "resource \"aws_s3_bucket\" \"b\" {\n  bucket = \"x\" # note\n}\n", "string"),
+            ("tfvars", "region = \"ap-northeast-2\"\n", "string"),
+            ("hcl", "locals {\n  a = \"b\"\n}\n", "string"),
+            ("ts", "const n: number = 1; // c\n", "keyword"),
+            ("tsx", "export function A() { return <div className=\"a\" />; }\n", "keyword"),
+            ("js", "const a = 'x';\n", "keyword"),
+            ("mjs", "import x from 'y';\n", "keyword"),
+            ("py", "def f():\n    return 'x'  # c\n", "keyword"),
+            ("java", "public class A { String s = \"x\"; }\n", "keyword"),
+            ("yaml", "a: 'x' # c\n", "comment"),
+            (".gitlab-ci.yml", "build:\n  script: [\"make\"] # c\n", "comment"),
+            ("json", "{\"a\": 1}\n", "number"),
+            ("sh", "if [ -f x ]; then echo 'y'; fi\n", "keyword"),
+            ("go", "package main\nfunc main() {}\n", "keyword"),
+            ("rs", "fn main() { let s = \"x\"; }\n", "keyword"),
+            ("kt", "fun main() { val s = \"x\" }\n", "keyword"),
+            ("swift", "let s = \"x\"\n", "keyword"),
+            ("rb", "def f; 'x'; end\n", "keyword"),
+            ("php", "<?php function f() { return 'x'; }\n", "keyword"),
+            ("lua", "local s = 'x' -- c\n", "keyword"),
+            ("toml", "[a]\nb = \"x\" # c\n", "string"),
+            ("sql", "SELECT 'x' FROM t;\n", "keyword"),
+            ("properties", "# c\na=b\n", "comment"),
+            ("groovy", "def s = 'x'\n", "keyword"),
+            ("Jenkinsfile", "def s = 'x'\n", "keyword"),
+            ("Containerfile", "FROM alpine\n", "keyword"),
+            ("mts", "const n: number = 1;\n", "keyword"),
+            ("Makefile", "all:\n\techo 'x' # c\n", "comment"),
+            ("xml", "<a b=\"c\"/>\n", "string"),
+            ("css", "a { color: red; } /* c */\n", "comment"),
+            ("c", "int main() { return 0; }\n", "keyword"),
+            ("cpp", "int main() { return 0; }\n", "keyword"),
+            ("env", "A=\"b\" # c\n", "comment"),
+        ];
+        let mut missing = Vec::new();
+        for (language, text, expected) in cases {
+            if find_syntax(language).is_none() {
+                missing.push(format!("{language}: no syntax"));
+                continue;
+            }
+            let names = highlight_names(language, text);
+            if !names.iter().any(|(_, name)| name == expected) {
+                missing.push(format!("{language}: no {expected} in {names:?}"));
+            }
+        }
+        assert!(missing.is_empty(), "{missing:#?}");
     }
 
     #[test]
