@@ -5410,7 +5410,7 @@ impl AppWindow {
                     .items_center()
                     .justify_center()
                     .text_color(c("dim"))
-                    .child("no agents yet. start claude, codex or pi in a terminal")
+                    .child(herdr_shell::translate_text("no agents yet. start claude, codex or pi in a terminal"))
                     .into_any_element(),
             },
             Content::Context { pane, .. } => {
@@ -5431,6 +5431,8 @@ impl AppWindow {
                                 || "A space keeps a folder, its terminals, and its agents together.".into(),
                                 |(_, key, _)| format!("Press {} to create a space.", crate::keys::shortcut_label(&key)),
                             );
+                        // 이 빈 화면은 Rust 가 직접 그려 번역 고리를 거치지 않으므로 사전을 직접 거칩니다.
+                        let hint = herdr_shell::translate_text(&hint);
                         let surface = c("surface");
                         let opacity = settings::get().terminal_opacity;
                         let radius = settings::z(pane.as_ref().and_then(|frame| frame.radius).unwrap_or_default());
@@ -5440,7 +5442,7 @@ impl AppWindow {
                                 .p(settings::z(12.0)).text_center().whitespace_normal()
                                 .when(opacity < 1.0, |d| d.bg(surface).rounded(radius))
                                 .child(div().text_size(settings::z(16.0)).font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c("foreground")).child("No space open"))
+                                    .text_color(c("foreground")).child(herdr_shell::translate_text("No space open")))
                                 .child(div().w_full().text_size(settings::z(13.0)).text_color(c("muted")).child(hint)))
                             .into_any_element()
                     }
@@ -5499,7 +5501,7 @@ impl AppWindow {
                 .text_xs()
                 .text_color(c("blocked"))
                 .overflow_y_scroll()
-                .child(format!("{} did not load:\n\n{}\n\nFix the files; Herdr retries on save.", inst.name, error.as_deref().unwrap_or("?")))
+                .child(herdr_shell::translate_text(&format!("{} did not load:\n\n{}\n\nFix the files; Herdr retries on save.", inst.name, error.as_deref().unwrap_or("?"))))
                 .into_any_element(),
             None => div().into_any_element(),
         }

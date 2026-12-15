@@ -23,7 +23,7 @@
 import json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from extract import extract, extract_rust  # noqa: E402
+from extract import extract, extract_rust, rust_bypass  # noqa: E402
 
 ROOT = "."
 TABLE = "defaults/i18n/ko.json"
@@ -167,6 +167,12 @@ def main(argv):
         print(f"\n## 실행 중 빠진 글자 {len(rest)}")
         for s in rest: print(f"- {json.dumps(s, ensure_ascii=False)}")
         problems += len(rest)
+
+    # Rust 가 사전을 거치지 않고 바로 그리는 글자: 사전에 있어도 화면에는 영어로 나옵니다
+    bypass = [(s, loc) for s, loc in rust_bypass(ROOT) if not ignored(s)]
+    print(f"\n## 사전을 거치지 않는 Rust 글자 {len(bypass)} (herdr_shell::translate_text 로 감쌀 것)")
+    for s, loc in bypass: print(f"- {loc}\t{json.dumps(s, ensure_ascii=False)}")
+    problems += len(bypass)
 
     samples = load_samples(os.path.join(ROOT, SAMPLES))
     bad = []

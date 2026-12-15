@@ -144,7 +144,7 @@ impl AppWindow {
                 .bg(c("popover"))
                 .text_xs()
                 .text_color(c("blocked"))
-                .child(format!("{} did not load: {e}", inst.name))
+                .child(herdr_shell::translate_text(&format!("{} did not load: {e}", inst.name)))
                 .into_any_element(),
             _ => div().into_any_element(),
         };

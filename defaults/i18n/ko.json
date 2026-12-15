@@ -563,7 +563,25 @@
     "Herdr will reconnect automatically. Your last layout is kept.": "Herdr가 자동으로 다시 연결합니다. 마지막 레이아웃은 그대로 둡니다.",
     "What changed": "바뀐 점",
     "Open Updates": "업데이트 열기",
-    "here": "여기"
+    "here": "여기",
+    "No space open": "열린 스페이스 없음",
+    "A space keeps a folder, its terminals, and its agents together.": "스페이스는 폴더 하나와 그 터미널 · 에이전트를 함께 담습니다.",
+    "Another client is controlling this pane": "다른 클라이언트가 이 창을 제어하고 있습니다",
+    "Click to fit": "클릭해 크기 맞추기",
+    "Layout unavailable": "레이아웃을 쓸 수 없음",
+    "This machine": "이 머신",
+    "Layout changed elsewhere": "다른 곳에서 레이아웃이 바뀌었습니다",
+    "The other screen's layout is shown.": "다른 화면의 레이아웃을 보여 줍니다.",
+    "Could not change terminal pane": "터미널 창을 바꾸지 못했습니다",
+    "Layout options weren’t copied": "레이아웃 옵션을 복사하지 못했습니다",
+    "The duplicate starts with default options because settings.json could not be used.": "settings.json을 쓸 수 없어 복제본은 기본 옵션으로 시작합니다.",
+    "An agent": "에이전트",
+    "This machine's layout is unavailable. Try again when it reconnects.": "이 머신의 레이아웃을 쓸 수 없습니다. 다시 연결되면 시도하세요.",
+    "no agents yet. start claude, codex or pi in a terminal": "아직 에이전트가 없습니다. 터미널에서 claude · codex · pi를 시작하세요",
+    "[exited]": "[종료됨]",
+    "[killed]": "[강제 종료됨]",
+    "[finished]": "[끝남]",
+    "[ended]": "[끝남]"
   },
   "pieces": {
     "left": "왼쪽",
@@ -701,6 +719,7 @@
     "Waiting for WSL ({})…": "WSL({}) 기다리는 중…",
     "{} needs mods that aren't here": "{}에 필요한 모드(mod)가 없습니다",
     "Showing Herdr instead. Missing: {}. Your {} layout file is still there.": "대신 Herdr 레이아웃을 보여 줍니다. 없는 모드(mod): {}. {} 레이아웃 파일은 그대로 있습니다.",
-    "{}  ({})": "{}  ({})"
+    "{}  ({})": "{}  ({})",
+    "{} did not load: {}": "{}을(를) 불러오지 못했습니다: {}"
   }
 }

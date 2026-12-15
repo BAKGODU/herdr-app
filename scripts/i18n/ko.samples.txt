@@ -70,3 +70,9 @@ Herdr 0.2.0 is ready · herdr-core 0.1.24 is available
 herdr-core 0.1.24 is available
 Herdr 0.2.0 is available
 Exit code 127
+
+# 터미널이 끝났을 때 붙는 표시(src/terminal.rs 의 [{why}]). why 는 herdr-core 가 주는 끝난 이유입니다
+[exited]
+[killed]
+[finished]
+[ended]

@@ -131,19 +131,25 @@ def extract(root, win98=False, raw=None):
             here = f"defaults/layouts/{f} ({key})"
             for s in [o.get("label"), o.get("description")] + [c.get("label") for c in o.get("choices", [])]:
                 if isinstance(s, str) and plausible(s.strip()): out.setdefault(s.strip(), []).append(here)
-    # Rust 가 띄우는 알림 · 확인 창(src/window.rs, src/terminal/drag_paths.rs). 토스트 모드를 거쳐 그려집니다
-    ui = re.compile(r'(?:"(?:title|body)"\s*:\s*(?:format!\(\s*)?|\.confirm\(\s*|Err\(|then_some\(|format!\()"((?:[^"\\]|\\.)*)"')
-    for f in ("src/window.rs", "src/terminal/drag_paths.rs"):
-        path = os.path.join(root, f)
-        if not os.path.exists(path): continue
-        src = open(path, encoding="utf-8").read()
+    # Rust 의 화면 글자.
+    # 알림 · 확인 창(title · body · confirm · layout_notice)은 토스트 모드를 거쳐 사전을 지납니다(src/window.rs 등 세 파일).
+    # Rust 가 직접 그리는 글자는 translate_text 로 감싸야 사전을 지나고(src 전체), 감싸지 않은 것은 rust_bypass 가 잡습니다.
+    ui = re.compile(r'(?:"(?:title|body)"\s*:\s*(?:format!\(\s*)?|\.confirm\(\s*|Err\(|then_some\(|format!\(|'
+                    r'layout_notice\(\s*(?:"(?:[^"\\]|\\.)*"\s*,\s*&?(?:format!\(\s*)?)?|'
+                    r'\|\|\s*|\{\s*(?="(?:[^"\\]|\\.)*"\s*\}))"((?:[^"\\]|\\.)*)"')
+    drawn = re.compile(r'translate_text\(\s*&?(?:format!\(\s*)?"((?:[^"\\]|\\.)*)"')
+    for f in rust_files(root):
+        rel = os.path.relpath(f, root)
+        src = open(f, encoding="utf-8").read()
         cut = re.search(r"^#\[cfg\(test\)\]\s*\nmod tests", src, re.M)
         if cut: src = src[:cut.start()]
-        for m in ui.finditer(src):
-            s = re.sub(r"\{[a-zA-Z0-9_:.?#]*\}", "{}", m.group(1)).replace("\\u{2014}", "\u2014").replace("\\n", "\n").strip()
-            # 로그 · 내부 오류(소문자 시작)는 빼고, 사람에게 보이는 문장만
-            if s and (s[0].isupper() or s.startswith(("{} ", "herdr-core "))) and re.search(r"[a-z]{3,} [a-z]|^\{\} [a-z]+$", s) or s == "Close space?":
-                out.setdefault(s, []).append(f"{f}:{src.count(chr(10), 0, m.start()) + 1}")
+        toasts = ui.finditer(src) if rel in ("src/window.rs", "src/terminal.rs", "src/terminal/drag_paths.rs") else ()
+        for m in [*toasts, *drawn.finditer(src)]:
+            s = re.sub(r"\{[a-zA-Z0-9_:.?#]*\}", "{}", m.group(1)).replace("\\u{2014}", "—").replace("\\n", "\n").strip()
+            # 감싼 글자는 모두, 알림 쪽은 로그 · 내부 오류(소문자 시작)를 빼고 사람에게 보이는 문장만
+            if m.re is drawn and re.search(r"[A-Za-z]{2,}", s) and s != "[{}]" or \
+               s and (s[0].isupper() or s.startswith(("{} ", "herdr-core "))) and re.search(r"[a-z]{3,} [a-z]|^\{\} [a-z]+$", s) or s in ("Close space?", "An agent"):
+                out.setdefault(s, []).append(f"{rel}:{src.count(chr(10), 0, m.start()) + 1}")
     for s in ("Restart", "What changed", "Open Updates"):
         out.setdefault(s, []).append("src/window.rs (render_update_pill)")
     # macOS 메뉴 막대(src/macos.rs). 사전을 거치는 것은 command(...) · tr(...) 의 글자입니다
@@ -180,6 +186,28 @@ def extract_rust(root):
                     s = s.strip()
                     if s and re.search(r"[A-Za-z]{2,}", s):
                         out.setdefault(s, []).append(f"{os.path.relpath(path, root)}:{src.count(chr(10), 0, pos) + 1}")
+    return out
+
+def rust_files(root):
+    """src 아래 Rust 파일(시험 파일 · tests 폴더 제외)."""
+    for dp, dn, fn in sorted(os.walk(os.path.join(root, "src"))):
+        if os.path.basename(dp) == "tests": continue
+        for f in sorted(fn):
+            if f.endswith(".rs") and "test" not in f: yield os.path.join(dp, f)
+
+def rust_bypass(root):
+    """Rust 가 사전을 거치지 않고 바로 그리는 글자: .child("…") · .child(format!("…")). translate_text 로 감싸야 합니다."""
+    out = []
+    rx = re.compile(r'\.child\(\s*(?:format!\(\s*)?"((?:[^"\\]|\\.)*)"')
+    for path in rust_files(root):
+        src = open(path, encoding="utf-8").read()
+        cut = re.search(r"^#\[cfg\(test\)\]\s*\nmod tests", src, re.M)
+        if cut: src = src[:cut.start()]
+        for m in rx.finditer(src):
+            line = src[src.rfind("\n", 0, m.start()) + 1: m.start()]
+            if "//" in line: continue
+            if re.search(r"[A-Za-z]{2,}", m.group(1)):
+                out.append((m.group(1), f"{os.path.relpath(path, root)}:{src.count(chr(10), 0, m.start()) + 1}"))
     return out
 
 if __name__ == "__main__":

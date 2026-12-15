@@ -53,11 +53,12 @@
   python3 -I scripts/i18n/check.py
   ```
 
-- 결과의 네 절을 아래처럼 처리하고, 모두 0 이 될 때까지 다시 돌립니다.
+- 결과의 다섯 절을 아래처럼 처리하고, 모두 0 이 될 때까지 다시 돌립니다.
 
   | 절 | 처리 |
   |---|---|
   | 빠진 글자 | 사전에 추가하거나 `ko.ignore.txt` 에 넣음 |
+  | 사전을 거치지 않는 Rust 글자 | `herdr_shell::translate_text` 로 감쌈 |
   | 조립 글자 | 틀을 고치거나 추가 |
   | 안 쓰는 항목 | 본가가 바꾼 문구로 고치거나 지움 |
   | 번역 점검 | 틀 자리 수 · 금지 표기를 고침 |
@@ -74,10 +75,14 @@
   ```bash
   export PATH=/opt/homebrew/opt/rustup/bin:$HOME/.local/zig/zig-aarch64-macos-0.16.0:$PATH
   cargo build --release --locked
-  cargo test --locked -p herdr-app -p herdr-shell
+  cargo test --locked -p herdr-app
   ```
 
-  - 전체 시험은 `--release` 없이 돌립니다. 요소 위치를 재는 시험(`debug_bounds`)은 디버그 빌드에서만 위치가 기록됩니다.
+  - 전체 시험은 `--release` 없이 돌립니다.
+    - 요소 위치를 재는 시험(`debug_bounds`)은 디버그 빌드에서만 위치가 기록됩니다.
+  - macOS 에서는 본가 CI 처럼 `-p herdr-app` 만 돌립니다.
+    - herdr-shell 시험은 macOS 에서 원래 실패하는 것이 있어 CI 도 Linux 에서만 돌립니다.(`.github/workflows/ci.yml` 「Pick packages」)
+    - herdr-shell 을 고쳤으면 고친 부분의 시험만 이름으로 골라 돌립니다.
 
 <br>
 
@@ -128,7 +133,8 @@
 
 - `scripts/install-macos` 가 빌드해 `/Applications/Herdr.app` 에 반전 아이콘과 함께 넣습니다.
   - 번들 ID 가 공식 앱과 같은 `dev.herdr.app` 이라, 공식 앱을 지우거나 옮긴 뒤 설치합니다.
-  - 설치 전에 Herdr 를 종료합니다. 터미널은 herdr-core 에서 계속 돕니다.
+  - 설치 전에 Herdr 를 종료합니다.
+    - 터미널은 herdr-core 에서 계속 돕니다.
 
 <br>
 <br>
@@ -168,7 +174,8 @@
 - macOS 메뉴 막대는 macOS 한국어 메뉴의 표기(가리기 · 확대/축소 · 실제 크기)를 따릅니다.
 - 영어 낱말 뒤 조사는 붙여 씁니다(`herdr-core를`).
   - 틀 자리 뒤에는 `을(를)` · `이(가)` · `(으)로` 를 씁니다.
-- em dash 는 쓰지 않습니다. `check.py` 가 번역문에서 찾아 알립니다.
+- em dash 는 쓰지 않습니다.
+  - `check.py` 가 번역문에서 찾아 알립니다.
 
 <br>
 <br>
@@ -185,5 +192,7 @@
 | 명령 팔레트 검색 | 영어 제목 · 검색 낱말로만 찾음 |
 
 - Rust 가 직접 그리는 글자는 사전을 따로 거쳐야 번역됩니다.
-  - 지금 거치게 한 곳은 메뉴 막대(`src/macos.rs`)와 업데이트 알약(`src/window.rs` 의 `render_update_pill`)입니다.
+  - 메뉴 막대(`src/macos.rs`)는 `tr`, 업데이트 알약(`src/window.rs` 의 `render_update_pill`)은 `crate::i18n::translate` 로 거칩니다.
+  - 그 밖에 Rust 가 `.child(…)` 로 그리는 글자는 `herdr_shell::translate_text` 로 감쌉니다.
+    - 감싸지 않은 곳은 `check.py` 가 잡습니다.
   - Rust 가 띄우는 알림 · 확인 창은 토스트 모드를 거쳐 그려지므로 사전만 있으면 됩니다.
