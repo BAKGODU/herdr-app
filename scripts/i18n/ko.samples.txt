@@ -1,0 +1,72 @@
+# 코드가 조각을 이어 만드는 글자의 화면 예시(scripts/i18n/check.py 가 읽습니다).
+# 줄마다 사전으로 바꿔 보고, 한글이 안 나오면 "조립 글자" 로 알립니다.
+# 이 예시가 거치는 틀은 쓰이는 것으로 쳐서 "안 쓰는 항목" 에서 빠집니다.
+
+# 업데이트(defaults/frame/settings/pages/updates.js)
+Up to date. Checked at 03:00.
+✓ Up to date. Checked at 03:00.
+Checked at 03:00.
+Managed by Homebrew. 0.5.2 is available.
+
+# 머신 · 기기 그룹(defaults/frame/settings/pages/herd.js)
+Updated mini to hc 0.5.2; its terminals kept running.
+Updated mini; its terminals kept running.
+mini · Also in your herd · Connected · hc 0.5.2
+WSL (Ubuntu) · Connected · hc 0.5.2 · Restart to switch to Windows
+Connected · hc 0.5.2
+· Restart to switch to Windows
+Access ends in 3 days
+Access ends in 1 day
+Remove phone? This device will need a new invite to rejoin.
+
+# 머신 추가(defaults/mods/machine-add/herd.js)
+mini joined your herd
+Full access · One-time code
+Permission denied (publickey) — run this command on that machine instead.
+
+# 사이드바 · 상태 줄(defaults/mods/spaces · sheet-side · workspace-status)
+mini · connected
+mini · asleep
+New space on this computer
+New space on mini
+3 needs you
+1 needs you
+2 need you
+· 2 need you
+· 1 needs you
+3 agents
+mini needs a login: run hc machine login mini. Click for Copy.
+mini needs a login: run
+
+# 빠른 이동 · 워크트리 · 새로운 기능(defaults/mods/picker · worktree, defaults/frame/settings/release-notes.js)
+earlier: 3 quiet spaces ▾
+earlier: 1 quiet space ▴
+Open worktree of herdr-app
+New worktree of herdr-app
+12/30 checkouts
+Jan 5
+Feb 5
+Mar 5
+Apr 5
+May 5
+Jun 5
+Jul 5
+Aug 5
+Sep 5
+Oct 5
+Nov 5
+Dec 15
+
+# 단축키 도움말(src/keys.rs 가 넣는 동작)
+app reset
+
+# Rust 가 띄우는 알림 · 확인 창 · 업데이트 알약(src/window.rs)
+~ — 1 tabs, 1 terminals
+herdr-app — 2 tabs, 3 terminals
+⌥Backspace  (terminal)
+Claude needs you
+Claude finished
+Herdr 0.2.0 is ready · herdr-core 0.1.24 is available
+herdr-core 0.1.24 is available
+Herdr 0.2.0 is available
+Exit code 127

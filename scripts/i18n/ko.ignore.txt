@@ -1,0 +1,116 @@
+# 번역하지 않는 글자(scripts/i18n/check.py 가 읽습니다).
+# 한 줄에 글자 하나입니다. re: 로 시작하면 정규식(전체 일치)입니다.
+# 본가가 글자를 바꾸면 여기 남은 줄은 그냥 쓰이지 않을 뿐이라, 정리는 가끔 한 번 합니다.
+
+# 명령 팔레트 검색 낱말(defaults/frame/palette/main.js 의 다섯째 값). 화면에 나오지 않고 검색에만 씁니다
+look {}
+colors look
+tab agent new task
+switch jump find
+tab kill
+maximize fullscreen
+move go
+workspace kill
+look switch
+new version default restore herdr's
+clone copy customize
+preferences options config look font theme sound
+keybindings shortcuts help
+intro start onboarding
+release changes news update
+escape hatch broken restore
+bigger font size
+smaller font size
+font size
+
+# 명령 · 셸 스크립트 · git 인자 · 설정 키
+re:.*(\$\{?[A-Za-z_@1-9(]|\[Console\]|&&|\|\|).*
+re:--?[a-z][a-z-]*(=.*)?
+re:[a-z]+(\.[A-Za-z0-9]+)+(=.*)?
+re:[a-z]+\.[a-z]+=\{\}
+re:&[a-z]+;
+re:HEAD.*
+re:\^submodule.*
+re:hc( [a-z]+)+( \{\})?
+re:herdr-invite/.*
+re:x-apple\..*
+-NoProfile
+-Command
+sudo loginctl enable-linger -- {}
+<user>
+<span>{}</span>
+worktree {}
+cannot start sh: program not found
+cloud.herdr.dev ↗
+
+# 고유 이름 · 키 이름 · 언어 이름
+Herdr
+Herdr {}
+Herdr 98
+Herdr Cloud
+Geist
+JetBrains Mono
+Windows
+WSL
+{} (WSL)
+SSH
+English
+Darwin
+NFC
+AA
+DD
+Fn
+Ctrl
+Alt
+Super
+Esc
+Page Up
+Page Down
+re:(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)
+
+# 실행 중에만 보이는 이름 · 값(--seen 결과용). 사람이 지은 머신 · 스페이스 이름은 결과에서 걸러 봅니다
+re:(?=.*[⌃⌥⇧⌘])[^가-힣]{1,24}
+re:⇧?F[0-9]{1,2}
+re:\s*(".*"\s*:.*|[{}\[\]],?)
+re:~(/\S*)?( · .*)?
+re:/\S*
+re:\S+@\S+
+re:mods/.*
+re:Herdr [0-9][0-9.]*
+Graphite
+Ink
+Moss
+Atom One Dark
+Paper
+Claude Code
+Codex
+Pi
+OpenCode
+Shell
+zsh
+herdr-app
+herdr-core
+한국어
+
+# 소스 빌드는 앱 업데이트를 받지 않아 나오지 않는 알림(사전에는 넣어 둡니다)
+Herdr {} is ready · herdr-core {} is available
+
+# 조립 글자의 조각. 이어 붙인 전체 글자는 사전 틀이 맡고, ko.samples.txt 의 예시로 확인합니다
+to hc {}
+of {}
+· Also in your herd
+· hc
+hc {}
+Access ends in
+? This device will need a new invite to rejoin.
+WSL ({}) ·
+WSL (
+Connected ·
+· Restart to switch to {}
+· Restart to switch to
+joined your herd
+— run this command on that machine instead.
+· One-time code
+{} {} you
+· {} {} you
+this computer
