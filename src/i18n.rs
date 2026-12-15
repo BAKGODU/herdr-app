@@ -270,6 +270,6 @@ mod tests {
         // The plural `s` piece disappears in Korean.
         assert_eq!(lookup(t, "earlier: 3 quiet spaces ▾").as_deref(), Some("이전: 조용한 스페이스 3개 ▾"));
         assert_eq!(lookup(t, "Idle").as_deref(), Some("대기 중"));
-        assert_eq!(lookup(t, "pane go left").as_deref(), Some("왼쪽 패널(pane)로 이동"));
+        assert_eq!(lookup(t, "pane go left").as_deref(), Some("왼쪽 창으로 이동"));
     }
 }
