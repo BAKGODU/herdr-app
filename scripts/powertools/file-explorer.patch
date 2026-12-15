@@ -1,0 +1,26 @@
+--- a/main.js
++++ b/main.js
+@@ -1175,6 +1175,10 @@
+         .when(Boolean(active), el => el.child(h_flex().id("files-reveal").size(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
+           .hover(st => st.bg(t.hover)).tooltip("Reveal active file in Files").on_click((_e, cx) => this.reveal(cx))
+           .child(svg("mods/file-explorer/reveal.svg").size(15).text_color(t.muted))))
++        // HERDR ko: 다른 폴더를 새 스페이스로 엽니다(space.open).
++        .child(h_flex().id("files-open-folder").size(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
++          .hover(st => st.bg(t.hover)).tooltip("Open folder…").on_click(() => run("space.open"))
++          .child(svg("mods/workspace-chrome/folder-plus.svg").size(15).flex_none().text_color(t.muted)))
+         // To the Search panel, which takes this one's place.
+         .child(h_flex().id("files-search").size(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
+           .hover(st => st.bg(t.hover))
+@@ -1189,6 +1193,12 @@
+         .on_drop((e, cx) => this.dropped(e.paths, "", cx))
+         .children(list)
+         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
++        // HERDR ko: 폴더가 없으면 폴더 선택 창에서 고른 폴더로 새 스페이스를 엽니다(space.open).
++        .when(!this.root && !this.loading && !this.error, el => el.child(h_flex().px(8).pt(2)
++          .child(h_flex().id("files-open-folder-empty").h(28).px(10).gap(7).items_center().rounded(7).cursor_pointer()
++            .border_1().border_color(t.border).hover(st => st.bg(t.hover)).on_click(() => run("space.open"))
++            .child(svg("mods/workspace-chrome/folder-plus.svg").size(14).flex_none().text_color(t.muted))
++            .child(div().text_size(12.5).child("Open folder…")))))
+         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))
+         .child(this.tail()));
+   }

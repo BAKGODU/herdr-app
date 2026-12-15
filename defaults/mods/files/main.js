@@ -1,7 +1,7 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, run } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -279,9 +279,19 @@ export default class Files extends View {
         .when(!bare, el => el.border_b(1).border_color(t.border))
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? ""))
+        // HERDR ko: 다른 폴더를 새 스페이스로 엽니다(space.open).
+        .child(h_flex().id("files-open-folder").size(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
+          .hover(st => st.bg(t.hover)).tooltip("Open folder…").on_click(() => run("space.open"))
+          .child(svg("mods/workspace-chrome/folder-plus.svg").size(15).flex_none().text_color(t.muted))))
       .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
+        // HERDR ko: 폴더가 없으면 폴더 선택 창에서 고른 폴더로 새 스페이스를 엽니다(space.open).
+        .when(!this.root && !this.loading && !this.error, el => el.child(h_flex().px(8).pt(2)
+          .child(h_flex().id("files-open-folder-empty").h(28).px(10).gap(7).items_center().rounded(7).cursor_pointer()
+            .border_1().border_color(t.border).hover(st => st.bg(t.hover)).on_click(() => run("space.open"))
+            .child(svg("mods/workspace-chrome/folder-plus.svg").size(14).flex_none().text_color(t.muted))
+            .child(div().text_size(12.5).child("Open folder…")))))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
       .when(Boolean(this.file), el => el.child(this.code
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
