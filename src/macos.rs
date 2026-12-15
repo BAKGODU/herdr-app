@@ -31,11 +31,21 @@ pub fn refresh_menus(cx: &mut App) {
     cx.set_menus(menus(&crate::window::layout_names(), shown.as_deref()));
 }
 
+/// 메뉴 글자를 고른 언어로 바꿉니다(src/i18n.rs).
+fn tr(title: &str) -> SharedString {
+    crate::i18n::translate(title).unwrap_or_else(|| title.to_owned()).into()
+}
+
 /// An item that runs a command as keys.json names it (`pane.split:right`).
 /// It is the same action as the key's, so the item shows the person's key.
 fn command(title: &str, command: &str) -> MenuItem {
+    named(tr(title), command)
+}
+
+/// 제목을 적힌 그대로 보이는 항목입니다(레이아웃 이름).
+fn named(title: SharedString, command: &str) -> MenuItem {
     MenuItem::Action {
-        name: title.to_owned().into(),
+        name: title,
         action: action(command).unwrap_or_else(|| Box::new(ShellAction::new(command.to_owned()))),
         os_action: None,
         checked: false,
@@ -63,10 +73,11 @@ pub fn dispatch_edit(action: &ShellAction, terminal_focused: bool, window: &mut 
 
 /// GPUI registers the menu named "Window" as the app's windows menu, so
 /// macOS adds its own window items there (tiling, the window list).
+/// 그래서 이 제목만 어느 언어에서나 그대로 두고, 나머지는 `tr` 을 거칩니다.
 pub(crate) fn menus(layouts: &[String], shown: Option<&str>) -> Vec<Menu> {
     let layout_items = layouts
         .iter()
-        .map(|name| command(name, &format!("layout.switch:{name}")).checked(Some(name.as_str()) == shown))
+        .map(|name| named(name.clone().into(), &format!("layout.switch:{name}")).checked(Some(name.as_str()) == shown))
         .chain([MenuItem::separator(), command("Next Layout", "layout.switch")]);
     vec![
         Menu::new("Herdr").items([
@@ -75,7 +86,7 @@ pub(crate) fn menus(layouts: &[String], shown: Option<&str>) -> Vec<Menu> {
             MenuItem::separator(),
             command("Settings…", "app.settings"),
             MenuItem::separator(),
-            MenuItem::os_submenu("Services", SystemMenuType::Services),
+            MenuItem::os_submenu(tr("Services"), SystemMenuType::Services),
             MenuItem::separator(),
             command("Hide Herdr", "app.hide"),
             command("Hide Others", "app.hide_others"),
@@ -83,7 +94,7 @@ pub(crate) fn menus(layouts: &[String], shown: Option<&str>) -> Vec<Menu> {
             MenuItem::separator(),
             command("Quit Herdr", "app.quit"),
         ]),
-        Menu::new("File").items([
+        Menu::new(tr("File")).items([
             command("New Tab", "tab.new"),
             command("New Space", "space.new"),
             MenuItem::separator(),
@@ -97,14 +108,14 @@ pub(crate) fn menus(layouts: &[String], shown: Option<&str>) -> Vec<Menu> {
             command("Close Tab", "tab.close"),
             command("Close Space", "space.close"),
         ]),
-        Menu::new("Edit").items([
-            MenuItem::os_action("Copy", ShellAction::new("terminal.copy"), OsAction::Copy),
-            MenuItem::os_action("Paste", ShellAction::new("terminal.paste"), OsAction::Paste),
+        Menu::new(tr("Edit")).items([
+            MenuItem::os_action(tr("Copy"), ShellAction::new("terminal.copy"), OsAction::Copy),
+            MenuItem::os_action(tr("Paste"), ShellAction::new("terminal.paste"), OsAction::Paste),
             MenuItem::separator(),
             command("Find…", "terminal.search"),
         ]),
-        Menu::new("View").items([
-            MenuItem::submenu(Menu::new("Layout").items(layout_items)),
+        Menu::new(tr("View")).items([
+            MenuItem::submenu(Menu::new(tr("Layout")).items(layout_items)),
             command("Toggle Sidebar", "layout.toggle:sidebar"),
             command("Zoom Pane", "pane.zoom"),
             MenuItem::separator(),
@@ -126,7 +137,7 @@ pub(crate) fn menus(layouts: &[String], shown: Option<&str>) -> Vec<Menu> {
             command("Next Agent", "agent.next"),
             command("Previous Agent", "agent.prev"),
         ]),
-        Menu::new("Help").items([
+        Menu::new(tr("Help")).items([
             command("Keyboard Shortcuts", "app.help"),
             command("Welcome to Herdr", "app.welcome"),
             MenuItem::separator(),

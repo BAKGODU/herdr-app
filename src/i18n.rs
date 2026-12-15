@@ -2,7 +2,8 @@
 //! `translate` (the hook in gpui-shell, installed by `install`), so the shipped
 //! mods stay written in English and a language is just a table:
 //! `defaults/i18n/<code>.json` with `exact` strings and `patterns` where `{}`
-//! stands for a piece that varies (a name, a count).
+//! stands for a piece that varies (a name) and `{#}` for a number only (a count),
+//! so `{#} more` matches "3 more" but not "Show more".
 //!
 //! English is the default and the fallback: a string with no entry is drawn as
 //! written. Set `HERDR_I18N_DUMP=<file>` to append every string that has no
@@ -19,9 +20,40 @@ const KO: &str = include_str!("../defaults/i18n/ko.json");
 static CURRENT: RwLock<String> = RwLock::new(String::new());
 
 struct Pattern {
-    /// The literal pieces around the `{}`s, in order (one more than there are holes).
+    /// 자리 앞뒤의 고정 글자, 순서대로(자리 수보다 하나 많습니다).
     parts: Vec<String>,
+    /// 자리마다: `{#}` 라서 숫자여야 하면 true 입니다.
+    numbers: Vec<bool>,
+    /// 번역문. 자리는 모두 `{}` 로 씁니다.
     to: String,
+}
+
+/// `from` 을 자리에서 잘라, 고정 글자들과 어느 자리가 `{#}` 인지 돌려줍니다.
+fn split_holes(from: &str) -> (Vec<String>, Vec<bool>) {
+    let (mut parts, mut numbers, mut rest) = (Vec::new(), Vec::new(), from);
+    loop {
+        let hole = [("{}", false), ("{#}", true)]
+            .into_iter()
+            .filter_map(|(h, n)| rest.find(h).map(|at| (at, h.len(), n)))
+            .min_by_key(|(at, _, _)| *at);
+        match hole {
+            Some((at, len, number)) => {
+                parts.push(rest[..at].to_owned());
+                numbers.push(number);
+                rest = &rest[at + len..];
+            }
+            None => {
+                parts.push(rest.to_owned());
+                return (parts, numbers);
+            }
+        }
+    }
+}
+
+/// 기본 모드가 쓰는 수: 숫자이고, 자릿수 쉼표나 소수점이 있을 수 있습니다.
+fn is_number(s: &str) -> bool {
+    let s = s.trim();
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_digit() || c == ',' || c == '.') && s.chars().any(|c| c.is_ascii_digit())
 }
 
 struct Table {
@@ -45,7 +77,10 @@ fn load(json: &str) -> Table {
     let folded = exact.iter().map(|(k, v)| (k.to_lowercase(), v.clone())).collect();
     let mut patterns: Vec<Pattern> = strings("patterns")
         .into_iter()
-        .map(|(from, to)| Pattern { parts: from.split("{}").map(str::to_owned).collect(), to })
+        .map(|(from, to)| {
+            let (parts, numbers) = split_holes(&from);
+            Pattern { parts, numbers, to: to.replace("{#}", "{}") }
+        })
         .collect();
     // The most specific first: more literal text wins.
     patterns.sort_by_key(|p| std::cmp::Reverse(p.parts.iter().map(String::len).sum::<usize>()));
@@ -112,6 +147,9 @@ fn lookup(t: &Table, text: &str) -> Option<String> {
             continue;
         }
         if let Some(found) = capture(&p.parts, text) {
+            if found.iter().zip(&p.numbers).any(|(piece, number)| *number && !is_number(piece)) {
+                continue;
+            }
             let mut out = String::new();
             let mut it = found.into_iter();
             for (i, piece) in p.to.split("{}").enumerate() {
@@ -154,7 +192,8 @@ pub fn translate(text: &str) -> Option<String> {
     if core.is_empty() {
         return None;
     }
-    match lookup(table, core) {
+    // 나누기만 하는 틀(`{} · {}`)은 원문을 그대로 돌려줄 수 있어, 그때는 번역이 없는 것으로 칩니다.
+    match lookup(table, core).filter(|s| s != core) {
         Some(s) => {
             let lead = &text[..text.len() - text.trim_start().len()];
             let trail = &text[text.trim_end().len()..];
@@ -189,6 +228,16 @@ mod tests {
         assert_eq!(lookup(&t, "3 agents").as_deref(), Some("에이전트 3개"));
         assert_eq!(lookup(&t, "1/5 checkouts").as_deref(), Some("1/5"));
         assert_eq!(lookup(&t, "agents"), None);
+    }
+
+    #[test]
+    fn number_holes_take_numbers_only() {
+        let t = load(r#"{"patterns": {"{#} more": "{}개 더", "Access ends in {#} days": "{}일 뒤 만료", "{} · {}": "{} · {}"}, "exact": {"Connected": "연결됨"}}"#);
+        assert_eq!(lookup(&t, "3 more").as_deref(), Some("3개 더"));
+        assert_eq!(lookup(&t, "1,200 more").as_deref(), Some("1,200개 더"));
+        assert_eq!(lookup(&t, "Show more"), None);
+        assert_eq!(lookup(&t, "Access ends in 7 days").as_deref(), Some("7일 뒤 만료"));
+        assert_eq!(lookup(&t, "vps · Connected · 3 more").as_deref(), Some("vps · 연결됨 · 3개 더"));
     }
 
     #[test]

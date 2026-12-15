@@ -1146,6 +1146,8 @@ impl AppWindow {
         if !problems.is_empty() {
             self.report_layout(&problems.join("; "));
         }
+        #[cfg(target_os = "macos")]
+        let language = crate::i18n::language();
         if settings::set(s) {
             for term in self.terms.values() {
                 term.view.read(cx).refresh_theme();
@@ -1153,6 +1155,11 @@ impl AppWindow {
             self.sync_terminal_padding(cx);
             mods::apply_theme(cx);
             self.refresh_mods(cx);
+            // 메뉴 막대는 다시 만들기 전까지 예전 언어 글자를 그대로 둡니다.
+            #[cfg(target_os = "macos")]
+            if crate::i18n::language() != language {
+                crate::macos::refresh_menus(cx);
+            }
             window.refresh();
         }
     }
@@ -5776,7 +5783,7 @@ impl AppWindow {
                 .occlude().flex().items_center().gap(settings::z(8.0))
                 .child(div().id("core-update-error").flex_1().min_w_0().cursor_pointer()
                     .on_click(cx.listener(|this, _, w, cx| this.run("app.settings", json!({ "section": "updates" }), w, cx)))
-                    .child(format!("herdr-core update failed: {error} · Open Updates")))
+                    .child({ let s = format!("herdr-core update failed: {error} · Open Updates"); crate::i18n::translate(&s).unwrap_or(s) }))
                 .child(div().id("core-update-error-dismiss").size(settings::z(24.0)).flex_none()
                     .flex().items_center().justify_center().rounded_full().cursor_pointer()
                     .text_color(c("dim")).hover(|s| s.bg(c("raised")).text_color(c("foreground"))).child("×")
@@ -5925,7 +5932,8 @@ impl AppWindow {
             .shadow_lg()
             .occlude()
             .text_size(settings::z(13.0))
-            .child(div().text_color(c("foreground")).child(label.clone()))
+            // 모드가 아니라 여기서 그리므로 번역기를 직접 거칩니다(src/i18n.rs).
+            .child(div().text_color(c("foreground")).child(crate::i18n::translate(&label).unwrap_or_else(|| label.clone())))
             .when(app_ready, |pill| pill.child(
                 div()
                     .id("update-restart")
@@ -5939,11 +5947,11 @@ impl AppWindow {
                     .text_color(c("accent_foreground"))
                     .font_weight(FontWeight::SEMIBOLD)
                     .hover(|s| s.opacity(0.9))
-                    .child("Restart")
+                    .child(crate::i18n::translate("Restart").unwrap_or_else(|| "Restart".into()))
                     .on_click(cx.listener(|this, _, w, cx| this.run("app.update", json!({}), w, cx))),
             ))
             .child(div().id("update-notes").px(settings::z(6.0)).cursor_pointer().text_color(c("accent"))
-                .child(if app_ready || success { "What changed" } else { "Open Updates" })
+                .child({ let s = if app_ready || success { "What changed" } else { "Open Updates" }; crate::i18n::translate(s).unwrap_or_else(|| s.into()) })
                 .on_click(cx.listener(move |this, _, w, cx| {
                     if success { this.update_success = false; }
                     this.run("app.settings", json!({ "section": "updates" }), w, cx);
