@@ -995,6 +995,19 @@ What's about the user, never a look:
   precedence as fonts.
 - `appearance`: `"light"` or `"dark"` always; absent, the system's. A layout
   with a light and a dark theme shows the matching one.
+- `lsp`: language servers for code editors made with `path` (see `EditorState`
+  below). Built in, by file extension: Python (`basedpyright-langserver --stdio`),
+  Terraform (`terraform-ls serve`), YAML (`yaml-language-server --stdio`),
+  TypeScript and JavaScript (`tsc --lsp --stdio`, TypeScript 7), Bash
+  (`bash-language-server start`, errors from `shellcheck`) and JSON
+  (`vscode-json-language-server --stdio`). Install the servers yourself;
+  Homebrew has them all. A missing server leaves the editor as it was.
+  `{"lsp": {"python": {"command": [...], "settings": {...}, "init": {...}}}}`
+  changes a language's command, the settings the server asks for, or its
+  initialization options; `"python": null` turns it off. Another language: give
+  `extensions` and `command` (`language_id` defaults to the key). Read when an
+  editor opens. A server runs until Herdr quits and is shared by the files of
+  one project (the nearest git checkout): after changing `settings`, reopen Herdr.
 - `language`: the interface language, `"en"` (default) or `"ko"`
   (Settings → Look). Text Herdr ships is shown in it; text without a
   translation stays in English.
@@ -1408,6 +1421,12 @@ Tab indents by 2 spaces. Set `tab_size` (1 to 16) for the number of spaces per
 indent and the spacing of the indent guides. Set `hard_tabs: true` to insert
 literal tabs. The text renderer chooses the displayed width of tab characters.
 Once a file's style is known, call `state.set_tab_size(4, false)`.
+Give `path` (an absolute path on this machine) for the language server of that
+file (settings.json `lsp`): error underlines, Cmd-click to a definition, hover
+and completion. A definition in another file arrives as
+`state.on("show_document", ({ path, line, character, end_line, end_character }, cx) => …)`
+(from 0; characters in UTF-16 units, as JS strings count): open that file.
+`on` returns false when no server is attached.
 A viewer opens beside the shell as a pane: `pane.split {direction, mod, props: { file }}`.
 The full surface is in `gpui-kit.d.ts` next to this file.
 

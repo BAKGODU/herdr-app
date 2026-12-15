@@ -1269,6 +1269,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx.notify();
     }
 
+    /// HERDR: 글이 바뀔 때마다(입력 · `set_value` 모두) 오르는 번호. 언어 서버에 바뀐 글을 보낼 때를 고릅니다.
+    #[inline]
+    pub fn document_revision(&self) -> u64 {
+        self.document_revision
+    }
+
     #[inline]
     pub fn diagnostics(&self) -> Option<&DiagnosticSet> {
         self.mode.diagnostics()

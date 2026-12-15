@@ -94,6 +94,9 @@ enum Record {
         font_size: Option<f32>,
         application: Option<Rc<ApplicationGeneration>>,
         subscriptions: Vec<Subscription>,
+        // HERDR: 경로를 받아 언어 서버를 붙인 편집기의 문서와, 다른 파일로 가는 정의를 받는 스크립트 처리기.
+        lsp: Option<Rc<crate::lsp::Document>>,
+        show_document: Option<crate::lsp::ShowDocumentListener>,
     },
     /// A calendar's month, view and selected date.
     ///
@@ -200,6 +203,8 @@ pub(crate) struct EditorOptions {
     pub syntax: HashMap<String, String>,
     pub font_family: Option<String>,
     pub font_size: Option<f32>,
+    /// HERDR: 이 맥의 절대 경로. 주면 앱이 정한 그 언어의 서버를 붙입니다(crate::lsp).
+    pub path: Option<String>,
 }
 
 impl Default for EditorOptions {
@@ -216,6 +221,7 @@ impl Default for EditorOptions {
             syntax: HashMap::new(),
             font_family: None,
             font_size: None,
+            path: None,
         }
     }
 }
@@ -495,13 +501,42 @@ impl EntityStore {
             state
         });
         state.update(cx, |state, cx| state.set_value(options.value, window, cx));
+        // HERDR: 글을 넣은 뒤에 붙여야 서버가 처음 받는 글이 파일 내용입니다.
+        let (lsp, subscriptions) = match options
+            .path
+            .as_deref()
+            .and_then(|path| crate::lsp::attach(&state, path, cx))
+        {
+            Some((document, subscription)) => (Some(document), vec![subscription]),
+            None => (None, Vec::new()),
+        };
         self.push(Record::Editor {
             state,
             font_family: options.font_family,
             font_size: options.font_size,
             application,
-            subscriptions: Vec::new(),
+            subscriptions,
+            lsp,
+            show_document: None,
         })
+    }
+
+    // HERDR: 다른 파일로 가는 정의를 받을 스크립트 처리기를 겁니다.
+    // 편집기가 없으면 None, 언어 서버가 붙지 않은 편집기면 Some(false) 입니다.
+    pub(crate) fn set_show_document(
+        &mut self,
+        handle: EntityHandle,
+        listener: crate::lsp::ShowDocumentListener,
+    ) -> Option<bool> {
+        match self.record_mut(handle) {
+            Some(Record::Editor { lsp, show_document, .. }) => {
+                let Some(document) = lsp else { return Some(false) };
+                document.set_show_document_listener(&listener);
+                *show_document = Some(listener);
+                Some(true)
+            }
+            _ => None,
+        }
     }
 
     // HERDR: never resolve an editor as an input or textarea.

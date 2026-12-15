@@ -73,6 +73,8 @@ pub(crate) mod engine;
 pub(crate) mod entities;
 pub(crate) mod error;
 pub mod host;
+// HERDR: 편집기에 언어 서버(오류 밑줄 · 정의로 이동 · 호버 · 자동 완성)를 붙입니다.
+pub(crate) mod lsp;
 pub mod host_modules;
 pub(crate) mod materialize;
 pub mod metrics;
@@ -99,6 +101,7 @@ pub(crate) mod watch;
 pub use watch::application_file_counts;
 
 pub use anyhow;
+pub use lsp::{ServerCommand, ServerResolver, set_server_resolver};
 pub use value::set_pixel_scale;
 
 /// Herdr localization hook: maps a text run a mod drew to what the screen

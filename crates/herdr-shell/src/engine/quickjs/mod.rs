@@ -4176,6 +4176,46 @@ impl ShellRuntime {
         scheduler::drain_runtime_jobs(self, window, cx);
     }
 
+    // HERDR: JSON 값 하나를 실어 처리기를 부릅니다. 지금은 편집기의 `show_document`(crate::lsp)만 씁니다.
+    // 소유자 확인 · 권한 범위는 슬라이더 이벤트와 같습니다.
+    pub(super) fn dispatch_value_event(
+        self: &Rc<Self>,
+        handler: &Persistent<Function<'static>>,
+        owner: &InputCallbackOwner,
+        value: &serde_json::Value,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if owner
+            .application
+            .as_ref()
+            .is_some_and(|application| !application.is_active())
+        {
+            return;
+        }
+        let view = owner.view.as_ref().and_then(WeakEntity::upgrade);
+        let (_guard, generation) = scope::enter_with_application(
+            self,
+            window,
+            cx,
+            ScopePhase::Event,
+            view,
+            owner.policy.clone(),
+            owner.application.clone(),
+        );
+        let result = self.with_js(|ctx| {
+            let handler = handler.clone().restore(ctx)?;
+            handler.call::<_, ()>((
+                dock_api::to_js(ctx, value)?,
+                context_object(ctx, ContextBinding::Call(generation))?,
+            ))
+        });
+        if let Err(error) = result {
+            tracing::error!("error in editor handler: {error}");
+        }
+        scheduler::drain_runtime_jobs(self, window, cx);
+    }
+
     /// Reports the panel sizes of a resizable group after a drag, in pixels and
     /// in the group's child order.
     ///

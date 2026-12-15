@@ -14,6 +14,8 @@ mod keys;
 mod layout;
 mod layout_sync;
 mod links;
+// HERDR: 편집기 파일에 붙일 언어 서버.
+mod lsp_servers;
 mod model;
 mod mirror;
 mod mirror_sync;
@@ -108,6 +110,7 @@ fn prepare_wsl_check() -> Result<(), String> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     i18n::install();
+    herdr_shell::set_server_resolver(lsp_servers::resolve);
     #[cfg(target_os = "macos")]
     macos_check::startup(&args);
     #[cfg(windows)]

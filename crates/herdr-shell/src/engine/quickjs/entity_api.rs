@@ -624,6 +624,10 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
                   name: String,
                   handler: Handler|
                   -> JsResult<bool> {
+                // HERDR: 언어 서버 이벤트는 입력 이벤트 목록 밖이라 따로 겁니다.
+                if name == "show_document" {
+                    return subscribe_show_document(&ctx, &subscribe_editor, handle, handler);
+                }
                 subscribe(&ctx, &subscribe_editor, handle, &name, handler, "editor")
             },
         ),
@@ -1589,6 +1593,33 @@ fn subscribe(
         ));
     }
     Ok(true)
+}
+
+// HERDR: 언어 서버가 다른 파일의 정의를 가리키면 `{ path, line, character, end_line, end_character }` 로 처리기를 부릅니다.
+// 서버가 붙지 않은 편집기(경로가 없거나 그 언어의 서버가 없음)는 false 를 돌려줍니다.
+fn subscribe_show_document(
+    ctx: &Ctx<'_>,
+    runtime: &Weak<ShellRuntime>,
+    handle: EntityHandle,
+    handler: Handler,
+) -> JsResult<bool> {
+    let saved = handler.0;
+    let dispatch = runtime.clone();
+    let store = alive(ctx, runtime)?;
+    let owner = InputCallbackOwner {
+        policy: scope::policy(),
+        application: scope::current_application_generation(),
+        view: scope::current_view().map(|view| view.downgrade()),
+    };
+    let listener: crate::lsp::ShowDocumentListener = std::rc::Rc::new(move |payload, window, cx| {
+        if let Some(runtime) = dispatch.upgrade() {
+            runtime.dispatch_value_event(&saved, &owner, &payload, window, cx);
+        }
+    });
+    store
+        .entities()
+        .set_show_document(handle, listener)
+        .ok_or_else(|| Exception::throw_type(ctx, "this editor state has been released"))
 }
 
 fn live_slider(

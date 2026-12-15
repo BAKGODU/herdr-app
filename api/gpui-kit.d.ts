@@ -21584,6 +21584,12 @@ declare module "gpui-base" {
     /** Replaces the selection with `text`, as typing would (one undo step). */
     replace(text: string): void;
     on(event: "change" | "submit" | "focus" | "blur" | "paste_other", handler: (event: InputEvent, cx: Context) => void): boolean;
+    /**
+     * HERDR: the language server pointed at a definition in another file (Cmd-click).
+     * Lines and characters count from 0; characters in UTF-16 units, as JS strings count. Returns false when
+     * no server is attached: the editor was made without `path`, or no server serves its language.
+     */
+    on(event: "show_document", handler: (target: { path: string; line: number; character: number; end_line: number; end_character: number }, cx: Context) => void): boolean;
     /** Changes the indent once the file's style is known. `hard_tabs` defaults to false. */
     set_tab_size(tab_size: number, hard_tabs?: boolean): void;
     /** Moves the keyboard onto the editor. */
@@ -21606,6 +21612,9 @@ declare module "gpui-base" {
       font_family?: string;
       /** Font size in pixels; defaults to the theme's mono_md size. */
       font_size?: number;
+      /** HERDR: absolute path of a file on this machine. Attaches the language server the app
+       * configures for it: diagnostics, Cmd-click definitions, hover and completion. */
+      path?: string;
       /** Defaults to true. */
       line_numbers?: boolean;
       /** Defaults to true; brace-based fold candidates. */
