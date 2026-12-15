@@ -1,0 +1,104 @@
+// HERDR 한국어 판: 대화 탭(main.js)과 두 어댑터(claude.js · codex.js)가 같이 쓰는 도우미입니다.
+
+// 보여 줄 출력의 끝부분 줄 수입니다. 앞부분은 줄 수만 알립니다.
+export const OUTPUT_LINES = 120;
+
+// 글 안의 백틱보다 긴 울타리로 감싸, 명령 · 출력이 마크다운으로 깨지지 않게 합니다.
+export function fence(text, lang = "") {
+  const longest = Math.max(2, ...[...String(text).matchAll(/`+/g)].map(m => m[0].length));
+  const f = "`".repeat(longest + 1);
+  return `${f}${lang}\n${text}\n${f}`;
+}
+
+// 대화 폴더 아래 경로는 폴더 기준으로 줄여 보입니다.
+export function relative(path, folder) {
+  if (!path) return "";
+  const base = folder.endsWith("/") ? folder : `${folder}/`;
+  return path.startsWith(base) ? path.slice(base.length) : path;
+}
+
+// 출력은 끝 OUTPUT_LINES 줄만 보이고, 숨긴 줄 수를 같이 돌려줍니다.
+export function tail(text) {
+  const lines = String(text ?? "").replace(/\s+$/, "").split("\n");
+  if (lines.length <= OUTPUT_LINES) return { text: lines.join("\n"), hidden: 0 };
+  return { text: lines.slice(-OUTPUT_LINES).join("\n"), hidden: lines.length - OUTPUT_LINES };
+}
+
+export function firstLine(text, max = 120) {
+  const line = String(text ?? "").split("\n").find(l => l.trim()) ?? "";
+  return line.length > max ? `${line.slice(0, max)}…` : line;
+}
+
+// 바꾸기 전 · 뒤 글을 줄 단위로 견줘 diff 글로 만듭니다. 바뀐 줄과 앞뒤 context 줄만 남기고, 건너뛴 자리는 @@ 로 둡니다.
+export function diff(before, after, context = 3) {
+  const a = before ? String(before).split("\n") : [];
+  const b = after ? String(after).split("\n") : [];
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let ea = a.length, eb = b.length;
+  while (ea > start && eb > start && a[ea - 1] === b[eb - 1]) { ea--; eb--; }
+  const A = a.slice(start, ea), B = b.slice(start, eb);
+  const ops = a.slice(0, start).map(l => [" ", l]);
+  if (A.length * B.length > 1500000) {
+    // 너무 크면 견주지 않고 지운 줄 · 더한 줄로 둡니다.
+    ops.push(...A.map(l => ["-", l]), ...B.map(l => ["+", l]));
+  } else {
+    // 가장 긴 공통 부분열(LCS) 표를 뒤에서부터 채우고 앞에서부터 따라갑니다.
+    const w = B.length + 1, L = new Int32Array((A.length + 1) * w);
+    for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--) {
+      L[i * w + j] = A[i] === B[j] ? L[(i + 1) * w + j + 1] + 1 : Math.max(L[(i + 1) * w + j], L[i * w + j + 1]);
+    }
+    let i = 0, j = 0;
+    while (i < A.length || j < B.length) {
+      if (i < A.length && j < B.length && A[i] === B[j]) { ops.push([" ", A[i]]); i++; j++; }
+      else if (i < A.length && (j >= B.length || L[(i + 1) * w + j] >= L[i * w + j + 1])) ops.push(["-", A[i++]]);
+      else ops.push(["+", B[j++]]);
+    }
+  }
+  ops.push(...a.slice(ea).map(l => [" ", l]));
+  const near = ops.map(() => false);
+  ops.forEach(([sign], k) => { if (sign !== " ") for (let d = -context; d <= context; d++) if (ops[k + d]) near[k + d] = true; });
+  const out = [];
+  ops.forEach(([sign, line], k) => {
+    if (near[k]) out.push(`${sign}${line}`);
+    else if (k === 0 || near[k - 1]) out.push("@@ ⋯");
+  });
+  return out.join("\n");
+}
+
+// 확장자로 코드 울타리의 언어를 고릅니다(없으면 글자 그대로).
+export function language(path) {
+  const ext = /\.([A-Za-z0-9]+)$/.exec(path ?? "")?.[1]?.toLowerCase() ?? "";
+  const known = { rs: "rust", py: "python", js: "javascript", mjs: "javascript", ts: "typescript", tsx: "tsx", jsx: "jsx", sh: "bash", zsh: "bash", md: "markdown", yml: "yaml", tf: "hcl", hcl: "hcl", kt: "kotlin", rb: "ruby" };
+  return known[ext] ?? ext;
+}
+
+// 기록 목록의 시각(초 또는 밀리초)을 "방금 · 5분 전 · 12-15" 꼴로 보입니다.
+export function when(at) {
+  if (!at) return "";
+  const ms = at > 1e12 ? at : at * 1000;
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  const d = new Date(ms);
+  return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// div 글자는 모두 번역표를 거칩니다. 코드 · 경로 · 명령은 보이지 않는 글자(U+2060)를 앞에 붙여 번역표와 겹치지 않게 합니다.
+export function raw(text) {
+  return `\u2060${text ?? ""}`;
+}
+
+// diff 글을 줄로 나눕니다. 파일 머리(---/+++)는 빼고, 덩어리 머리(@@)는 따로 표시합니다.
+export function diffLines(text) {
+  return String(text ?? "").replace(/\n$/, "").split("\n")
+    .filter(l => !l.startsWith("--- ") && !l.startsWith("+++ ") && !l.startsWith("diff --git") && !l.startsWith("index "))
+    .map(l => (l.startsWith("@@") ? { sign: "@", text: l } : { sign: l[0] === "+" || l[0] === "-" ? l[0] : " ", text: l.slice(1) }));
+}
+
+// "#rrggbb" 색에 투명도를 붙입니다(diff 줄 바탕).
+export function tint(color, alpha) {
+  const a = Math.round(alpha * 255).toString(16).padStart(2, "0");
+  return /^#[0-9a-f]{6}$/i.test(color ?? "") ? `${color}${a}` : /^#[0-9a-f]{8}$/i.test(color ?? "") ? `${color.slice(0, 7)}${a}` : color;
+}

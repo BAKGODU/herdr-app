@@ -13,6 +13,21 @@ export interface ExecResult {
  *  Rejects when it can't start (not installed, no such folder, the machine is unreachable). */
 export function exec(command: string, args?: string[], options?: { cwd?: string; on?: string | null; timeout?: number }): Promise<ExecResult>;
 
+/** Starts a program that stays running and talks in lines, on this computer only
+ *  (`claude -p --input-format stream-json`, `codex app-server`). Returns its id.
+ *  It runs with the user's environment, in `cwd` (default: home), in its own process
+ *  group: stopProcess, or this mod going away, closes its stdin and, if it is still
+ *  running after 2 s, ends it and its children. Throws when it can't start. */
+export function startProcess(command: string, args?: string[], options?: { cwd?: string }): number;
+/** Writes one line to its stdin (a newline is added). False once it has ended. */
+export function writeProcess(id: number, line: string): boolean;
+/** Its next stdout line (without the newline), or null once stdout has closed. */
+export function readProcess(id: number): Promise<string | null>;
+/** The last 16 KiB of its stderr, for an error message. */
+export function processErrors(id: number): string;
+/** Closes its stdin; ends it and its children if it still runs 2 s later. */
+export function stopProcess(id: number): null;
+
 /** Runs `hc` (herdr-core) with the given arguments. Add "--json" for machine output. */
 export function hc(args: string[]): Promise<ExecResult>;
 

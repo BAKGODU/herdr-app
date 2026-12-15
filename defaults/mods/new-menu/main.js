@@ -84,9 +84,13 @@ export default class NewMenu extends View {
     const t = theme();
     const space = spaces().find(s => s.active);
     const startAgent = agent => run("tab.new", { space: space?.id, argv: agent.run });
+    // HERDR 한국어 판: 대화 탭(defaults/mods/chat)은 이 컴퓨터의 스페이스에서만 엽니다.
+    const folder = panes().find(p => p.focused)?.cwd ?? space?.folder;
+    const openChat = agent => run("tab.new", { space: space?.id, mod: "chat", name: agent === "codex" ? "Codex" : "Claude", props: { agent, ...(folder ? { folder } : {}) } });
+    const chatReady = key => !space?.machine && (this.agents.length === 0 || this.agents.some(a => a.key === key && a.installed));
     const installed = this.agents.filter(a => a.installed);
     const choices = this.failed ? installed : [...installed, ...this.agents.filter(a => !a.installed).slice(0, 2)];
-    return v_flex().min_h(0).w_full().h(Math.min(491, 198 + Math.max(1, choices.length + (this.failed ? 1 : 0)) * 31)).bg(t.popover).p(5).text_size(12.8)
+    return v_flex().min_h(0).w_full().h(Math.min(560, 271 + Math.max(1, choices.length + (this.failed ? 1 : 0)) * 31)).bg(t.popover).p(5).text_size(12.8)
       .id("new-menu").track_focus(this.handle)
       .on_key_down((e) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
@@ -101,6 +105,9 @@ export default class NewMenu extends View {
         .children(choices.map((a, i) => this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
           () => startAgent(a), a.installed ? (i < 9 ? String(i + 1) : "") : "not installed", a.installed)))
         .when(this.failed || this.agents.length === 0, el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? "Could not check installed agents" : "Checking installed agents…"))))
+      .child(div().h(1).mx(4).my(5).bg(t.border))
+      .child(this.row("chat-claude", image("icons/claude.svg").size(14), "Claude chat", () => openChat("claude"), "", chatReady("claude")))
+      .child(this.row("chat-codex", image("icons/codex.svg").size(14), "Codex chat", () => openChat("codex"), "", chatReady("codex")))
       .child(div().h(1).mx(4).my(5).bg(t.border))
       .child(this.row("space", div().w(14).child("+"), "New space", () => run("space.new"), shortcut("space.new")))
       .child(this.row("space-open", svg("mods/workspace-chrome/folder.svg").size(14), "Open folder\u2026", () => run("space.open"), shortcut("space.open")))

@@ -1,0 +1,421 @@
+// HERDR 한국어 판: Claude Code 를 stream-json 으로 띄워 대화 탭(main.js)의 항목으로 옮깁니다.
+// claude -p --input-format stream-json --output-format stream-json 이 주고받는 줄 형식을 따릅니다.
+// 승인은 --permission-prompt-tool stdio 로 control_request(can_use_tool)가 와서 대화 탭이 답합니다.
+import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, home, readTextFile } from "herdr";
+import { fence, relative, firstLine, diff, language } from "./common.js";
+
+// 권한 모드입니다. default 는 CLI 에 넘기지 않습니다(claude 의 기본값).
+const MODES = [
+  { value: "default", label: "Ask before changes" },
+  { value: "acceptEdits", label: "Accept edits" },
+  { value: "plan", label: "Plan only" },
+  { value: "bypassPermissions", label: "Don't ask" },
+];
+
+export class Claude {
+  constructor(folder, ui) {
+    this.folder = folder;
+    this.ui = ui;
+    this.name = "Claude";
+    this.icon = "icons/claude.svg";
+    this.modes = MODES;
+    this.mode = "default";
+    this.models = [{ value: "default", label: "Default" }];
+    this.model = "default";
+    this.pid = null;
+    this.session = null;
+    this.seq = 0;
+    this.waiting = new Map();
+    this.tools = new Map();
+    this.blocks = new Map();
+  }
+
+  start(cx, resume = null) {
+    this.stop();
+    const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+      "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"];
+    if (this.model !== "default") args.push("--model", this.model);
+    if (this.mode !== "default") args.push("--permission-mode", this.mode);
+    if (resume) args.push("--resume", resume);
+    const pid = startProcess("claude", args, { cwd: this.folder });
+    this.pid = pid;
+    this.session = resume;
+    cx.spawn(async cx => this.pump(pid, cx));
+    this.request({ subtype: "initialize" }).then(r => {
+      // 기본 모델 이름은 번역표에 맞게 "Default" 로 씁니다(설명 칸에 실제 모델이 나옵니다).
+      const models = (r.models ?? []).map(m => ({ value: m.value, label: m.value === "default" ? "Default" : m.displayName ?? m.value, description: m.description ?? "" }));
+      if (models.length) this.models = models;
+      if (r.current_permission_mode) this.mode = r.current_permission_mode;
+      this.ui.ready();
+    }, e => this.ui.notice(`initialize: ${e.message ?? e}`, "error"));
+  }
+
+  fresh(cx) {
+    this.tools = new Map();
+    this.start(cx, null);
+  }
+
+  stop() {
+    if (this.pid !== null) stopProcess(this.pid);
+    this.pid = null;
+    this.turning = false;
+    this.interrupting = false;
+    for (const w of this.waiting.values()) w.reject(new Error("stopped"));
+    this.waiting.clear();
+  }
+
+  async pump(pid, cx) {
+    for (;;) {
+      const line = await readProcess(pid);
+      if (line === null || pid !== this.pid) break;
+      this.cx = cx;
+      let m;
+      try { m = JSON.parse(line); } catch { continue; }
+      try { this.handle(m); } catch (e) { this.ui.notice(String(e?.message ?? e), "error"); }
+      this.ui.changed(cx);
+    }
+    if (pid !== this.pid) return;
+    const errors = processErrors(pid).trim();
+    this.stop();
+    this.ui.exited(errors, cx);
+  }
+
+  write(message) {
+    return this.pid !== null && writeProcess(this.pid, JSON.stringify(message));
+  }
+
+  request(body) {
+    const id = `herdr-${++this.seq}`;
+    return new Promise((resolve, reject) => {
+      if (!this.write({ type: "control_request", request_id: id, request: body })) return reject(new Error("claude is not running"));
+      this.waiting.set(id, { resolve, reject });
+    });
+  }
+
+  reply(id, response) {
+    this.write({ type: "control_response", response: { subtype: "success", request_id: id, response } });
+  }
+
+  send(text, cx) {
+    if (this.pid === null) this.start(cx, this.session);
+    this.turning = true;
+    this.interrupting = false;
+    this.write({ type: "user", message: { role: "user", content: text } });
+  }
+
+  // 쉬고 있을 때 보낸 중단은 다음 턴을 끊으므로, 응답 중일 때만 보냅니다.
+  interrupt() {
+    if (!this.turning || this.interrupting) return;
+    this.interrupting = true;
+    this.request({ subtype: "interrupt" }).catch(e => this.ui.notice(`interrupt: ${e.message ?? e}`, "error"));
+  }
+
+  setModel(value) {
+    this.model = value;
+    if (this.pid !== null) this.request({ subtype: "set_model", model: value }).catch(e => this.ui.notice(`model: ${e.message ?? e}`, "error"));
+  }
+
+  setMode(value) {
+    this.mode = value;
+    if (this.pid !== null) this.request({ subtype: "set_permission_mode", mode: value }).catch(e => this.ui.notice(`mode: ${e.message ?? e}`, "error"));
+  }
+
+  handle(m) {
+    if (m.parent_tool_use_id) return; // 하위 에이전트의 줄은 그 도구 항목의 결과로만 봅니다.
+    switch (m.type) {
+      case "control_response": {
+        const r = m.response ?? {};
+        const w = this.waiting.get(r.request_id);
+        if (!w) return;
+        this.waiting.delete(r.request_id);
+        if (r.subtype === "error") w.reject(new Error(r.error ?? "error"));
+        else w.resolve(r.response ?? {});
+        return;
+      }
+      case "control_request": return this.control(m);
+      case "system":
+        if (m.subtype === "init") {
+          this.session = m.session_id ?? this.session;
+          if (m.permissionMode) this.mode = m.permissionMode;
+        } else if (m.subtype === "status" && m.status === "compacting") {
+          this.ui.notice("Compacting the conversation…", "dim");
+        }
+        return;
+      case "stream_event": return this.stream(m.event ?? {});
+      case "assistant": return this.assistant(m.message ?? {});
+      case "user": return this.results(m.message ?? {});
+      case "result": return this.finish(m);
+    }
+  }
+
+  stream(e) {
+    switch (e.type) {
+      case "message_start":
+        this.message = e.message?.id ?? null;
+        this.blocks = new Map();
+        return;
+      case "content_block_start": {
+        const b = e.content_block ?? {};
+        if (b.type === "text") this.blocks.set(e.index, this.ui.add({ kind: "assistant", text: b.text ?? "", message: this.message }));
+        else if (b.type === "thinking") this.blocks.set(e.index, this.ui.add({ kind: "thinking", text: b.thinking ?? "", message: this.message }));
+        else if (b.type === "tool_use") {
+          const t = this.tool(b.id, b.name, {});
+          t.json = "";
+          this.blocks.set(e.index, t);
+        }
+        return;
+      }
+      case "content_block_delta": {
+        const t = this.blocks.get(e.index);
+        const d = e.delta ?? {};
+        if (!t) return;
+        if (d.type === "text_delta") t.text += d.text ?? "";
+        else if (d.type === "thinking_delta") t.text += d.thinking ?? "";
+        else if (d.type === "input_json_delta") t.json += d.partial_json ?? "";
+        return;
+      }
+      case "content_block_stop": {
+        const t = this.blocks.get(e.index);
+        if (t?.kind === "tool" && t.json) {
+          try { this.describe(t, JSON.parse(t.json)); } catch { /* 완성된 assistant 줄이 다시 채웁니다 */ }
+        }
+        return;
+      }
+    }
+  }
+
+  // 완성된 메시지입니다. 스트리밍으로 이미 받은 글은 건너뛰고, 도구 입력만 확정합니다.
+  assistant(message) {
+    for (const b of message.content ?? []) {
+      if (b.type === "tool_use") this.tool(b.id, b.name, b.input ?? {});
+      else if (b.type === "text" && b.text && !this.ui.entries.some(x => x.kind === "assistant" && x.message === message.id)) {
+        this.ui.add({ kind: "assistant", text: b.text, message: message.id });
+      }
+    }
+  }
+
+  results(message) {
+    if (!Array.isArray(message.content)) return;
+    for (const b of message.content) {
+      if (b.type !== "tool_result") continue;
+      const t = this.tools.get(b.tool_use_id);
+      if (!t) continue;
+      t.output = resultText(b.content);
+      if (t.status === "running") t.status = b.is_error ? "error" : "done";
+    }
+  }
+
+  finish(m) {
+    for (const t of this.tools.values()) if (t.status === "running") t.status = "stopped";
+    this.ui.settle();
+    const stopped = this.interrupting;
+    this.turning = false;
+    this.interrupting = false;
+    if (stopped) this.ui.notice("Stopped", "dim");
+    else if (m.is_error || (m.subtype && m.subtype !== "success")) {
+      this.ui.notice(String(m.result || (m.errors ?? []).join("\n") || m.subtype), "error");
+    }
+    const cost = typeof m.total_cost_usd === "number" ? `$${m.total_cost_usd.toFixed(2)}` : "";
+    const time = typeof m.duration_ms === "number" ? `${(m.duration_ms / 1000).toFixed(1)}s` : "";
+    this.ui.done([time, cost].filter(Boolean).join(" · "));
+  }
+
+  control(m) {
+    const r = m.request ?? {};
+    if (r.subtype !== "can_use_tool") {
+      this.write({ type: "control_response", response: { subtype: "error", request_id: m.request_id, error: `Herdr chat does not handle ${r.subtype}` } });
+      return;
+    }
+    const t = this.tools.get(r.tool_use_id) ?? this.tool(r.tool_use_id ?? `ask-${m.request_id}`, r.tool_name, r.input ?? {});
+    if (r.input) this.describe(t, r.input);
+    // "이번 대화 동안 허용" 은 제안된 규칙을 이 세션에만 넣습니다(설정 파일에 쓰지 않습니다).
+    const rules = (r.permission_suggestions ?? []).map(s => ({ ...s, destination: "session" }));
+    const choices = rules.length ? ["allow", "session", "deny"] : ["allow", "deny"];
+    // 편집 모드 제안은 편집 전체를, 규칙 제안은 그 요청(같은 명령 · 같은 파일)만 다시 묻지 않습니다.
+    const label = rules.some(s => s.type === "setMode") ? "Allow edits for this conversation" : "Don't ask again for this in this conversation";
+    this.ui.ask(t, choices, r.decision_reason ?? r.description ?? "", label, choice => {
+      if (choice === "deny") this.reply(m.request_id, { behavior: "deny", message: "The user declined this tool use." });
+      else this.reply(m.request_id, { behavior: "allow", updatedInput: r.input ?? {}, ...(choice === "session" ? { updatedPermissions: rules } : {}) });
+    });
+  }
+
+  tool(id, name, input) {
+    let t = this.tools.get(id);
+    if (!t) {
+      t = this.ui.add({ kind: "tool", name, verb: "Tool", target: name, detail: "", output: "", status: "running" });
+      this.tools.set(id, t);
+    }
+    if (input && Object.keys(input).length) this.describe(t, input);
+    return t;
+  }
+
+  // 도구 이름과 입력으로 한 줄 제목과 펼친 내용(diff · 명령)을 만듭니다.
+  describe(t, input) {
+    const rel = p => relative(p, this.folder);
+    t.input = input;
+    switch (t.name) {
+      case "Bash":
+        t.verb = "Run";
+        t.target = input.description || firstLine(input.command);
+        t.detail = fence(input.command ?? "", "bash");
+        return;
+      case "Read":
+        t.verb = "Read";
+        t.target = rel(input.file_path);
+        t.detail = "";
+        t.quiet = true;
+        return;
+      case "Write":
+        t.verb = "Write";
+        t.target = rel(input.file_path);
+        t.diffs = [{ path: t.target, text: diff(t.before ?? "", input.content ?? "") }];
+        this.against(t, input.file_path);
+        return;
+      case "Edit":
+        t.verb = "Edit";
+        t.target = rel(input.file_path);
+        t.diffs = [{ path: t.target, text: diff(input.old_string, input.new_string) }];
+        return;
+      case "MultiEdit":
+        t.verb = "Edit";
+        t.target = rel(input.file_path);
+        t.diffs = [{ path: t.target, text: (input.edits ?? []).map(e => diff(e.old_string, e.new_string)).join("\n") }];
+        return;
+      case "NotebookEdit":
+        t.verb = "Edit";
+        t.target = rel(input.notebook_path);
+        t.detail = fence(input.new_source ?? "", language(input.notebook_path));
+        return;
+      case "Glob":
+        t.verb = "Find files";
+        t.target = input.pattern ?? "";
+        t.quiet = true;
+        return;
+      case "Grep":
+        t.verb = "Search";
+        t.target = input.pattern ?? "";
+        t.quiet = true;
+        return;
+      case "WebFetch":
+        t.verb = "Fetch page";
+        t.target = input.url ?? "";
+        return;
+      case "WebSearch":
+        t.verb = "Web search";
+        t.target = input.query ?? "";
+        return;
+      case "Task":
+      case "Agent":
+        t.verb = "Agent";
+        t.target = input.description ?? "";
+        t.detail = input.prompt ?? "";
+        return;
+      case "TodoWrite":
+        t.verb = "Plan";
+        t.target = `${(input.todos ?? []).filter(x => x.status === "completed").length}/${(input.todos ?? []).length}`;
+        t.detail = (input.todos ?? []).map(x => `- [${x.status === "completed" ? "x" : " "}] ${x.status === "in_progress" ? `**${x.content}**` : x.content}`).join("\n");
+        t.open = true;
+        return;
+      case "ExitPlanMode":
+        t.verb = "Plan";
+        t.target = "";
+        t.detail = input.plan ?? "";
+        t.open = true;
+        return;
+      default:
+        t.verb = "Tool";
+        t.target = t.name;
+        t.detail = Object.keys(input).length ? fence(JSON.stringify(input, null, 2), "json") : "";
+    }
+  }
+
+  // 있는 파일을 통째로 쓰면, 쓰기 전 파일(t.before)과 견준 diff 로 바꿉니다.
+  // 처음 입력이 올 때 한 번 읽으므로 아직 쓰기 전이고, describe 가 다시 불려도 t.before 와 견줍니다.
+  against(t, file) {
+    if (!file || t.against === file) return;
+    t.against = file;
+    readTextFile(file).then(old => {
+      const content = t.input?.content ?? "";
+      if (!old || old === content) return;
+      t.before = old;
+      t.diffs = [{ path: t.target, text: diff(old, content) }];
+      if (this.cx) this.ui.changed(this.cx);
+    }, () => {});
+  }
+
+  // 이 폴더의 이전 대화입니다. ~/.claude/projects/<폴더 경로의 영숫자 밖 글자를 - 로 바꾼 이름>/*.jsonl
+  async history() {
+    const real = await exec("pwd", ["-P"], { cwd: this.folder }).then(r => r.stdout.trim(), () => this.folder);
+    const dir = `${home()}/.claude/projects/${(real || this.folder).replace(/[^A-Za-z0-9]/g, "-")}`;
+    const script = [
+      'cd "$1" 2>/dev/null || exit 0',
+      'ls -t -- *.jsonl 2>/dev/null | head -n 30 | while IFS= read -r f; do',
+      '  printf \'\\036%s\\t%s\\n\' "${f%.jsonl}" "$(date -r "$f" +%s)"',
+      '  tail -c 2000000 "$f" | grep -E \'"type":"(custom-title|ai-title|last-prompt)"\' | tail -n 6',
+      "done",
+    ].join("\n");
+    const out = await exec("sh", ["-c", script, "sh", dir], { timeout: 20000 });
+    return out.stdout.split("\x1e").filter(Boolean).map(chunk => {
+      const [head, ...rest] = chunk.split("\n");
+      const [id, at] = head.split("\t");
+      let custom = "", ai = "", prompt = "";
+      for (const line of rest) {
+        try {
+          const o = JSON.parse(line);
+          if (o.type === "custom-title") custom = o.customTitle ?? custom;
+          else if (o.type === "ai-title") ai = o.aiTitle ?? ai;
+          else if (o.type === "last-prompt") prompt = o.lastPrompt ?? prompt;
+        } catch { /* 잘린 첫 줄 */ }
+      }
+      return { id, at: Number(at), title: firstLine(custom || ai || prompt || id, 80) };
+    });
+  }
+
+  // 지난 대화의 글을 항목으로 되살리고, 그 세션을 이어서 띄웁니다.
+  async resume(id, cx) {
+    const real = await exec("pwd", ["-P"], { cwd: this.folder }).then(r => r.stdout.trim(), () => this.folder);
+    const file = `${home()}/.claude/projects/${(real || this.folder).replace(/[^A-Za-z0-9]/g, "-")}/${id}.jsonl`;
+    const out = await exec("sh", ["-c", "grep -E '^\\{\"parentUuid' \"$1\" | awk 'length($0) < 300000' | tail -n 500", "sh", file], { timeout: 60000 });
+    this.tools = new Map();
+    let last = null;
+    for (const line of out.stdout.split("\n")) {
+      let o;
+      try { o = JSON.parse(line); } catch { continue; }
+      if (o.isSidechain || o.isMeta || (o.type !== "user" && o.type !== "assistant")) continue;
+      const c = o.message?.content;
+      if (o.type === "user") {
+        if (typeof c === "string") {
+          if (!c.startsWith("<")) this.ui.add({ kind: "user", text: c });
+        } else if (Array.isArray(c)) {
+          const typed = c.filter(b => b.type === "text" && !b.text.startsWith("<")).map(b => b.text).join("\n");
+          if (typed) this.ui.add({ kind: "user", text: typed });
+          this.results(o.message);
+        }
+        last = null;
+        continue;
+      }
+      for (const b of Array.isArray(c) ? c : []) {
+        if (b.type === "text" && b.text) {
+          if (last && last.message === o.message.id) last.text += b.text;
+          else last = this.ui.add({ kind: "assistant", text: b.text, message: o.message.id });
+        } else if (b.type === "thinking" && b.thinking) {
+          this.ui.add({ kind: "thinking", text: b.thinking });
+        } else if (b.type === "tool_use") {
+          this.tool(b.id, b.name, b.input ?? {});
+          last = null;
+        }
+      }
+    }
+    for (const t of this.tools.values()) {
+      if (t.status === "running") t.status = "done";
+      t.open = false;
+    }
+    this.start(cx, id);
+  }
+}
+
+function resultText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.filter(b => b.type === "text").map(b => b.text).join("\n");
+}

@@ -17,6 +17,8 @@ use std::time::{Duration, SystemTime};
 include!(concat!(env!("OUT_DIR"), "/default_mods.rs"));
 include!(concat!(env!("OUT_DIR"), "/frame_mods.rs"));
 
+// HERDR 한국어 판: 계속 떠 있는 프로그램과 한 줄씩 주고받는 API(대화 탭이 씁니다).
+pub(crate) mod line_process;
 #[cfg(test)]
 mod render_tests;
 #[cfg(test)]
@@ -1582,7 +1584,9 @@ fn module(inst: Instance, copy: u64) -> HostModule {
             if tag.is_empty() || title.is_empty() {
                 return Err(HostError::new("systemNotify needs { tag, title }"));
             }
-            request(Request::SystemNotify(crate::alert::notification(&notify_as, &tag, title, field("body"))));
+            // HERDR 한국어 판: 화면 글자처럼 알림 제목 · 본문도 번역표를 거칩니다.
+            let tr = |s: String| crate::i18n::translate(&s).unwrap_or(s);
+            request(Request::SystemNotify(crate::alert::notification(&notify_as, &tag, tr(title), tr(field("body")))));
             Ok(HostValue::Null)
         })
         .function("withdrawSystemNotification", move |a| {
@@ -1685,6 +1689,7 @@ fn module(inst: Instance, copy: u64) -> HostModule {
                 Ok(HostObject::new().field("tag", tag).into())
             })
         });
+    let module = line_process::functions(module);
     if settings_frame {
         module
             .function("unavailableLayoutOptions", reader(reads, "unavailableLayoutOptions", |s| &s.unavailable_layout_options))

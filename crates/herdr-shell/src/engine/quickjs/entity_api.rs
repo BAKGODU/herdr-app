@@ -284,7 +284,8 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
             move |ctx: Ctx<'_>,
                   placeholder: Option<String>,
                   value: Option<String>,
-                  rows: Option<usize>|
+                  rows: Option<usize>,
+                  submit_on_enter: bool|
                   -> JsResult<EntityHandle> {
                 refuse_creation_in_render(&ctx, "TextareaState.new(...)")?;
 
@@ -296,6 +297,7 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
                             placeholder.map(|p| crate::translate_text(&p)),
                             value,
                             rows,
+                            submit_on_enter,
                             scope::current_application_generation(),
                             window,
                             cx,

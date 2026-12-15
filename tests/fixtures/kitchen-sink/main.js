@@ -146,6 +146,11 @@ import {
   setShared,
   nextCommand,
   watchFolder,
+  startProcess,
+  writeProcess,
+  readProcess,
+  processErrors,
+  stopProcess,
 } from "herdr";
 
 class ChildCard extends View {
@@ -498,6 +503,12 @@ export default class KitchenSink extends View {
       await sendFeedback(preview.body, []);
       await nextCommand();
       await nextSystemNotificationClick();
+      // HERDR 한국어 판: 줄 단위 프로세스 API(defaults/mods/chat 이 씁니다).
+      const pid = startProcess("cat", [], { cwd: "/fixture/project" });
+      writeProcess(pid, "ok");
+      await readProcess(pid);
+      processErrors(pid);
+      stopProcess(pid);
       await localStorage.flush();
       this.events.push("async-done");
       acx.notify(this.childEntity);

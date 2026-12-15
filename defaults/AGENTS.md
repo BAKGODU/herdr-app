@@ -665,7 +665,7 @@ folder on GitHub):
 
 1. Read the recipe and every file before writing anything. Before adding,
    tell the person if a mod reaches the network, runs programs (`exec`,
-   `hc`) or reads files outside its own folder.
+   `hc`, `startProcess`) or reads files outside its own folder.
 2. Copy the layout file to `layouts/` and each mod folder to `mods/`. Leave
    the recipe and preview out. Never overwrite: if a name is taken (yours
    or Herdr's), rename the new one: its file or folder, the `mod` names in
@@ -1260,7 +1260,8 @@ nonzero with the exact error. Run it after every change.
 `init()` runs for real during a check. Import `checking` from `"herdr"` and
 use `if (checking()) return;` before starting helpers or writing files.
 `checking()` is true throughout a check and false in a live window.
-`exec`, `hc` and `writeTextFile` still run during checks and warn when called.
+`exec`, `hc` and `writeTextFile` still run during checks and warn when called;
+`startProcess` throws.
 
 ### A mod
 
@@ -1495,6 +1496,13 @@ All of it is in `herdr.d.ts`. In short:
   locally and remotely. It rejects on timeout, if the program cannot start or the machine cannot be reached.
   `hc(args)` (`hc read <t>` gives a terminal's text),
   `home()`, `appHome()`, `playSound("done" | "blocked" | file)`.
+  `startProcess(cmd, args, { cwd })` (here only) starts a program that stays running and
+  talks in lines, and returns its id: `writeProcess(id, line)`, `await readProcess(id)`
+  (the next line, or null once its output ends), `processErrors(id)` (the last 16 KiB of
+  its stderr), `stopProcess(id)`. It runs in its own process group: stopping it, or the
+  mod copy going away, closes its stdin and ends it and its children after 2 seconds.
+  It throws during a check. The chat mod (`mods/chat`) uses it for
+  `claude -p --input-format stream-json` and `codex app-server`.
   `knownAgents({ on })`: the agents people can start (programs.json's
   `run`), most picked first, each `installed` or not there (asked of the
   shell agents start in; a remote Unix machine's login/interactive shell when supported);

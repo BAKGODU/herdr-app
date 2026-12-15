@@ -239,6 +239,8 @@ fn main() {
                     }
                 }
                 mods::finish_shared();
+                // HERDR 한국어 판: mod 가 띄운 프로그램(대화 탭의 claude · codex)을 앱과 함께 끝냅니다.
+                mods::line_process::end_all();
                 telemetry::quit();
                 let _ = update::apply(update::Apply::Automatic);
                 async {}

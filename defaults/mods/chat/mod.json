@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Chat",
+  "palette": [
+    { "title": "Claude chat", "command": "tab.new", "args": { "mod": "chat", "name": "Claude", "props": { "agent": "claude" } }, "group": "Agent", "words": "claude code conversation panel ide" },
+    { "title": "Codex chat", "command": "tab.new", "args": { "mod": "chat", "name": "Codex", "props": { "agent": "codex" } }, "group": "Agent", "words": "codex openai conversation panel ide" }
+  ]
+}

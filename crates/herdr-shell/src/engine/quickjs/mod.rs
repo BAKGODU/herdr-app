@@ -7399,6 +7399,7 @@ globalThis.__gpui = (() => {
             options?.rows === undefined || options?.rows === null
               ? null
               : oneBased(options.rows, "TextareaState.new rows"),
+            options?.submit_on_enter === true,
           ),
         ),
     },

@@ -433,13 +433,15 @@ impl EntityStore {
         placeholder: Option<String>,
         value: Option<String>,
         rows: Option<usize>,
+        submit_on_enter: bool,
         application: Option<Rc<ApplicationGeneration>>,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<EntityHandle, EntityLimitError> {
         self.ensure_capacity()?;
         let state = cx.new(|cx| {
-            let mut state = TextareaState::new(window, cx);
+            // HERDR 한국어 판: 채팅 입력처럼 Enter 로 보내고 Shift-Enter 로 줄을 바꿉니다(대화 탭).
+            let mut state = TextareaState::new(window, cx).submit_on_enter(submit_on_enter);
             if let Some(placeholder) = placeholder {
                 state = state.placeholder(placeholder);
             }
@@ -1626,7 +1628,7 @@ mod tests {
             .update(|window, cx| store.create_input(None, None, None, window, cx))
             .expect("room");
         let textarea = context
-            .update(|window, cx| store.create_textarea(None, None, Some(4), None, window, cx))
+            .update(|window, cx| store.create_textarea(None, None, Some(4), false, None, window, cx))
             .expect("room");
 
         assert!(store.textarea(input).is_none());

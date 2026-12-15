@@ -76,3 +76,17 @@ Exit code 127
 [killed]
 [finished]
 [ended]
+
+# 대화 탭(defaults/mods/chat/main.js · mod.json)
+Chat
+Ask Claude about this folder
+Ask Codex about this folder
+Starting Claude…
+Starting Codex…
+Claude stopped
+Codex stopped
+12 earlier items hidden
+240 earlier lines hidden
+35 more lines
+5m ago
+3h ago

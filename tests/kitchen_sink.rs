@@ -293,6 +293,11 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ("feedbackPasteImage", Value::Null),
         ("feedbackAttachImages", json!([])),
         ("feedbackClearImages", Value::Null),
+        // HERDR 한국어 판: 대화 탭의 줄 단위 프로세스 API. 여기서는 아무것도 띄우지 않습니다.
+        ("startProcess", json!(1)),
+        ("writeProcess", json!(true)),
+        ("processErrors", json!("")),
+        ("stopProcess", Value::Null),
     ];
 
     let mut module = HostModule::new("herdr").declarations(declarations);
@@ -375,6 +380,7 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ("sendFeedback", Value::Null),
         ("nextCommand", json!("focus")),
         ("nextSystemNotificationClick", json!({ "tag": "ks" })),
+        ("readProcess", json!("ok")),
     ];
     for (name, reply) in async_replies {
         let state = state.clone();

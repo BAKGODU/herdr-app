@@ -21566,8 +21566,10 @@ declare module "gpui-base" {
     release(): boolean;
   }
 
+  /** HERDR: `submit_on_enter` makes it a chat box: Enter emits `submit` instead of a line break;
+   *  Shift-Enter still breaks the line (and emits `submit` with `shift`, to ignore). */
   export const TextareaState: {
-    new: (options?: { placeholder?: string; value?: string; rows?: number }) => TextareaState;
+    new: (options?: { placeholder?: string; value?: string; rows?: number; submit_on_enter?: boolean }) => TextareaState;
   };
 
   /** The frame around retained multi-line text state. */

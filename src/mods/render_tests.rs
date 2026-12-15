@@ -236,6 +236,12 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     module = module.async_function("pickFolder", |_| Ok(async { Ok(HostValue::Null) }));
     module = module.async_function("pickFiles", |_| Ok(async { Ok(HostValue::Null) }));
     module = module.async_function("nextCommand", |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
+    // HERDR 한국어 판: 대화 탭의 프로세스 API. 렌더 시험에서는 아무것도 띄우지 않습니다.
+    module = module.function("startProcess", |_| Err(herdr_shell::HostError::new("no processes in render tests")));
+    module = module.function("writeProcess", |_| Ok(HostValue::Bool(false)));
+    module = module.async_function("readProcess", |_| Ok(async { Ok(HostValue::Null) }));
+    module = module.function("processErrors", |_| Ok(HostValue::Str(String::new())));
+    module = module.function("stopProcess", |_| Ok(HostValue::Null));
     module = module.async_function("nextSystemNotificationClick", |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
     module = module.cancellable_async_function("watchFolder", HostValue::Array(vec![]), |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
     for name in ["exec", "hc", "readTextFile", "writeTextFile", "sendFeedback"] {
