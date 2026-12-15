@@ -10,6 +10,11 @@ const APPEARANCES = [
   ["light", "Light"],
   ["dark", "Dark"],
 ];
+// 화면 언어: settings.json 에 적는 코드와, 그 언어로 쓴 이름입니다(src/i18n.rs).
+const LANGUAGES = [
+  [null, "English"],
+  ["ko", "한국어"],
+];
 
 // What the app uses when settings.json names no font (settings.rs).
 const DEFAULT_FONT = "JetBrains Mono";
@@ -226,6 +231,15 @@ export const lookPage = {
     );
   },
 
+  languagePicker(t) {
+    return this.segmented(t, "st-lang", LANGUAGES, this.person.language ?? null, (value, cx) =>
+      this.change((p) => {
+        if (value === null) delete p.language;
+        else p.language = value;
+      }, cx, "language"),
+    );
+  },
+
   themePicker(t, light) {
     const s = settings();
     const current = light ? s.theme_light : s.theme_dark;
@@ -424,6 +438,7 @@ export const lookPage = {
       .child(this.layoutPicker(t, cx))
       .child(this.group(t, "Appearance", [
         this.row(t, "Color mode", "Applies across layouts.", this.appearancePicker(t), "appearance"),
+        this.row(t, "Language", "Text Herdr ships. Text without a translation stays in English.", this.languagePicker(t), "language"),
       ]))
       .child(this.group(t, "Theme", [
         this.row(t, "Dark", null, this.themePicker(t, false)),
