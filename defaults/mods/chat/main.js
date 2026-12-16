@@ -453,6 +453,13 @@ export default class Chat extends View {
     cx.notify();
   }
 
+  // 대화 줄의 높이가 바뀌었습니다(새 글, 마크다운 · 표를 다 잼, 숨었다 다시 보임). 따라가는 중이면 맨 아래에 다시 맞춥니다.
+  grew(cx) {
+    if (!this.stick || !this.wasVisible) return;
+    this.scroll.scroll_to_item(1);
+    cx.notify();
+  }
+
   // 사람이 대화를 굴리거나 끌었습니다. 바로 다시 그려 위로 올렸는지 봅니다.
   touch(cx) {
     this.touchedAt = Date.now();
@@ -551,7 +558,7 @@ export default class Chat extends View {
       const touched = Date.now() - (this.touchedAt ?? 0) < 1000;
       if (this.follow || bottom) this.stick = true;
       else if (touched && off.y < this.lastY - 1) this.stick = false;
-      if (this.stick) this.scroll.scroll_to_item(rows.length);
+      if (this.stick) this.scroll.scroll_to_item(1);
       this.lastY = off.y;
       this.follow = this.stick && Date.now() < this.pinUntil;
       if (this.follow) cx?.timer.after(100, cx => cx.notify());
@@ -559,10 +566,12 @@ export default class Chat extends View {
     return v_flex().id("chat").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .on_drop((e, cx) => this.drop(e.paths, cx))
       .size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
-      .child(v_flex().id("chat-log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).px(16).py(12).gap(10)
+      .child(v_flex().id("chat-log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).px(16).py(12)
         .on_scroll_wheel((_e, cx) => this.touch(cx))
         .on_mouse_move((e, cx) => { if (e.pressed_button === "left") this.touch(cx); })
-        .children(rows)
+        // 글 높이는 그린 뒤에도 마크다운 · 표를 재며 늘어납니다. 줄 전체를 한 상자에 담아 높이가 바뀔 때마다 맨 아래에 다시 맞춥니다.
+        .child(v_flex().id("chat-rows").w_full().gap(10).on_size_change((_size, cx) => this.grew(cx)).children(rows))
+        // 맨 아래 표시입니다. scroll_to_item(1) 이 이 줄을 화면에 넣어 맨 아래로 갑니다.
         .child(div().h(1).flex_none()))
       .child(this.composer(t));
   }

@@ -604,7 +604,8 @@ export class Claude {
   async load(id, live = false) {
     const real = await exec("pwd", ["-P"], { cwd: this.folder }).then(r => r.stdout.trim(), () => this.folder);
     const file = `${home()}/.claude/projects/${(real || this.folder).replace(/[^A-Za-z0-9]/g, "-")}/${id}.jsonl`;
-    const out = await exec("sh", ["-c", "grep -E '^\\{\"parentUuid' \"$1\" | awk 'length($0) < 300000' | tail -n 500", "sh", file], { timeout: 60000 });
+    // 긴 대화의 기록 파일은 수백 MB 라, 끝 64MB 만 읽어 끝 500줄을 찾습니다(잘린 첫 줄은 grep 이 거릅니다).
+    const out = await exec("sh", ["-c", "tail -c 67108864 \"$1\" | grep -E '^\\{\"parentUuid' | awk 'length($0) < 300000' | tail -n 500", "sh", file], { timeout: 60000 });
     this.tools = new Map();
     let last = null;
     for (const line of out.stdout.split("\n")) {
