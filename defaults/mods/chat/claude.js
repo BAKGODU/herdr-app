@@ -366,7 +366,7 @@ export class Claude {
       case "assistant":
         if (m.message?.model) this.activeModel = m.message.model;
         return this.assistant(m.message ?? {});
-      case "user": return this.results(m.message ?? {});
+      case "user": return this.results(m.message ?? {}, m.tool_use_result);
       case "result": return this.finish(m);
     }
   }
@@ -417,14 +417,17 @@ export class Claude {
     }
   }
 
-  results(message) {
+  // detail 은 그 줄의 도구 결과 정보(stream-json 의 tool_use_result, 기록 파일의 toolUseResult)입니다.
+  // 하위 에이전트(Agent)는 거기에 실제로 쓴 모델(resolvedModel)이 있어 그 도구 항목에 붙입니다(Sonnet 5.5).
+  results(message, detail = null) {
     if (!Array.isArray(message.content)) return;
-    for (const b of message.content) {
-      if (b.type !== "tool_result") continue;
+    const blocks = message.content.filter(b => b.type === "tool_result");
+    for (const b of blocks) {
       const t = this.tools.get(b.tool_use_id);
       if (!t) continue;
       t.output = resultText(b.content);
       if (t.status === "running") t.status = b.is_error ? "error" : "done";
+      if (blocks.length === 1 && /^claude-/.test(detail?.resolvedModel ?? "")) t.model = modelName(detail.resolvedModel);
     }
   }
 
@@ -641,7 +644,7 @@ export class Claude {
           const text = c.filter(b => b.type === "text" && typed(b.text)).map(b => b.text).join("\n");
           const pictures = c.filter(b => b.type === "image").length;
           if (text || pictures) this.ui.add({ kind: "user", text, pictures });
-          this.results(o.message);
+          this.results(o.message, o.toolUseResult);
         }
         last = null;
         continue;

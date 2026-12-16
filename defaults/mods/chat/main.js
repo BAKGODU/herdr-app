@@ -721,6 +721,8 @@ export default class Chat extends View {
         .child(div().w(12).flex_none().text_color(color).child(MARK[e.status] ?? ""))
         .child(div().flex_none().text_size(12.5).font_medium().child(e.verb))
         .child(div().flex_1().min_w(0).truncate().font_family(mono).text_size(12).text_color(t.dim).child(raw(e.target)))
+        // 하위 에이전트가 실제로 쓴 모델입니다(claude.js 의 results).
+        .when(Boolean(e.model), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(raw(e.model))))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(open ? "▾" : "▸"))))
       .when(open && !e.form && Boolean(e.detail || out.text || e.diffs?.length), el => el.child(body))
       .when(Boolean(e.form), el => el.child(this.form(e, t)))
