@@ -300,6 +300,8 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ("paneId", json!("pe-fixture")),
         ("quitting", json!(false)),
         ("clipboardImages", json!([])),
+        ("clipboardFiles", json!([])),
+        ("droppedFiles", json!({"images": [], "files": []})),
         ("writeProcess", json!(true)),
         ("processErrors", json!("")),
         ("stopProcess", Value::Null),

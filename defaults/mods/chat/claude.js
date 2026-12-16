@@ -15,6 +15,9 @@ const MODES = [
   { value: "auto", label: "Auto", description: "Runs what it judges lower-risk, blocks the rest, rarely asks" },
 ];
 
+// 생각 수준(effortLevel) 이름입니다. VS Code 확장이 쓰는 이름을 따릅니다.
+const EFFORTS = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+
 export class Claude {
   constructor(folder, ui) {
     this.folder = folder;
@@ -108,6 +111,36 @@ export class Claude {
       this.ui.notice(`initialize: ${e?.message ?? e}`, "error");
     }
     this.ui.ready();
+    this.effortLater();
+    this.contextLater();
+  }
+
+  // 생각 수준은 claude 가 알려 주지 않아 설정 파일의 effortLevel 을 읽습니다(뒤에 읽은 파일이 이깁니다).
+  effortLater() {
+    const files = [`${home()}/.claude/settings.json`, `${this.folder}/.claude/settings.json`, `${this.folder}/.claude/settings.local.json`];
+    Promise.all(files.map(f => readTextFile(f).catch(() => null))).then(texts => {
+      let level = null;
+      for (const text of texts) {
+        try { level = JSON.parse(text ?? "{}").effortLevel ?? level; } catch { /* 깨진 설정 파일은 건너뜁니다 */ }
+      }
+      this.ui.effort(level ? EFFORTS[level] ?? level : null);
+      if (this.cx) this.ui.changed(this.cx);
+    }, () => {});
+  }
+
+  // 문맥 사용량(get_context_usage)입니다. 모델을 부르지 않습니다.
+  contextLater() {
+    if (this.pid === null) return;
+    this.request({ subtype: "get_context_usage" }).then(r => {
+      if (typeof r.percentage !== "number") return;
+      this.ui.context({ percent: r.percentage, used: r.totalTokens ?? null, max: r.maxTokens ?? null });
+      if (this.cx) this.ui.changed(this.cx);
+    }, () => {});
+  }
+
+  // 도는 작업(백그라운드 명령 · 하위 에이전트)을 멈춥니다.
+  stopTask(id) {
+    this.request({ subtype: "stop_task", task_id: id }).catch(e => this.ui.notice(`stop_task: ${e?.message ?? e}`, "error"));
   }
 
   // 대화 탭에 다시 붙을 때 쓰는 값입니다(main.js 가 창 id 와 함께 둡니다).
@@ -201,10 +234,13 @@ export class Claude {
   }
 
   // 일하는 중에 보내도 됩니다. claude 가 그 턴에 넣거나, 턴이 끝난 뒤 새 턴으로 처리합니다(system init 이 다시 옵니다).
-  async send(text, cx, images = []) {
+  // 붙인 파일 · 폴더는 글 앞에 @경로 로 적습니다. claude 가 그 파일을 읽어 함께 봅니다(빈칸이 든 경로는 @"경로").
+  async send(text, cx, images = [], files = []) {
     if (this.pid === null) await this.start(cx, this.session);
     this.turning = true;
     this.interrupting = false;
+    const mentions = files.map(f => (/\s/.test(f.path) ? `@"${f.path}"` : `@${f.path}`)).join(" ");
+    if (mentions) text = text ? `${mentions}\n\n${text}` : mentions;
     const pictures = images.map(i => ({ type: "image", source: { type: "base64", media_type: i.mediaType, data: i.data } }));
     const content = pictures.length ? [...pictures, ...(text ? [{ type: "text", text }] : [])] : text;
     this.write({ type: "user", message: { role: "user", content } });
@@ -256,6 +292,16 @@ export class Claude {
           }
         } else if (m.subtype === "status" && m.status === "compacting") {
           this.ui.notice("Compacting the conversation…", "dim");
+        } else if (m.subtype === "task_started") {
+          this.ui.taskStarted({ id: m.task_id, kind: m.task_type ?? "", description: m.description ?? "", agent: m.subagent_type ?? null, background: Boolean(m.is_backgrounded) });
+        } else if (m.subtype === "task_updated") {
+          const status = m.patch?.status;
+          if (status && status !== "running" && status !== "pending") this.ui.taskEnded(m.task_id);
+        } else if (m.subtype === "task_notification") {
+          this.ui.taskEnded(m.task_id);
+        } else if (m.subtype === "background_tasks_changed") {
+          // 지금 뒤에서 도는 작업의 전체 목록입니다. 놓친 시작 · 끝을 이것으로 맞춥니다.
+          this.ui.backgroundTasks((m.tasks ?? []).map(k => ({ id: k.task_id, kind: k.task_type ?? "", description: k.description ?? "", background: true })));
         }
         return;
       case "stream_event": return this.stream(m.event ?? {});
@@ -335,6 +381,7 @@ export class Claude {
     const cost = typeof m.total_cost_usd === "number" ? `$${m.total_cost_usd.toFixed(2)}` : "";
     const time = typeof m.duration_ms === "number" ? `${(m.duration_ms / 1000).toFixed(1)}s` : "";
     this.ui.done([time, cost].filter(Boolean).join(" · "));
+    this.contextLater();
   }
 
   control(m) {

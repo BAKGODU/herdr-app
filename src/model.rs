@@ -92,6 +92,8 @@ pub struct Model {
     seq: u64,
     /// Where each terminal works now: its repo (worktrees included) and branch.
     pub folder_info: HashMap<String, FolderInfo>,
+    /// HERDR 한국어 판: 대화 탭(chat mod 창 id) → 그 대화를 돌리는 중계 터미널 주소입니다. 창이 틱마다 채웁니다.
+    pub relays: BTreeMap<String, String>,
 }
 
 /// Herdr's attention priority: blocked > done > working > idle > nothing.
@@ -584,6 +586,18 @@ impl Model {
         self.tabs().flat_map(|c| c.root.terminals()).find(|n| n.terminal() == Some(address)).map(|n| n.id.clone())
     }
 
+    /// HERDR 한국어 판: 이 중계 터미널로 도는 대화 탭 창입니다.
+    pub fn relay_pane(&self, address: &str) -> Option<String> {
+        self.relays.iter().find(|(_, a)| a.as_str() == address).map(|(pane, _)| pane.clone())
+    }
+
+    /// HERDR 한국어 판: 탭의 터미널에 그 탭의 대화 탭이 돌리는 중계를 더한 주소들입니다(탭 · 스페이스 상태).
+    pub fn tab_addresses(&self, c: &Tab) -> Vec<String> {
+        let mut out = addresses(&c.root);
+        out.extend(c.root.panes().into_iter().filter_map(|n| self.relays.get(&n.id).cloned()));
+        out
+    }
+
     /// Every terminal in every tab, in space → tab → pane order.
     pub fn all_addresses(&self) -> Vec<String> {
         self.tabs().flat_map(|c| addresses(&c.root)).collect()
@@ -628,7 +642,8 @@ impl Model {
     /// parent; a terminal in none of the spaces (another machine's, another
     /// app's) isn't the person's business here.
     pub fn alert_for(&self, addr: &str, sub_agent: bool, prev: Option<&str>, new: Option<&str>, looking: bool) -> Option<Alert> {
-        if sub_agent || self.pane_of(addr).is_none() {
+        // HERDR 한국어 판: 대화 탭의 중계도 창에 놓인 에이전트로 봅니다.
+        if sub_agent || (self.pane_of(addr).is_none() && self.relay_pane(addr).is_none()) {
             return None;
         }
         Self::alert(prev, new, looking)
@@ -669,12 +684,12 @@ impl Model {
 
     /// When something in a tab last changed state, ms (None: nothing since the app started).
     pub fn changed_at(&self, c: &Tab) -> Option<u64> {
-        addresses(&c.root).iter().filter_map(|a| self.agents.get(a)).map(|a| a.since).filter(|t| *t > 0).max()
+        self.tab_addresses(c).iter().filter_map(|a| self.agents.get(a)).map(|a| a.since).filter(|t| *t > 0).max()
     }
 
     /// Since when an agent in a tab has been working, ms (the earliest, if several).
     pub fn working_since(&self, c: &Tab) -> Option<u64> {
-        addresses(&c.root)
+        self.tab_addresses(c)
             .iter()
             .filter_map(|a| self.agents.get(a))
             .filter(|a| a.word.as_deref() == Some("working") && a.since > 0)
@@ -740,7 +755,7 @@ pub fn space_json(m: &Model, p: &Space, index: usize, branch: Option<&str>, home
                 "name": Model::tab_name(p, c),
                 "named": !c.name.is_empty(),
                 "active": Some(&c.id) == active.as_ref(),
-                "status": m.rollup(&addresses(&c.root)),
+                "status": m.rollup(&m.tab_addresses(c)),
                 "panes": c.root.panes().len(),
                 "zoomed": c.zoomed.is_some(),
                 "settled": c.settled.is_some(),
@@ -750,7 +765,7 @@ pub fn space_json(m: &Model, p: &Space, index: usize, branch: Option<&str>, home
             })
         })
         .collect();
-    let all: Vec<String> = p.tabs.iter().flat_map(|c| addresses(&c.root)).collect();
+    let all: Vec<String> = p.tabs.iter().flat_map(|c| m.tab_addresses(c)).collect();
     json!({
         "id": p.id,
         "index": index + 1,
@@ -1162,6 +1177,25 @@ mod tests {
         assert_eq!(m.status("t1"), Some("idle"));
         m.set_word("t1", Some("blocked".into()), None, true);
         assert_eq!(m.rollup(&m.all_addresses()), Some("blocked"));
+    }
+
+    #[test]
+    fn a_chat_tab_counts_its_relay_for_the_tab_and_space() {
+        let mut m = model_with_one();
+        let chat = Node::block("x2", Content::Mod { name: "chat".into(), props: json!({}) });
+        assert!(m.split_with("x1", Axis::Row, chat));
+        m.set_word("t9", Some("working".into()), Some("claude-code".into()), false);
+        // 짝이 없으면 탭은 중계를 모릅니다.
+        assert_eq!(m.tab_addresses(m.tab("c1").unwrap()), vec!["t1".to_owned()]);
+        assert!(m.alert_for("t9", false, Some("working"), Some("done"), false).is_none());
+        m.relays.insert("x2".into(), "t9".into());
+        assert!(m.alert_for("t9", false, Some("working"), Some("done"), false).is_some());
+        assert_eq!(m.tab_addresses(m.tab("c1").unwrap()), vec!["t1".to_owned(), "t9".to_owned()]);
+        assert_eq!(m.relay_pane("t9").as_deref(), Some("x2"));
+        assert_eq!(m.relay_pane("t1"), None);
+        let space = space_json(&m, &m.spaces[0], 0, None, "/home");
+        assert_eq!(space["status"], "working");
+        assert_eq!(space["tabs"][0]["status"], "working");
     }
 
     #[test]

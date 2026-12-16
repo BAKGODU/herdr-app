@@ -61,6 +61,12 @@ class UI {
   }
   exited(errors) { say(`EXITED ${errors.slice(-800)}`); this.turnDone?.(); }
   changed() {}
+  // 입력 칸 아래 상태 줄의 값입니다.
+  effort(label) { say(`EFFORT ${label}`); this.effortLabel = label; }
+  context(usage) { say(`CONTEXT ${JSON.stringify(usage)}`); this.ctx = usage; }
+  taskStarted(task) { out(`  TASK+ ${task.kind} ${JSON.stringify(task.description)} bg=${task.background}`); (this.tasks ??= new Map()).set(task.id, task); }
+  taskEnded(id) { out(`  TASK- ${id}`); this.tasks?.delete(id); }
+  backgroundTasks(list) { say(`BG ${JSON.stringify(list)}`); }
 }
 const cx = { spawn(fn) { Promise.resolve().then(() => fn(cx)); }, sleep: ms => new Promise(r => setTimeout(r, ms)), timer: { after(ms, fn) { setTimeout(() => fn(cx), ms); } }, notify() {} };
 
@@ -145,6 +151,29 @@ const SCENARIOS = {
     c.chat.send("이 그림은 무슨 색인가요? 색 이름 한 단어로만 답하세요.", cx, images);
     await d;
     dump(c, 1);
+    c.chat.end();
+  },
+  // 붙인 파일은 @경로 로 보냅니다. 파일 안의 낱말을 답하면 claude 가 파일을 읽은 것입니다.
+  async attach() {
+    const c = await open("attach");
+    const file = path.join(WORK, "note with space.txt");
+    fs.writeFileSync(file, "The secret word is marigold-7731.\n");
+    c.ui.add({ kind: "user", text: "attach", files: [{ path: file, folder: false }] });
+    const d = done(c.ui);
+    c.chat.send("붙인 파일의 비밀 낱말만 답하세요.", cx, [], [{ path: file, folder: false }]);
+    await d;
+    dump(c, 1);
+    const said = c.ui.entries.filter(e => e.kind === "assistant").map(e => e.text).join(" ");
+    out(`  read the file: ${said.includes("marigold-7731")}`);
+    c.chat.end();
+  },
+  // 백그라운드 명령이 작업으로 잡히고, 끝나면 목록에서 빠지는지 봅니다. 상태 줄 값(추론 수준 · 컨텍스트)도 찍습니다.
+  async tasks() {
+    const c = await open("tasks");
+    await turn(c, "Bash 도구를 run_in_background: true 로 써서 `sleep 6` 을 백그라운드로 돌리고, 기다리지 말고 바로 '시작' 이라고만 답하세요.");
+    out(`  running after the turn: ${c.ui.tasks?.size ?? 0}`);
+    await until(() => (c.ui.tasks?.size ?? 0) === 0, 40000).catch(() => {});
+    out(`  running after the wait: ${c.ui.tasks?.size ?? 0} | effort ${c.ui.effortLabel} | context ${JSON.stringify(c.ui.ctx)}`);
     c.chat.end();
   },
   async question() {

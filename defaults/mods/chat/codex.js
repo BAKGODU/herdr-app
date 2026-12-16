@@ -13,6 +13,9 @@ const MODES = [
   { value: "full", label: "Full Access", description: "Use with caution: Codex can edit files outside this workspace and access the internet without approval", sandbox: "danger-full-access", policy: "never", turn: { type: "dangerFullAccess" } },
 ];
 
+// 생각 수준(reasoningEffort) 이름입니다. Claude 쪽과 같은 이름을 씁니다.
+const EFFORTS = { none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high" };
+
 export class Codex {
   constructor(folder, ui) {
     this.folder = folder;
@@ -123,8 +126,15 @@ export class Codex {
       ? await this.call("thread/resume", { threadId: thread, ...rules, excludeTurns: true })
       : await this.call("thread/start", rules);
     this.thread = r.thread?.id ?? thread;
+    this.effort(r);
     this.defaults();
     this.ui.relayed(this.saved());
+  }
+
+  // 스레드를 열 때 받은 생각 수준을 입력 칸 아래에 보입니다.
+  effort(r) {
+    const level = r?.reasoningEffort ?? null;
+    this.ui.effort(level ? EFFORTS[level] ?? level : null);
   }
 
   // 터미널(hc send)로 들어온 글로 턴을 열 때 중계가 쓸 설정입니다.
@@ -216,7 +226,9 @@ export class Codex {
   }
 
   // 턴이 돌고 있으면 turn/steer 로 그 턴에 넣고, 그사이 끝났으면 새 턴을 엽니다. 그림은 파일 경로(localImage)로 보냅니다.
-  async send(text, cx, images = []) {
+  // 붙인 파일 · 폴더는 글 끝에 경로 목록으로 적습니다. codex 가 필요하면 그 경로를 읽습니다.
+  async send(text, cx, images = [], files = []) {
+    if (files.length) text = [text, `Attached files:\n${files.map(f => `- ${f.path}`).join("\n")}`].filter(Boolean).join("\n\n");
     const input = [...(text ? [{ type: "text", text, text_elements: [] }] : []), ...images.map(i => ({ type: "localImage", path: i.path }))];
     try {
       if (this.pid === null) await this.start(cx, this.thread);
@@ -310,6 +322,13 @@ export class Codex {
       case "error":
         if (!p.willRetry) this.ui.notice(p.error?.message ?? "error", "error");
         return;
+      case "thread/tokenUsage/updated": {
+        // 마지막 요청이 쓴 토큰(입력 + 출력)을 모델의 문맥 창에 견줍니다.
+        const u = p.tokenUsage ?? {};
+        const used = u.last?.totalTokens, max = u.modelContextWindow;
+        if (typeof used === "number" && max) this.ui.context({ percent: Math.round(used / max * 100), used, max });
+        return;
+      }
     }
   }
 
@@ -411,6 +430,7 @@ export class Codex {
     await this.ready;
     const r = await this.call("thread/resume", { threadId: id, cwd: this.folder, approvalPolicy: this.rules.policy, sandbox: this.rules.sandbox, ...(this.model ? { model: this.model } : {}) });
     this.thread = r.thread?.id ?? id;
+    this.effort(r);
     this.load(r.thread?.turns ?? []);
     this.defaults();
     this.ui.relayed(this.saved());

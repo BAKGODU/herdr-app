@@ -8,19 +8,21 @@
 | 파일 편집 | 바뀐 줄과 앞뒤 3줄을 펼친 채로 보임 |
 | 승인 | 카드의 허용 · 같은 요청 묻지 않기 · 거부 단추 |
 | 질문 | 질문 도구는 선택지 양식으로 답함 |
-| 입력 | Enter 보내기(일하는 중에도), Esc 중지, ⌘V 그림 |
+| 입력 | Enter 보내기(일하는 중에도), Esc 중지, 그림 · 파일 붙이기 |
+| 입력 아래 | 컨텍스트 사용량 · 작업 수(누르면 목록 · 중지) · 추론 수준 |
 | 머리 | 모델 · 권한 모드 |
 | 상태 | 창 이름 앞에 작업 중 `⋯` · 승인 대기 `●` |
-| 알림 | 다른 탭 · 앱을 볼 때 승인 요청 · 끝남을 시스템 알림으로 |
+| 알림 | 승인 요청 · 끝남을 앱 안은 토스트, 다른 앱은 시스템 알림으로 |
+| 에이전트 | 왼쪽 에이전트 목록 · 탭 · 스페이스에 상태 |
 | 주소 | 머리에 터미널 주소 · 이름(`t7 · claude-1a2b3c`) |
 | 다시 붙기 | 앱을 다시 켜면 돌던 대화에 다시 붙음 |
-| 목록 | 오른쪽 패널의 `대화` 에서 열기 · 옆에 열기 |
+| 목록 | 오른쪽 패널의 `대화` 에서 열기 · 옆에 열기, 계정 바꾸기, 사용량 |
 
 <br>
 
 대화 창 하나가 대화 하나입니다.<br>
-그림 붙여 넣기 · @파일 고르기 · diff 받아들이기 단추는 없습니다.<br>
-로그인은 터미널에서 합니다(`claude` 의 `/login`, `codex login`).
+@파일 고르기 · diff 받아들이기 단추는 없습니다.<br>
+로그인 · 계정 바꾸기는 대화 목록 머리줄의 단추로 합니다.
 
 <br>
 <br>
@@ -122,8 +124,21 @@
 - **Claude · Codex 머리줄 오른쪽에 로그인한 계정과 요금제를 적습니다.**
   - Claude 는 `claude auth status --json` 의 `email` · `subscriptionType` 입니다.
   - Codex 는 `codex app-server` 를 잠깐 띄워 `account/read` 로 묻고, 모델을 부르지 않아 사용량이 들지 않습니다.
-  - 패널을 처음 볼 때와 `↻` 를 누를 때만 읽습니다(`defaults/mods/chat/sessions.js` 의 `claudeAccount` · `codexAccount`).
+  - 패널을 처음 볼 때, `↻` 를 누를 때, 패널이 보이는 동안 5분마다 읽습니다(`defaults/mods/chat/sessions.js` 의 `claudeAccount` · `codexAccount`).
   - 대화 탭은 이 컴퓨터에 설치된 `claude` · `codex` 를 띄우므로, 그 CLI 에 로그인한 계정을 그대로 씁니다.
+- **머리줄 오른쪽 `계정 바꾸기` 단추로 다른 계정에 로그인합니다.**
+  - 로그인하지 않았으면 단추 이름이 `로그인` 입니다.
+  - Claude 는 `claude auth login` 을 띄우고, 그 명령이 브라우저를 엽니다(`claudeLogin`).
+  - Codex 는 `codex app-server` 에 `account/login/start` 를 보내 받은 주소를 브라우저로 엽니다(`codexLogin`).
+  - 브라우저에서 로그인을 마치면 계정 · 사용량을 다시 읽습니다.
+  - 로그아웃하지 않고 새 로그인으로 덮어쓰므로, `취소` 를 누르면 지금 계정이 그대로 남습니다.
+  - 이미 열린 대화는 시작할 때의 로그인으로 돌 수 있어, 새 계정은 새 대화부터 확실합니다.
+- **맨 아래에 Claude · Codex 의 사용량 한도를 막대로 보입니다.**
+  - Claude 는 `claude -p` 를 잠깐 띄워 `get_usage` 제어 요청으로 묻습니다(주간 · 모델별 주간, `claudeUsage`).
+  - Codex 는 계정을 묻는 앱 서버에 `account/rateLimits/read` 도 묻습니다(5시간 · 주간).
+  - 둘 다 모델을 부르지 않아 사용량이 들지 않습니다.
+  - 에이전트 이름 오른쪽에 그 한도를 쓰는 계정 · 요금제를 적습니다.
+  - 쓴 비율과 초기화 시각을 적고, 75% 부터 노랑, 90% 부터 빨강으로 그립니다.
 - **레이아웃**
   - 기본 레이아웃(`defaults/layouts/main.json`)의 `panel-body` 에 `sessions` 칸이 있습니다.
   - 직접 만든 레이아웃은 `panel-body` 에 같은 칸을 넣으면 `대화` 단추가 생깁니다.
@@ -162,6 +177,31 @@
 - **대화 탭의 에이전트도 `hc` 를 씁니다.**
   - 에이전트는 `HC_TERMINAL_ID` 를 받으므로 `hc send` · `hc run` 으로 다른 에이전트에 일을 맡깁니다.
   - 받은 답은 `<hc from=…>` 글로 이 대화에 들어옵니다.
+
+<br>
+<br>
+
+## 에이전트 목록
+
+| 자리 | 대화 탭이 보이는 것 |
+|---|---|
+| 왼쪽 에이전트 목록 | 대화 이름 · 상태, 누르면 그 대화 탭 |
+| 탭 · 스페이스 | 작업 중 · 승인 대기 · 끝남 표시 |
+| 토스트 · 소리 | 다른 탭을 볼 때 끝남 · 승인 대기 |
+| 에이전트 고르기 | `agent.select` · `agent.next` 순서에 들어감 |
+
+<br>
+
+- **상태는 중계가 OSC 7501 로 알린 것입니다.**
+  - 앱은 대화 탭이 공유 값 `chat.relays` 에 적은 중계 이름으로 코어의 터미널 주소를 찾습니다(`src/window.rs` 의 `chat_relays`).
+  - 창 id 와 주소의 짝은 모델의 `relays` 에 두고 틱마다 다시 채웁니다(`src/model.rs`).
+  - 중계 없이 띄운 대화(윈도우)는 목록에 나오지 않습니다.
+- **보고 있는 대화 탭은 끝나도 `끝남` 으로 남지 않습니다.**
+  - 보이는 대화 탭의 중계를 보는 중으로 셉니다(`visible_addresses`).
+- **토스트는 중계 이름 대신 대화 이름과 그 탭의 자리를 적습니다.**
+  - 누르면 중계 터미널 대신 대화 탭 창으로 갑니다(`focus_agent`).
+- **대화 탭의 시스템 알림은 다른 앱을 볼 때만 띄웁니다.**
+  - 앱 안에서는 토스트가 같은 일을 하므로 겹치지 않게 합니다.
 
 <br>
 <br>
@@ -240,6 +280,7 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
 | 일하는 중, 도구 사이 | 그 턴에 넣음 | `turn/steer` 로 그 턴에 넣음 |
 | 일하는 중, 글만 씀 | 그 턴이 끝난 뒤 새 턴 | `turn/steer` 로 그 턴에 넣음 |
 | 그림 | `image` 블록(base64) | `localImage`(파일 경로) |
+| 파일 · 폴더 | 글 앞의 `@경로` | 글 끝의 경로 목록 |
 
 <br>
 
@@ -253,6 +294,39 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - 긴 변이 2000px 를 넘는 PNG 는 줄인 사본을 보냅니다.
   - mod API `clipboardImages()`(`src/mods.rs`, `src/terminal.rs` 의 `clipboard_images`)가 그림을 임시 파일로 두고 base64 와 함께 줍니다.
   - 지난 대화를 다시 열 때는 30만 글자가 넘는 줄을 읽지 않아, 큰 그림을 붙인 글은 보이지 않습니다.
+  - 미리보기는 임시 파일의 절대 경로로 그립니다(`crates/herdr-shell/src/materialize.rs` 의 `Component::Image`).
+- **Finder 에서 복사한 파일 · 폴더도 ⌘V 로 붙입니다.**
+  - 그림 파일은 그림으로, 그 밖의 파일 · 폴더는 입력창 위에 이름 칩으로 붙고 `×` 로 뺍니다.
+  - 붙여 넣기를 직접 읽는 입력 칸(`paste_other`)만 파일 이름 대신 첨부로 받습니다(`vendor/PATCHES.md` 의 B32).
+  - 다른 입력 칸에는 전처럼 파일 이름이 붙습니다.
+  - mod API `clipboardFiles()`(`src/terminal.rs` 의 `clipboard_files`)가 경로를 20개까지 줍니다.
+- **파일 · 폴더 · 그림을 대화 탭에 끌어다 놓아도 붙습니다.**
+  - 대화 탭 전체가 놓기(`on_drop`)를 받고, 붙는 모양은 ⌘V 와 같습니다.
+  - mod API `droppedFiles(paths)`(`src/terminal.rs` 의 `dropped_attachments`)가 그림과 그 밖의 파일로 나눕니다.
+  - 화면 귀퉁이의 스크린샷 미리보기는 곧 사라지는 임시 파일이라 사본을 붙입니다.
+
+<br>
+<br>
+
+## 입력 아래 상태
+
+| 항목 | Claude | Codex |
+|---|---|---|
+| 컨텍스트 | 턴이 끝날 때 `get_context_usage` | `thread/tokenUsage/updated` |
+| 작업 | `task_started` · `task_updated` 등 | 없음 |
+| 추론 수준 | 설정의 `effortLevel` | `reasoningEffort` |
+
+<br>
+
+- **작업 수를 누르면 목록이 열립니다.**
+  - 종류(명령 · 에이전트) · 설명 · 걸린 시간 · `중지` 단추를 둡니다.
+  - `중지` 는 Claude 에 `stop_task` 제어 요청을 보냅니다.
+  - 턴 안에서 돈 작업은 턴이 끝나면 지웁니다.
+  - 백그라운드 작업은 `background_tasks_changed` 의 목록에서 빠질 때 지웁니다.
+- **추론 수준은 Claude 설정 파일에서 읽습니다.**
+  - claude 가 시작할 때 알려 주지 않기 때문입니다.
+  - `~/.claude/settings.json`, `<폴더>/.claude/settings.json`, `settings.local.json` 순서로 뒤의 값을 씁니다.
+- **컨텍스트는 75% 부터 노랑, 90% 부터 빨강으로 그립니다.**
 
 <br>
 <br>
@@ -381,10 +455,13 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
 |---|---|
 | `src/chat_host.rs` | 중계(`herdr-app chat-host`) |
 | `src/mods/line_process.rs` | 줄 단위 프로세스 · 소켓 API |
-| `src/mods.rs` | API 등록(`paneId` · `quitting`), 알림 번역 |
-| `src/window.rs` | 모드 사본에 창 id 넘기기 |
+| `src/mods.rs` | API 등록(`clipboardFiles` · `droppedFiles` 등), 알림 번역 |
+| `src/window.rs` | 창 id 넘기기, 대화 탭을 에이전트 목록 · 알림에 넣기 |
+| `src/model.rs` | 대화 탭과 중계 주소의 짝, 탭 · 스페이스 상태 |
 | `defaults/herdr.d.ts` · `api/herdr.d.ts` | API 선언 |
-| `crates/herdr-shell/src/entities.rs` | 입력 칸의 Enter 로 보내기 옵션 |
+| `crates/herdr-shell/src/entities.rs` | Enter 로 보내기, 파일 붙여 넣기 |
+| `crates/herdr-shell/src/materialize.rs` | 그림 요소의 절대 경로 읽기 |
+| `vendor/gpui-kit/crates/base` | 복사한 파일 넘기기(B32) |
 | `defaults/mods/chat/main.js` | 대화 화면 |
 | `defaults/mods/chat/claude.js` | Claude 어댑터 |
 | `defaults/mods/chat/codex.js` | Codex 어댑터 |
@@ -418,6 +495,8 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - 마지막 300개 항목만 그리고, 앞 항목은 숨긴 수만 보입니다.
   - 도구 출력은 끝 120줄만 보입니다.
   - 맨 아래를 보고 있으면 새 글이 와도 맨 아래에 둡니다.
+  - 지난 대화를 불러오거나 다시 붙으면 1.5초 동안 다시 그려 맨 아래에 맞춥니다.
+  - 불러온 마크다운은 그린 뒤에 해석되어 높이가 늘어나기 때문입니다.
 - **번역**
   - 대화 글 · 명령 · 출력은 `TextView` 로 그려 번역표를 거치지 않습니다.
   - 파일 이름 · 폴더 · diff 줄은 앞에 U+2060 을 붙여(`raw`) 번역표에 걸리지 않게 합니다.
@@ -443,7 +522,7 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   HC_SESSION=hct node scripts/chat/try.mjs claude basic,approve,deny,session,interrupt,switch,resume,rewrite
   HC_SESSION=hct node scripts/chat/try.mjs codex basic,approve,deny,session,interrupt,switch,resume
   HC_SESSION=hct node scripts/chat/try.mjs claude relay,queue,stop,reattach,resumeattach,move
-  HC_SESSION=hct node scripts/chat/try.mjs claude midturn,picture,question
+  HC_SESSION=hct node scripts/chat/try.mjs claude midturn,picture,question,attach,tasks
   ```
   - 중계는 `target/debug/herdr-app` 을, 코어는 `HC_SESSION` 의 것을 씁니다.
   - 쓰고 있는 코어와 섞이지 않게 `HC_SESSION` 을 따로 둡니다.
@@ -453,6 +532,8 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - `midturn` 은 글만 쓰는 턴에 둘째 글을 넣어, 새 턴에서 대화 탭 · 중계가 다시 작업 중이 되는지 봅니다.
   - `picture` 는 8x8 빨간 PNG 를 보내 색을 답하는지 봅니다.
   - `question` 은 질문 도구에 마지막 선택지로 답해, 그 답이 Claude 에 닿는지 봅니다.
+  - `attach` 는 빈칸이 든 이름의 파일을 `@"경로"` 로 붙여, 파일 안의 낱말을 답하는지 봅니다.
+  - `tasks` 는 백그라운드 명령이 작업으로 잡히고 끝나면 빠지는지, 추론 수준 · 컨텍스트 값이 오는지 봅니다.
   - 임시 폴더에서 짧은 대화를 돌리고 항목 · 승인 · 만든 파일 · 남은 프로세스를 찍습니다.
   - 로그인한 계정의 사용량이 듭니다.
   - Claude 는 비용을 줄이려고 Haiku 로 돌립니다.

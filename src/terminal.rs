@@ -1829,22 +1829,31 @@ fn image_file(item: &ClipboardItem) -> Option<std::path::PathBuf> {
     Some(path)
 }
 
-/// HERDR 한국어 판: 대화 탭에 붙일 클립보드 그림(스크린샷 · 복사한 그림 파일 5개까지)입니다. (파일, 형식, 바이트)로 줍니다.
-/// 긴 변이 2000px 를 넘는 PNG 는 줄인 사본을 씁니다. 모델이 받는 그림 크기에 제한이 있습니다.
-pub(crate) fn clipboard_images(item: &ClipboardItem) -> Vec<(std::path::PathBuf, &'static str, Vec<u8>)> {
-    let kind = |p: &std::path::Path| match p.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+/// HERDR 한국어 판: 대화 탭에 붙일 수 있는 그림 파일의 형식입니다(확장자로 봅니다).
+fn attachable_image(p: &std::path::Path) -> Option<&'static str> {
+    match p.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),
         "gif" => Some("image/gif"),
         "webp" => Some("image/webp"),
         _ => None,
-    };
-    let mut paths: Vec<std::path::PathBuf> = copied_files(item).unwrap_or_default().into_iter().filter(|p| kind(p).is_some()).take(5).collect();
+    }
+}
+
+/// HERDR 한국어 판: 대화 탭에 붙일 클립보드 그림(스크린샷 · 복사한 그림 파일 5개까지)입니다. (파일, 형식, 바이트)로 줍니다.
+pub(crate) fn clipboard_images(item: &ClipboardItem) -> Vec<(std::path::PathBuf, &'static str, Vec<u8>)> {
+    let mut paths: Vec<std::path::PathBuf> = copied_files(item).unwrap_or_default().into_iter().filter(|p| attachable_image(p).is_some()).take(5).collect();
     if paths.is_empty() {
         paths.extend(image_file(item));
     }
+    image_attachments(paths)
+}
+
+/// HERDR 한국어 판: 그림 파일을 대화 탭이 보낼 (파일, 형식, 바이트)로 읽습니다. 그림이 아닌 파일은 뺍니다.
+/// 긴 변이 2000px 를 넘는 PNG 는 줄인 사본을 씁니다. 모델이 받는 그림 크기에 제한이 있습니다.
+pub(crate) fn image_attachments(paths: Vec<std::path::PathBuf>) -> Vec<(std::path::PathBuf, &'static str, Vec<u8>)> {
     paths.into_iter().filter_map(|path| {
-        let mime = kind(&path)?;
+        let mime = attachable_image(&path)?;
         let bytes = std::fs::read(&path).ok()?;
         if mime != "image/png" {
             return Some((path, mime, bytes));
@@ -1860,6 +1869,24 @@ pub(crate) fn clipboard_images(item: &ClipboardItem) -> Vec<(std::path::PathBuf,
         std::fs::write(&small, png.get_ref()).ok()?;
         Some((small, mime, png.into_inner()))
     }).collect()
+}
+
+/// HERDR 한국어 판: 대화 탭에 첨부할 복사한 파일(그림 밖, 폴더 포함 20개까지)입니다. 그림은 `clipboard_images` 가 맡습니다.
+pub(crate) fn clipboard_files(item: &ClipboardItem) -> Vec<std::path::PathBuf> {
+    file_attachments(copied_files(item).unwrap_or_default())
+}
+
+/// HERDR 한국어 판: 그림을 뺀, 있는 파일 · 폴더 20개까지입니다.
+pub(crate) fn file_attachments(paths: Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    paths.into_iter().filter(|p| attachable_image(p).is_none() && p.exists()).take(20).collect()
+}
+
+/// HERDR 한국어 판: 대화 탭에 끌어다 놓은 것을 그림(5개까지)과 그 밖의 파일 · 폴더로 나눕니다.
+/// 화면 귀퉁이에 뜬 스크린샷 미리보기는 곧 사라지는 임시 파일이라 사본을 씁니다.
+pub(crate) fn dropped_attachments(paths: Vec<std::path::PathBuf>) -> (Vec<(std::path::PathBuf, &'static str, Vec<u8>)>, Vec<std::path::PathBuf>) {
+    let paths = stage_temporary_screenshot(&paths).unwrap_or(paths);
+    let images = paths.iter().filter(|p| attachable_image(p).is_some()).take(5).cloned().collect();
+    (image_attachments(images), file_attachments(paths))
 }
 
 fn paste_image_bytes(format: ImageFormat, bytes: &[u8]) -> Option<(ImageFormat, std::borrow::Cow<'_, [u8]>)> {
@@ -6025,6 +6052,45 @@ mod tests {
         };
         assert_eq!(super::copied_files(&item), Some(vec![shot]));
         assert_eq!(super::copied_files(&ClipboardItem::new_string("hello".into())), None);
+    }
+
+    // HERDR 한국어 판: 대화 탭의 파일 첨부는 그림 · 없는 파일을 빼고 폴더는 남깁니다.
+    #[test]
+    fn clipboard_files_skip_images_and_missing_files() {
+        use gpui::{ClipboardEntry, ClipboardItem, ExternalPaths};
+        let dir = std::env::temp_dir().join(format!("herdr-clip-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let notes = dir.join("notes.txt");
+        let shot = dir.join("shot.PNG");
+        std::fs::write(&notes, b"hello").unwrap();
+        std::fs::write(&shot, b"png").unwrap();
+        let gone = dir.join("gone.txt");
+        let item = ClipboardItem {
+            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(smallvec::smallvec![
+                notes.clone(),
+                shot,
+                gone,
+                dir.clone()
+            ]))],
+        };
+        assert_eq!(super::clipboard_files(&item), vec![notes, dir.clone()]);
+        assert!(super::clipboard_files(&ClipboardItem::new_string("hello".into())).is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn dropped_files_split_into_images_and_attachments() {
+        let dir = std::env::temp_dir().join(format!("herdr-drop-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let notes = dir.join("notes.txt");
+        let shot = dir.join("shot.jpg");
+        std::fs::write(&notes, b"hello").unwrap();
+        std::fs::write(&shot, b"\xff\xd8\xffjpeg").unwrap();
+        let (images, files) = super::dropped_attachments(vec![notes.clone(), shot.clone(), dir.join("gone.txt"), dir.clone()]);
+        assert_eq!(images.len(), 1);
+        assert_eq!((images[0].0.clone(), images[0].1), (shot, "image/jpeg"));
+        assert_eq!(files, vec![notes, dir.clone()]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A key as the OS hands it over: "shift-;" with what it typed (":"), as

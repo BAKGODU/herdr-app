@@ -1342,6 +1342,10 @@ fn subscribe_to_events<M: InputModeKind>(
     cx: &mut App,
     handler: impl Fn(&InputEvent, &mut Window, &mut App) + 'static,
 ) -> Subscription {
+    // HERDR 한국어 판: 붙여넣기를 직접 읽는 칸은 복사한 파일도 이름 대신 이 이벤트로 받습니다.
+    if event == InputEventName::PasteOther {
+        state.update(cx, |state, _| state.set_files_paste_other(true));
+    }
     window.subscribe(state, cx, move |_, emitted: &InputEvent, window, cx| {
         if event.matches(emitted) {
             handler(emitted, window, cx);
@@ -1361,7 +1365,7 @@ pub enum InputEventName {
     Submit,
     Focus,
     Blur,
-    /// A paste with no text on the clipboard (an image): the script reads it.
+    /// A paste with no text on the clipboard (an image), or of copied files: the script reads it.
     PasteOther,
 }
 

@@ -4,7 +4,9 @@
 // - Codex 스레드: ~/.codex/state_<번호>.sqlite 의 threads · thread_sections
 // - Herdr 대화 탭에서 열린 세션: shared("chat.relays")(relay.js · main.js 가 씁니다)
 // - 로그인한 계정: claude auth status --json, codex app-server 의 account/read(대화 탭은 같은 CLI 를 띄우므로 같은 계정입니다)
-import { exec, hc, home, shared, panes, startProcess, writeProcess, readProcess, stopProcess } from "herdr";
+// - 사용량: claude 의 get_usage 제어 요청, codex app-server 의 account/rateLimits/read(둘 다 모델을 부르지 않습니다)
+// 계정 바꾸기(claudeLogin · codexLogin)만 로그인을 씁니다. 로그아웃하지 않고 새 로그인으로 덮어써서, 취소하면 지금 계정이 남습니다.
+import { exec, hc, home, shared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors } from "herdr";
 import { firstLine } from "./common.js";
 
 const VSCODE_DB = () => `${home()}/Library/Application Support/Code/User/globalStorage/state.vscdb`;
@@ -168,26 +170,140 @@ export async function claudeAccount() {
   return { email: d.email ?? null, plan: plan(d.subscriptionType) };
 }
 
-// Codex 가 쓰는 로그인입니다. 앱 서버를 잠깐 띄워 account/read 로 묻습니다(모델을 부르지 않아 사용량이 들지 않습니다).
+// Claude 계정의 사용량 한도(주간 · 모델별 주간 · 5시간)입니다. claude 를 잠깐 띄워 get_usage 로 묻습니다.
+// 돌려주는 것: [{label, percent, resets(ms)}]. API 키 로그인처럼 한도가 없으면 [] 입니다.
+export async function claudeUsage() {
+  const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"];
+  const pid = startProcess("claude", args, { cwd: home() });
+  try {
+    writeProcess(pid, JSON.stringify({ type: "control_request", request_id: "init", request: { subtype: "initialize" } }));
+    writeProcess(pid, JSON.stringify({ type: "control_request", request_id: "usage", request: { subtype: "get_usage" } }));
+    for (let i = 0; i < 400; i++) {
+      const line = await readProcess(pid);
+      if (line === null) break;
+      let m;
+      try { m = JSON.parse(line); } catch { continue; }
+      if (m.type !== "control_response" || m.response?.request_id !== "usage") continue;
+      if (m.response.subtype === "error") return [];
+      const r = m.response.response ?? {};
+      const at = s => (s ? Date.parse(s) || null : null);
+      const rl = r.rate_limits ?? {};
+      const limits = (rl.limits ?? r.limits ?? []).filter(l => typeof l.percent === "number").map(l => ({
+        label: l.kind === "weekly_all" ? "Weekly"
+          : l.kind === "weekly_scoped" ? `Weekly ${l.scope?.model?.display_name ?? l.scope_key ?? ""}`.trim()
+          : l.kind === "five_hour" ? "5-hour" : l.kind,
+        percent: l.percent,
+        resets: at(l.resets_at),
+      }));
+      if (limits.length) return limits;
+      // limits 가 없는 판은 rate_limits 의 창(0~100)을 씁니다.
+      return [["five_hour", "5-hour"], ["seven_day", "Weekly"]].filter(([k]) => typeof rl[k]?.utilization === "number")
+        .map(([k, label]) => ({ label, percent: rl[k].utilization, resets: at(rl[k].resets_at) }));
+    }
+    return [];
+  } finally {
+    stopProcess(pid);
+  }
+}
+
+// Codex 가 쓰는 로그인과 사용량 한도입니다. 앱 서버를 잠깐 띄워 account/read · account/rateLimits/read 로 묻습니다(모델을 부르지 않아 사용량이 들지 않습니다).
 export async function codexAccount() {
   const pid = startProcess("codex", ["app-server"], { cwd: home() });
   try {
     writeProcess(pid, JSON.stringify({ id: 1, method: "initialize", params: { clientInfo: { name: "herdr", title: "Herdr", version: "1" }, capabilities: null } }));
     writeProcess(pid, JSON.stringify({ method: "initialized" }));
     writeProcess(pid, JSON.stringify({ id: 2, method: "account/read", params: {} }));
-    for (let i = 0; i < 200; i++) {
+    writeProcess(pid, JSON.stringify({ id: 3, method: "account/rateLimits/read" }));
+    let account = null, usage = null;
+    for (let i = 0; i < 200 && (account === null || usage === null); i++) {
       const line = await readProcess(pid);
       if (line === null) break;
       let m;
       try { m = JSON.parse(line); } catch { continue; }
-      if (m.id !== 2) continue;
-      const a = m.result?.account;
-      if (!a) return { none: true };
-      if (a.type === "apiKey") return { email: null, plan: "API key" };
-      return { email: a.email ?? null, plan: plan(a.planType) };
+      if (m.id === 2) {
+        const a = m.result?.account;
+        account = !a ? { none: true } : a.type === "apiKey" ? { email: null, plan: "API key" } : { email: a.email ?? null, plan: plan(a.planType) };
+        if (account.none) break;
+      } else if (m.id === 3) {
+        usage = codexLimits(m.result?.rateLimits);
+      }
     }
-    return { none: true };
+    return { ...(account ?? { none: true }), usage: usage ?? [] };
   } finally {
     stopProcess(pid);
   }
+}
+
+// Claude 계정 바꾸기입니다. claude auth login 이 브라우저를 열고, 브라우저에서 로그인을 마치면 끝납니다.
+// 돌려주는 것: { done: Promise<{ ok, error }>, cancel() }. 취소하면 { ok: false, error: null } 입니다.
+export function claudeLogin() {
+  const pid = startProcess("claude", ["auth", "login"], { cwd: home() });
+  let canceled = false;
+  const done = (async () => {
+    let said = "";
+    try {
+      for (;;) {
+        const line = await readProcess(pid);
+        if (line === null) break;
+        said += `${line}\n`;
+      }
+      if (canceled) return { ok: false, error: null };
+      if (/Login successful/i.test(said)) return { ok: true, error: null };
+      return { ok: false, error: firstLine(processErrors(pid)) || firstLine(said.trim().split("\n").pop() ?? "") || "claude auth login failed" };
+    } finally {
+      stopProcess(pid);
+    }
+  })();
+  return { done, cancel: () => { canceled = true; stopProcess(pid); } };
+}
+
+// Codex 계정 바꾸기입니다. 앱 서버에 account/login/start 를 보내 받은 주소를 open(url) 으로 브라우저에 열고,
+// account/login/completed 를 기다립니다. 돌려주는 것은 claudeLogin 과 같습니다.
+export function codexLogin(open) {
+  const pid = startProcess("codex", ["app-server"], { cwd: home() });
+  let canceled = false, loginId = null;
+  const done = (async () => {
+    try {
+      writeProcess(pid, JSON.stringify({ id: 1, method: "initialize", params: { clientInfo: { name: "herdr", title: "Herdr", version: "1" }, capabilities: null } }));
+      writeProcess(pid, JSON.stringify({ method: "initialized" }));
+      writeProcess(pid, JSON.stringify({ id: 2, method: "account/login/start", params: { type: "chatgpt" } }));
+      for (;;) {
+        const line = await readProcess(pid);
+        if (line === null) return { ok: false, error: canceled ? null : firstLine(processErrors(pid)) || "codex app-server ended" };
+        let m;
+        try { m = JSON.parse(line); } catch { continue; }
+        if (m.id === 2) {
+          if (m.error) return { ok: false, error: m.error.message ?? "account/login/start failed" };
+          loginId = m.result?.loginId ?? null;
+          if (canceled) cancelCodex(pid, loginId);
+          else if (m.result?.authUrl) open(m.result.authUrl);
+        } else if (m.method === "account/login/completed") {
+          const ok = Boolean(m.params?.success);
+          return { ok, error: ok || canceled ? null : m.params?.error ?? "login failed" };
+        }
+      }
+    } finally {
+      stopProcess(pid);
+    }
+  })();
+  return {
+    done,
+    cancel: () => {
+      canceled = true;
+      if (loginId) cancelCodex(pid, loginId);
+    },
+  };
+}
+
+function cancelCodex(pid, loginId) {
+  if (!writeProcess(pid, JSON.stringify({ id: 3, method: "account/login/cancel", params: { loginId } }))) stopProcess(pid);
+}
+
+// rateLimits 의 primary · secondary 창(분 단위 길이, 쓴 비율, 초 단위 초기화 시각)을 [{label, percent, resets(ms)}] 로 바꿉니다.
+function codexLimits(rl) {
+  return [rl?.primary, rl?.secondary].filter(w => w && typeof w.usedPercent === "number").map(w => ({
+    label: w.windowDurationMins === 10080 ? "Weekly" : w.windowDurationMins ? `${Math.round(w.windowDurationMins / 60)}-hour` : "Limit",
+    percent: w.usedPercent,
+    resets: w.resetsAt ? w.resetsAt * 1000 : null,
+  }));
 }

@@ -522,6 +522,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(crate) readonly: bool,
     pub(crate) text_align: TextAlign,
     pub(super) masked: bool,
+    /// HERDR (B32): see [`Self::set_files_paste_other`].
+    pub(super) files_paste_other: bool,
     pub(super) clean_on_escape: bool,
     pub(super) submit_on_enter: bool,
     /// Overrides for [`Self::text_input_configuration`].
@@ -1051,6 +1053,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             readonly: false,
             text_align: TextAlign::Left,
             masked: false,
+            files_paste_other: false,
             clean_on_escape: false,
             submit_on_enter: false,
             input_action: None,
@@ -1801,6 +1804,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.blink_cursor.update(cx, |cursor, cx| {
             cursor.start(cx);
         });
+    }
+
+    /// HERDR (B32): when on, pasting copied files (Finder) emits
+    /// [`InputEvent::PasteWithoutText`] instead of inserting their names.
+    pub fn set_files_paste_other(&mut self, on: bool) {
+        self.files_paste_other = on;
     }
 
     /// HERDR: Give up the keyboard when the field or one of its descendants has focus.
@@ -3503,7 +3512,13 @@ impl<M: InputModeKind> InputBaseState<M> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(mut new_text) = clipboard.text().filter(|text| !text.is_empty()) else {
+        // HERDR (B32): copied files (Finder) carry their bare names as text; an input that opted
+        // in hands them to the host like an image instead of pasting the names.
+        let copied_files = self.files_paste_other
+            && clipboard.entries().iter().any(|entry| {
+                matches!(entry, gpui::ClipboardEntry::ExternalPaths(paths) if !paths.paths().is_empty())
+            });
+        let Some(mut new_text) = clipboard.text().filter(|text| !text.is_empty() && !copied_files) else {
             // HERDR: let the host inspect non-text clipboard items (e.g. images).
             cx.emit(InputEvent::PasteWithoutText);
             return;
@@ -14493,6 +14508,48 @@ mod herdr_input_tests {
         vcx.run_until_parked();
         assert_eq!(fired.get(), 1);
         assert_eq!(state.read_with(vcx, |s, _| s.value()), "keep");
+    }
+
+    // HERDR (B32)
+    #[gpui::test]
+    fn copied_files_reach_paste_other_only_when_opted_in(cx: &mut TestAppContext) {
+        use gpui::{ClipboardEntry, ClipboardString, ExternalPaths};
+
+        cx.update(crate::init);
+        let fired = Rc::new(Cell::new(0usize));
+        let fired_cb = fired.clone();
+        let (state, vcx) = cx.add_window_view(|window, cx| {
+            let state = crate::input::InputState::new(window, cx);
+            cx.subscribe(&cx.entity(), move |_, _, event: &InputEvent, _| {
+                if matches!(event, InputEvent::PasteWithoutText) {
+                    fired_cb.set(fired_cb.get() + 1);
+                }
+            })
+            .detach();
+            state
+        });
+        // Finder puts the bare name next to the paths.
+        let files = || ClipboardItem {
+            entries: vec![
+                ClipboardEntry::String(ClipboardString::new("a.pdf".into())),
+                ClipboardEntry::ExternalPaths(ExternalPaths(vec![std::path::PathBuf::from("/tmp/a.pdf")].into())),
+            ],
+        };
+        vcx.update(|window, cx| state.update(cx, |state, cx| state.insert_clipboard(files(), window, cx)));
+        vcx.run_until_parked();
+        assert_eq!(fired.get(), 0);
+        assert_eq!(state.read_with(vcx, |s, _| s.value()), "a.pdf");
+
+        vcx.update(|window, cx| {
+            state.update(cx, |state, cx| {
+                state.set_value("", window, cx);
+                state.set_files_paste_other(true);
+                state.insert_clipboard(files(), window, cx);
+            })
+        });
+        vcx.run_until_parked();
+        assert_eq!(fired.get(), 1);
+        assert_eq!(state.read_with(vcx, |s, _| s.value()), "");
     }
 
     #[gpui::test]

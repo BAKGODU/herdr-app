@@ -73,6 +73,8 @@ export function paneId() { return "pe-test"; }
 export function quitting() { return false; }
 export function window() { return { platform: process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux" }; }
 export function clipboardImages() { return globalThis.CLIPBOARD_IMAGES ?? []; }
+export function clipboardFiles() { return globalThis.CLIPBOARD_FILES ?? []; }
+export function droppedFiles() { return { images: [], files: [] }; }
 export function panes() { return globalThis.PANES ?? []; }
 
 export function writeProcess(id, line) {

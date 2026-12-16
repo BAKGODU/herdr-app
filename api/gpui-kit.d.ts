@@ -21470,7 +21470,7 @@ declare module "gpui-base" {
     value(): string;
     /** Plain text, or a content snapshot to restore its tokens as well. */
     set_value(next: string | InputContent): void;
-    /** `change`, `submit`, `focus`, `blur`, or `paste_other`: a paste found no text (an image, say). */
+    /** `change`, `submit`, `focus`, `blur`, or `paste_other`: a paste found no text (an image, say) or copied files. */
     on(event: "change" | "submit" | "focus" | "blur" | "paste_other", handler: (event: InputEvent, cx: Context) => void): boolean;
     /**
      * How much one step moves the value in a `NumberInput`. Default is 1;
@@ -21547,7 +21547,7 @@ declare module "gpui-base" {
     value(): string;
     /** Plain text, or a content snapshot to restore its tokens as well. */
     set_value(next: string | InputContent): void;
-    /** `change`, `submit`, `focus`, `blur`, or `paste_other`: a paste found no text (an image, say). */
+    /** `change`, `submit`, `focus`, `blur`, or `paste_other`: a paste found no text (an image, say) or copied files. */
     on(event: "change" | "submit" | "focus" | "blur" | "paste_other", handler: (event: InputEvent, cx: Context) => void): boolean;
     /** Shows this many rows. */
     set_rows(rows: number): void;

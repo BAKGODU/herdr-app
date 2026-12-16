@@ -4,7 +4,7 @@
 // 이 파일은 항목을 그립니다. 탭을 닫으면 중계를 끝내고, 앱을 끄면 중계를 두었다가 다시 켤 때 다시 붙습니다.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle, InputState, Input, NumberInput } from "gpui-base";
-import { theme, props, panes, spaces, run, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages } from "herdr";
+import { theme, props, panes, spaces, run, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, droppedFiles } from "herdr";
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { fence, tail, raw, diffLines, tint } from "./common.js";
@@ -43,11 +43,18 @@ export default class Chat extends View {
     this.started = false;
     this.menu = null;
     this.follow = true;
+    this.stick = true;
+    this.lastY = 0;
     this.input = TextareaState.new({ placeholder: p.agent === "codex" ? "Ask Codex" : "Ask Claude", submit_on_enter: true });
     this.input.set_auto_grow(1, 12);
     this.input.on("submit", (e, cx) => { if (!e.shift) this.submit(cx); });
-    // 글이 아닌 붙여 넣기(스크린샷 · 복사한 그림 파일)는 보낼 그림으로 붙입니다.
+    // 글이 아닌 붙여 넣기는 첨부로 붙입니다. 스크린샷 · 그림 파일은 그림으로, 그 밖의 복사한 파일 · 폴더는 경로로 보냅니다.
     this.images = [];
+    this.files = [];
+    // 입력 칸 아래 상태 줄의 값입니다. 생각 수준 이름, 문맥 사용량 {percent, used, max}, 돌고 있는 작업 목록입니다.
+    this.effortLabel = null;
+    this.ctx = null;
+    this.tasks = [];
     this.input.on("paste_other", (_e, cx) => this.paste(cx));
     this.inputFocused = true;
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
@@ -92,9 +99,9 @@ export default class Chat extends View {
       if (info.title) this.title = info.title;
       try {
         await this.chat.attach(cx, info, true);
-        this.follow = true;
         if (handed) this.save();
         this.retitle();
+        await this.pin(cx);
         return;
       } catch (e) {
         this.notice(`Could not reattach to ${info.name}: ${e?.message ?? e}`, "dim");
@@ -106,9 +113,20 @@ export default class Chat extends View {
       this.retitle();
       await this.chat.resume(String(p.resume), cx);
       this.save();
+      await this.pin(cx);
       return;
     }
     await this.chat.start(cx);
+  }
+
+  // 불러온 글(마크다운)은 그린 뒤에 해석되어 몇 화면에 걸쳐 높이가 늘어납니다. 그동안 다시 그려 맨 아래에 맞춥니다.
+  async pin(cx, ms = 1500) {
+    this.follow = true;
+    for (const until = Date.now() + ms; Date.now() < until && this.stick;) {
+      cx.notify();
+      await cx.sleep(100);
+    }
+    cx.notify();
   }
 
   // tab.new {mod: "chat", props: {agent, task}} 로 열면 준비되는 대로 첫 질문을 보냅니다.
@@ -244,8 +262,36 @@ export default class Chat extends View {
     this.attention("ask");
   }
 
+  effort(label) {
+    this.effortLabel = label;
+  }
+
+  context(usage) {
+    this.ctx = usage;
+  }
+
+  // 작업(백그라운드 명령 · 하위 에이전트)이 시작 · 끝났습니다. 같은 작업이 두 번 와도 하나로 둡니다.
+  taskStarted(task) {
+    if (!this.tasks.some(x => x.id === task.id)) this.tasks.push({ ...task, started: Date.now() });
+  }
+
+  taskEnded(id) {
+    this.tasks = this.tasks.filter(x => x.id !== id);
+    if (!this.tasks.length && this.menu === "tasks") this.menu = null;
+  }
+
+  // 돌고 있는 백그라운드 작업의 전체 목록입니다. 목록에 없는 백그라운드 작업은 끝난 것으로 봅니다.
+  backgroundTasks(list) {
+    const ids = new Set(list.map(x => x.id));
+    this.tasks = this.tasks.filter(x => !x.background || ids.has(x.id));
+    for (const x of list) this.taskStarted({ ...x, background: true });
+    if (!this.tasks.length && this.menu === "tasks") this.menu = null;
+  }
+
   done(summary) {
     this.busy = false;
+    // 턴 안에서 돈 작업(하위 에이전트 등)은 턴과 함께 끝납니다. 백그라운드 작업만 남깁니다.
+    this.tasks = this.tasks.filter(x => x.background);
     if (summary) this.notice(summary, "meta");
     this.attention("done");
   }
@@ -253,6 +299,7 @@ export default class Chat extends View {
   exited(errors, cx) {
     this.busy = false;
     this.started = true;
+    this.tasks = [];
     this.settle();
     const last = errors.split("\n").slice(-12).join("\n").trim();
     if (last) this.add({ kind: "notice", text: last, tone: "error", raw: true });
@@ -277,10 +324,12 @@ export default class Chat extends View {
   submit(cx) {
     const text = this.input.value().trim();
     const images = this.images;
-    if ((!text && !images.length) || !this.started || this.remote) return;
+    const files = this.files;
+    if ((!text && !images.length && !files.length) || !this.started || this.remote) return;
     this.input.set_value("");
     this.images = [];
-    this.add({ kind: "user", text, images: images.map(i => i.path) });
+    this.files = [];
+    this.add({ kind: "user", text, images: images.map(i => i.path), files });
     this.busy = true;
     this.follow = true;
     this.menu = null;
@@ -289,16 +338,37 @@ export default class Chat extends View {
       this.title = `${this.chat.name}: ${short(text)}`;
       this.save();
     }
-    this.launch(cx, cx => this.chat.send(text, cx, images));
+    this.launch(cx, cx => this.chat.send(text, cx, images, files));
     this.retitle();
     cx.notify();
   }
 
   paste(cx) {
-    let got = [];
-    try { got = clipboardImages(); } catch (e) { this.notice(`paste: ${e?.message ?? e}`, "error"); }
-    if (!got.length) return;
-    this.images.push(...got);
+    let got = [], files = [];
+    try {
+      got = clipboardImages();
+      files = clipboardFiles();
+    } catch (e) {
+      this.notice(`paste: ${e?.message ?? e}`, "error");
+    }
+    this.attach(got, files, cx);
+  }
+
+  // 끌어다 놓은 파일입니다. 그림은 그림으로, 그 밖의 파일 · 폴더는 첨부로 받습니다.
+  drop(paths, cx) {
+    let got = { images: [], files: [] };
+    try {
+      got = droppedFiles(paths ?? []);
+    } catch (e) {
+      this.notice(`drop: ${e?.message ?? e}`, "error");
+    }
+    this.attach(got.images, got.files, cx);
+  }
+
+  attach(images, files, cx) {
+    if (!images.length && !files.length) return;
+    for (const i of images) if (!this.images.some(x => x.path === i.path)) this.images.push(i);
+    for (const f of files) if (!this.files.some(x => x.path === f.path)) this.files.push(f);
     this.input.focus();
     cx.notify();
   }
@@ -360,6 +430,22 @@ export default class Chat extends View {
 
   openMenu(name, cx) {
     this.menu = this.menu === name ? null : name;
+    if (this.menu === "tasks") this.tick(cx);
+    cx.notify();
+  }
+
+  // 작업 목록이 열려 있는 동안 1초마다 다시 그려 걸린 시간을 늘립니다.
+  tick(cx) {
+    cx.timer.after(1000, cx => {
+      if (this.menu !== "tasks") return;
+      cx.notify();
+      this.tick(cx);
+    });
+  }
+
+  stopTask(task, cx) {
+    this.chat.stopTask?.(task.id);
+    task.stopping = true;
     cx.notify();
   }
 
@@ -404,10 +490,11 @@ export default class Chat extends View {
     run("tab.rename", { id: this.tab, name: names.length > 1 ? names.filter(Boolean).join(" | ") : name });
   }
 
-  // 이 탭을 보고 있지 않을 때만 시스템 알림을 띄웁니다.
+  // 다른 앱을 보고 있을 때만 시스템 알림을 띄웁니다. 앱 안에서는 앱이 중계 상태로 토스트 · 소리를 냅니다(src/window.rs 의 alert).
+  // 중계 없이 띄운 대화(윈도우)는 앱이 상태를 모르므로, 이 탭을 보고 있지 않으면 띄웁니다.
   attention(kind) {
     const mine = this.pane ? panes().find(x => x.pane === this.pane) : panes().find(x => x.tab === this.tab && x.mod === "chat");
-    if (window()?.active && mine?.focused) return;
+    if (window()?.active && (mine?.focused || this.chat.relay)) return;
     systemNotify({ tag: `chat-${this.tab ?? this.keys}`, title: this.title, body: kind === "ask" ? "Needs your approval" : "Finished" });
   }
 
@@ -433,14 +520,19 @@ export default class Chat extends View {
       if (row) rows.push(row);
     }
     if (this.busy && !this.waiting()) rows.push(div().text_size(12).text_color(t.dim).child("Working…"));
-    // 맨 아래를 보고 있었으면 새 줄이 생겨도 맨 아래에 둡니다.
+    // 맨 아래를 따라가는 중이면 새 줄 · 늘어난 글을 따라 내려갑니다. 사용자가 위로 굴리면 멈추고, 다시 맨 아래로 오면 이어 갑니다.
     const off = this.scroll.offset(), view = this.scroll.viewport_size(), all = this.scroll.content_size();
-    if (this.follow || off.y + view.height >= all.height - 24) this.scroll.scroll_to_item(rows.length);
+    const bottom = off.y + view.height >= all.height - 24;
+    if (this.follow || bottom) this.stick = true;
+    else if (off.y < this.lastY - 1) this.stick = false;
+    if (this.stick) this.scroll.scroll_to_item(rows.length);
+    this.lastY = off.y;
     this.follow = false;
     return v_flex().id("chat").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
+      .on_drop((e, cx) => this.drop(e.paths, cx))
       .size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
       .child(this.header(t))
-      .when(this.menu !== null, el => el.child(this.menuView(t)))
+      .when(this.menu === "model" || this.menu === "mode", el => el.child(this.menuView(t)))
       .child(v_flex().id("chat-log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).px(16).py(12).gap(10)
         .children(rows)
         .child(div().h(1).flex_none()))
@@ -517,11 +609,13 @@ export default class Chat extends View {
         // 다른 에이전트가 보낸 글(<hc from="t3 lead">…</hc>)은 보낸 쪽을 위에 적습니다.
         const env = envelope(e.text);
         const pics = e.images ?? [];
+        const files = e.files ?? [];
         return v_flex().w_full().px(11).py(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(env ? t.accent : t.border)
           .when(Boolean(env), el => el.child(div().text_size(11).text_color(t.dim).child(`From ${env.from}`)))
           .when(pics.length > 0, el => el.child(h_flex().gap(6).flex_wrap().children(pics.map((path, i) => div().id(`pic-${e.key}-${i}`)
             .size(96).rounded(6).overflow_hidden().border_1().border_color(t.border).bg(t.background).child(image(path).size_full())))))
           .when(!pics.length && e.pictures > 0, el => el.child(div().text_size(11).text_color(t.dim).child(`${e.pictures} images attached`)))
+          .when(files.length > 0, el => el.child(h_flex().gap(6).flex_wrap().children(files.map((f, i) => fileChip(t, `ufile-${e.key}-${i}`, f)))))
           .when(Boolean(e.text), el => el.child(md("u", (env?.text ?? e.text).replace(/\n/g, "  \n"))));
       }
       case "assistant":
@@ -657,14 +751,59 @@ export default class Chat extends View {
       .child(div().id(`att-x-${i}`).absolute().top(2).right(2).size(16).rounded(8).flex().items_center().justify_center()
         .bg(t.chrome).border_1().border_color(t.border).text_size(10).text_color(t.foreground).cursor_pointer()
         .on_click((_e, cx) => { this.images.splice(i, 1); cx.notify(); }).child("×"))));
+    const files = h_flex().gap(6).flex_wrap().children(this.files.map((f, i) => fileChip(t, `file-${i}`, f, cx => { this.files.splice(i, 1); cx.notify(); })));
     return v_flex().flex_none().px(12).pt(8).pb(10).gap(6).border_t_1().border_color(t.border).bg(t.chrome)
+      .when(this.menu === "tasks" && this.tasks.length > 0, el => el.child(this.tasksView(t)))
       .when(this.images.length > 0, el => el.child(pics))
+      .when(this.files.length > 0, el => el.child(files))
       .child(Textarea.new(this.input).w_full().px(10).py(7).rounded(9).border_1()
         .border_color(this.inputFocused ? t.accent : t.input).bg(t.background).text_size(13).text_color(t.foreground))
       .child(h_flex().gap(8).items_center()
+        .children(this.status(t))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(hint))
         .when(this.busy, el => el.child(stop))
         .child(send));
+  }
+
+  // 입력 칸 아래 상태입니다. 문맥 사용량, 돌고 있는 작업 수(누르면 목록), 생각 수준을 VS Code 확장처럼 둡니다.
+  status(t) {
+    const out = [];
+    const c = this.ctx;
+    if (c && typeof c.percent === "number") {
+      const pct = Math.max(0, Math.min(100, Math.round(c.percent)));
+      const color = pct >= 90 ? t.ansi1 : pct >= 75 ? t.ansi3 : t.dim;
+      out.push(h_flex().id("chat-context").flex_none().gap(5).items_center().text_size(11).text_color(color)
+        .child(div().w(28).h(4).rounded(2).bg(t.border).overflow_hidden().child(div().h_full().w(Math.max(1, pct * 28 / 100)).bg(color)))
+        .child(`Context ${pct}%`));
+    }
+    if (this.tasks.length) {
+      const open = this.menu === "tasks";
+      out.push(h_flex().id("chat-tasks").h(20).px(6).flex_none().items_center().rounded(5).cursor_pointer()
+        .text_size(11).text_color(open ? t.foreground : t.accent).when(open, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+        .on_click((_e, cx) => this.openMenu("tasks", cx))
+        .child(this.tasks.length === 1 ? "1 task" : `${this.tasks.length} tasks`));
+    }
+    if (this.effortLabel) out.push(div().flex_none().text_size(11).text_color(t.dim).child(`Effort ${this.effortLabel}`));
+    return out;
+  }
+
+  // 돌고 있는 작업 목록입니다. 종류 · 설명 · 걸린 시간과 중지 단추를 둡니다.
+  tasksView(t) {
+    const now = Date.now();
+    const elapsed = ms => {
+      const s = Math.max(0, Math.floor(ms / 1000));
+      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    };
+    return v_flex().id("chat-task-list").w_full().max_h(200).overflow_y_scrollbar().py(4).rounded(8).border_1().border_color(t.border).bg(t.background)
+      .children(this.tasks.map((task, i) => h_flex().id(`task-${i}`).px(9).py(4).gap(8).items_center().text_size(12)
+        .child(div().flex_none().px(5).rounded(4).border_1().border_color(t.border).text_size(10.5).text_color(t.dim)
+          .child(task.kind === "local_agent" ? "Agent" : task.kind === "local_bash" ? "Command" : task.kind || "Task"))
+        .child(div().flex_1().min_w(0).truncate().child(raw(task.description || task.agent || task.id)))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(elapsed(now - task.started)))
+        .child(h_flex().id(`task-stop-${i}`).h(22).px(8).flex_none().items_center().rounded(5).border_1().border_color(t.input).bg(t.raised)
+          .text_size(11).text_color(task.stopping ? t.dim : t.foreground)
+          .when(!task.stopping, el => el.cursor_pointer().hover(s => s.opacity(0.88)).on_click((_e, cx) => this.stopTask(task, cx)))
+          .child(task.stopping ? "Stopping…" : "Stop"))));
   }
 }
 
@@ -677,6 +816,17 @@ function envelope(text) {
 function short(text) {
   const line = String(text).split("\n").find(l => l.trim())?.trim() ?? "";
   return line.length > 24 ? `${line.slice(0, 24)}…` : line;
+}
+
+// 붙인 파일 · 폴더 하나를 이름으로 보입니다. remove 를 주면 지우는 단추를 답니다.
+function fileChip(t, id, file, remove) {
+  const name = file.path.split(/[\\/]/).filter(Boolean).pop() ?? file.path;
+  return h_flex().id(id).h(26).max_w(240).pl(8).pr(remove ? 4 : 8).gap(6).items_center().rounded(6).border_1().border_color(t.border).bg(t.background)
+    .text_size(11.5)
+    .child(div().flex_none().text_color(t.dim).child(file.folder ? "▸" : "≡"))
+    .child(div().min_w(0).truncate().child(raw(file.folder ? `${name}/` : name)))
+    .when(Boolean(remove), el => el.child(div().id(`${id}-x`).size(16).flex_none().rounded(8).flex().items_center().justify_center()
+      .cursor_pointer().text_size(10).text_color(t.dim).hover(s => s.bg(t.hover)).on_click((_e, cx) => remove(cx)).child("×")));
 }
 
 // 지금 초점이 있는 대화 창입니다. 탭을 새로 열거나 입력할 때는 이 탭의 창입니다.

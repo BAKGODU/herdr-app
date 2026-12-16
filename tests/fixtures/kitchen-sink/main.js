@@ -152,6 +152,8 @@ import {
   paneId,
   quitting,
   clipboardImages,
+  clipboardFiles,
+  droppedFiles,
   writeProcess,
   readProcess,
   processErrors,
@@ -520,6 +522,8 @@ export default class KitchenSink extends View {
       void paneId();
       void quitting();
       void clipboardImages();
+      void clipboardFiles();
+      void droppedFiles([]);
       await localStorage.flush();
       this.events.push("async-done");
       acx.notify(this.childEntity);

@@ -1779,7 +1779,13 @@ fn materialize_media_component(
         Component::Image(path) => {
             warn_unhonoured_a11y(&behavior, "image", &[]);
             // HERDR: animated images need an identity to retain their frame state.
-            let mut source = gpui::ImageSource::from(path);
+            // HERDR 한국어 판: 절대 경로는 디스크의 파일로 읽습니다(대화 탭에 붙인 그림의 미리보기).
+            // 글자 그대로 넘기면 GPUI 가 `://` 없는 글자를 앱에 묶인 그림 이름으로 보아 빈 칸이 됩니다.
+            let mut source = if std::path::Path::new(&path).is_absolute() {
+                gpui::ImageSource::from(std::path::Path::new(&path))
+            } else {
+                gpui::ImageSource::from(path)
+            };
             if let gpui::ImageSource::Resource(gpui::Resource::Embedded(path)) = &mut source {
                 *path = crate::AppAssets::cache_key(path);
             }

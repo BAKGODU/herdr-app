@@ -6,12 +6,19 @@ import { v_flex, h_flex } from "gpui-base";
 import { spaces, run, openOverlay, layout, home, focused, panes } from "herdr";
 import { when, raw } from "./common.js";
 import { saved, markMoving } from "./relay.js";
-import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount } from "./sessions.js";
+import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeUsage, claudeLogin, codexLogin } from "./sessions.js";
 
 // 목록은 30초, 상태(점)는 4초마다 다시 읽습니다. 패널이 보일 때만 읽습니다.
 const LIST_MS = 30000;
 const STATUS_MS = 4000;
+// 계정 · 사용량은 처음, ↻, 그리고 패널이 보이는 동안 5분마다 읽습니다.
+const ACCOUNT_MS = 300000;
 const DOT = { working: "⋯", blocked: "●", done: "✓", idle: "", error: "✗" };
+// 에이전트마다 이름 · 아이콘 · 색입니다. 색은 아이콘의 색(Claude 주황, Codex 파랑)이고, 두 에이전트를 한눈에 가르려고 씁니다.
+const AGENTS = {
+  claude: { name: "Claude", icon: "icons/claude.svg", color: "#D97757" },
+  codex: { name: "Codex", icon: "icons/codex.svg", color: "#7A9DFF" },
+};
 
 export class SessionPanel {
   constructor(view, cx) {
@@ -24,9 +31,13 @@ export class SessionPanel {
     this.collapsed = new Map();
     this.hovered = null;
     this.listAt = 0;
-    // 로그인한 계정입니다. 처음과 ↻ 를 눌렀을 때만 읽습니다.
+    // 로그인한 계정과 사용량 한도입니다. 읽는 중에는 다시 읽지 않습니다.
     this.accounts = { claude: null, codex: null };
+    this.usage = { claude: [], codex: [] };
     this.accountsAt = 0;
+    this.reading = 0;
+    // 계정 바꾸기입니다: 에이전트 → { cancel } (브라우저 로그인을 기다리는 중) 또는 { error }(실패, 잠깐 보입니다).
+    this.login = { claude: null, codex: null };
     cx.spawn(async cx => {
       for (;;) {
         if (this.shown()) await this.refresh(cx).catch(() => {});
@@ -48,14 +59,48 @@ export class SessionPanel {
   }
 
   // 계정은 목록과 따로 읽어, 느리거나 실패해도 목록을 막지 않습니다.
-  accountsLater(cx) {
+  accountsLater(cx, again = false) {
+    if (this.reading && !again) return;
     this.accountsAt = Date.now();
-    claudeAccount().then(a => { this.accounts.claude = a; cx.notify(); }, () => { this.accounts.claude = { failed: true }; cx.notify(); });
-    codexAccount().then(a => { this.accounts.codex = a; cx.notify(); }, () => { this.accounts.codex = { failed: true }; cx.notify(); });
+    this.reading += 3;
+    const end = () => { this.reading--; cx.notify(); };
+    claudeAccount().then(a => { this.accounts.claude = a; }, () => { this.accounts.claude = { failed: true }; }).then(end);
+    claudeUsage().then(u => { this.usage.claude = u; }, () => {}).then(end);
+    codexAccount().then(a => { this.accounts.codex = a; this.usage.codex = a.usage ?? []; }, () => { this.accounts.codex = { failed: true }; }).then(end);
+  }
+
+  // 계정을 바꿉니다. 로그아웃하지 않고 브라우저에서 새로 로그인해 덮어쓰므로, 취소하면 지금 계정이 남습니다.
+  // 이미 열린 대화는 시작할 때의 로그인으로 돌 수 있어, 새 계정은 새 대화부터 확실합니다.
+  switchAccount(kind, cx) {
+    if (this.login[kind]?.cancel) return;
+    cx.spawn(async cx => {
+      const flow = kind === "claude" ? claudeLogin() : codexLogin(url => cx.open_url(url));
+      const mine = { cancel: flow.cancel };
+      this.login[kind] = mine;
+      cx.notify();
+      const r = await flow.done.catch(e => ({ ok: false, error: e?.message ?? String(e) }));
+      if (this.login[kind] !== mine) return;
+      this.login[kind] = r.error ? { error: r.error } : null;
+      if (r.ok) this.accountsLater(cx, true);
+      cx.notify();
+      if (r.error) {
+        await cx.sleep(8000);
+        if (this.login[kind]?.error === r.error) {
+          this.login[kind] = null;
+          cx.notify();
+        }
+      }
+    });
+  }
+
+  cancelLogin(kind, cx) {
+    this.login[kind]?.cancel?.();
+    this.login[kind] = null;
+    cx.notify();
   }
 
   async refresh(cx, force = false) {
-    if (force || !this.accountsAt) this.accountsLater(cx);
+    if (force || Date.now() - this.accountsAt > ACCOUNT_MS) this.accountsLater(cx);
     const folder = this.space()?.folder ?? home();
     const stale = force || folder !== this.folder || Date.now() - this.listAt > LIST_MS;
     if (stale) {
@@ -148,21 +193,60 @@ export class SessionPanel {
         .child(button("new-claude", "+ Claude", () => this.fresh("claude")))
         .child(button("new-codex", "+ Codex", () => this.fresh("codex")))
         .child(button("reload", "↻", cx => this.refresh(cx, true))))
-      .child(v_flex().id("chat-sessions-list").flex_1().min_h(0).overflow_y_scrollbar().py(4).children(rows));
+      .child(v_flex().id("chat-sessions-list").flex_1().min_h(0).overflow_y_scrollbar().py(4).children(rows))
+      .when(this.usage.claude.length + this.usage.codex.length > 0, el => el.child(this.usageView(t)));
   }
 
-  // 머리줄 오른쪽에 그 에이전트가 쓰는 계정과 요금제를 적습니다.
-  heading(t, icon, text, account) {
-    const who = !account ? null
-      : account.none ? "Not logged in"
-      : account.failed ? null
-      : !account.email && account.plan === "API key" ? "API key"
-      : raw([account.email, account.plan].filter(Boolean).join(" · "));
-    return h_flex().px(12).pt(10).pb(4).gap(6).items_center()
-      .child(image(icon).size(13).flex_none())
-      .child(div().flex_none().text_size(11.5).font_medium().text_color(t.dim).child(text))
-      .when(Boolean(who), el => el.child(div().flex_1()).child(div().min_w(0).truncate().text_size(10.5)
-        .text_color(account?.none ? t.ansi1 : t.dim).child(who)));
+  // 맨 아래에 에이전트마다 사용량 한도를 막대로 보입니다(쓴 비율과 초기화 시각).
+  usageView(t) {
+    const pad = n => String(n).padStart(2, "0");
+    const stamp = ms => {
+      const d = new Date(ms);
+      return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    };
+    const limit = (key, l, base) => {
+      const pct = Math.max(0, Math.min(100, Math.round(l.percent)));
+      const color = pct >= 90 ? t.ansi1 : pct >= 75 ? t.ansi3 : base;
+      return v_flex().id(`usage-${key}`).gap(3)
+        .child(h_flex().gap(6).items_center().text_size(11)
+          .child(div().flex_none().text_color(t.dim).child(l.label))
+          .child(div().flex_1())
+          .when(Boolean(l.resets), el => el.child(div().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(`Resets ${stamp(l.resets)}`)))
+          .child(div().flex_none().font_medium().child(`${pct}%`)))
+        .child(div().w_full().h(4).rounded(2).bg(t.border).overflow_hidden().child(div().h_full().w(`${Math.max(1, pct)}%`).bg(color)));
+    };
+    // 에이전트마다 칸을 나누고, 머리에 이름(에이전트 색)과 그 한도를 쓰는 계정 · 요금제를 적습니다.
+    const card = kind => {
+      const a = AGENTS[kind], who = whoText(this.accounts[kind]);
+      return v_flex().id(`usage-${kind}`).px(10).py(8).gap(6).rounded(8).border_1().border_color(t.border).bg(t.background)
+        .child(h_flex().gap(6).items_center()
+          .child(image(a.icon).size(14).flex_none())
+          .child(div().flex_none().text_size(12).font_semibold().text_color(a.color).child(a.name))
+          .when(Boolean(who), el => el.child(div().flex_1()).child(div().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(who))))
+        .children(this.usage[kind].map((l, i) => limit(`${kind}-${i}`, l, a.color)));
+    };
+    return v_flex().id("chat-usage").flex_none().px(10).pt(8).pb(10).gap(8).border_t_1().border_color(t.border).bg(t.chrome)
+      .child(div().px(2).text_size(11).text_color(t.dim).child("Usage"))
+      .children(["claude", "codex"].filter(kind => this.usage[kind].length).map(card));
+  }
+
+  // 에이전트 묶음의 머리줄입니다. 이름은 에이전트 색으로 적고, 오른쪽에 쓰는 계정과 요금제를 적습니다.
+  // 둘째 묶음(Codex)은 위에 선을 그어 앞 묶음과 나눕니다.
+  // 오른쪽 끝에는 계정 바꾸기(로그인 안 됐으면 로그인) 단추를 두고, 브라우저 로그인을 기다리는 동안은 취소 단추를 둡니다.
+  heading(t, kind, account, divided = false) {
+    const a = AGENTS[kind], who = whoText(account), login = this.login[kind];
+    const text = login?.cancel ? "Waiting for browser sign-in…" : login?.error ? raw(login.error) : who;
+    const tone = login?.error || (!login && account?.none) ? t.ansi1 : t.dim;
+    const link = (id, label, action) => h_flex().id(id).h(20).px(6).flex_none().items_center().rounded(5).cursor_pointer()
+      .text_size(10.5).text_color(t.dim).border_1().border_color(t.border).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => action(cx)).child(label);
+    return h_flex().px(12).pt(10).pb(5).gap(6).items_center()
+      .when(divided, el => el.mt(8).border_t_1().border_color(t.border).pt(12))
+      .child(image(a.icon).size(15).flex_none())
+      .child(div().flex_none().text_size(12.5).font_semibold().text_color(a.color).child(a.name))
+      .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(tone).when(Boolean(text), el => el.child(text)))
+      .child(login?.cancel ? link(`login-cancel-${kind}`, "Cancel", cx => this.cancelLogin(kind, cx))
+        : link(`login-${kind}`, account?.none ? "Log in" : "Switch account", cx => this.switchAccount(kind, cx)));
   }
 
   group(t, key, label, items, collapsed, raw_label = false) {
@@ -209,7 +293,7 @@ export class SessionPanel {
     const byId = new Map(list.map(x => [x.id, { ...x, unread: vs.unread.includes(x.id) }]));
     const hidden = new Set(vs.hidden);
     const grouped = new Set();
-    const rows = [this.heading(t, "icons/claude.svg", "Claude", this.accounts.claude)];
+    const rows = [this.heading(t, "claude", this.accounts.claude)];
     for (const g of vs.groups) {
       const items = (g.sessionIds ?? []).map(id => byId.get(id)).filter(x => x && !hidden.has(x.id));
       for (const x of items) grouped.add(x.id);
@@ -224,7 +308,7 @@ export class SessionPanel {
 
   codexRows(t) {
     const { threads, sections } = this.codex ?? { threads: [], sections: [] };
-    const rows = [this.heading(t, "icons/codex.svg", "Codex", this.accounts.codex)];
+    const rows = [this.heading(t, "codex", this.accounts.codex, true)];
     const live = threads.filter(x => !x.archived);
     rows.push(...this.group(t, "codex-pinned", "Pinned", live.filter(x => x.pinned), false));
     for (const s of sections) rows.push(...this.group(t, `codex-${s.id}`, s.name, live.filter(x => !x.pinned && x.section === s.id), false, true));
@@ -233,6 +317,15 @@ export class SessionPanel {
     if (rows.length === 1) rows.push(div().px(12).py(4).text_size(11.5).text_color(t.dim).child("No previous conversations in this folder"));
     return rows;
   }
+}
+
+// 계정 · 요금제 한 줄입니다. 아직 못 읽었거나 읽기에 실패했으면 null 입니다.
+function whoText(account) {
+  return !account ? null
+    : account.none ? "Not logged in"
+    : account.failed ? null
+    : !account.email && account.plan === "API key" ? "API key"
+    : raw([account.email, account.plan].filter(Boolean).join(" · "));
 }
 
 // 옆에 열 창입니다: 초점이 있는 창, 없으면 지금 탭의 첫 창입니다. 빈 스페이스면 null(새 탭으로 엽니다).

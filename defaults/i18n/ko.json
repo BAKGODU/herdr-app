@@ -616,6 +616,10 @@
     "No answer": "답 없음",
     "Not logged in": "로그인 안 됨",
     "API key": "API 키",
+    "Switch account": "계정 바꾸기",
+    "Log in": "로그인",
+    "Waiting for browser sign-in…": "브라우저 로그인을 기다리는 중…",
+    "codex app-server ended": "codex app-server 가 끝났습니다",
     "Enter to send, Shift+Enter for a new line": "Enter 로 보내기, Shift+Enter 로 줄 바꿈",
     "Stop": "중지",
     "Stopped": "중지했습니다",
@@ -657,7 +661,19 @@
     "Ungrouped": "묶이지 않음",
     "Archived": "보관됨",
     "Chats": "대화",
-    "Questions and answers can mix if the same conversation continues in two places.\nWe recommend using it in only one place.": "두 곳에서 같은 대화를 진행하면 질문과 답이 섞일 수 있습니다.\n한 쪽에서만 사용하는 것을 권장 드립니다."
+    "Questions and answers can mix if the same conversation continues in two places.\nWe recommend using it in only one place.": "두 곳에서 같은 대화를 진행하면 질문과 답이 섞일 수 있습니다.\n한 쪽에서만 사용하는 것을 권장 드립니다.",
+    "Low": "낮음",
+    "Medium": "보통",
+    "High": "높음",
+    "Extra high": "아주 높음",
+    "Max": "최대",
+    "Minimal": "최소",
+    "1 task": "작업 1개",
+    "Command": "명령",
+    "Stopping…": "중지하는 중…",
+    "Usage": "사용량",
+    "Weekly": "주간",
+    "Limit": "한도"
   },
   "pieces": {
     "left": "왼쪽",
@@ -810,6 +826,12 @@
     "No terminal address: {}": "터미널 주소 없이 실행합니다: {}",
     "Could not reattach to {}: {}": "{}에 다시 붙지 못했습니다: {}",
     "{#} more lines": "{#}줄 더 있음",
-    "Open a chat that is open in {}?": "{}에서 열려 있는 대화를 열까요?"
+    "Open a chat that is open in {}?": "{}에서 열려 있는 대화를 열까요?",
+    "Context {#}%": "컨텍스트 {}%",
+    "{#} tasks": "작업 {}개",
+    "Effort {}": "추론 수준 {}",
+    "Resets {}": "{} 초기화",
+    "Weekly {}": "주간 {}",
+    "{#}-hour": "{}시간"
   }
 }

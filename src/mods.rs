@@ -1663,6 +1663,28 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
             }));
             Ok(to_host(&Value::Array(out.collect())))
         })
+        // HERDR 한국어 판: 복사한 파일(그림 밖)의 경로 목록입니다. 대화 탭의 파일 첨부가 씁니다.
+        .function("clipboardFiles", |_| {
+            let item = herdr_shell::with_current_app(|cx| cx.read_from_clipboard()).flatten();
+            let files = item.map(|i| crate::terminal::clipboard_files(&i)).unwrap_or_default();
+            let out = files.into_iter().map(|path| json!({ "path": path.to_string_lossy(), "folder": path.is_dir() }));
+            Ok(to_host(&Value::Array(out.collect())))
+        })
+        // HERDR 한국어 판: 대화 탭에 끌어다 놓은 경로를 그림(clipboardImages 모양)과 파일 · 폴더(clipboardFiles 모양)로 나눕니다.
+        .function("droppedFiles", |a| {
+            use base64::Engine as _;
+            let paths: Vec<std::path::PathBuf> = from_host(a.value(0)?).as_array().into_iter().flatten()
+                .filter_map(|p| p.as_str().map(std::path::PathBuf::from)).collect();
+            let (images, files) = crate::terminal::dropped_attachments(paths);
+            Ok(to_host(&json!({
+                "images": images.into_iter().map(|(path, mime, bytes)| json!({
+                    "path": path.to_string_lossy(),
+                    "mediaType": mime,
+                    "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+                })).collect::<Vec<_>>(),
+                "files": files.into_iter().map(|path| json!({ "path": path.to_string_lossy(), "folder": path.is_dir() })).collect::<Vec<_>>(),
+            })))
+        })
         .function("shared", {
             let reads = reads.clone();
             move |a| {

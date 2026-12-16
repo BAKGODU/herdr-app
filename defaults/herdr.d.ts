@@ -571,6 +571,17 @@ export function quitting(): boolean;
  *  [] when the clipboard holds none. */
 export function clipboardImages(): { path: string; mediaType: string; data: string }[];
 
+/** The files copied to the clipboard (Finder) other than images, up to 20, folders included.
+ *  [] when the clipboard holds none. Images come from `clipboardImages`. */
+export function clipboardFiles(): { path: string; folder: boolean }[];
+
+/** Dropped paths (an `on_drop` event's `paths`) split for attaching: up to 5 images shaped like
+ *  `clipboardImages`, and up to 20 other files or folders shaped like `clipboardFiles`. */
+export function droppedFiles(paths: string[]): {
+  images: { path: string; mediaType: string; data: string }[];
+  files: { path: string; folder: boolean }[];
+};
+
 /** Reads a value every mod can see (persisted). Live: a copy that read a key
  *  (in render, a callback or a child) re-renders when that key changes. */
 export function shared(key: string): unknown;

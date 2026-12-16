@@ -1695,7 +1695,9 @@ impl AppWindow {
     /// The mod listing agents chooses navigation order; model order is the fallback.
     fn agent_order(&self) -> Vec<String> {
         let m = &self.model;
-        mods::agent_order(m.all_addresses().into_iter().filter(|a| m.status(a).is_some()).collect())
+        // HERDR 한국어 판: 대화 탭의 중계도 에이전트 순서에 넣습니다(agent.select · next · prev).
+        let all = m.all_addresses().into_iter().chain(m.relays.values().cloned());
+        mods::agent_order(all.filter(|a| m.status(a).is_some()).collect())
     }
 
     /// The agent an agent block shows: the chosen one while it lives, else the
@@ -1714,12 +1716,22 @@ impl AppWindow {
         self.model.pane_of(addr).and_then(|p| self.terms.get(&p)).or_else(|| self.terms.get(block).filter(|t| t.address == addr))
     }
 
+    /// HERDR 한국어 판: 대화 탭 창 → 그 대화를 돌리는 중계 터미널 주소입니다.
+    /// 대화 탭이 mods 공유 값 `chat.relays`(창 id → 중계 이름, defaults/mods/chat/relay.js)에 적은 이름을 코어 목록에서 찾습니다.
+    fn chat_relays(&self) -> BTreeMap<String, String> {
+        let Some(Value::Object(saved)) = mods::shared("chat.relays") else { return BTreeMap::new() };
+        let named: HashMap<&str, &str> = self.live.iter().filter_map(|(addr, rec)| Some((rec.get("name")?.as_str()?, addr.as_str()))).collect();
+        saved.iter().filter_map(|(pane, info)| Some((pane.clone(), (*named.get(info.get("name")?.as_str()?)?).to_owned()))).collect()
+    }
+
     /// What's on screen now, for done-vs-seen.
     fn visible_addresses(&self) -> Vec<String> {
-        let (terms, _) = self.visible();
+        let (terms, mods) = self.visible();
         // A swapped-in terminal is drawn instead of its pane's own.
         let covered: HashSet<&str> = terms.iter().filter_map(|(slot, _)| slot.strip_suffix(SWAP)).collect();
         let mut out: Vec<String> = terms.iter().filter(|(slot, _)| !covered.contains(slot.as_str())).map(|(_, a)| a.clone()).collect();
+        // HERDR 한국어 판: 보이는 대화 탭의 중계도 보는 중으로 셉니다(끝남 표시 · 알림).
+        out.extend(mods.iter().filter_map(|(slot, _)| self.model.relays.get(slot).cloned()));
         if self.shows_agent() {
             out.extend(self.shown_agent());
         }
@@ -1728,6 +1740,15 @@ impl AppWindow {
 
     /// Makes `addr` the shown agent; a pane showing it also becomes the focused pane.
     fn focus_agent(&mut self, addr: &str) {
+        // HERDR 한국어 판: 대화 탭의 중계는 터미널 대신 그 대화 탭 창을 보여 줍니다.
+        if self.model.pane_of(addr).is_none()
+            && let Some(p) = self.model.relay_pane(addr)
+        {
+            self.model.focus_pane(&p);
+            self.focused_pane = None;
+            self.agent = None;
+            return;
+        }
         if let Some(p) = self.model.pane_of(addr) {
             self.model.focus_pane(&p);
         }
@@ -2236,9 +2257,27 @@ impl AppWindow {
                 for p in ctx.root.panes() {
                     let focused = m.active.as_deref() == Some(pr.id.as_str()) && focused_pane.as_deref() == Some(p.id.as_str());
                     let zoomed = ctx.zoomed.as_deref() == Some(p.id.as_str());
+                    let agent = |addr: &str, status: &str, title: String| {
+                        let a = m.agents.get(addr);
+                        json!({
+                            "address": addr, "pane": p.id, "space": pr.id, "space_name": m.space_name(pr, &home),
+                            "tab": ctx.id, "tab_index": ci + 1, "tab_name": Model::tab_name(pr, ctx), "pane_name": p.title,
+                            "status": status, "app": a.and_then(|a| a.app.clone()), "program": self.program(addr), "title": title,
+                            "seq": a.map(|a| a.seq).unwrap_or(0),
+                            "since": self.live.get(addr).and_then(crate::hc::agent_since),
+                            "pinned": self.live.get(addr).and_then(|r| r.pointer("/labels/herdr.pinned")).and_then(Value::as_str).is_some_and(|v| !v.is_empty()),
+                            "focused": focused,
+                        })
+                    };
                     // A mod pane: what it shows, no terminal.
                     if let Some(Content::Mod { name, .. }) = p.content() {
                         panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id) }));
+                        // HERDR 한국어 판: 대화 탭은 그 대화를 돌리는 중계 터미널의 상태로 에이전트 목록에 올립니다.
+                        if let Some(addr) = m.relays.get(&p.id)
+                            && let Some(status) = m.status(addr)
+                        {
+                            agents.push(agent(addr, status, p.title.clone().unwrap_or_default()));
+                        }
                         continue;
                     }
                     let Some(addr) = p.terminal() else { continue };
@@ -2253,15 +2292,7 @@ impl AppWindow {
                         "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id),
                     }));
                     let Some(status) = m.status(addr) else { continue };
-                    agents.push(json!({
-                        "address": addr, "pane": p.id, "space": pr.id, "space_name": m.space_name(pr, &home),
-                        "tab": ctx.id, "tab_index": ci + 1, "tab_name": Model::tab_name(pr, ctx), "pane_name": p.title,
-                        "status": status, "app": a.and_then(|a| a.app.clone()), "program": self.program(addr), "title": title.unwrap_or_default(),
-                        "seq": a.map(|a| a.seq).unwrap_or(0),
-                        "since": self.live.get(addr).and_then(crate::hc::agent_since),
-                        "pinned": self.live.get(addr).and_then(|r| r.pointer("/labels/herdr.pinned")).and_then(Value::as_str).is_some_and(|v| !v.is_empty()),
-                        "focused": m.active.as_deref() == Some(pr.id.as_str()) && focused_pane.as_deref() == Some(p.id.as_str()),
-                    }));
+                    agents.push(agent(addr, status, title.unwrap_or_default()));
                 }
             }
         }
@@ -2621,6 +2652,11 @@ impl AppWindow {
         // Place newly labeled terminals first: one that is blocked on its first
         // listing is ours, and must ring.
         let mut changed = self.reconcile(window, cx);
+        let relays = self.chat_relays();
+        if relays != self.model.relays {
+            self.model.relays = relays;
+            changed = true;
+        }
         let visible: HashSet<String> = self.visible_addresses().into_iter().collect();
         let mut alerts = Vec::new();
         for (addr, rec) in &self.live {
@@ -2667,7 +2703,9 @@ impl AppWindow {
             crate::sound::play(if alert == model::Alert::Blocked { "blocked" } else { "done" });
         }
         // Needing the person brings a settled tab back.
-        if let Some(ctx) = self.model.pane_of(&self.root_agent(addr)).and_then(|p| self.model.tab_of(&p)).map(|c| c.id.clone())
+        // HERDR 한국어 판: 대화 탭의 중계는 그 대화 탭 창에 있는 것으로 봅니다.
+        let relay = self.model.relay_pane(addr);
+        if let Some(ctx) = self.model.pane_of(&self.root_agent(addr)).or_else(|| relay.clone()).and_then(|p| self.model.tab_of(&p)).map(|c| c.id.clone())
             && self.model.unsettle(&ctx)
         {
             self.save();
@@ -2678,13 +2716,15 @@ impl AppWindow {
         }
         let rec = self.live.get(addr);
         let app = self.model.agents.get(addr).and_then(|a| a.app.clone());
-        let name = rec
-            .and_then(|r| r.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned))
+        // 대화 탭은 중계의 이름(claude-1a2b3c) 대신 대화 이름으로 부릅니다.
+        let chat = relay.as_deref().and_then(|p| self.model.tab_of(p)?.root.find(p)).and_then(|n| n.title.clone()).filter(|s| !s.is_empty());
+        let name = chat
+            .or_else(|| rec.filter(|_| relay.is_none()).and_then(|r| r.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)))
             .or_else(|| app.as_deref().map(crate::programs::name))
             .unwrap_or_else(|| "An agent".into());
         // A sub-agent lives where its top agent does.
         let home = self.root_agent(addr);
-        let place = self.model.pane_of(&home).and_then(|pane| {
+        let place = self.model.pane_of(&home).or(relay).and_then(|pane| {
             let (p, c) = (self.model.space_of(&pane)?, self.model.tab_of(&pane)?);
             Some(format!("{} / {}", self.model.space_name(p, &self::home()), Model::tab_name(p, c)))
         });
