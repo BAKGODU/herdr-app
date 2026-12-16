@@ -1,8 +1,9 @@
-# 대화 탭(Claude · Codex)
+# 대화 탭(Claude · Codex · Gemini)
 
 | 기능 | 동작 |
 |---|---|
 | 답 | 마크다운으로 흘러나오며 그려짐 |
+| 작업 중 | 대화 끝에 `작업 중… 1:23`(턴을 시작한 뒤 지난 시간) |
 | 턴 끝 | 걸린 시간 · 입력 · 출력 토큰 · 금액(그 턴만) |
 | 생각 | 접힌 한 줄, 누르면 펼침 |
 | 도구 | 한 줄 제목, 누르면 명령 · 출력 · diff |
@@ -31,23 +32,25 @@
 
 | 자리 | 항목 | 폴더 |
 |---|---|---|
-| 새 메뉴(+) | Claude 대화 · Codex 대화 | 지금 창의 폴더 |
-| 명령 팔레트 | Claude 대화 · Codex 대화 | 탭이 든 스페이스의 폴더 |
+| 새 메뉴(+) | Claude · Codex · Gemini 대화 | 지금 창의 폴더 |
+| 명령 팔레트 | Claude · Codex · Gemini 대화 | 탭이 든 스페이스의 폴더 |
 
 <br>
 
 - **이 컴퓨터의 스페이스에서만 엽니다.**
   - 원격 머신의 스페이스에서는 새 메뉴 항목이 꺼지고, 팔레트로 열면 안내만 보입니다.
-- **설치하지 않은 프로그램은 새 메뉴에서 꺼집니다.**
-  - 설치 여부는 새 메뉴의 에이전트 목록과 같은 확인(`knownAgents`)을 씁니다.
+- **설치하지 않은 프로그램은 새 메뉴에 두지 않습니다.**
+  - 에이전트 시작 목록과 대화 줄 모두 설치된 것만 보입니다.
+  - 설치 여부는 `knownAgents` 로 확인하고, 확인하는 동안에는 대화 줄을 모두 둡니다.
+  - gemini 를 설치하지 않은 컴퓨터에는 Gemini 대화 줄이 없고, 팔레트로 열면 Gemini CLI 를 설치하라고 알립니다.
 - **명령으로 열기**
   ```bash
   herdr-app do tab.new '{"mod":"chat","name":"Claude","props":{"agent":"claude","folder":"<폴더>","task":"<첫 질문>"}}'
   ```
-  - `agent` 는 `claude` · `codex` 이고, 빼면 `claude` 입니다.
+  - `agent` 는 `claude` · `codex` · `gemini` 이고, 빼면 `claude` 입니다.
   - `folder` 를 빼면 탭이 든 스페이스의 폴더입니다.
   - `task` 는 준비되는 대로 보낼 첫 질문입니다.
-  - `resume` 은 이어 열 Claude 세션 id · Codex 스레드 id 입니다.
+  - `resume` 은 이어 열 Claude 세션 id · Codex 스레드 id · Gemini 세션 id 입니다.
   - `title` 은 `resume` 으로 열 때 붙일 대화 제목입니다.
   - 앱을 다시 켜서 되살아난 탭은 `task` 를 다시 보내지 않습니다.
 - **탭 이름**
@@ -97,6 +100,8 @@
 - **누르면 그 대화의 탭으로 갑니다.**
   - Herdr 탭에서 열려 있으면 그 창으로 가고, 아니면 새 탭에서 이어 엽니다.
   - 머리의 `+ Claude` · `+ Codex` 는 그 폴더에 새 대화 탭을 엽니다.
+- **Gemini 대화는 목록에 나오지 않습니다.**
+  - 새 Gemini 대화는 새 메뉴 · 명령 팔레트로 엽니다.
 - **옆에 열기 · 옆으로 옮기기**
   - 줄에 마우스를 올리면 나오는 `옆에 열기` 는 지금 창 오른쪽에 나눠 엽니다.
   - 그 줄의 창 너비는 VS Code 의 옆에 열기처럼 같게 맞춥니다(`pane.split` 의 `even`).
@@ -168,7 +173,7 @@
 <br>
 
 - **이름 · 주소는 입력 아래 줄 오른쪽에 있습니다.**
-  - 이름은 `claude-<6자>` · `codex-<6자>` 이고, `hc ls` 에도 나옵니다.
+  - 이름은 `claude-<6자>` · `codex-<6자>` · `gemini-<6자>` 이고, `hc ls` 에도 나옵니다.
   - 스페이스 · 탭에는 따로 보이지 않는 터미널입니다.
 - **다른 에이전트가 보낸 글은 보낸 쪽을 위에 적습니다.**
   - `hc send` 가 감싼 `<hc from="t3 lead">…</hc>` 는 "t3 lead에서 보냄" 으로 보입니다.
@@ -183,6 +188,8 @@
 - **에이전트에게 hc 쓰는 법을 붙여 띄웁니다.**
   - 안내 글은 `defaults/mods/chat/relay.js` 의 `HC_GUIDE` 입니다.
   - Claude 는 `--append-system-prompt`, Codex 는 `thread/start` · `thread/resume` 의 `developerInstructions` 로 넘깁니다.
+  - Gemini 는 새 세션의 첫 질문에 내장 자료(`resource`, 주소 `herdr://hc-guide`)로 붙입니다.
+  - 첫 질문이 `hc send` 로 들어오면 안내 없이 가고, 대화 탭에서 보내는 다음 질문에 붙습니다.
   - 중계 없이 띄우는 윈도우는 `hc` 를 쓸 수 없어 붙이지 않습니다.
 - **역할 템플릿은 `~/.config/herdr-core/templates/` 에 둡니다.**
   | 이름 | 명령 | 하는 일 |
@@ -243,7 +250,9 @@
   - 다시 켤 때 그 중계가 `hc get` 으로 살아 있으면 다시 붙고, 아니면 새로 띄웁니다.
   - 재부팅으로 중계가 사라져도 모델 · 모드 · 추론 수준 · 제목은 저장값으로 되살리고, 저장해 둔 세션을 이어서 띄웁니다.
 - **다시 붙으면 지난 글을 다시 그립니다.**
-  - Claude 는 세션 기록 파일을, Codex 는 `thread/read` 의 턴을 읽습니다.
+  - Claude 는 세션 기록 파일을, Codex 는 `thread/read` 의 턴을, Gemini 는 `session/load` 가 다시 보내는 글을 읽습니다.
+  - Gemini 가 다시 보내는 사용자 글에서 붙인 파일 · hc 안내의 내용(`--- Content from referenced` 뒤)은 뺍니다.
+  - Gemini 에 일하는 중에 다시 붙으면 지난 글을 읽지 않아, 저장해 둔 모드 · 모델 목록으로 단추를 채웁니다.
   - 이어 연 claude 는 첫 질문 전까지 세션 id 를 알리지 않아, 중계가 띄울 때 받은 `--resume` 값을 먼저 둡니다.
   - 중계가 id 를 모르면 `chat.relays` 에 저장해 둔 id 를 씁니다.
   - 답을 기다리던 승인 요청은 중계가 다시 보내 카드로 보입니다.
@@ -256,7 +265,7 @@
 ## 권한 모드
 
 입력 아래의 모드 단추에서 고릅니다.<br>
-Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
+Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
 
 <br>
 
@@ -281,8 +290,23 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
 
 <br>
 
+**Gemini**
+
+| 이름 | 값 | 동작 |
+|---|---|---|
+| 기본(Default) | `default` | 도구를 쓰기 전에 물음 |
+| 편집 자동 허용(Auto Edit) | `autoEdit` | 파일 편집 도구는 묻지 않음 |
+| 모두 자동 허용(YOLO) | `yolo` | 모든 도구를 묻지 않음 |
+| 계획만(Plan) | `plan` | 읽기만 함 |
+
+<br>
+
 - **괄호 안은 원래 이름입니다.**
   - Claude 는 VS Code 확장의 모드 메뉴, Codex 는 codex 의 권한 메뉴 이름을 씁니다.
+  - Gemini 는 `session/new` 가 알려 주는 이름을 쓰고, 계획 모드만 Claude 와 같은 이름으로 둡니다.
+- **Gemini 의 모드 · 모델 목록은 세션을 열 때 gemini 가 알려 줍니다.**
+  - 계획만(Plan)은 gemini 설정에서 계획 기능을 켰을 때만 옵니다.
+  - 새 대화는 gemini 의 지금 값(설정의 기본 모드 등)을 그대로 쓰고, 저장해 둔 값이 있을 때만 다시 맞춥니다.
   - 메뉴에서는 이름 아래에 그 모드의 설명이 나옵니다.
 - **Claude 의 묻지 않기(bypassPermissions)는 넣지 않습니다.**
   - `--dangerously-skip-permissions` 로 띄운 세션에서만 이 모드로 바꿀 수 있습니다.
@@ -290,6 +314,9 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - 폴더 밖 쓰기 · 네트워크처럼 샌드박스를 넘을 때만 묻습니다.
 - **모델 메뉴의 기본값은 기본 모델(Default)입니다.**
   - 그 밖의 모델은 Opus · Sonnet 처럼 원래 이름 그대로 씁니다.
+- **Claude 의 모델 단추에는 지금 실제로 쓰는 모델을 같이 적습니다.**
+  - 기본 모델을 고르면 `기본 모델(Default) · Opus 5.5` 처럼 보이고, 프로젝트 설정의 모델도 반영합니다.
+  - 첫 턴 전에는 `get_settings` 의 `applied.model` 을, 턴이 돌면 `system init` 과 답의 `model` 을 씁니다.
 
 <br>
 <br>
@@ -326,6 +353,9 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - 대화 탭 전체가 놓기(`on_drop`)를 받고, 붙는 모양은 ⌘V 와 같습니다.
   - mod API `droppedFiles(paths)`(`src/terminal.rs` 의 `dropped_attachments`)가 그림과 그 밖의 파일로 나눕니다.
   - 화면 귀퉁이의 스크린샷 미리보기는 곧 사라지는 임시 파일이라 사본을 붙입니다.
+- **Gemini 는 턴 중간에 글을 넣지 못합니다.**
+  - 일하는 중에 보낸 글은 그 턴이 끝난 뒤 차례로 새 턴으로 보냅니다.
+  - 그림은 `image` 블록(base64), 파일 · 폴더는 `resource_link`(`file://경로`)로 보냅니다.
 
 <br>
 <br>
@@ -346,6 +376,9 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - `total_cost_usd` 는 claude 프로세스가 시작된 뒤의 누계라, 지난 누계를 창마다 기억해 차이를 씁니다.
   - 앱을 꺼 둔 사이 다른 에이전트가 보낸 턴은 다시 붙은 뒤 첫 턴의 금액에 더해집니다.
   - 실제 한도는 대화 목록 맨 아래 사용량에서 봅니다.
+- **Gemini 는 `session/prompt` 답의 `usage` 를 씁니다.**
+  - 출력 토큰에는 생각에 쓴 토큰(`thoughtTokens`)을 더합니다.
+  - 걸린 시간은 대화 탭이 잰 값이고, 금액은 없습니다.
 
 <br>
 <br>
@@ -378,6 +411,9 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
 - **Claude 의 지금 추론 수준은 `get_settings` 로 읽습니다.**
   - 읽지 못하면 `~/.claude/settings.json`, `<폴더>/.claude/settings.json`, `settings.local.json` 순서로 뒤의 값을 씁니다.
 - **컨텍스트는 75% 부터 노랑, 90% 부터 빨강으로 그립니다.**
+- **Gemini 는 모델 · 모드 단추만 둡니다.**
+  - 추론 수준 · 컨텍스트 · 작업은 ACP 에 없습니다.
+  - 모델은 `session/set_model`, 모드는 `session/set_mode` 로 바로 바꿉니다.
 
 <br>
 <br>
@@ -402,6 +438,9 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - 명령 승인은 `acceptForSession` · `decline` 을 주지 않아, 허용 · 거부 둘만 보입니다.
   - 거부가 `cancel` 이면 그 턴이 끝나고 "중지했습니다" 가 보입니다.
   - 규칙을 더하는 결정(`acceptWithExecpolicyAmendment`)은 단추로 두지 않습니다.
+- **Gemini 는 `session/request_permission` 의 선택지 종류로 단추를 고릅니다.**
+  - `allow_once` 는 허용, `allow_always` 는 이번 대화 동안 허용, `reject_once`(없으면 `reject_always`)는 거부입니다.
+  - 고른 단추의 `optionId` 로 답합니다.
 - **답하지 않은 승인 요청은 턴이 끝나면 "답하지 않음" 으로 닫힙니다.**
 - **Claude 의 질문 도구(AskUserQuestion)는 승인 단추 대신 질문 양식으로 보입니다.**
   - 선택(choice) · 글(text) · 숫자(number) 질문을 그리고, 선택 질문에는 직접 입력(Other)이 붙습니다.
@@ -431,7 +470,7 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - 30만 자가 넘는 줄(큰 도구 결과)은 되살리지 않습니다.
   - 어댑터의 `history()`(폴더의 최근 30개)는 시험 도구의 `resume` 시나리오가 씁니다.
 - **프로그램이 끝난 뒤 보내면 같은 대화를 이어서 띄웁니다.**
-  - 새 중계를 띄우고, Claude 는 세션 id 로 `--resume`, Codex 는 스레드 id 로 `thread/resume` 합니다.
+  - 새 중계를 띄우고, Claude 는 세션 id 로 `--resume`, Codex 는 스레드 id 로 `thread/resume`, Gemini 는 세션 id 로 `session/load` 합니다.
 
 <br>
 <br>
@@ -450,7 +489,7 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
     --sock ~/.config/herdr-app/data/chat/claude-1a2b3c.sock -- claude -p …
   ```
   - `defaults/mods/chat/relay.js` 가 띄우고, 소켓은 `connectProcess` 로 붙습니다.
-  - 앱의 PATH 를 넘겨 코어가 아닌 앱이 찾는 `claude` · `codex` 를 씁니다.
+  - 앱의 PATH 를 넘겨 코어가 아닌 앱이 찾는 `claude` · `codex` · `gemini` 를 씁니다.
   - 소켓 경로가 100바이트를 넘으면 `/tmp/herdr-chat-<이름>.sock` 을 씁니다.
   - 중계를 못 띄우면 예전처럼 `startProcess` 로 바로 띄우고, 주소 없이 실행한다고 알립니다.
   - 윈도우에서는 중계가 없어(`chat-host` 는 유닉스 소켓을 씀) 알림 없이 바로 띄웁니다.
@@ -469,6 +508,7 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   | 중계 → 탭 | `{"herdr_host":{"type":"input",…}}` | 터미널로 들어온 글 |
   | 중계 → 탭 | `{"herdr_host":{"type":"interrupt"}}` | 터미널에서 멈춤 |
   | 중계 → 탭 | `{"herdr_host":{"type":"exited",…}}` | 에이전트가 끝남 |
+  | 중계 → 탭 | `{"herdr_host":{"type":"prompt_done",…}}` | 넣은 Gemini 턴의 끝 |
   | 탭 → 중계 | `{"herdr":"defaults","turn":{…}}` | Codex 턴 설정 |
   - `hello` 에는 첫 `initialize` 의 답이 들어 있어, 다시 붙을 때 `initialize` 를 다시 보내지 않습니다.
   - 중계가 에이전트에 보내는 요청 id 는 `relay-<번호>` 이고, 그 답은 탭에 넘기지 않습니다.
@@ -491,6 +531,17 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - `initialize` 다음 `initialized` 알림을 보내고, `thread/start` · `turn/start` 로 묻습니다.
   - 승인은 서버 요청 `item/commandExecution/requestApproval` · `item/fileChange/requestApproval` 입니다.
   - 그 밖의 서버 요청에는 지원하지 않는다는 오류로 답합니다.
+- **Gemini 실행**
+  ```bash
+  gemini --acp
+  ```
+  - ACP(Agent Client Protocol, 에디터와 에이전트가 주고받는 규약)로, 한 줄에 JSON-RPC 2.0 한 건이고 `jsonrpc` 필드가 있습니다.
+  - `initialize` 다음 `session/new`(이어 열 때 `session/load`)로 세션을 열고 `session/prompt` 로 묻습니다.
+  - 진행은 `session/update` 알림이고, 턴의 끝은 `session/prompt` 의 답(`stopReason` · `usage`)입니다.
+  - 승인은 에이전트 요청 `session/request_permission` 이고, 파일 · 터미널 요청에는 지원하지 않는다는 오류로 답합니다.
+  - 중지는 `session/cancel` 알림입니다.
+  - 로그인하지 않은 gemini 는 세션을 만들지 못해, 터미널에서 gemini 를 한 번 실행해 로그인하라고 알립니다.
+  - `hc send` 로 넣은 질문의 답(`relay-<번호>`)은 중계가 `prompt_done` 으로 바꿔 탭에 넘깁니다.
 - **프로세스 API(`startProcess`, 중계를 못 띄울 때)**
   - 프로그램은 자기 프로세스 그룹에서 돕니다.
   - 탭을 닫으면 입력을 닫고, 2초 뒤에도 살아 있으면 하위 프로세스까지 끝냅니다.
@@ -516,6 +567,7 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
 | `defaults/mods/chat/main.js` | 대화 화면 |
 | `defaults/mods/chat/claude.js` | Claude 어댑터 |
 | `defaults/mods/chat/codex.js` | Codex 어댑터 |
+| `defaults/mods/chat/gemini.js` | Gemini 어댑터(ACP) |
 | `defaults/mods/chat/relay.js` | 중계 띄우기 · 붙기 · 끝내기 · 옮기는 창 표시 |
 | `defaults/mods/chat/panel.js` | 오른쪽 패널의 대화 목록 |
 | `defaults/mods/chat/sessions.js` | 세션 · 스레드 · 열린 곳 읽기 |
@@ -525,6 +577,7 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
 | `defaults/mods/chat/mod.json` | 명령 팔레트 항목 |
 | `defaults/mods/new-menu/main.js` | 새 메뉴 항목 |
 | `scripts/chat/` | 화면 없이 어댑터를 돌리는 시험 도구 |
+| `scripts/chat/fake-gemini.mjs` | 계정 없이 시험하는 가짜 `gemini --acp` |
 
 <br>
 
@@ -537,6 +590,7 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - 건너뛴 자리는 `@@ ⋯` 한 줄로 둡니다.
   - Claude 가 있는 파일을 통째로 쓰면(Write) 쓰기 전 파일을 읽어 견줍니다.
   - Codex 는 받은 diff 를 그대로 그립니다.
+  - Gemini 는 받은 `oldText` · `newText` 를 견줘 그립니다.
   - 400줄이 넘으면 나머지는 줄 수만 보입니다.
 - **자기 탭 찾기**
   - `paneId()` 로 받은 창 id 로 `panes()` 에서 자기 탭을 찾습니다.
@@ -546,6 +600,7 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - 마지막 300개 항목만 그리고, 앞 항목은 숨긴 수만 보입니다.
   - 도구 출력은 끝 120줄만 보입니다.
   - 모델 · 모드 메뉴와 작업 목록은 항목 수만큼의 높이로 그립니다.
+  - 일하는 동안 1초마다 다시 그려 `작업 중…` 옆의 지난 시간을 늘립니다.
 - **맨 아래 따라가기**
   - 맨 아래를 보고 있으면 새 글이 와도 맨 아래에 둡니다.
   - 대화 줄 전체를 한 상자에 담고, 상자 높이가 바뀔 때마다(`on_size_change`) 맨 아래에 다시 맞춥니다.
@@ -595,6 +650,17 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - Codex 의 승인 시험은 읽기 전용 모드로 돌립니다.
   - `rewrite` 는 있는 파일을 Write 로 다시 쓰게 해, 바뀐 줄만 diff 에 남는지 봅니다(Claude 만).
   - 오간 줄은 마지막 줄에 나오는 `talk.log` 에 남습니다.
+- **Gemini 어댑터(계정 없이)**
+  ```bash
+  mkdir -p /tmp/fake-bin
+  printf '#!/bin/sh\nexec node %s/scripts/chat/fake-gemini.mjs "$@"\n' "$PWD" > /tmp/fake-bin/gemini && chmod +x /tmp/fake-bin/gemini
+  HC_SESSION=hct PATH=/tmp/fake-bin:$PATH node scripts/chat/try.mjs gemini basic,approve,deny,session,interrupt,switch,relay,queue,stop,reattach,resumeattach,picture,attach
+  ```
+  - `scripts/chat/fake-gemini.mjs` 는 ACP 로 답하는 가짜 gemini 라 계정 · 네트워크 · 사용량이 들지 않습니다.
+  - 턴마다 생각 → `ls -1` 실행(승인 요청) → `notes.md` 편집 diff → 계획 → 답 순서로 보내고, 파일은 쓰지 않습니다.
+  - 글에 세 자리 이상 숫자나 `slow` 가 있으면 숫자를 0.1초마다 하나씩 흘려 중지 · 대기열을 시험합니다.
+  - 승인 없이 돌려 보려면 `FAKE_GEMINI_MODE=yolo` 를 넣습니다.
+  - 실제 gemini 로 돌리려면 가짜 대신 로그인한 `gemini` 를 PATH 에 둡니다.
 - **화면 점검**
   ```bash
   ~/.local/bin/herdr-app check defaults/mods/chat

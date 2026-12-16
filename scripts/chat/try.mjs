@@ -1,7 +1,9 @@
-// HERDR 한국어 판: 대화 mod 의 어댑터(defaults/mods/chat/claude.js · codex.js)를 실제 claude · codex 로 돌려 봅니다.
+// HERDR 한국어 판: 대화 mod 의 어댑터(defaults/mods/chat/claude.js · codex.js · gemini.js)를 실제 claude · codex · gemini 로 돌려 봅니다.
 // 화면 없이 대화 항목만 찍습니다. 짧은 대화마다 사용량이 들고, 로그인한 계정으로 돌아갑니다.
 //   HC_SESSION=hct node scripts/chat/try.mjs claude basic,approve,deny,session,interrupt,switch,resume,rewrite
 //   HC_SESSION=hct node scripts/chat/try.mjs codex basic,approve,deny,session,interrupt,switch,resume
+//   HC_SESSION=hct node scripts/chat/try.mjs gemini basic,approve,deny,session,interrupt,switch,relay,queue,stop,reattach,resumeattach,picture,attach
+//   (gemini 는 계정 없이 scripts/chat/fake-gemini.mjs 를 PATH 의 gemini 로 걸어 돌릴 수 있습니다. 그 파일 머리에 거는 법이 있습니다)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude relay,queue,stop,reattach,resumeattach,move   (hc send · hc interrupt · 다시 붙기 · 옆으로 옮기기)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude midturn,picture,question   (일하는 중에 보내기 · 그림 보내기 · 질문 도구)
 // 에이전트는 중계(target/debug/herdr-app chat-host)로 HC_SESSION 코어의 터미널에서 돕니다. 사용자가 쓰는 코어와 섞이지 않게 따로 둡니다.
@@ -19,6 +21,7 @@ registerHooks({ resolve: (spec, ctx, next) => (spec === "herdr" ? { url: MOCK, s
 const { running } = await import(MOCK);
 const { Claude } = await import("../../defaults/mods/chat/claude.js");
 const { Codex } = await import("../../defaults/mods/chat/codex.js");
+const { Gemini } = await import("../../defaults/mods/chat/gemini.js");
 const { markMoving, moved } = await import("../../defaults/mods/chat/relay.js");
 
 const [agent = "claude", which = "basic"] = process.argv.slice(2);
@@ -72,9 +75,9 @@ const cx = { spawn(fn) { Promise.resolve().then(() => fn(cx)); }, sleep: ms => n
 
 function make(scenario) {
   const ui = new UI();
-  const chat = agent === "codex" ? new Codex(WORK, ui) : new Claude(WORK, ui);
+  const chat = new ({ codex: Codex, gemini: Gemini }[agent] ?? Claude)(WORK, ui);
   // 비용을 줄이려고 Claude 는 haiku 로 돌립니다. codex 의 작업 폴더 편집(Default) 모드는 작업 폴더 쓰기를 묻지 않으므로 승인 시험은 읽기 전용입니다.
-  if (agent !== "codex" && scenario !== "switch") chat.model = "haiku";
+  if (agent === "claude" && scenario !== "switch") chat.model = "haiku";
   if (agent === "codex" && ["approve", "deny", "session"].includes(scenario)) chat.mode = "read-only";
   return { ui, chat };
 }
@@ -231,8 +234,8 @@ const SCENARIOS = {
   },
   async switch() {
     const c = await open("switch");
-    c.chat.setModel(agent === "codex" ? c.chat.models.at(-1).value : "haiku");
-    c.chat.setMode(agent === "codex" ? "full" : "acceptEdits");
+    c.chat.setModel(agent === "claude" ? "haiku" : c.chat.models.at(-1).value);
+    c.chat.setMode({ codex: "full", gemini: "autoEdit" }[agent] ?? "acceptEdits");
     await sleep(1500);
     await turn(c, write("e.txt"));
     dump(c);

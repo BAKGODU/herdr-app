@@ -1,12 +1,13 @@
-// HERDR 한국어 판: Claude Code · Codex 를 터미널 화면 대신 VS Code 확장 같은 대화 화면으로 씁니다.
-// 탭 하나가 대화 하나입니다. tab.new {mod: "chat", props: {agent: "claude" | "codex", folder}} 로 엽니다.
-// 에이전트는 코어 터미널의 중계(relay.js)에서 돌고, 한 줄씩 JSON 을 주고받는 것은 claude.js · codex.js 가 맡습니다.
+// HERDR 한국어 판: Claude Code · Codex · Gemini CLI 를 터미널 화면 대신 VS Code 확장 같은 대화 화면으로 씁니다.
+// 탭 하나가 대화 하나입니다. tab.new {mod: "chat", props: {agent: "claude" | "codex" | "gemini", folder}} 로 엽니다.
+// 에이전트는 코어 터미널의 중계(relay.js)에서 돌고, 한 줄씩 JSON 을 주고받는 것은 claude.js · codex.js · gemini.js 가 맡습니다.
 // 이 파일은 항목을 그립니다. 탭을 닫으면 중계를 끝내고, 앱을 끄면 중계를 두었다가 다시 켤 때 다시 붙습니다.
-import { View, div, image } from "gpui-kit";
+import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle, InputState, Input, NumberInput } from "gpui-base";
 import { theme, props, panes, spaces, run, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, droppedFiles } from "herdr";
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
+import { Gemini } from "./gemini.js";
 import { fence, tail, raw, diffLines, tint } from "./common.js";
 import { saved, remember, alive, moving, moved } from "./relay.js";
 import { SessionPanel } from "./panel.js";
@@ -36,7 +37,8 @@ export default class Chat extends View {
     // 폴더를 안 받았으면(팔레트) 이 탭이 든 스페이스의 폴더를 씁니다.
     const space = spaces().find(s => s.tabs?.some(tb => tb.id === this.tab)) ?? spaces().find(s => s.active);
     this.folder = p.folder || space?.folder || home();
-    this.chat = p.agent === "codex" ? new Codex(this.folder, this) : new Claude(this.folder, this);
+    const Agent = { codex: Codex, gemini: Gemini }[p.agent] ?? Claude;
+    this.chat = new Agent(this.folder, this);
     this.entries = [];
     this.keys = 0;
     this.busy = false;
@@ -45,7 +47,7 @@ export default class Chat extends View {
     this.follow = true;
     this.stick = true;
     this.lastY = 0;
-    this.input = TextareaState.new({ placeholder: p.agent === "codex" ? "Ask Codex" : "Ask Claude", submit_on_enter: true });
+    this.input = TextareaState.new({ placeholder: `Ask ${this.chat.name}`, submit_on_enter: true });
     this.input.set_auto_grow(1, 12);
     this.input.on("submit", (e, cx) => { if (!e.shift) this.submit(cx); });
     // 글이 아닌 붙여 넣기는 첨부로 붙입니다. 스크린샷 · 그림 파일은 그림으로, 그 밖의 복사한 파일 · 폴더는 경로로 보냅니다.
@@ -550,7 +552,12 @@ export default class Chat extends View {
       const row = this.entry(e, t, mono);
       if (row) rows.push(row);
     }
-    if (this.busy && !this.waiting()) rows.push(div().text_size(12).text_color(t.dim).child("Working…"));
+    // 일하는 동안 턴을 시작한 뒤 지난 시간(분:초)을 붙입니다. 긴 생각 · 오래 도는 도구에도 멈춘 것이 아님을 보이려는 것입니다.
+    if (!this.busy) this.busySince = null;
+    else this.busySince ??= Date.now();
+    if (this.busy && !this.waiting()) {
+      rows.push(h_flex().gap(6).text_size(12).text_color(t.dim).child("Working…").child(raw(clock(Date.now() - this.busySince))));
+    }
     // 맨 아래를 따라가는 중이면 새 줄 · 늘어난 글을 따라 내려갑니다. 사용자가 위로 굴리면 멈추고, 다시 맨 아래로 오면 이어 갑니다.
     // 다른 탭을 보는 동안에도 새 글마다 그려지는데, 그때 읽는 위치 · 크기는 화면에 없는 값이라 따라가기를 바꾸지 않습니다.
     // 다시 보이면 글 높이를 새로 재는 동안(1.5초) 맨 아래에 다시 맞춥니다.
@@ -569,6 +576,11 @@ export default class Chat extends View {
       this.lastY = off.y;
       this.follow = this.stick && Date.now() < this.pinUntil;
       if (this.follow) cx?.timer.after(100, cx => cx.notify());
+      // 지난 시간을 늘리려고 1초 뒤에 다시 그립니다. 한 번에 하나만 걸어 둡니다.
+      if (this.busy && !this.ticking) {
+        this.ticking = true;
+        cx?.timer.after(1000, cx => { this.ticking = false; if (this.busy) cx.notify(); });
+      }
     }
     return v_flex().id("chat").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .on_drop((e, cx) => this.drop(e.paths, cx))
@@ -620,7 +632,8 @@ export default class Chat extends View {
   empty(t) {
     const text = this.started ? `Ask ${this.chat.name} about this folder` : `Starting ${this.chat.name}…`;
     return v_flex().pt(40).items_center().gap(6).text_color(t.dim)
-      .child(image(this.chat.icon).size(28))
+      // Gemini 아이콘은 한 색 svg 라 그 색으로 칠합니다.
+      .child(this.chat.tint ? svg(this.chat.icon).size(28).text_color(this.chat.tint) : image(this.chat.icon).size(28))
       .child(div().text_size(13).child(text))
       .child(div().text_size(11.5).child(raw(this.folder.replace(home(), "~"))));
   }
@@ -829,7 +842,8 @@ export default class Chat extends View {
         .text_size(11).text_color(open ? t.foreground : t.dim).when(open, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
         .on_click((_e, cx) => this.openMenu(menu, cx)).child(text);
     };
-    const model = this.chat.models.find(m => m.value === this.chat.model)?.label ?? this.chat.model;
+    // 어댑터가 실제 모델을 알면(modelLabel) 그것을, 아니면 고른 모델 이름을 씁니다.
+    const model = this.chat.modelLabel ?? this.chat.models.find(m => m.value === this.chat.model)?.label ?? this.chat.model;
     const mode = this.chat.modes.find(m => m.value === this.chat.mode)?.label ?? this.chat.mode;
     const out = [chip("chat-model", model, "model")];
     if (this.effortLabel) out.push(chip("chat-effort", `Effort ${this.effortLabel}`, "effort"));
@@ -855,16 +869,12 @@ export default class Chat extends View {
   // 돌고 있는 작업 목록입니다. 종류 · 설명 · 걸린 시간과 중지 단추를 둡니다.
   tasksView(t) {
     const now = Date.now();
-    const elapsed = ms => {
-      const s = Math.max(0, Math.floor(ms / 1000));
-      return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-    };
     return v_flex().id("chat-task-list").w_full().max_h(200).overflow_y_scroll().py(4).rounded(8).border_1().border_color(t.border).bg(t.background)
       .children(this.tasks.map((task, i) => h_flex().id(`task-${i}`).px(9).py(4).gap(8).items_center().text_size(12)
         .child(div().flex_none().px(5).rounded(4).border_1().border_color(t.border).text_size(10.5).text_color(t.dim)
           .child(task.kind === "local_agent" ? "Agent" : task.kind === "local_bash" ? "Command" : task.kind || "Task"))
         .child(div().flex_1().min_w(0).truncate().child(raw(task.description || task.agent || task.id)))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(elapsed(now - task.started)))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(clock(now - task.started)))
         .child(h_flex().id(`task-stop-${i}`).h(22).px(8).flex_none().items_center().rounded(5).border_1().border_color(t.input).bg(t.raised)
           .text_size(11).text_color(task.stopping ? t.dim : t.foreground)
           .when(!task.stopping, el => el.cursor_pointer().hover(s => s.opacity(0.88)).on_click((_e, cx) => this.stopTask(task, cx)))
@@ -879,6 +889,12 @@ function turnParts(s = {}) {
   if (typeof s.input === "number" && typeof s.output === "number") parts.push(`In ${tokens(s.input)} · Out ${tokens(s.output)} tokens`);
   if (typeof s.cost === "number") parts.push(`$${s.cost.toFixed(s.cost < 1 ? 3 : 2)}`);
   return parts;
+}
+
+// 걸린 시간을 분:초로 씁니다(1:05).
+function clock(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 // 토큰 수를 줄여 씁니다. 한국어면 만 단위(3.1만), 그 밖에는 k 단위(31k)입니다.

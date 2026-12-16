@@ -29,6 +29,8 @@ export class Claude {
     this.mode = "default";
     this.models = [{ value: "default", label: "Default model" }];
     this.model = "default";
+    // claude 가 알린, 지금 실제로 쓰는 모델 id 입니다(claude-opus-5-5 등). 기본 모델(Default)은 계정 · 상황에 따라 바뀝니다.
+    this.activeModel = null;
     // 생각 수준입니다. effortLevel 은 사용자가 고른 값(null 은 설정 파일대로), shownEffort 는 claude 가 지금 쓰는 값입니다.
     this.effortLevel = null;
     this.shownEffort = null;
@@ -114,7 +116,7 @@ export class Claude {
     try {
       const r = cached ?? await this.request({ subtype: "initialize" });
       // 기본 모델 이름은 번역표에 맞게 "Default model" 로 씁니다(설명 칸에 실제 모델이 나옵니다).
-      const models = (r.models ?? []).map(m => ({ value: m.value, label: m.value === "default" ? "Default model" : m.displayName ?? m.value, description: m.description ?? "", efforts: m.supportedEffortLevels ?? [] }));
+      const models = (r.models ?? []).map(m => ({ value: m.value, label: m.value === "default" ? "Default model" : m.displayName ?? m.value, description: m.description ?? "", efforts: m.supportedEffortLevels ?? [], resolved: m.resolvedModel ?? null }));
       if (models.length) this.models = models;
       if (r.current_permission_mode && !cached) this.mode = r.current_permission_mode;
     } catch (e) {
@@ -134,6 +136,8 @@ export class Claude {
   effortLater() {
     if (this.pid === null) return this.effortFromFiles();
     this.request({ subtype: "get_settings" }).then(r => {
+      // 지금 실제로 쓰는 모델도 같은 답에 있습니다(프로젝트 설정까지 반영, 첫 턴 전의 모델 단추).
+      if (r?.applied?.model) this.activeModel = r.applied.model;
       const level = r?.applied?.effort ?? r?.effective?.effortLevel ?? null;
       if (!level) return this.effortFromFiles();
       this.shownEffort = level;
@@ -281,9 +285,21 @@ export class Claude {
     this.request({ subtype: "interrupt" }).catch(e => this.ui.notice(`interrupt: ${e.message ?? e}`, "error"));
   }
 
+  // 입력 아래 모델 단추의 글자입니다. 고른 모델 이름 뒤에 지금 실제로 쓰는 모델을 붙입니다(기본 모델(Default) · Opus 5.5).
+  // 첫 턴 전에는 initialize 가 알린 resolvedModel 을 씁니다. 고른 이름이 실제 이름으로 시작하면 실제 이름만 씁니다.
+  get modelLabel() {
+    const chosen = this.models.find(m => m.value === this.model);
+    const label = chosen?.label ?? this.model;
+    const active = modelName(this.activeModel ?? chosen?.resolved);
+    if (!active) return label;
+    return active.startsWith(label) ? active : `${label} · ${active}`;
+  }
+
   // 모델마다 생각 수준 기본값이 달라, 바꾼 뒤 지금 쓰는 수준을 다시 읽습니다.
   setModel(value) {
     this.model = value;
+    // 다음 턴이 알리기 전까지는 고른 모델의 resolvedModel 로 보입니다.
+    this.activeModel = null;
     if (this.pid !== null) this.request({ subtype: "set_model", model: value }).then(() => this.effortLater(), e => this.ui.notice(`model: ${e.message ?? e}`, "error"));
     this.ui.relayed(this.saved());
   }
@@ -325,6 +341,7 @@ export class Claude {
           this.session = m.session_id ?? this.session;
           if (this.session !== known) this.ui.relayed();
           if (m.permissionMode) this.mode = m.permissionMode;
+          if (m.model) this.activeModel = m.model;
           // 일하는 중에 보낸 글이 다음 턴으로 넘어가 새 턴이 시작됐습니다.
           if (!this.turning) {
             this.turning = true;
@@ -346,7 +363,9 @@ export class Claude {
         }
         return;
       case "stream_event": return this.stream(m.event ?? {});
-      case "assistant": return this.assistant(m.message ?? {});
+      case "assistant":
+        if (m.message?.model) this.activeModel = m.message.model;
+        return this.assistant(m.message ?? {});
       case "user": return this.results(m.message ?? {});
       case "result": return this.finish(m);
     }
@@ -655,4 +674,10 @@ function resultText(content) {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
   return content.filter(b => b.type === "text").map(b => b.text).join("\n");
+}
+
+// claude-opus-5-5 같은 모델 id 를 Opus 5.5 로 씁니다. 모르는 꼴이면 id 그대로입니다.
+function modelName(id) {
+  const m = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(id ?? "");
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}` : (id || null);
 }

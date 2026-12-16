@@ -86,11 +86,14 @@ export default class NewMenu extends View {
     const startAgent = agent => run("tab.new", { space: space?.id, argv: agent.run });
     // HERDR 한국어 판: 대화 탭(defaults/mods/chat)은 이 컴퓨터의 스페이스에서만 엽니다.
     const folder = panes().find(p => p.focused)?.cwd ?? space?.folder;
-    const openChat = agent => run("tab.new", { space: space?.id, mod: "chat", name: agent === "codex" ? "Codex" : "Claude", props: { agent, ...(folder ? { folder } : {}) } });
-    const chatReady = key => !space?.machine && (this.agents.length === 0 || this.agents.some(a => a.key === key && a.installed));
+    const openChat = agent => run("tab.new", { space: space?.id, mod: "chat", name: { codex: "Codex", gemini: "Gemini" }[agent] ?? "Claude", props: { agent, ...(folder ? { folder } : {}) } });
+    // HERDR 한국어 판: 설치되지 않은 에이전트는 시작 목록 · 대화 줄 모두 두지 않습니다. 확인 전에는 대화 줄을 모두 둡니다.
+    const chatShown = key => this.agents.length === 0 || this.agents.some(a => a.key === key && a.installed);
+    const chats = [["claude", image("icons/claude.svg").size(14), "Claude chat"], ["codex", image("icons/codex.svg").size(14), "Codex chat"],
+      ["gemini", svg("icons/gemini.svg").size(14).text_color(t.foreground), "Gemini chat"]].filter(([key]) => chatShown(key));
     const installed = this.agents.filter(a => a.installed);
-    const choices = this.failed ? installed : [...installed, ...this.agents.filter(a => !a.installed).slice(0, 2)];
-    return v_flex().min_h(0).w_full().h(Math.min(560, 271 + Math.max(1, choices.length + (this.failed ? 1 : 0)) * 31)).bg(t.popover).p(5).text_size(12.8)
+    // 높이는 위아래 여백 10 · 터미널 31 · 목록 머리 30 · 구분선 둘 22 · 아래 네 줄 124 를 더한 217 에 줄마다 31 입니다.
+    return v_flex().min_h(0).w_full().h(Math.min(560, 217 + (chats.length + Math.max(1, installed.length + (this.failed ? 1 : 0))) * 31)).bg(t.popover).p(5).text_size(12.8)
       .id("new-menu").track_focus(this.handle)
       .on_key_down((e) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;
@@ -102,12 +105,11 @@ export default class NewMenu extends View {
       .child(this.row("terminal", svg("icons/shell.svg").size(14), "Terminal", () => run("tab.new", { space: space?.id }), shortcut("tab.new")))
       .child(div().px(9).pt(8).pb(4).text_size(11).text_color(t.dim).child("Start an agent"))
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
-        .children(choices.map((a, i) => this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
-          () => startAgent(a), a.installed ? (i < 9 ? String(i + 1) : "") : "not installed", a.installed)))
+        .children(installed.map((a, i) => this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
+          () => startAgent(a), i < 9 ? String(i + 1) : "")))
         .when(this.failed || this.agents.length === 0, el => el.child(div().px(9).py(6).text_color(t.dim).child(this.failed ? "Could not check installed agents" : "Checking installed agents…"))))
       .child(div().h(1).mx(4).my(5).bg(t.border))
-      .child(this.row("chat-claude", image("icons/claude.svg").size(14), "Claude chat", () => openChat("claude"), "", chatReady("claude")))
-      .child(this.row("chat-codex", image("icons/codex.svg").size(14), "Codex chat", () => openChat("codex"), "", chatReady("codex")))
+      .children(chats.map(([key, icon, name]) => this.row(`chat-${key}`, icon, name, () => openChat(key), "", !space?.machine)))
       .child(div().h(1).mx(4).my(5).bg(t.border))
       .child(this.row("space", div().w(14).child("+"), "New space", () => run("space.new"), shortcut("space.new")))
       .child(this.row("space-open", svg("mods/workspace-chrome/folder.svg").size(14), "Open folder\u2026", () => run("space.open"), shortcut("space.open")))

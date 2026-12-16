@@ -29,6 +29,8 @@ const SHOW_MAX: usize = 4000;
 enum Kind {
     Claude,
     Codex,
+    /// Gemini CLI 의 ACP(Agent Client Protocol, `gemini --acp`): 한 줄에 JSON-RPC 2.0 한 건입니다.
+    Gemini,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -64,8 +66,10 @@ struct Host {
     agent: ChildStdin,
     client: Option<Client>,
     state: State,
-    /// Claude 세션 id 또는 Codex 스레드 id.
+    /// Claude 세션 id, Codex 스레드 id 또는 Gemini(ACP) 세션 id.
     session: Option<String>,
+    /// Gemini: 지금 턴에 흘러온 답 글. 턴이 끝나면 터미널 화면에 한 번에 씁니다.
+    said: String,
     /// Codex 의 지금 턴 id(중지에 씁니다).
     turn: Option<String>,
     /// Codex: 터미널 입력으로 턴을 열 때 쓸 설정(모델 · 승인 정책 · 샌드박스).
@@ -132,6 +136,7 @@ impl Host {
         match self.kind {
             Kind::Claude => "claude-code",
             Kind::Codex => "codex",
+            Kind::Gemini => "gemini",
         }
     }
 
@@ -181,7 +186,7 @@ impl Host {
         self.client = Some(Client { lines, stream, writer });
         let hello = json!({
             "type": "hello",
-            "kind": match self.kind { Kind::Claude => "claude", Kind::Codex => "codex" },
+            "kind": match self.kind { Kind::Claude => "claude", Kind::Codex => "codex", Kind::Gemini => "gemini" },
             "state": self.state.word(),
             "session": self.session,
             "turn": self.turn,
@@ -204,6 +209,7 @@ impl Host {
         let forward = match self.kind {
             Kind::Claude => self.claude_out(&v),
             Kind::Codex => self.codex_out(&v),
+            Kind::Gemini => self.gemini_out(&v),
         };
         if forward {
             self.send_client(line);
@@ -339,6 +345,77 @@ impl Host {
         true
     }
 
+    /// Gemini(ACP): 턴의 끝은 알림이 아니라 session/prompt 요청의 답입니다.
+    /// 대화 탭이 보낸 것도, 중계가 넣은 것(hc send)도 답을 지켜보다 끝을 알립니다.
+    fn gemini_out(&mut self, v: &Value) -> bool {
+        let method = v["method"].as_str().unwrap_or("");
+        if let Some(id) = v.get("id") {
+            let id = key(id);
+            if !method.is_empty() {
+                // 에이전트의 요청(승인 등): 대화 탭이 답할 때까지 둡니다.
+                self.pending.push((id, v.to_string()));
+                if method == "session/request_permission" {
+                    let title = v["params"]["toolCall"]["title"].as_str().map(first_line).unwrap_or_default();
+                    show(&format!("  ⏸ 승인 대기: {title}\n"));
+                    self.report(State::Blocked);
+                }
+                return true;
+            }
+            let asked = self.watch.iter().position(|(w, _)| *w == id).map(|pos| self.watch.remove(pos).1);
+            match asked.as_deref() {
+                Some("initialize") => self.init = Some(v.clone()),
+                Some("session/new" | "session/load") => {
+                    if let Some(session) = v["result"]["sessionId"].as_str() {
+                        self.session = Some(session.to_owned());
+                    }
+                    // 이어 열 때 되살린 지난 글은 터미널에 다시 쓰지 않습니다.
+                    self.said.clear();
+                    if !matches!(self.state, State::Working | State::Blocked) {
+                        self.drain_next = true;
+                    }
+                }
+                Some("session/prompt") => {
+                    let failed = v.get("error").is_some() || v["result"]["stopReason"] == "refusal";
+                    let text = std::mem::take(&mut self.said);
+                    if !text.trim().is_empty() {
+                        show(&format!("\n{}\n", clip(text.trim(), SHOW_MAX)));
+                    }
+                    if let Some(message) = v["error"]["message"].as_str() {
+                        show(&format!("  ! {}\n", first_line(message)));
+                    }
+                    show(if failed { "  ─ 실패\n\n" } else { "  ─ 끝\n\n" });
+                    self.report(if failed { State::Error } else { State::Done });
+                    self.drain_next = true;
+                    if id.starts_with("relay-") {
+                        // 중계가 넣은 턴의 끝은 대화 탭이 기다리는 답이 아니므로 따로 알립니다.
+                        self.host_line(json!({ "type": "prompt_done", "result": v["result"], "error": v["error"] }));
+                    }
+                }
+                _ => {}
+            }
+            return !id.starts_with("relay-");
+        }
+        if method == "session/update" {
+            let u = &v["params"]["update"];
+            match u["sessionUpdate"].as_str().unwrap_or("") {
+                "agent_message_chunk" => {
+                    if let Some(text) = u["content"]["text"].as_str() {
+                        self.said.push_str(text);
+                    }
+                }
+                "tool_call" => {
+                    let text = std::mem::take(&mut self.said);
+                    if !text.trim().is_empty() {
+                        show(&format!("\n{}\n", clip(text.trim(), SHOW_MAX)));
+                    }
+                    show(&format!("  ▸ {}\n", first_line(u["title"].as_str().unwrap_or(""))));
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
     /// 대화 탭이 쓴 한 줄: 중계 명령이면 처리하고, 아니면 에이전트에 넘깁니다.
     fn on_client(&mut self, line: &str) {
         // 깨진 줄을 넘기면 claude 가 끝나므로 버립니다.
@@ -391,6 +468,27 @@ impl Host {
                     _ => {}
                 }
             }
+            Kind::Gemini => {
+                let method = v["method"].as_str().unwrap_or("");
+                match (v.get("id"), method.is_empty()) {
+                    (Some(id), true) => self.answered(&key(id)),
+                    (Some(id), false) => {
+                        self.watch.push((key(id), method.to_owned()));
+                        match method {
+                            "session/prompt" => {
+                                let text = v["params"]["prompt"].as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n");
+                                show(&format!("\n> {}\n", clip(text.trim(), SHOW_MAX)));
+                                self.said.clear();
+                                self.report(State::Working);
+                            }
+                            // 이어 열기는 답에 세션 id 가 없어, 보낸 값을 씁니다.
+                            "session/load" => self.session = v["params"]["sessionId"].as_str().map(str::to_owned).or(self.session.take()),
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
         self.send_agent(&v);
     }
@@ -411,7 +509,7 @@ impl Host {
             return;
         }
         let busy = matches!(self.state, State::Working | State::Blocked);
-        if busy || (self.kind == Kind::Codex && self.session.is_none()) {
+        if busy || (self.kind != Kind::Claude && self.session.is_none()) {
             if from_terminal {
                 show("  (지금 턴이 끝나면 보냅니다)\n");
             }
@@ -435,12 +533,19 @@ impl Host {
                 let id = self.id();
                 self.send_agent(&json!({ "id": id, "method": "turn/start", "params": params }));
             }
+            Kind::Gemini => {
+                let id = self.id();
+                self.watch.push((id.clone(), "session/prompt".into()));
+                self.said.clear();
+                self.send_agent(&json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt",
+                    "params": { "sessionId": self.session, "prompt": [{ "type": "text", "text": text }] } }));
+            }
         }
         self.report(State::Working);
     }
 
     fn drain(&mut self) {
-        if self.queue.is_empty() || (self.kind == Kind::Codex && self.session.is_none()) {
+        if self.queue.is_empty() || (self.kind != Kind::Claude && self.session.is_none()) {
             return;
         }
         let text = std::mem::take(&mut self.queue).join("\n\n");
@@ -458,6 +563,12 @@ impl Host {
             Kind::Codex => {
                 if let (Some(thread), Some(turn)) = (self.session.clone(), self.turn.clone()) {
                     self.send_agent(&json!({ "id": id, "method": "turn/interrupt", "params": { "threadId": thread, "turnId": turn } }));
+                }
+            }
+            // ACP 의 중지는 답이 없는 알림이고, 그 턴의 session/prompt 가 stopReason "cancelled" 로 끝납니다.
+            Kind::Gemini => {
+                if let Some(session) = self.session.clone() {
+                    self.send_agent(&json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } }));
                 }
             }
         }
@@ -636,12 +747,13 @@ pub fn main(args: &[String]) -> i32 {
     }
     let argv: Vec<String> = rest.cloned().collect();
     let (Some(kind), Some(sock), Some(program)) = (kind, sock, argv.first()) else {
-        eprintln!("usage: herdr-app chat-host --kind claude|codex --sock <path> -- <agent command...>");
+        eprintln!("usage: herdr-app chat-host --kind claude|codex|gemini --sock <path> -- <agent command...>");
         return 2;
     };
     let kind = match kind.as_str() {
         "claude" => Kind::Claude,
         "codex" => Kind::Codex,
+        "gemini" => Kind::Gemini,
         other => {
             eprintln!("herdr-app chat-host: unknown kind {other:?}");
             return 2;
@@ -684,7 +796,8 @@ pub fn main(args: &[String]) -> i32 {
         agent: stdin,
         client: None,
         state: State::Idle,
-        session: match kind { Kind::Claude => resumed(&argv), Kind::Codex => None },
+        session: match kind { Kind::Claude => resumed(&argv), Kind::Codex | Kind::Gemini => None },
+        said: String::new(),
         turn: None,
         defaults: None,
         pending: Vec::new(),
@@ -697,7 +810,7 @@ pub fn main(args: &[String]) -> i32 {
     }));
     {
         let mut h = lock(&host);
-        show(&format!("{} 대화 · 이 터미널에 hc send 로 보낸 글은 사용자 메시지로 들어갑니다.\n\n", match kind { Kind::Claude => "Claude", Kind::Codex => "Codex" }));
+        show(&format!("{} 대화 · 이 터미널에 hc send 로 보낸 글은 사용자 메시지로 들어갑니다.\n\n", match kind { Kind::Claude => "Claude", Kind::Codex => "Codex", Kind::Gemini => "Gemini" }));
         h.report(State::Idle);
     }
 

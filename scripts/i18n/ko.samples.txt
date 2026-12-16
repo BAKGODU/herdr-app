@@ -97,3 +97,11 @@ Context 5%
 In 3.1만 · Out 820 tokens
 3 tasks
 Effort Extra high
+
+# Gemini CLI 가 session/new 로 보내는 모드 이름 · 설명(defaults/mods/chat/gemini.js 가 그대로 보입니다)
+Auto Edit
+YOLO
+Prompts for approval
+Auto-approves edit tools
+Auto-approves all tools
+Read-only mode

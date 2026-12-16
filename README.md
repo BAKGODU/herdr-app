@@ -5,7 +5,7 @@
 | 앱 | 터미널과 코딩 에이전트를 스페이스로 묶어 쓰는 데스크톱 앱 |
 | 본가 | [herdrdev/herdr-app](https://github.com/herdrdev/herdr-app) |
 | 화면 | 한국어(설정의 언어 칸) |
-| 추가한 기능 | 대화 탭(Claude · Codex), 편집기 언어 서버 |
+| 추가한 기능 | 대화 탭(Claude · Codex · Gemini), 편집기 언어 서버 |
 | 설치 | macOS 는 소스에서 빌드해 `/Applications` 에 설치 |
 | 본가 원문 | [README.en.md](README.en.md)(공식 배포판 설치 포함) |
 
@@ -113,16 +113,16 @@
 
 | 기능 | 문서 |
 |---|---|
-| 대화 탭(Claude · Codex), 대화 목록 · 사용량 · 계정 | [docs/chat-ko.md](docs/chat-ko.md) |
+| 대화 탭(Claude · Codex · Gemini), 대화 목록 · 사용량 | [docs/chat-ko.md](docs/chat-ko.md) |
 | 언어 서버(정의 이동 · 오류 표시), 코드 색 | [docs/lsp-ko.md](docs/lsp-ko.md) |
 | 화면 번역(사전 · 점검 · 본가 따라잡기) | [docs/i18n-ko.md](docs/i18n-ko.md) |
 
 <br>
 
 - **대화 탭**
-  - VS Code 의 Claude 확장처럼 Claude · Codex 를 탭 하나에 대화 하나로 엽니다.
+  - VS Code 의 Claude 확장처럼 Claude · Codex · Gemini 를 탭 하나에 대화 하나로 엽니다.
   - 대화는 코어에서 돌아, 앱을 꺼도 이어지고 다른 에이전트가 `hc send` 로 부릅니다.
-  - 대화의 Claude · Codex 는 hc 쓰는 법을 받아, 요청하면 다른 에이전트에게 검토 · 작업을 맡깁니다.
+  - 대화의 에이전트는 hc 쓰는 법을 받아, 요청하면 다른 에이전트에게 검토 · 작업을 맡깁니다.
   - 맡길 역할(Codex 검토자 reviewer · Claude 작업자 worker)은 `scripts/chat/templates/` 를 `~/.config/herdr-core/templates/` 에 복사해 둡니다.
 - **언어 서버**
   - Python · TypeScript · Terraform · YAML · Rust 등 언어마다 서버를 찾아 붙입니다.
@@ -150,7 +150,8 @@
   - 붙을 자리는 놓기 전에 강조색 상자로 보이고, 탭 줄 위에 놓으면 지금처럼 순서를 바꿉니다.
   - 창 id · 터미널 주소가 그대로라 터미널과 대화를 다시 띄우지 않습니다.
 - **대화 탭 열기(한국어 판)**
-  - 새 메뉴(+) · 명령 팔레트의 Claude 대화 · Codex 대화로 엽니다.
+  - 새 메뉴(+) · 명령 팔레트의 Claude · Codex · Gemini 대화로 엽니다.
+  - 새 메뉴에는 설치된 에이전트만 보입니다.
   - 지난 대화는 오른쪽 패널의 대화 목록에서 다시 엽니다.
   - 자세한 것은 [docs/chat-ko.md](docs/chat-ko.md) 에 있습니다.
 - **에이전트 목록**
@@ -173,7 +174,7 @@
   - 창(pane)이나 탭을 닫으면 그 터미널이 끝납니다.
   - 재부팅이나 코어가 죽은 뒤에도 남은 창은 마지막 폴더에서 다시 엽니다.
   - 이어 하는 방법을 알리는 프로그램([OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume), 예: `pi`)은 그 자리에서 다시 시작하고, 그 밖의 창은 새 셸로 엽니다.
-  - 대화 탭의 Claude · Codex 도 코어 터미널에서 돌아, 앱을 꺼도 대화가 이어지고 다시 켜면 다시 붙습니다(한국어 판).
+  - 대화 탭의 에이전트도 코어 터미널에서 돌아, 앱을 꺼도 대화가 이어지고 다시 켜면 다시 붙습니다(한국어 판).
 
 <br>
 <br>
@@ -271,7 +272,7 @@
   - 앞의 두 명령은 열린 창을 읽고, `commands` 는 창이 없어도 동작합니다.
   - 인자는 [명령 목록](docs/commands.md)에 있습니다.
 - **대화 탭의 에이전트(한국어 판)**
-  - 대화 탭의 Claude · Codex 는 hc 쓰는 법(`defaults/mods/chat/relay.js` 의 `HC_GUIDE`)을 받아 뜹니다.
+  - 대화 탭의 Claude · Codex · Gemini 는 hc 쓰는 법(`defaults/mods/chat/relay.js` 의 `HC_GUIDE`)을 받아 뜹니다.
   - 역할 템플릿(reviewer · worker)을 `~/.config/herdr-core/templates/` 에 두면 "reviewer 에게 검토 맡겨" 처럼 시킵니다.
 
 <br>
