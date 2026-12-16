@@ -12,6 +12,7 @@ import { fence, tail, raw, diffLines, tint } from "./common.js";
 import { saved, remember, alive, moving, moved } from "./relay.js";
 import { SessionPanel } from "./panel.js";
 import { chatTargets, checkTargets, handOff, CONTINUE_IN } from "./sessions.js";
+import { refreshRoster } from "./roster.js";
 
 // 화면에 그리는 마지막 항목 수입니다. 앞 항목은 숨긴 수만 알립니다.
 const SHOWN = 300;
@@ -27,6 +28,8 @@ const PICKED = { allow: "Allowed", session: "Allowed", deny: "Denied", expired: 
 export default class Chat extends View {
   init(_props, cx) {
     const p = props() ?? {};
+    // HERDR 한국어 판: 에이전트에게 붙일 '다른 모델에 맡기기' 안내의 재료(설치 · 로그인 · 모델 · 사용량)를 10분에 한 번 모읍니다(roster.js).
+    cx.spawn(async () => { await refreshRoster().catch(() => {}); });
     // 오른쪽 패널의 대화 목록(props {panel: "sessions"})은 panel.js 가 그립니다.
     if (p.panel === "sessions") {
       this.panel = new SessionPanel(this, cx);

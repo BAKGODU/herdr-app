@@ -4,7 +4,8 @@
 // gemini 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec } from "herdr";
 import { fence, relative, firstLine, diff } from "./common.js";
-import { launch, connect, end, moving, HC_GUIDE } from "./relay.js";
+import { launch, connect, end, moving } from "./relay.js";
+import { hcGuide } from "./roster.js";
 
 // hc 안내를 싣는 내장 자료(embedded resource)의 주소입니다. gemini 는 글에 @주소 를 남기고 내용을 질문 끝에 붙입니다.
 const GUIDE_URI = "herdr://hc-guide";
@@ -332,7 +333,7 @@ export class Gemini {
     if (!this.relay || this.guided || !this.caps.promptCapabilities?.embeddedContext) return [];
     this.guided = true;
     this.ui.relayed(this.saved());
-    return [{ type: "resource", resource: { uri: GUIDE_URI, mimeType: "text/markdown", text: HC_GUIDE } }];
+    return [{ type: "resource", resource: { uri: GUIDE_URI, mimeType: "text/markdown", text: hcGuide("gemini") } }];
   }
 
   begin() {

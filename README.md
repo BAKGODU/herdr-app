@@ -124,7 +124,8 @@
   - 대화는 코어에서 돌아, 앱을 꺼도 이어지고 다른 에이전트가 `hc send` 로 부릅니다.
   - 대화의 에이전트는 hc 쓰는 법을 받아, 요청하면 다른 에이전트에게 검토 · 작업을 맡깁니다.
   - 대화를 다른 에이전트의 새 탭으로 넘겨 이어 갑니다(받는 쪽이 이전 기록 파일을 읽음).
-  - 맡길 역할(Codex 검토자 reviewer · Claude 작업자 worker)은 `scripts/chat/templates/` 를 `~/.config/herdr-core/templates/` 에 복사해 둡니다.
+  - 설치 · 로그인된 에이전트의 모델 목록 · 남은 사용량을 받아, 어려운 판단이나 사용량이 모자랄 때 다른 회사 모델에 맡깁니다.
+  - 맡길 역할 템플릿(`claude-review` · `codex-work` 등)은 Herdr 가 설치된 에이전트마다 `~/.config/herdr-core/templates/` 에 씁니다.
 - **언어 서버**
   - Python · TypeScript · Terraform · YAML · Rust 등 언어마다 서버를 찾아 붙입니다.
   - 서버는 대부분 Homebrew 로 설치하고, 언어별 서버와 설치 명령은 docs/lsp-ko.md 에 있습니다.
@@ -293,8 +294,8 @@
   - 앞의 두 명령은 열린 창을 읽고, `commands` 는 창이 없어도 동작합니다.
   - 인자는 [명령 목록](docs/commands.md)에 있습니다.
 - **대화 탭의 에이전트(한국어 판)**
-  - 대화 탭의 Claude · Codex · Gemini 는 hc 쓰는 법(`defaults/mods/chat/relay.js` 의 `HC_GUIDE`)을 받아 뜹니다.
-  - 역할 템플릿(reviewer · worker)을 `~/.config/herdr-core/templates/` 에 두면 "reviewer 에게 검토 맡겨" 처럼 시킵니다.
+  - 대화 탭의 Claude · Codex · Gemini 는 hc 쓰는 법과 다른 모델에 맡기는 기준(`defaults/mods/chat/roster.js` 의 `hcGuide()`)을 받아 뜹니다.
+  - Herdr 가 써 둔 역할 템플릿(`<에이전트>-review` · `<에이전트>-work`)으로 "codex-review 에게 검토 맡겨" 처럼 시킵니다.
 
 <br>
 <br>

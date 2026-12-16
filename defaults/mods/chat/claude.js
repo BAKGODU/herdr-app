@@ -4,7 +4,8 @@
 // claude 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, home, readTextFile } from "herdr";
 import { fence, relative, firstLine, diff, language } from "./common.js";
-import { launch, connect, end, moving, HC_GUIDE } from "./relay.js";
+import { launch, connect, end, moving } from "./relay.js";
+import { hcGuide } from "./roster.js";
 
 // 권한 모드입니다. 이름 · 설명은 VS Code 확장의 모드 메뉴를 따릅니다. default 는 CLI 에 넘기지 않습니다(claude 의 기본값).
 // bypassPermissions 는 --dangerously-skip-permissions 로 띄운 세션에서만 바꿀 수 있어 넣지 않습니다.
@@ -52,7 +53,7 @@ export class Claude {
   args(resume, relayed = false) {
     const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"];
-    if (relayed) args.push("--append-system-prompt", HC_GUIDE);
+    if (relayed) args.push("--append-system-prompt", hcGuide("claude"));
     if (this.model !== "default") args.push("--model", this.model);
     if (this.mode !== "default") args.push("--permission-mode", this.mode);
     if (this.effortLevel) args.push("--effort", this.effortLevel);

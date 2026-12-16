@@ -3,7 +3,8 @@
 // codex 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess } from "herdr";
 import { fence, relative, firstLine } from "./common.js";
-import { launch, connect, end, moving, HC_GUIDE } from "./relay.js";
+import { launch, connect, end, moving } from "./relay.js";
+import { hcGuide } from "./roster.js";
 
 // 권한 모드입니다. 모드마다 샌드박스와 승인 정책을 정하고, 다음 턴부터 적용합니다.
 // 이름 · 설명은 codex 의 권한 메뉴(Read Only · Default · Full Access)를 따릅니다.
@@ -177,7 +178,7 @@ export class Codex {
 
   // 중계(코어 터미널)에서 돌 때만 hc 안내를 개발자 지시로 붙입니다.
   guide() {
-    return this.relay ? { developerInstructions: HC_GUIDE } : {};
+    return this.relay ? { developerInstructions: hcGuide("codex") } : {};
   }
 
   // 사용자가 고른 모델 · 생각 수준입니다(turn/start 에 싣습니다).

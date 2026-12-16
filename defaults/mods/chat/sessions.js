@@ -174,6 +174,18 @@ export async function claudeAccount() {
 // Claude 계정의 사용량 한도(주간 · 모델별 주간 · 5시간)입니다. claude 를 잠깐 띄워 get_usage 로 묻습니다.
 // 돌려주는 것: [{label, percent, resets(ms)}]. API 키 로그인처럼 한도가 없으면 [] 입니다.
 export async function claudeUsage() {
+  return (await claudeFacts()).usage;
+}
+
+// HERDR 한국어 판: Claude 의 사용량 한도와 모델 목록입니다. initialize 의 답에 모델 목록(이름 · 설명)이 옵니다(모델을 부르지 않음).
+// 돌려주는 것: { usage: [{ label, percent, resets }], models: [{ value, label, description, isDefault }] }
+export async function claudeFacts() {
+  let models = [];
+  const usage = await claudeLimits(list => { models = list; });
+  return { usage, models };
+}
+
+async function claudeLimits(onModels) {
   const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"];
   const pid = startProcess("claude", args, { cwd: home() });
   try {
@@ -184,6 +196,12 @@ export async function claudeUsage() {
       if (line === null) break;
       let m;
       try { m = JSON.parse(line); } catch { continue; }
+      if (m.type === "control_response" && m.response?.request_id === "init") {
+        onModels((m.response.response?.models ?? []).map(x => ({
+          value: x.value, label: x.displayName ?? x.value, description: x.description ?? "", isDefault: x.value === "default",
+        })));
+        continue;
+      }
       if (m.type !== "control_response" || m.response?.request_id !== "usage") continue;
       if (m.response.subtype === "error") return [];
       const r = m.response.response ?? {};
@@ -215,8 +233,10 @@ export async function codexAccount() {
     writeProcess(pid, JSON.stringify({ method: "initialized" }));
     writeProcess(pid, JSON.stringify({ id: 2, method: "account/read", params: {} }));
     writeProcess(pid, JSON.stringify({ id: 3, method: "account/rateLimits/read" }));
-    let account = null, usage = null;
-    for (let i = 0; i < 200 && (account === null || usage === null); i++) {
+    // HERDR 한국어 판: 모델 목록(이름 · 설명 · 기본 표시)도 같이 묻습니다. 다른 에이전트 안내(roster.js)가 씁니다.
+    writeProcess(pid, JSON.stringify({ id: 4, method: "model/list", params: {} }));
+    let account = null, usage = null, models = null;
+    for (let i = 0; i < 200 && (account === null || usage === null || models === null); i++) {
       const line = await readProcess(pid);
       if (line === null) break;
       let m;
@@ -227,9 +247,13 @@ export async function codexAccount() {
         if (account.none) break;
       } else if (m.id === 3) {
         usage = codexLimits(m.result?.rateLimits);
+      } else if (m.id === 4) {
+        models = (m.result?.data ?? []).filter(x => !x.hidden).map(x => ({
+          value: x.model, label: x.displayName ?? x.model, description: x.description ?? "", isDefault: Boolean(x.isDefault),
+        }));
       }
     }
-    return { ...(account ?? { none: true }), usage: usage ?? [] };
+    return { ...(account ?? { none: true }), usage: usage ?? [], models: models ?? [] };
   } finally {
     stopProcess(pid);
   }

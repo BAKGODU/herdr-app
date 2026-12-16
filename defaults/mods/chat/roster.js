@@ -1,0 +1,143 @@
+// HERDR 한국어 판: 대화 탭 에이전트에게 붙이는 안내(hc 쓰는 법 + 다른 모델에 맡기기)를 만듭니다.
+// 이 컴퓨터에 설치 · 로그인된 Claude · Codex · Gemini 와, 각 CLI 가 알려 준 모델 목록(이름 · 설명 · 기본 표시), 남은 사용량을 넣습니다.
+// 모으는 데 몇 초 걸려 shared("chat.roster")에 두고 10분마다 다시 모읍니다(모두 모델을 부르지 않는 요청). 안내는 띄울 때 그 값으로 바로 만듭니다.
+// 다른 회사 모델은 등급으로 짝짓지 않고, 그 회사의 설명과 기본 표시로 고르게 합니다.
+// 부를 때 쓰는 역할 템플릿(~/.config/herdr-core/templates/<에이전트>-review · -work)도 설치된 에이전트마다 씁니다.
+import { exec, knownAgents, shared, setShared } from "herdr";
+import { claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
+
+const KEY = "chat.roster";
+// 다시 모으는 간격(밀리초)입니다.
+const FRESH = 10 * 60 * 1000;
+const NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
+
+// 역할 템플릿의 명령입니다: 프로그램 · 모델 옵션 · 검토(읽기 전용) 옵션 · 작업 옵션.
+// Codex 는 --no-daemon 이 있어야 명령이 hc 안에서 돕니다(hc --skill). Gemini 의 승인 방식 값은 실제 CLI 로 확인하지 못했습니다.
+const COMMANDS = {
+  claude: { bin: "claude", model: "--model", review: "--permission-mode plan", work: "--permission-mode acceptEdits" },
+  codex: { bin: "codex --no-daemon", model: "-m", review: "-s read-only -a never", work: "-s workspace-write -a never" },
+  gemini: { bin: "gemini", model: "-m", review: "--approval-mode plan", work: "--approval-mode auto_edit" },
+};
+const REVIEW = [
+  "다른 에이전트가 띄운 검토자입니다.",
+  "맡긴 범위만 읽고, 파일을 고치거나 다른 에이전트를 띄우지 않습니다.",
+  "찾은 문제를 심각한 것부터 파일:줄 · 무엇이 틀렸는지 · 왜 그런지로 적고, 확인하지 못한 것은 따로 적습니다.",
+  "문제가 없으면 없다고 적습니다.",
+  "모든 결과는 마지막 답에 적습니다. 띄운 쪽이 hc read 로 읽습니다.",
+];
+const WORK = [
+  "다른 에이전트가 띄운 작업자입니다.",
+  "맡긴 파일과 목표 안에서만 고치고, 다른 에이전트를 띄우지 않습니다.",
+  "범위가 불분명하면 고치기 전에 마지막 답으로 묻습니다.",
+  "끝나면 바꾼 파일 · 무엇을 왜 바꿨는지 · 어떻게 확인했는지를 마지막 답에 적습니다. 띄운 쪽이 hc read 로 읽습니다.",
+];
+
+let busy = false;
+
+// 모은 지 10분이 지났으면 다시 모읍니다. 대화 탭 · 대화 목록이 열릴 때 부르고, 기다리지 않아도 됩니다.
+export async function refreshRoster(force = false) {
+  const now = shared(KEY);
+  if (busy || (!force && now?.at && Date.now() - now.at < FRESH)) return;
+  busy = true;
+  try {
+    const known = await knownAgents({}).catch(() => []);
+    const has = key => known.some(a => a.key === key && a.installed);
+    const [cAccount, cFacts, xAccount] = await Promise.all([
+      has("claude") ? claudeAccount().catch(() => null) : null,
+      has("claude") ? claudeFacts().catch(() => null) : null,
+      has("codex") ? codexAccount().catch(() => null) : null,
+    ]);
+    const agents = [];
+    if (has("claude") && cAccount && !cAccount.none) agents.push({ kind: "claude", plan: cAccount.plan ?? null, usage: cFacts?.usage ?? [], models: cFacts?.models ?? [] });
+    if (has("codex") && xAccount && !xAccount.none) agents.push({ kind: "codex", plan: xAccount.plan ?? null, usage: xAccount.usage ?? [], models: xAccount.models ?? [] });
+    // Gemini 는 로그인 · 모델 목록을 묻는 길이 없어(ACP 세션을 열어야 함) 설치 여부만 봅니다.
+    if (has("gemini")) agents.push({ kind: "gemini", plan: null, usage: [], models: [] });
+    setShared(KEY, { at: Date.now(), agents });
+    await writeTemplates(agents.map(a => a.kind));
+  } finally {
+    busy = false;
+  }
+}
+
+// 설치된 에이전트마다 검토 · 작업 템플릿을 씁니다. 사람이 고친 템플릿(managed: herdr 줄을 지운 것)은 덮어쓰지 않습니다.
+async function writeTemplates(kinds) {
+  const files = [];
+  for (const kind of kinds) {
+    const c = COMMANDS[kind];
+    if (!c) continue;
+    for (const [role, body, about] of [["review", REVIEW, "읽기 전용 검토"], ["work", WORK, "범위를 정한 작업자"]]) {
+      const name = `${kind}-${role}`;
+      files.push(name, [
+        "---", `name: ${name}`, `description: ${NAMES[kind]} ${about}(그 CLI 의 기본 모델). Herdr 가 설치된 에이전트마다 만듭니다.`,
+        `command: ${c.bin} ${c[role]}`, "managed: herdr", "---", ...body, "",
+      ].join("\n"));
+    }
+  }
+  if (!files.length) return;
+  const script = [
+    'dir="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core/templates"',
+    'mkdir -p "$dir" || exit 0',
+    'while [ $# -ge 2 ]; do',
+    '  f="$dir/$1.md"',
+    '  if [ ! -f "$f" ] || grep -qx "managed: herdr" "$f"; then printf "%s" "$2" > "$f"; fi',
+    '  shift 2',
+    'done',
+  ].join("\n");
+  await exec("sh", ["-c", script, "sh", ...files], { timeout: 10000 }).catch(() => null);
+}
+
+const pct = n => `${Math.round(n)}%`;
+const two = n => String(n).padStart(2, "0");
+const when = t => { const d = new Date(t); return `${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
+const limits = usage => usage.map(u => `${u.label === "Weekly" ? "주간" : u.label === "5-hour" ? "5시간" : u.label.replace(/^Weekly /, "주간 ")} ${pct(u.percent)} 사용`).join(" · ");
+
+// 대화 탭 에이전트에게 붙이는 안내입니다. me: 지금 대화의 에이전트(claude · codex · gemini).
+export function hcGuide(me) {
+  const roster = shared(KEY);
+  const lines = [
+    "이 대화는 Herdr 대화 탭이고 herdr-core 터미널 안에서 돕니다. 자기 주소는 환경 변수 HC_TERMINAL_ID 에 있습니다.",
+    "다른 에이전트와 일할 때는 hc 명령을 씁니다. 처음 쓰기 전에 `hc --skill` 로 규칙을 읽습니다.",
+    "- 띄우기: `hc run --bg --name <이름> --cwd <폴더> <역할 템플릿 또는 프로그램> \"<정확한 범위와 할 일>\"`",
+    "- 기다리기: `hc wait --children all` (도구 호출 한 번에 하나만), 결과 읽기: `hc read --lines 200 <이름>`",
+    "- 읽기 전용으로 띄운 에이전트는 `hc send` 로 보고하지 못합니다. 보고하라고 하지 말고 기다린 뒤 `hc read` 로 마지막 답을 읽습니다.",
+    "- 더 쓸 일이 없는 에이전트는 `hc kill <이름>` 으로 끝냅니다.",
+    "- 다른 대화 · 터미널은 `hc ls` 로 보고 `hc send <이름> \"<글>\"` 로 보냅니다. 남이 보낸 글은 보낸 쪽이 적힌 사용자 메시지로 들어옵니다.",
+  ];
+  if (me === "codex") lines.push("- hc 는 샌드박스 안에서 코어에 붙지 못합니다. hc 명령은 샌드박스 밖 실행을 요청해 돌립니다(사용자가 승인).");
+  lines.push("", "## 다른 모델에 맡기기");
+  const agents = roster?.agents ?? [];
+  if (agents.length) {
+    lines.push(`이 컴퓨터에서 부를 수 있는 에이전트입니다(설치 · 로그인 기준, ${when(roster.at)} 확인).`);
+    for (const a of agents) {
+      const c = COMMANDS[a.kind];
+      const head = [`${NAMES[a.kind]}${a.kind === me ? "(지금 대화)" : ""}`, a.plan, limits(a.usage)].filter(Boolean).join(" · ");
+      lines.push(`- ${head}`);
+      if (a.models.length) {
+        lines.push(`  - 모델(${NAMES[a.kind]} 가 알려 준 설명): ${a.models.map(m => `${m.value}${m.isDefault ? "(기본)" : ""} "${m.description || m.label}"`).join(", ")}`);
+      } else if (a.kind === "gemini") {
+        lines.push("  - 모델 목록과 아래 승인 방식 값은 확인하지 못했습니다. 띄우기 전에 `gemini --help` 로 봅니다.");
+      }
+      if (c) lines.push(`  - 역할 템플릿: \`${a.kind}-review\`(읽기 전용) · \`${a.kind}-work\`(작업), 그 CLI 의 기본 모델로 뜹니다. 모델을 고를 때는 직접 띄웁니다: 검토 \`${c.bin} ${c.model} <모델> ${c.review}\`, 작업 \`${c.bin} ${c.model} <모델> ${c.work}\``);
+    }
+    lines.push("- 직접 띄울 때는 할 일 앞에 역할(읽기 전용인지, 고칠 범위, 결과는 마지막 답에)을 적습니다.");
+  } else {
+    lines.push("부를 수 있는 에이전트를 아직 모르면 `hc templates` 와 각 CLI 의 설치 여부를 보고 고릅니다.");
+  }
+  lines.push(
+    "",
+    "같은 회사 안에서 등급을 바꾸는 것은 자기 하위 에이전트 기능으로 합니다(Claude 는 Agent 도구의 model, Codex 는 spawn_agent 의 model).",
+    "- 위로(그 회사가 가장 뛰어나다고 한 모델): 가장 어려운 설계 · 판단, 막힌 원인 찾기, 큰 변경의 마지막 검토",
+    "- 아래로: 정해진 반복 수정 · 여러 파일 읽고 정리는 효율 모델, 찾기 · 짧은 요약은 빠른 모델",
+    "다른 회사 모델은 hc 로 부릅니다. 등급이 비슷해 보여도 같은 모델로 보지 않고, 그 회사의 설명과 기본 표시로 고릅니다.",
+    "- 어려운 풀이 · 조사는 자기 회사의 가장 뛰어난 모델에 먼저 맡깁니다.",
+    "- 되돌리기 어려운 결정 · 가장 중요한 검토는 자기 회사와 다른 회사의 가장 뛰어난 모델에 따로 맡겨 견주고, 답이 갈리면 사용자에게 함께 보고합니다.",
+    "- 자기 계정의 주간 사용량이 80% 를 넘으면, 많이 읽는 조사 · 탐색을 사용량이 남은 다른 회사에 맡깁니다.",
+    "- 다른 회사 모델 고르기: 사용자가 정한 모델 > 그 회사 기본 > 어려운 판단이면 그 회사가 가장 뛰어나다고 한 모델 > 쉬운 일을 넘길 때는 그 회사가 빠르다고 한 모델",
+    "맡기는 법과 받은 뒤:",
+    "- 할 일 · 볼 파일 · 결과 모양을 좁게 줍니다. 읽기 전용이 기본이고, 고치게 할 때는 고칠 파일을 정하며 같은 파일을 둘이 동시에 고치지 않습니다.",
+    "- 맡은 쪽은 그 일을 다른 모델에 다시 넘기지 않습니다. 시크릿 · 개인 정보는 넘기지 않습니다.",
+    "- 받은 결과는 직접 확인하고 맞는 것만 씁니다. 보고에 누구에게 무엇을 맡겼고 무엇을 받아들였는지 적습니다.",
+    "- 작은 수정 · 이미 확인한 것은 맡기지 않습니다. 사용자가 맡기라고 하거나 위 기준에 맞을 때만 다른 에이전트를 띄웁니다.",
+  );
+  return lines.join("\n");
+}

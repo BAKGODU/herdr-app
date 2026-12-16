@@ -196,24 +196,47 @@
   - 에이전트는 `HC_TERMINAL_ID` 를 받으므로 `hc send` · `hc run` 으로 다른 에이전트에 일을 맡깁니다.
   - 받은 답은 `<hc from=…>` 글로 이 대화에 들어옵니다.
   - 대화 탭이 띄운 에이전트는 에이전트 목록에서 그 대화 아래에 묶입니다.
-- **에이전트에게 hc 쓰는 법을 붙여 띄웁니다.**
-  - 안내 글은 `defaults/mods/chat/relay.js` 의 `HC_GUIDE` 입니다.
+- **에이전트에게 hc 쓰는 법과 다른 모델에 맡기는 기준을 붙여 띄웁니다.**
+  - 안내 글은 `defaults/mods/chat/roster.js` 의 `hcGuide()` 가 띄울 때마다 만듭니다.
+  - 이 컴퓨터에 설치 · 로그인된 에이전트의 요금제 · 남은 사용량 · 모델 목록(그 CLI 의 설명 · 기본 표시)을 넣습니다.
+  - 이 값은 앱이 켜질 때 모델을 부르지 않는 요청으로 모아 `shared("chat.roster")` 에 두고, 10분이 지나면 다시 모읍니다.
+  - Gemini 는 로그인 · 모델 목록을 묻는 길이 없어 설치 여부만 넣습니다.
   - Claude 는 `--append-system-prompt`, Codex 는 `thread/start` · `thread/resume` 의 `developerInstructions` 로 넘깁니다.
   - Gemini 는 새 세션의 첫 질문에 내장 자료(`resource`, 주소 `herdr://hc-guide`)로 붙입니다.
   - 첫 질문이 `hc send` 로 들어오면 안내 없이 가고, 대화 탭에서 보내는 다음 질문에 붙습니다.
   - 중계 없이 띄우는 윈도우는 `hc` 를 쓸 수 없어 붙이지 않습니다.
-- **역할 템플릿은 `~/.config/herdr-core/templates/` 에 둡니다.**
+  - Codex 는 샌드박스 안에서 `hc` 가 코어에 붙지 못해, `hc` 명령마다 샌드박스 밖 실행 승인을 받습니다.
+- **다른 모델에 맡기는 기준**
+  | 상황 | 쓰는 것 |
+  |---|---|
+  | 같은 회사 안에서 모델 바꾸기 | 그 에이전트의 하위 에이전트 기능 |
+  | 다른 회사 모델 | `hc` 로 그 회사 에이전트를 띄움 |
+  | 어려운 설계 · 판단 | 자기 회사의 가장 뛰어난 모델부터 |
+  | 되돌리기 어려운 결정 | 두 회사의 가장 뛰어난 모델에 따로 묻고 비교 |
+  | 자기 주간 사용량 80% 넘음 | 읽기 위주 일을 다른 회사에 맡김 |
+  - 하위 에이전트 기능은 Claude 의 Agent 도구 · Codex 의 `spawn_agent` 에 모델 값을 주는 것입니다.
+  - 다른 회사 모델은 등급으로 짝짓지 않고, 그 회사의 설명과 기본 표시로 고릅니다.
+  - 모델은 사용자가 고른 것, 그 회사 기본, 어려운 판단은 가장 뛰어난 모델, 쉬운 일은 빠른 모델 순으로 고릅니다.
+  - 두 회사 답이 다르면 그 차이를 사용자에게 알립니다.
+  - 맡길 때는 범위를 좁게 잡고, 읽기 전용이 기본이며, 받은 쪽은 다시 맡기지 않습니다.
+  - 시크릿 · 개인 정보는 넘기지 않습니다.
+  - 받은 결과는 확인한 뒤 쓰고, 누구에게 무엇을 맡겨 무엇을 받아들였는지 보고합니다.
+  - 작은 수정이나 이미 확인한 것은 맡기지 않습니다.
+- **역할 템플릿은 Herdr 가 `~/.config/herdr-core/templates/` 에 씁니다.**
   | 이름 | 명령 | 하는 일 |
   |---|---|---|
-  | reviewer | `codex -s read-only -a never` | 읽기 전용 검토, 결과는 마지막 답 |
-  | worker | `claude --permission-mode acceptEdits` | 맡긴 범위만 고침 |
-  - 레포의 `scripts/chat/templates/` 를 그 폴더에 복사해 씁니다.
-
-    ```bash
-    mkdir -p ~/.config/herdr-core/templates && cp scripts/chat/templates/*.md ~/.config/herdr-core/templates/
-    ```
-
-  - reviewer 는 읽기 전용 샌드박스라 `hc send` 로 보고하지 못해, 띄운 쪽이 `hc wait` 뒤 `hc read` 로 읽습니다.
+  | claude-review | `claude --permission-mode plan` | 읽기 전용 검토 |
+  | claude-work | `claude --permission-mode acceptEdits` | 범위 안 수정 |
+  | codex-review | `codex --no-daemon -s read-only -a never` | 읽기 전용 검토 |
+  | codex-work | `codex --no-daemon -s workspace-write -a never` | 범위 안 수정 |
+  | gemini-review | `gemini --approval-mode plan` | 읽기 전용 검토 |
+  | gemini-work | `gemini --approval-mode auto_edit` | 범위 안 수정 |
+  - 설치된 에이전트의 템플릿만 씁니다.
+  - 템플릿은 그 CLI 의 기본 모델로 뜹니다.
+  - 다른 모델은 `hc run --bg --name <이름> --cwd <폴더> codex --no-daemon -m <모델> -s read-only -a never "<할 일>"` 처럼 명령을 바로 적습니다.
+  - `managed: herdr` 줄이 있는 파일만 덮어쓰므로, 그 줄을 지우면 고친 내용이 남습니다.
+  - Gemini 의 승인 방식 값은 실제 CLI 로 확인하지 못했습니다.
+  - 검토 역할은 `hc send` 로 보고하지 못해, 띄운 쪽이 `hc wait` 뒤 `hc read` 로 읽습니다.
   - 다 쓴 에이전트는 `hc kill <이름>` 으로 끝냅니다.
 
 <br>
