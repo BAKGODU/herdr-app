@@ -130,6 +130,8 @@ impl Tab {
     /// Focuses a pane and remembers the one it leaves. A zoomed tab shows the
     /// pane it focuses, never a hidden one.
     pub fn focus(&mut self, pane: &str) {
+        // HERDR 한국어 판: 그룹(겹친 칸) 안에 가려진 창이면 그 창이 보이게 합니다.
+        self.root.reveal(pane);
         if self.zoomed.is_some() {
             self.zoomed = Some(pane.to_owned());
         }
@@ -364,7 +366,9 @@ impl Model {
         let container = self.fresh_id_on("s", machine.as_deref());
         let new_pane = block.id.clone();
         let Some(c) = self.tab_of_mut(target) else { return false };
-        if !c.root.split(target, axis, block, container) {
+        // HERDR 한국어 판: 그룹 안의 창을 나누면 그룹 옆에 새 칸이 생깁니다(VS Code 의 편집기 그룹 나누기).
+        let anchor = c.root.group_of(target).map(|g| g.id.clone()).unwrap_or_else(|| target.to_owned());
+        if !c.root.split(&anchor, axis, block, container) {
             return false;
         }
         if focus {
@@ -387,19 +391,23 @@ impl Model {
         let mut root = tab.root.clone();
         if let Some(edge) = edge {
             use crate::layout::Edge;
+            // HERDR 한국어 판: 대상이 그룹 안이면 그 그룹 옆에 붙입니다. 옮기는 창이 빠져 빈 그룹은 지웁니다.
+            let anchor = root.group_of(target).map(|g| g.id.clone()).unwrap_or_else(|| target.to_owned());
             let mut pane = root.remove(source).unwrap();
+            root.tidy();
             pane.size = None;
             let axis = if matches!(edge, Edge::Left | Edge::Right) { Axis::Row } else { Axis::Column };
             let machine = self.space_of(source).and_then(|s| s.machine.clone());
             let container = self.fresh_id_on("s", machine.as_deref());
-            if !root.split(target, axis, pane, container) {
+            if !root.split(&anchor, axis, pane, container) {
                 return false;
             }
             if matches!(edge, Edge::Left | Edge::Top) {
-                root.swap(source, target);
+                root.swap(source, &anchor);
             }
-        } else if !root.swap(source, target) {
-            return false;
+        } else {
+            // HERDR 한국어 판: 가운데에 놓으면 그 창의 그룹에 탭으로 넣습니다(자리 바꾸기는 pane.swap).
+            return self.join_group(source, target, None);
         }
         let tab = self.tab_of_mut(source).unwrap();
         tab.root = root;
@@ -432,11 +440,12 @@ impl Model {
         let container = self.fresh_id_on("s", machine.as_deref());
         let tab = self.tab_mut(&into).unwrap();
         let mut root = tab.root.clone();
-        if !root.split(target, axis, node, container) {
+        let anchor = root.group_of(target).map(|g| g.id.clone()).unwrap_or_else(|| target.to_owned());
+        if !root.split(&anchor, axis, node, container) {
             return false;
         }
         if matches!(edge, Edge::Left | Edge::Top) {
-            root.swap(&moved, target);
+            root.swap(&moved, &anchor);
         }
         root.even_around(&moved);
         tab.root = root;
@@ -444,6 +453,66 @@ impl Model {
         tab.focus(&focus);
         // 옮긴 창의 터미널은 끝내지 않습니다(remove_tab 이 돌려주는 주소를 닫지 않음).
         self.remove_tab(source);
+        true
+    }
+
+    /// HERDR 한국어 판: 새 창(`block`)을 `target` 창의 그룹에 탭으로 넣습니다. 그룹이 없으면 `target` 을 그룹으로 감쌉니다.
+    /// 자리는 `target` 바로 뒤입니다. focus 면 새 창을 보이고 초점을 옮기고, 아니면 `target` 이 그대로 보입니다.
+    pub fn add_to_group(&mut self, target: &str, block: Node, focus: bool) -> bool {
+        let machine = self.space_of(target).and_then(|s| s.machine.clone());
+        let fresh = self.fresh_id_on("g", machine.as_deref());
+        let new = block.id.clone();
+        let Some(c) = self.tab_of_mut(target) else { return false };
+        if !c.root.find(target).is_some_and(Node::is_pane) {
+            return false;
+        }
+        let group = match c.root.group_of(target).map(|g| g.id.clone()) {
+            Some(g) => g,
+            None if c.root.wrap_in_stack(target, fresh.clone()) => fresh,
+            None => return false,
+        };
+        let index = c.root.find(&group).and_then(|g| g.children().iter().position(|x| x.id == target)).map(|i| i + 1);
+        if !c.root.insert_in_stack(&group, block, index) {
+            return false;
+        }
+        if focus {
+            c.zoomed = None;
+            c.focus(&new);
+        } else {
+            c.root.select(&group, target);
+        }
+        true
+    }
+
+    /// HERDR 한국어 판: 같은 탭의 `source` 창을 `target` 창의 그룹에 탭으로 옮깁니다. 그룹이 없으면 `target` 을 그룹으로 감쌉니다.
+    /// `index` 는 그룹 안 자리이고, 없으면 `target` 바로 뒤입니다. 창 id · 터미널 주소는 그대로라 다시 띄우지 않습니다.
+    pub fn join_group(&mut self, source: &str, target: &str, index: Option<usize>) -> bool {
+        if source == target {
+            return false;
+        }
+        let Some(tab) = self.tab_of(source) else { return false };
+        if !tab.root.find(source).is_some_and(Node::is_pane) || !tab.root.find(target).is_some_and(Node::is_pane) {
+            return false;
+        }
+        let machine = self.space_of(source).and_then(|s| s.machine.clone());
+        let fresh = self.fresh_id_on("g", machine.as_deref());
+        let tab = self.tab_of_mut(source).unwrap();
+        let mut root = tab.root.clone();
+        let Some(mut pane) = root.remove(source) else { return false };
+        root.tidy();
+        pane.size = None;
+        let group = match root.group_of(target).map(|g| g.id.clone()) {
+            Some(g) => g,
+            None if root.wrap_in_stack(target, fresh.clone()) => fresh,
+            None => return false,
+        };
+        let index = index.or_else(|| root.find(&group).and_then(|g| g.children().iter().position(|x| x.id == target)).map(|i| i + 1));
+        if !root.insert_in_stack(&group, pane, index) {
+            return false;
+        }
+        tab.root = root;
+        tab.zoomed = None;
+        tab.focus(source);
         true
     }
 
@@ -471,6 +540,7 @@ impl Model {
     pub fn remove_pane(&mut self, pane_id: &str) -> (bool, bool) {
         let Some(c) = self.tab_of_mut(pane_id) else { return (false, false) };
         c.root.remove(pane_id);
+        c.root.tidy();
         // One pane left is all there is to show: the zoom ends with the split.
         if c.zoomed.as_deref() == Some(pane_id) || c.root.panes().len() < 2 {
             c.zoomed = None;
@@ -482,6 +552,9 @@ impl Model {
                 let here: Vec<String> = c.root.panes().iter().map(|n| n.id.clone()).collect();
                 c.before.retain(|p| here.contains(p));
                 c.focused = c.before.pop().or_else(|| here.first().cloned());
+                if let Some(f) = c.focused.clone() {
+                    c.root.reveal(&f);
+                }
             }
             return (false, false);
         }
@@ -1018,6 +1091,84 @@ mod tests {
             assert_eq!(parent.children()[0].size, None);
             assert_eq!(parent.children()[1].size, None);
         }
+    }
+
+    // HERDR 한국어 판: 그룹(겹친 칸)은 VS Code 의 편집기 그룹처럼 창 여럿을 탭으로 겹쳐 두고 하나만 보입니다.
+    fn group_ids(m: &Model, pane: &str) -> Vec<String> {
+        let root = &m.tab_of(pane).unwrap().root;
+        root.group_of(pane).map(|g| g.children().iter().map(|c| c.id.clone()).collect()).unwrap_or_default()
+    }
+
+    fn shown_ids(m: &Model) -> Vec<String> {
+        m.active_tab().unwrap().shown().visible_blocks().iter().map(|n| n.id.clone()).collect()
+    }
+
+    #[test]
+    fn a_new_pane_joins_the_focused_panes_group_and_is_the_one_shown() {
+        let mut m = model_with_one();
+        assert!(m.add_to_group("x1", pane("x2", "t2"), true));
+        assert_eq!(group_ids(&m, "x2"), ["x1", "x2"]);
+        assert_eq!(shown_ids(&m), ["x2"]);
+        assert_eq!(m.focused_pane().as_deref(), Some("x2"));
+        // 초점을 옮기면 가려진 창이 보입니다.
+        assert!(m.focus_pane("x1"));
+        assert_eq!(shown_ids(&m), ["x1"]);
+        // focus 없이 넣으면 보이던 창이 그대로 보입니다.
+        assert!(m.add_to_group("x1", pane("x3", "t3"), false));
+        assert_eq!(group_ids(&m, "x3"), ["x1", "x3", "x2"]);
+        assert_eq!(shown_ids(&m), ["x1"]);
+    }
+
+    #[test]
+    fn panes_move_into_another_group_and_empty_groups_go() {
+        let mut m = model_with_one();
+        m.split("x1", Axis::Row, "x2", "t2");
+        assert!(m.add_to_group("x2", pane("x3", "t3"), true));
+        // 가운데에 놓기(None)는 그 창의 그룹에 넣기입니다.
+        assert!(m.move_pane("x1", "x3", None));
+        assert_eq!(group_ids(&m, "x1"), ["x2", "x3", "x1"]);
+        assert_eq!(shown_ids(&m), ["x1"]);
+        for (pane, address) in [("x1", "t1"), ("x2", "t2"), ("x3", "t3")] {
+            assert_eq!(m.address_of(pane).as_deref(), Some(address));
+        }
+        // 그룹에서 마지막 창이 빠지면 그룹이 사라집니다.
+        let root = &m.active_tab().unwrap().root;
+        assert_eq!(root.children().len(), 1, "the emptied side is gone: {root:?}");
+    }
+
+    #[test]
+    fn closing_a_group_tab_shows_its_neighbor_and_the_last_one_takes_the_group_away() {
+        let mut m = model_with_one();
+        m.split("x1", Axis::Row, "x9", "t9");
+        assert!(m.add_to_group("x1", pane("x2", "t2"), true));
+        assert!(m.add_to_group("x2", pane("x3", "t3"), true));
+        assert_eq!(m.remove_pane("x3"), (false, false));
+        assert_eq!(group_ids(&m, "x2"), ["x1", "x2"]);
+        assert!(shown_ids(&m).contains(&"x2".to_owned()));
+        m.remove_pane("x2");
+        m.remove_pane("x1");
+        let root = &m.active_tab().unwrap().root;
+        assert_eq!(root.panes().iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["x9"]);
+        assert!(root.walk().iter().all(|n| !matches!(n.kind, crate::layout::Kind::Stack { .. })));
+    }
+
+    #[test]
+    fn splitting_or_dropping_on_an_edge_puts_a_new_group_beside_the_group() {
+        use crate::layout::Edge;
+        let mut m = model_with_one();
+        assert!(m.add_to_group("x1", pane("x2", "t2"), true));
+        let group = m.active_tab().unwrap().root.group_of("x2").unwrap().id.clone();
+        // 그룹 안의 창을 나누면 그룹 옆에 새 칸이 생깁니다.
+        assert!(m.split("x2", Axis::Row, "x3", "t3"));
+        let root = &m.active_tab().unwrap().root;
+        assert_eq!(root.parent_of(&group).unwrap().children().iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), [group.as_str(), "x3"]);
+        // 그룹의 창을 자기 그룹의 다른 창 가장자리에 놓으면 그룹에서 빠져 그 옆 칸이 됩니다.
+        assert!(m.move_pane("x1", "x2", Some(Edge::Left)));
+        assert_eq!(group_ids(&m, "x2"), ["x2"]);
+        let root = &m.active_tab().unwrap().root;
+        let row: Vec<_> = root.parent_of(&group).unwrap().children().iter().map(|n| n.id.clone()).collect();
+        assert_eq!(row, ["x1".to_owned(), group.clone(), "x3".to_owned()]);
+        assert_eq!(m.focused_pane().as_deref(), Some("x1"));
     }
 
     #[test]

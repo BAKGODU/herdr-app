@@ -83,10 +83,11 @@ export default class NewMenu extends View {
   render() {
     const t = theme();
     const space = spaces().find(s => s.active);
-    const startAgent = agent => run("tab.new", { space: space?.id, argv: agent.run });
+    // HERDR 한국어 판: 새 메뉴로 여는 것은 보이는 탭의 초점 그룹에 탭으로 들어갑니다(group). 보이는 탭이 없으면 새 탭입니다.
+    const startAgent = agent => run("tab.new", { space: space?.id, argv: agent.run, group: true });
     // HERDR 한국어 판: 대화 탭(defaults/mods/chat)은 이 컴퓨터의 스페이스에서만 엽니다.
     const folder = panes().find(p => p.focused)?.cwd ?? space?.folder;
-    const openChat = agent => run("tab.new", { space: space?.id, mod: "chat", name: { codex: "Codex", gemini: "Gemini" }[agent] ?? "Claude", props: { agent, ...(folder ? { folder } : {}) } });
+    const openChat = agent => run("tab.new", { space: space?.id, mod: "chat", name: { codex: "Codex", gemini: "Gemini" }[agent] ?? "Claude", props: { agent, ...(folder ? { folder } : {}) }, group: true });
     // HERDR 한국어 판: 설치되지 않은 에이전트는 시작 목록 · 대화 줄 모두 두지 않습니다. 확인 전에는 대화 줄을 모두 둡니다.
     const chatShown = key => this.agents.length === 0 || this.agents.some(a => a.key === key && a.installed);
     const chats = [["claude", image("icons/claude.svg").size(14), "Claude chat"], ["codex", image("icons/codex.svg").size(14), "Codex chat"],
@@ -102,7 +103,7 @@ export default class NewMenu extends View {
         closeOverlay(props().overlay);
         startAgent(agent);
       })
-      .child(this.row("terminal", svg("icons/shell.svg").size(14), "Terminal", () => run("tab.new", { space: space?.id }), shortcut("tab.new")))
+      .child(this.row("terminal", svg("icons/shell.svg").size(14), "Terminal", () => run("tab.new", { space: space?.id, group: true }), shortcut("tab.new")))
       .child(div().px(9).pt(8).pb(4).text_size(11).text_color(t.dim).child("Start an agent"))
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
         .children(installed.map((a, i) => this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,

@@ -62,7 +62,8 @@ impl AppWindow {
     pub(super) fn pane_grip(&self, pane: &str, header: Option<f32>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let row = header.unwrap_or(STRIP).max(STRIP);
         self.pane_grip_rows.borrow_mut().insert(pane.to_owned(), row);
-        if !self.pane_movable(pane) { return None; }
+        // HERDR 한국어 판: 머리가 있는 창은 머리의 그룹 탭으로 끕니다(pane.drag). 손잡이는 머리가 없는 레이아웃에만 둡니다.
+        if header.is_some() || !self.pane_movable(pane) { return None; }
         let dragging = self.pane_drag.as_ref().is_some_and(|d| d.pane == pane);
         if self.pane_grip_hover.as_deref() != Some(pane) && !dragging { return None; }
         let pane = pane.to_owned();
@@ -129,11 +130,29 @@ impl AppWindow {
         let d = self.pane_drag.as_ref()?;
         let tab = self.model.active_tab().filter(|t| t.id == d.tab && t.zoomed.is_none())?;
         let bounds = self.bounds.borrow();
+        let rows = self.pane_grip_rows.borrow();
         let whole_tab = d.from_tab.is_some();
-        tab.shown().visible_blocks().into_iter().filter(|n| n.is_pane() && n.id != d.pane)
+        // HERDR 한국어 판: 그룹에 다른 창이 있으면 끄는 창 자신의 가장자리도 받습니다(그룹에서 빠져 옆 칸이 됨).
+        let leaves = tab.root.group_of(&d.pane).is_some_and(|g| g.children().len() > 1);
+        tab.shown().visible_blocks().into_iter().filter(|n| n.is_pane() && (n.id != d.pane || (leaves && !whole_tab)))
             .find_map(|n| {
                 let b = *bounds.get(&n.id)?;
-                Some((n.id.clone(), if whole_tab { Some(nearest_edge(b, at)?) } else { drop_zone(b, at)? }))
+                if whole_tab {
+                    return Some((n.id.clone(), Some(nearest_edge(b, at)?)));
+                }
+                let header = rows.get(&n.id).copied().unwrap_or(STRIP);
+                if n.id == d.pane {
+                    // 자기 창은 가장자리만 받습니다(머리 · 가운데는 그대로 둠).
+                    return match drop_zone(b, at)? {
+                        Some(edge) if !top_strip(b, header, at) => Some((n.id.clone(), Some(edge))),
+                        _ => None,
+                    };
+                }
+                // HERDR 한국어 판: 다른 창의 머리(그룹 탭 줄)에 놓으면 그 그룹에 들어갑니다.
+                if top_strip(b, header, at) {
+                    return Some((n.id.clone(), None));
+                }
+                Some((n.id.clone(), drop_zone(b, at)?))
             })
     }
 
@@ -178,6 +197,15 @@ impl AppWindow {
             cx.notify();
             return true;
         }
+        // HERDR 한국어 판: 자기 창의 가장자리에 놓으면 그룹의 다른 창을 기준으로 옮겨, 그룹에서 빠져 옆 칸이 됩니다.
+        let target = target.and_then(|(target, edge)| {
+            if target != d.pane {
+                return Some((target, edge));
+            }
+            let group = self.model.tab_of(&d.pane)?.root.group_of(&d.pane)?;
+            let sibling = group.children().iter().find(|c| c.id != d.pane)?.id.clone();
+            Some((sibling, edge))
+        });
         if self.pane_movable(&d.pane)
             && let Some((target, edge)) = target
             && self.model.move_pane(&d.pane, &target, edge)

@@ -66,7 +66,7 @@ Move a space to a position (1 = first).
 
 ## `tab.new`
 
-Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new).
+Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). With group true, it joins the focused pane's group in the shown tab as a group tab instead (name is the pane's), or is a new tab when no tab is shown.
 
 | Argument | Required |
 |---|---|
@@ -78,6 +78,7 @@ Make a tab in a space (default: the selected one; name default: none, so it's ca
 | `mod` | no |
 | `props` | no |
 | `focus` | no |
+| `group` | no |
 
 ## `tab.close`
 
@@ -247,6 +248,14 @@ No arguments.
 Show the previous tab.
 
 No arguments.
+
+## `pane.drag`
+
+Start dragging a pane (default: the focused one), as a pane header's group tab does on a press: released on another pane's header or middle, it joins that pane's group; on an edge, it moves beside that pane's group; on an edge of its own pane, it leaves its group there.
+
+| Argument | Required |
+|---|---|
+| `pane` | no |
 
 ## `pane.zoom`
 

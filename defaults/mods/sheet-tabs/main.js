@@ -405,12 +405,14 @@ export default class Tabs extends View {
       .child(div().relative().flex_initial().min_w(0).h_full()
         .child(h_flex().id("tab-scroll").h_full().items_end().overflow_x_scroll().track_scroll(this.scroll)
           .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } this.measure(cx); })
-          .children(shown.map(item)))
+          // HERDR 한국어 판: 탭은 창 머리의 그룹 탭 줄로 고릅니다. 스페이스에 Herdr 탭이 둘 이상일 때만 여기에 탭 칸을 둡니다.
+          .children(shown.length > 1 ? shown.map(item) : []))
         .when(hiddenLeft.length > 0, el => el.child(fade("left")))
         .when(hiddenRight.length > 0, el => el.child(fade("right"))))
       .when(hiddenRight.length > 0, el => el.child(more("right", hiddenRight)))
-      .child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
-        .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
+      // HERDR 한국어 판: 탭이 하나면 + 는 창 머리의 그룹 탭 줄 끝에 있습니다. 여기에는 탭이 없거나(빈 스페이스) 여럿일 때만 둡니다.
+      .when(shown.length !== 1, el => el.child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
+        .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))))
       // HERDR 한국어 판: 탭 뒤 빈자리로 끌면 맨 끝이 들어갈 자리입니다.
       .child(div().id("tab-row-end").flex_1().h_full().on_mouse_move((e, cx) => this.dragOver(shown.length, shown, e, cx)))
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()

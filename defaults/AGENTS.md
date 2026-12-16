@@ -789,7 +789,9 @@ The main ones:
   that exits with a nonzero code within two seconds of launch shows an error
   toast with its exit code and last output lines. Or `tab.new {name?, space?, mod,
   props?, focus?}` for a tab whose only pane is a mod (a file, a board; split a shell
-  in beside it like any tab), `tab.close {id?, confirmed?}` (the space stays,
+  in beside it like any tab); with `group: true` either kind instead joins the
+  focused pane's group in the shown tab as a group tab (panes()[i].group; a group's
+  panes share one place and one is shown), `tab.close {id?, confirmed?}` (the space stays,
   even with no tab left),
   `tab.rename {id?, name}` ("": its number again), `tab.move {id?, index | by}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping),
   `tab.select {index | id}`, `tab.next`, `tab.prev`,
@@ -806,6 +808,9 @@ The main ones:
 - Panes: `pane.split {direction: "right" | "down", pane?, argv? | mod?, props?, even?}` (a new
   terminal, or a mod pane; with a mod, `even: true` gives every pane in that row or column the same share), `pane.close {pane?}`,
   `pane.zoom {pane?}`, `pane.focus {pane | terminal}`, `pane.go {direction}`,
+  `pane.drag {pane?}` (a pane header's group tab press: dropped on another pane's header
+  or middle, it joins that pane's group; on an edge, it moves beside that pane's group;
+  on an edge of its own pane, it leaves its group there),
   `pane.swap {pane?, direction | target}`, `pane.rename {pane?, name}` ("": unnamed
   again; `panes()[i].name`, kept with its tab), `pane.resize {direction, pane?, px?}` (moves
   the nearest border along that axis by px, default 40, as a drag would; a keyboard

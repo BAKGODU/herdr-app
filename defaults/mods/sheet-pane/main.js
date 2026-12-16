@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home } from "herdr";
+import { panes, props, run, theme, home, openOverlay } from "herdr";
 
 function icon(p, size, color) {
   if (!p?.icon) return null;
@@ -33,8 +33,14 @@ function programInk(theme, background) {
   };
 }
 
+// 창 이름입니다. 제목을 정하지 않은 프로그램은 터미널 주소("t16")를 남기는데, 그것은 이름이 아닙니다.
+function label(p) {
+  const title = p.title && p.title !== p.terminal && !/^t\d+$/.test(p.title) ? p.title : null;
+  return p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "terminal";
+}
+
 export default class Pane extends View {
-  init() { this.hovered = false; }
+  init() { this.hovered = false; this.hoverTab = null; }
 
   button(t, id, icon, command, args) {
     return div()
@@ -50,6 +56,42 @@ export default class Pane extends View {
       .child(svg(`mods/pane/${icon}.svg`).size(14));
   }
 
+  // HERDR 한국어 판: 그룹 탭 하나입니다. 누르면 그 창을 보이고 초점을 옮기며, 누른 채 끌면 다른 그룹 · 가장자리로 옮깁니다(pane.drag).
+  tab(t, o, active, focused) {
+    const pic = icon(o.program, 13, active ? t.foreground : t.dim);
+    const st = o.status;
+    const closable = active || this.hoverTab === o.pane;
+    return h_flex()
+      .id(`ph-tab-${o.pane}`)
+      .h_full()
+      .min_w(0)
+      .max_w(240)
+      .pl(10)
+      .pr(6)
+      .gap(6)
+      .items_center()
+      .border_b(2)
+      .border_color(active ? (focused ? t.accent : t.dim) : "#00000000")
+      .cursor_pointer()
+      .on_hover((hovered, cx) => { this.hoverTab = hovered ? o.pane : (this.hoverTab === o.pane ? null : this.hoverTab); cx.notify(); })
+      .on_mouse_down("left", (_e, cx) => {
+        cx.stop_propagation();
+        if (!active) run("pane.focus", { pane: o.pane });
+        run("pane.drag", { pane: o.pane });
+      })
+      .when(Boolean(pic), (el) => el.child(div().flex_none().opacity(active ? 1 : 0.6).child(pic)))
+      .child(div().min_w(0).truncate().font_medium().text_color(active ? (focused ? t.foreground : t.muted) : t.dim).child(label(o)))
+      .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.working).spin(900)))
+      .when(st === "blocked", el => el.child(div().size(7).flex_none().rounded(4).bg(t.blocked).tooltip("Needs you")))
+      .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
+      .child(div().id(`ph-tab-x-${o.pane}`).flex_none().p(2).rounded(4).text_color(t.dim)
+        .when(!closable, el => el.opacity(0))
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { cx.stop_propagation(); run("pane.close", { pane: o.pane }); })
+        .child(svg("mods/pane/close.svg").size(11)));
+  }
+
   render() {
     const pane = props()?.pane;
     const all = panes();
@@ -58,37 +100,41 @@ export default class Pane extends View {
     const base = theme();
     const background = p.program_background;
     const t = background ? programInk(base, background) : base;
-    // A program that sets no title leaves the terminal's address ("t16"): that isn't a name.
-    const title = p.title && p.title !== p.terminal && !/^t\d+$/.test(p.title) ? p.title : null;
-    const name = p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "terminal";
-    const pic = icon(p.program, 14, p.focused ? t.foreground : t.dim);
-    const st = p.status;
+    // HERDR 한국어 판: 같은 그룹(겹친 칸)의 창을 탭으로 늘어놓습니다. 그룹에 들지 않은 창은 자기 하나가 탭입니다.
+    // 그룹에서는 보이는 창의 머리만 그려지므로, 이 머리가 곧 그 그룹의 탭 줄입니다.
+    const members = p.group ? all.filter(o => o.group === p.group).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)) : [p];
     return h_flex()
       .id(`pane-head-${pane}`)
       .size_full()
-      .px(14)
+      .pr(14)
       .gap(8)
       .items_center()
       .when(!background, el => el.bg(t.background))
       .text_size(12.5)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_click(() => run("pane.focus", { pane }))
-      .when(Boolean(pic), (el) => el.child(div().flex_none().opacity(p.focused || background ? 1 : 0.6).child(pic)))
-      .child(div().flex_none().truncate().max_w(260).font_medium().text_color(p.focused ? t.foreground : t.muted).child(name))
+      .child(h_flex().id(`ph-tabs-${pane}`).min_w(0).h_full().items_center()
+        .children(members.map(o => this.tab(t, o, o.pane === pane, p.focused)))
+        // HERDR 한국어 판: 마지막 탭 뒤의 + 는 이 그룹에 초점을 옮기고 새 메뉴를 엽니다(새 메뉴는 초점 그룹에 탭으로 넣습니다).
+        .child(div().id(`ph-new-${pane}`).flex_none().ml(4).p(4).rounded(5).text_color(t.dim)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("New tab")
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            if (!p.focused) run("pane.focus", { pane });
+            openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 });
+          })
+          .child(svg("mods/workspace-chrome/plus.svg").size(13))))
       .when(p.zoomed, el => el.child(h_flex().id(`ph-zoomed-${pane}`).flex_none().h(20).px(7).gap(5).items_center().rounded(6)
         .bg(t.accent + "24").text_size(11).font_medium().text_color(t.accent).cursor_pointer()
         .hover(s => s.bg(t.accent + "38")).tooltip("Show all panes")
         .on_click((_e, cx) => { cx.stop_propagation(); run("pane.zoom", { pane }); })
         .child(svg("mods/pane/unzoom.svg").size(12))
         .child(`Zoomed · ${all.filter(o => o.tab === p.tab).length} panes`)))
-      .child(div().flex_1().truncate().text_color(t.dim).child(p.branch ? `${folder(p.cwd)} · ${p.branch}` : folder(p.cwd)))
-      .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-      .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
-      .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
+      .child(div().flex_1().min_w(0).truncate().text_right().text_color(t.dim).child(p.cwd ? (p.branch ? `${folder(p.cwd)} · ${p.branch}` : folder(p.cwd)) : ""))
       .when(this.hovered, el => el
         .child(this.button(t, `ph-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))
         .child(this.button(t, `ph-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }))
-        .child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }))
-        .child(this.button(t, `ph-x-${pane}`, "close", "pane.close", { pane })));
+        .child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane })));
   }
 }

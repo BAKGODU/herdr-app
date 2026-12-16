@@ -892,6 +892,49 @@ impl Node {
         true
     }
 
+    /// HERDR 한국어 판: 탭 안에서 창 묶음(그룹)은 겹친 칸(stack)입니다. `id` 의 바로 위가 겹친 칸이면 그 그룹을 줍니다.
+    pub fn group_of(&self, id: &str) -> Option<&Node> {
+        self.parent_of(id).filter(|p| matches!(p.kind, Kind::Stack { .. }))
+    }
+
+    /// HERDR 한국어 판: `id` 를 품은 겹친 칸마다 그 갈래를 보이게 합니다(가려진 창에 초점이 가면 그 창이 보입니다).
+    pub fn reveal(&mut self, id: &str) {
+        let Some(path) = self.path_to(id) else { return };
+        for pair in path.windows(2) {
+            self.select(&pair[0], &pair[1]);
+        }
+    }
+
+    /// HERDR 한국어 판: `target` 을 새 겹친 칸 `stack` 으로 감쌉니다. 크기는 겹친 칸이 이어받습니다.
+    pub fn wrap_in_stack(&mut self, target: &str, stack: String) -> bool {
+        let Some(t) = self.find_mut(target) else { return false };
+        let mut inner = std::mem::replace(t, Node::new(stack, Kind::Stack { children: vec![], active: None, header: None }));
+        t.size = inner.size.take();
+        let id = inner.id.clone();
+        if let Kind::Stack { children, active, .. } = &mut t.kind {
+            children.push(inner);
+            *active = Some(id);
+        }
+        true
+    }
+
+    /// HERDR 한국어 판: 겹친 칸 `stack` 의 `index` 자리(없으면 끝)에 `node` 를 넣고 보이게 합니다.
+    pub fn insert_in_stack(&mut self, stack: &str, node: Node, index: Option<usize>) -> bool {
+        let Some(s) = self.find_mut(stack) else { return false };
+        let Kind::Stack { children, active, .. } = &mut s.kind else { return false };
+        let id = node.id.clone();
+        let i = index.unwrap_or(children.len()).min(children.len());
+        children.insert(i, node);
+        *active = Some(id);
+        true
+    }
+
+    /// HERDR 한국어 판: 탭 안 배치를 정리합니다. 창이 모두 빠진 겹친 칸을 지우고, 빈 행 · 열과 하나만 남은 행 · 열을 정리합니다.
+    pub fn tidy(&mut self) {
+        prune_empty_stacks(self);
+        collapse(self);
+    }
+
     /// Makes `child` the visible child of `stack`.
     pub fn select(&mut self, stack: &str, child: &str) -> bool {
         if let Some(s) = self.find_mut(stack)
@@ -967,6 +1010,16 @@ fn remove_inner(node: &mut Node, id: &str) -> Option<Node> {
         return Some(removed);
     }
     c.iter_mut().find_map(|n| remove_inner(n, id))
+}
+
+/// HERDR 한국어 판: 자식이 하나도 없는 겹친 칸을 지웁니다(탭 안의 그룹에서 마지막 창이 빠진 경우).
+fn prune_empty_stacks(node: &mut Node) {
+    if let Some(c) = node.children_mut() {
+        for n in c.iter_mut() {
+            prune_empty_stacks(n);
+        }
+        c.retain(|n| !(matches!(n.kind, Kind::Stack { .. }) && n.children().is_empty()));
+    }
 }
 
 fn collapse(node: &mut Node) {

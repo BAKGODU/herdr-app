@@ -747,9 +747,11 @@ fn herdr_tabs_keep_window_controls_and_the_active_tab_in_narrow_windows(cx: &mut
             values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(sidebar);
             let setup = format!("this.rowWidth = {} * 1.6;", width - sidebar);
             let tree = describe_with_values(cx, &staged, "mods/sheet-tabs", values, Some(&setup)).unwrap();
-            for visible in ["tab-tab1", "tab-new", "win-min.svg", "win-restore.svg", "win-close.svg"] {
+            for visible in ["win-min.svg", "win-restore.svg", "win-close.svg"] {
                 assert!(tree.contains(visible), "{platform}, {width}, {sidebar}: {tree}");
             }
+            // HERDR 한국어 판: 탭은 창 머리의 그룹 탭 줄로 고르고 새 탭(+)도 그 줄 끝에 있어, Herdr 탭이 하나뿐인 스페이스는 맨 위 줄에 탭 칸 · + 를 두지 않습니다.
+            assert!(!tree.contains("tab-tab1") && !tree.contains("tab-new"), "{platform}, {width}, {sidebar}: {tree}");
             assert_eq!(tree.contains("mods/files/file.svg"), panels, "{tree}");
             assert_eq!(tree.contains("mods/changes/changes.svg"), panels, "{tree}");
         }

@@ -562,7 +562,8 @@ export default class Chat extends View {
     // 다른 탭을 보는 동안에도 새 글마다 그려지는데, 그때 읽는 위치 · 크기는 화면에 없는 값이라 따라가기를 바꾸지 않습니다.
     // 다시 보이면 글 높이를 새로 재는 동안(1.5초) 맨 아래에 다시 맞춥니다.
     const shownTab = spaces().find(s => s.active)?.tabs?.find(x => x.active)?.id ?? null;
-    const visible = !this.tab || this.tab === shownTab;
+    // 그룹 안에 가려진 대화 창은 탭이 보여도 보이지 않는 창입니다(panes() 의 shown).
+    const visible = (!this.tab || this.tab === shownTab) && panes().find(x => x.pane === this.pane)?.shown !== false;
     if (visible && !this.wasVisible) this.pinUntil = Date.now() + 1500;
     this.wasVisible = visible;
     if (visible) {

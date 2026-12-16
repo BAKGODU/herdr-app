@@ -471,6 +471,8 @@ enum LaunchTarget {
     Space { name: String, tab_name: String },
     Tab { name: String },
     Split { target: String, axis: Axis },
+    /// HERDR 한국어 판: `target` 창의 그룹에 탭으로 넣습니다(`tab.new` 의 group). name 은 그 창의 이름입니다.
+    Group { target: String, name: String },
 }
 
 struct TerminalLaunch {
@@ -2262,9 +2264,15 @@ impl AppWindow {
         let mut panes = Vec::new();
         for pr in &m.spaces {
             for (ci, ctx) in pr.tabs.iter().enumerate() {
+                let visible: Vec<&str> = ctx.shown().visible_blocks().iter().map(|n| n.id.as_str()).collect();
                 for p in ctx.root.panes() {
                     let focused = m.active.as_deref() == Some(pr.id.as_str()) && focused_pane.as_deref() == Some(p.id.as_str());
                     let zoomed = ctx.zoomed.as_deref() == Some(p.id.as_str());
+                    // HERDR 한국어 판: 창이 든 그룹(겹친 칸) id 와 그 안의 순서, 지금 보이는지입니다(창 머리가 그룹 탭 줄을 그립니다).
+                    let group = ctx.root.group_of(&p.id);
+                    let order = group.and_then(|g| g.children().iter().position(|c| c.id == p.id));
+                    let group = group.map(|g| g.id.clone());
+                    let shown = visible.contains(&p.id.as_str());
                     let agent = |addr: &str, status: &str, title: String| {
                         let a = m.agents.get(addr);
                         json!({
@@ -2279,7 +2287,7 @@ impl AppWindow {
                     };
                     // A mod pane: what it shows, no terminal.
                     if let Some(Content::Mod { name, .. }) = p.content() {
-                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id) }));
+                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id), "group": group, "order": order, "shown": shown }));
                         // HERDR 한국어 판: 대화 탭은 그 대화를 돌리는 중계 터미널의 상태로 에이전트 목록에 올립니다.
                         if let Some(addr) = m.relays.get(&p.id)
                             && let Some(status) = m.status(addr)
@@ -2298,6 +2306,7 @@ impl AppWindow {
                         "cwd": self.cwds.get(addr), "branch": m.folder_info.get(addr).and_then(|f| f.branch.clone()),
                         "status": m.status(addr), "app": a.and_then(|a| a.app.clone()), "program": self.program(addr),
                         "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id),
+                        "group": group, "order": order, "shown": shown,
                     }));
                     let Some(status) = m.status(addr) else { continue };
                     agents.push(agent(addr, status, title.unwrap_or_default()));
@@ -3122,6 +3131,19 @@ impl AppWindow {
                 }
                 json!({ "pane": pane, "terminal": address })
             }
+            LaunchTarget::Group { target, name } => {
+                if !self.model.tab_of(&target).is_some_and(|t| t.id == tab) {
+                    return Err("the target pane changed during launch".into());
+                }
+                let mut block = Node::block(pane.clone(), Content::Terminal { terminal: address.to_owned() });
+                if !name.is_empty() {
+                    block.title = Some(name);
+                }
+                if !self.model.add_to_group(&target, block, focus) {
+                    return Err("the target pane changed during launch".into());
+                }
+                json!({ "space": space, "tab": tab, "pane": pane, "terminal": address })
+            }
         };
         self.born.borrow_mut().insert(address.to_owned(), Instant::now());
         // Follow the launch folder until the first live folder report arrives.
@@ -3198,6 +3220,57 @@ impl AppWindow {
         })
     }
 
+    /// HERDR 한국어 판: `tab.new` 의 group 이 가리키는 창입니다. 보이는 스페이스(또는 그 스페이스를 준 경우)의 보이는 탭에서 초점이 있는 창이고, 없으면 새 탭으로 엽니다.
+    /// 사람이 연 새 탭(⌘T · 메뉴)은 group 을 주지 않아도 그룹에 넣습니다(VS Code 처럼 지금 편집기 그룹에 새 탭).
+    fn group_target(&self, args: &Value, person: bool) -> Option<String> {
+        if !args.get("group").and_then(Value::as_bool).unwrap_or(person) {
+            return None;
+        }
+        let space = self.model.active_space()?;
+        if Self::arg(args, "space").is_some_and(|s| s != space.id) {
+            return None;
+        }
+        self.model.focused_pane()
+    }
+
+    /// HERDR 한국어 판: 새 터미널을 `target` 창의 그룹에 탭으로 넣을 준비입니다. 폴더는 새 탭과 같게 고릅니다.
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_group(&mut self, target: String, name: &str, folder: Option<String>, argv: Option<Vec<String>>, task: Option<&str>, focus: bool, window: &Window) -> Result<TerminalLaunch, String> {
+        let (Some(p), Some(c)) = (self.model.space_of(&target), self.model.tab_of(&target)) else { return Err(format!("no pane {target:?}")) };
+        let (space, ctx) = (p.id.clone(), c.id.clone());
+        let follow = folder.is_none();
+        let folder = folder.unwrap_or_else(|| self.folder_for(&space));
+        let on = self.machine_of(&space);
+        let pane = self.model.fresh_id_on("p", on.as_deref());
+        // 새 창은 그룹의 보이는 창과 같은 자리라 크기도 같습니다.
+        let size = self.model.tab(&ctx).and_then(|t| self.initial_size(&t.root, &target, window));
+        Ok(TerminalLaunch {
+            target: LaunchTarget::Group { target, name: name.trim().to_owned() },
+            argv: Self::agent_argv(argv, task, on.as_deref()),
+            machine: on, space, tab: ctx, pane, focus, cwd: folder, follow, size,
+        })
+    }
+
+    /// HERDR 한국어 판: mod 창을 `target` 창의 그룹에 탭으로 넣습니다(새 탭 대신).
+    fn new_mod_in_group(&mut self, target: &str, name: &str, m: String, props: Value, focus: bool) -> Result<Value, String> {
+        if self.view_mod(&m).is_none() {
+            return Err(format!("no mod {m:?} in mods/"));
+        }
+        let Some((space, machine)) = self.model.space_of(target).map(|s| (s.id.clone(), s.machine.clone())) else { return Err(format!("no pane {target:?}")) };
+        self.require_document(machine.as_deref())?;
+        let pane = self.model.fresh_id_on("p", machine.as_deref());
+        let mut block = Node::block(pane.clone(), Content::Mod { name: m, props });
+        let name = name.trim();
+        if !name.is_empty() {
+            block.title = Some(name.to_owned());
+        }
+        if !self.model.add_to_group(target, block, focus) {
+            return Err(format!("no pane {target:?}"));
+        }
+        let tab = self.model.tab_of(&pane).map(|t| t.id.clone());
+        Ok(json!({ "space": space, "tab": tab, "pane": pane }))
+    }
+
     /// Adds a new tab to its space and shows it, or (focus false) leaves what is shown as it is.
     fn add_new_tab(&mut self, space: &str, tab: Tab, focus: bool) {
         if focus {
@@ -3239,7 +3312,8 @@ impl AppWindow {
         let on = self.split_machine(target_addr.as_deref(), &space);
         let new = self.model.fresh_id_on("p", on.as_deref());
         let mut root = self.model.tab(&ctx).expect("target tab").root.clone();
-        root.split(&target, axis, Node::block(new.clone(), Content::Terminal { terminal: String::new() }), "initial-size".into());
+        let anchor = root.group_of(&target).map(|g| g.id.clone()).unwrap_or_else(|| target.clone());
+        root.split(&anchor, axis, Node::block(new.clone(), Content::Terminal { terminal: String::new() }), "initial-size".into());
         let size = self.model.active_tab().filter(|tab| tab.id == ctx)
             .and_then(|_| self.initial_size(&root, &new, window));
         Ok(TerminalLaunch {
@@ -3656,8 +3730,11 @@ impl AppWindow {
             "tab.new" if Self::arg(args, "mod").is_none() => {
                 let (title, folder, argv, task) = tab_args();
                 let focus = Self::focus(args).ok_or("tab.new focus is true or false")?;
+                // HERDR 한국어 판: group 이면 보이는 탭의 초점 창 그룹에 탭으로 넣습니다.
+                if let Some(target) = self.group_target(args, person) {
+                    self.prepare_group(target, title, folder, argv, task, focus, window)?
                 // A person's new tab with no space open starts one.
-                if person && args.get("space").is_none() && self.model.active_space().is_none() {
+                } else if person && args.get("space").is_none() && self.model.active_space().is_none() {
                     self.prepare_space("", folder, Some(title), argv, task, None, focus, window)
                 } else {
                     self.prepare_tab(Self::owned(args, "space"), title, folder, argv, task, focus, window)?
@@ -3804,10 +3881,19 @@ impl AppWindow {
                 let Some(focus) = Self::focus(a) else { return self.fail("tab.new focus is true or false") };
                 let name = Self::arg(a, "name").unwrap_or_default();
                 let Some(m) = Self::owned(a, "mod") else { return };
-                let r = self.new_mod_tab(Self::owned(a, "space"), name, m, a.get("props").cloned().unwrap_or(Value::Null), focus);
+                let props = a.get("props").cloned().unwrap_or(Value::Null);
+                // HERDR 한국어 판: group 이면 보이는 탭의 초점 창 그룹에 탭으로 넣습니다.
+                let r = match self.group_target(a, person) {
+                    Some(target) => self.new_mod_in_group(&target, name, m, props, focus),
+                    None => self.new_mod_tab(Self::owned(a, "space"), name, m, props, focus),
+                };
                 self.answer(r);
             }
             "tab.close" => {
+                // HERDR 한국어 판: 사람이 탭을 정하지 않고 닫으면(⌘W) 지금 그룹 탭(초점 창) 하나만 닫습니다. 마지막 창이면 탭이 닫힙니다.
+                if person && Self::arg(a, "id").is_none() && self.model.focused_pane().is_some() {
+                    return self.dispatch("pane.close", &json!({}), person, window, cx);
+                }
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab to close") };
                 if self.model.space_of(&id).is_none() { return self.fail(format!("no tab {id:?}")) }
                 // HERDR 한국어 판: 마지막 탭도 탭만 닫고, 스페이스는 빈 채로 남깁니다(본가는 스페이스 닫기를 물었습니다).
@@ -3899,6 +3985,13 @@ impl AppWindow {
                 let addr = self.model.address_of(&pane);
                 self.model.remove_pane(&pane);
                 self.close_terminals(addr.into_iter().collect(), cx);
+            }
+            // HERDR 한국어 판: 창 머리의 그룹 탭을 누를 때 부릅니다. 다른 창의 머리 · 가운데에 놓으면 그 그룹에 들어가고, 가장자리에 놓으면 그 옆에 새 칸으로 나뉩니다(pane_drag.rs).
+            "pane.drag" => {
+                let Some(pane) = Self::owned(a, "pane").or_else(|| self.model.focused_pane()) else { return self.fail("no pane to drag") };
+                if self.model.tab_of(&pane).is_none() { return self.fail(format!("no pane {pane:?}")) }
+                let at = window.mouse_position();
+                self.pane_press(&pane, at, cx);
             }
             "pane.zoom" => {
                 if let Some(pane) = Self::owned(a, "pane").or_else(|| self.model.focused_pane()) {
