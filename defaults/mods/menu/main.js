@@ -55,12 +55,18 @@ function items(p, git) {
         ...(inTab ? [["Close pane", "pane.close", { pane: tg.pane }]] : []),
       ];
     }
-    case "tab":
+    case "tab": {
+      // HERDR 한국어 판: 다른 탭의 창을 보이는 탭의 초점 그룹에 그룹 탭으로 옮깁니다(tab.join). 보이는 탭 자신은 옮기지 않습니다.
+      const tabs = spaces().find((s) => s.id === tg.space)?.tabs ?? [];
+      const shown = tabs.find((c) => c.active)?.id;
       return [
         ["Rename", "tab.rename", { id: tg.id }],
         ["New tab", "tab.new", { space: tg.space }],
+        ...(shown && shown !== tg.id ? [["Move into the current group", "tab.join", { id: tg.id }]] : []),
+        ...(shown && tabs.length > 1 ? [["Gather all tabs into the current group", "tab.join", { all: true }]] : []),
         ["Close", "tab.close", { id: tg.id }],
       ];
+    }
     case "space":
       return [
         ["Rename", "space.rename", { id: tg.id }],

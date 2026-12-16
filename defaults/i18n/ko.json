@@ -589,6 +589,8 @@
     "Claude chat": "Claude 대화",
     "Codex chat": "Codex 대화",
     "Gemini chat": "Gemini 대화",
+    "Move into the current group": "지금 그룹으로 옮기기",
+    "Gather all tabs into the current group": "모든 탭을 지금 그룹으로 모으기",
     "PDF previews work for files on this computer": "PDF 미리보기는 이 컴퓨터의 파일만 됩니다",
     "Cannot preview this PDF (locked or unreadable)": "이 PDF는 미리 볼 수 없습니다(암호가 걸렸거나 읽을 수 없음)",
     "Rendering PDF…": "PDF를 그리는 중…",

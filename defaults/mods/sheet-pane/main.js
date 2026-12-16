@@ -40,7 +40,15 @@ function label(p) {
 }
 
 export default class Pane extends View {
-  init() { this.hovered = false; this.hoverTab = null; }
+  init() { this.hovered = false; this.hoverTab = null; this.dropAt = null; }
+
+  // HERDR 한국어 판: 창이나 탭을 끄는 동안 포인터 아래의 그룹 탭과 그 앞 · 뒤를 앱에 알립니다(pane.drop_at). 놓으면 그 자리에 들어갑니다.
+  over(pane, after, cx) {
+    if (this.dropAt?.pane === pane && this.dropAt.after === after) return;
+    this.dropAt = { pane, after };
+    run("pane.drop_at", { pane, after });
+    cx.notify();
+  }
 
   button(t, id, icon, command, args) {
     return div()
@@ -57,12 +65,21 @@ export default class Pane extends View {
   }
 
   // HERDR 한국어 판: 그룹 탭 하나입니다. 누르면 그 창을 보이고 초점을 옮기며, 누른 채 끌면 다른 그룹 · 가장자리로 옮깁니다(pane.drag).
-  tab(t, o, active, focused) {
+  tab(t, o, active, focused, dragging) {
     const pic = icon(o.program, 13, active ? t.foreground : t.dim);
     const st = o.status;
     const closable = active || this.hoverTab === o.pane;
+    const mark = dragging && this.dropAt?.pane === o.pane ? this.dropAt : null;
     return h_flex()
       .id(`ph-tab-${o.pane}`)
+      .relative()
+      .on_mouse_move((e, cx) => {
+        if (!dragging) return;
+        cx.stop_propagation();
+        this.over(o.pane, e.local_position.x >= e.bounds.width / 2, cx);
+      })
+      .when(Boolean(mark), el => el.child(div().absolute().top(5).bottom(5).w(2).rounded(1).bg(t.accent)
+        .when(mark.after, d => d.right(0)).when(!mark.after, d => d.left(0))))
       .h_full()
       .min_w(0)
       .max_w(240)
@@ -103,6 +120,9 @@ export default class Pane extends View {
     // HERDR 한국어 판: 같은 그룹(겹친 칸)의 창을 탭으로 늘어놓습니다. 그룹에 들지 않은 창은 자기 하나가 탭입니다.
     // 그룹에서는 보이는 창의 머리만 그려지므로, 이 머리가 곧 그 그룹의 탭 줄입니다.
     const members = p.group ? all.filter(o => o.group === p.group).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)) : [p];
+    // 무엇이든 끄는 중이면(panes() 의 dragging, 또는 맨 위 줄의 탭) 그룹 탭이 놓을 자리를 받습니다.
+    const dragging = all.some(o => o.dragging);
+    if (!dragging && this.dropAt) this.dropAt = null;
     return h_flex()
       .id(`pane-head-${pane}`)
       .size_full()
@@ -113,8 +133,10 @@ export default class Pane extends View {
       .text_size(12.5)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_click(() => run("pane.focus", { pane }))
+      // 탭이 없는 오른쪽 빈자리에 놓으면 마지막 탭 뒤입니다.
+      .on_mouse_move((_e, cx) => { if (dragging) this.over(members[members.length - 1].pane, true, cx); })
       .child(h_flex().id(`ph-tabs-${pane}`).min_w(0).h_full().items_center()
-        .children(members.map(o => this.tab(t, o, o.pane === pane, p.focused)))
+        .children(members.map(o => this.tab(t, o, o.pane === pane, p.focused, dragging)))
         // HERDR 한국어 판: 마지막 탭 뒤의 + 는 이 그룹에 초점을 옮기고 새 메뉴를 엽니다(새 메뉴는 초점 그룹에 탭으로 넣습니다).
         .child(div().id(`ph-new-${pane}`).flex_none().ml(4).p(4).rounded(5).text_color(t.dim)
           .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("New tab")

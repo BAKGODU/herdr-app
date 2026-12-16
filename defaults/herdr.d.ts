@@ -270,6 +270,8 @@ export interface PaneInfo {
   order?: number | null;
   /** HERDR ko: whether it is drawn now (its tab is shown and its group shows it). */
   shown?: boolean;
+  /** HERDR ko: whether it is being dragged (a group tab, or a top-row tab it belongs to); headers then report drop places with pane.drop_at. */
+  dragging?: boolean;
   /** History scroll for a terminal pane's attached view; null for mod panes / alt-screen. Live. */
   scroll?: PaneScroll | null;
   /** Solid program background as #rrggbb under an opted-in header, including

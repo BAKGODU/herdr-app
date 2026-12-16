@@ -407,7 +407,7 @@ impl Model {
             }
         } else {
             // HERDR 한국어 판: 가운데에 놓으면 그 창의 그룹에 탭으로 넣습니다(자리 바꾸기는 pane.swap).
-            return self.join_group(source, target, None);
+            return self.join_group(source, target, true);
         }
         let tab = self.tab_of_mut(source).unwrap();
         tab.root = root;
@@ -485,8 +485,8 @@ impl Model {
     }
 
     /// HERDR 한국어 판: 같은 탭의 `source` 창을 `target` 창의 그룹에 탭으로 옮깁니다. 그룹이 없으면 `target` 을 그룹으로 감쌉니다.
-    /// `index` 는 그룹 안 자리이고, 없으면 `target` 바로 뒤입니다. 창 id · 터미널 주소는 그대로라 다시 띄우지 않습니다.
-    pub fn join_group(&mut self, source: &str, target: &str, index: Option<usize>) -> bool {
+    /// 자리는 `target` 의 바로 뒤(after) 또는 바로 앞입니다. 같은 그룹 안이면 순서 바꾸기입니다. 창 id · 터미널 주소는 그대로라 다시 띄우지 않습니다.
+    pub fn join_group(&mut self, source: &str, target: &str, after: bool) -> bool {
         if source == target {
             return false;
         }
@@ -506,13 +506,52 @@ impl Model {
             None if root.wrap_in_stack(target, fresh.clone()) => fresh,
             None => return false,
         };
-        let index = index.or_else(|| root.find(&group).and_then(|g| g.children().iter().position(|x| x.id == target)).map(|i| i + 1));
+        let index = root.find(&group).and_then(|g| g.children().iter().position(|x| x.id == target)).map(|i| i + usize::from(after));
         if !root.insert_in_stack(&group, pane, index) {
             return false;
         }
         tab.root = root;
         tab.zoomed = None;
         tab.focus(source);
+        true
+    }
+
+    /// HERDR 한국어 판: 같은 스페이스의 다른 탭(`source`)의 창을 모두 `target` 창의 그룹에 탭으로 옮기고, 그 탭은 목록에서 뺍니다.
+    /// 나눠 둔 창도 한 줄로 늘어서 그룹 탭이 됩니다. 자리는 `target` 의 뒤(after) 또는 앞이고, 옮긴 창 중 초점이던 창을 보입니다.
+    pub fn join_tab(&mut self, source: &str, target: &str, after: bool) -> bool {
+        let Some(into) = self.tab_of(target).filter(|t| t.root.find(target).is_some_and(Node::is_pane)).map(|t| t.id.clone()) else { return false };
+        let Some(space) = self.space_of(&into) else { return false };
+        let Some(from) = space.tab(source).filter(|_| source != into).cloned() else { return false };
+        let machine = space.machine.clone();
+        let fresh = self.fresh_id_on("g", machine.as_deref());
+        let mut moved: Vec<Node> = from.root.panes().into_iter().map(|p| Node { size: None, ..p.clone() }).collect();
+        // 창 하나짜리 탭은 탭 이름이 곧 그 창의 이름이라, 창에 이름이 없으면 탭 이름을 넘깁니다(그룹 탭에 같은 이름으로 보임).
+        if let [only] = moved.as_mut_slice()
+            && only.title.is_none()
+            && !from.name.trim().is_empty()
+        {
+            only.title = Some(from.name.trim().to_owned());
+        }
+        let Some(first) = moved.first().map(|p| p.id.clone()) else { return false };
+        let focus = from.focused.filter(|p| moved.iter().any(|m| &m.id == p)).unwrap_or(first);
+        let tab = self.tab_mut(&into).unwrap();
+        let mut root = tab.root.clone();
+        let group = match root.group_of(target).map(|g| g.id.clone()) {
+            Some(g) => g,
+            None if root.wrap_in_stack(target, fresh.clone()) => fresh,
+            None => return false,
+        };
+        let Some(start) = root.find(&group).and_then(|g| g.children().iter().position(|x| x.id == target)).map(|i| i + usize::from(after)) else { return false };
+        for (i, pane) in moved.into_iter().enumerate() {
+            if !root.insert_in_stack(&group, pane, Some(start + i)) {
+                return false;
+            }
+        }
+        tab.root = root;
+        tab.zoomed = None;
+        tab.focus(&focus);
+        // 옮긴 창의 터미널은 끝내지 않습니다(remove_tab 이 돌려주는 주소를 닫지 않음).
+        self.remove_tab(source);
         true
     }
 
@@ -1169,6 +1208,35 @@ mod tests {
         let row: Vec<_> = root.parent_of(&group).unwrap().children().iter().map(|n| n.id.clone()).collect();
         assert_eq!(row, ["x1".to_owned(), group.clone(), "x3".to_owned()]);
         assert_eq!(m.focused_pane().as_deref(), Some("x1"));
+    }
+
+    #[test]
+    fn a_group_tab_moves_before_or_after_another_one_and_a_tab_joins_as_group_tabs() {
+        let mut m = model_with_one();
+        assert!(m.add_to_group("x1", pane("x2", "t2"), true));
+        assert!(m.add_to_group("x2", pane("x3", "t3"), true));
+        assert_eq!(group_ids(&m, "x1"), ["x1", "x2", "x3"]);
+        // 같은 그룹 안에서 순서를 바꿉니다.
+        assert!(m.join_group("x3", "x1", false));
+        assert_eq!(group_ids(&m, "x1"), ["x3", "x1", "x2"]);
+        assert!(m.join_group("x3", "x2", true));
+        assert_eq!(group_ids(&m, "x1"), ["x1", "x2", "x3"]);
+        // 다른 Herdr 탭(나눠 둔 창 둘)이 그룹 탭으로 들어오고, 그 탭은 사라집니다.
+        m.add_tab("p1", Tab::new("c2", "docs", "x4", "t4"));
+        m.split("x4", Axis::Row, "x5", "t5");
+        assert!(m.join_tab("c2", "x1", true));
+        assert!(m.tab("c2").is_none());
+        assert_eq!(group_ids(&m, "x1"), ["x1", "x4", "x5", "x2", "x3"]);
+        assert_eq!(m.focused_pane().as_deref(), Some("x5"));
+        for (pane, address) in [("x4", "t4"), ("x5", "t5")] {
+            assert_eq!(m.address_of(pane).as_deref(), Some(address));
+        }
+        // 창 하나짜리 탭은 탭 이름이 그 창(그룹 탭)의 이름이 됩니다.
+        m.add_tab("p1", Tab::new("c3", "notes", "x6", "t6"));
+        assert!(m.join_tab("c3", "x1", false));
+        let root = &m.active_tab().unwrap().root;
+        assert_eq!(root.find("x6").unwrap().title.as_deref(), Some("notes"));
+        assert_eq!(group_ids(&m, "x1"), ["x6", "x1", "x4", "x5", "x2", "x3"]);
     }
 
     #[test]

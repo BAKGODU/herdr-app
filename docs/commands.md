@@ -106,6 +106,16 @@ Start dragging a tab, as a tab bar does on a press: released on a pane of the sh
 |---|---|
 | `id` | yes |
 
+## `tab.join`
+
+Move every pane of another tab (id) of the same space into a pane's group (default: the focused pane) as group tabs, after that pane, and drop that tab; split panes line up as tabs. all: true moves every other tab of that space. Terminals keep running.
+
+| Argument | Required |
+|---|---|
+| `id` | no |
+| `pane` | no |
+| `all` | no |
+
 ## `tab.move`
 
 Move a tab (the active one if no id) to a position in its space (1 = first), or `by` places left (-) or right (+), wrapping.
@@ -256,6 +266,15 @@ Start dragging a pane (default: the focused one), as a pane header's group tab d
 | Argument | Required |
 |---|---|
 | `pane` | no |
+
+## `pane.drop_at`
+
+While a pane or tab is being dragged, where it goes if released now: before or after (after true, the default) that group tab. A pane header's group tabs call it as the pointer moves over them.
+
+| Argument | Required |
+|---|---|
+| `pane` | yes |
+| `after` | no |
 
 ## `pane.zoom`
 

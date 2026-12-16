@@ -516,6 +516,8 @@ pub struct AppWindow {
     swapped: HashMap<String, String>,
     float_drag: Option<floats::FloatDrag>,
     pane_drag: Option<pane_drag::PaneDrag>,
+    /// HERDR 한국어 판: 끄는 동안 창 머리(그룹 탭 줄)가 알려 준 놓을 자리입니다: (그룹 탭 창, 그 뒤인지).
+    pane_drop_at: Option<(String, bool)>,
     pane_grip_hover: Option<String>,
     /// Each pane's top row the grip sits centered in: its top header, else a strip.
     pane_grip_rows: RefCell<HashMap<String, f32>>,
@@ -666,6 +668,7 @@ impl AppWindow {
             swapped: HashMap::new(),
             float_drag: None,
             pane_drag: None,
+            pane_drop_at: None,
             pane_grip_hover: None,
             pane_grip_rows: RefCell::default(),
             win_drag: None,
@@ -2273,6 +2276,7 @@ impl AppWindow {
                     let order = group.and_then(|g| g.children().iter().position(|c| c.id == p.id));
                     let group = group.map(|g| g.id.clone());
                     let shown = visible.contains(&p.id.as_str());
+                    let dragging = self.pane_dragging(&p.id);
                     let agent = |addr: &str, status: &str, title: String| {
                         let a = m.agents.get(addr);
                         json!({
@@ -2287,7 +2291,7 @@ impl AppWindow {
                     };
                     // A mod pane: what it shows, no terminal.
                     if let Some(Content::Mod { name, .. }) = p.content() {
-                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id), "group": group, "order": order, "shown": shown }));
+                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id), "group": group, "order": order, "shown": shown, "dragging": dragging }));
                         // HERDR 한국어 판: 대화 탭은 그 대화를 돌리는 중계 터미널의 상태로 에이전트 목록에 올립니다.
                         if let Some(addr) = m.relays.get(&p.id)
                             && let Some(status) = m.status(addr)
@@ -2306,7 +2310,7 @@ impl AppWindow {
                         "cwd": self.cwds.get(addr), "branch": m.folder_info.get(addr).and_then(|f| f.branch.clone()),
                         "status": m.status(addr), "app": a.and_then(|a| a.app.clone()), "program": self.program(addr),
                         "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id),
-                        "group": group, "order": order, "shown": shown,
+                        "group": group, "order": order, "shown": shown, "dragging": dragging,
                     }));
                     let Some(status) = m.status(addr) else { continue };
                     agents.push(agent(addr, status, title.unwrap_or_default()));
@@ -3913,6 +3917,24 @@ impl AppWindow {
                 let at = window.mouse_position();
                 self.tab_press(&id, at, cx);
             }
+            // HERDR 한국어 판: 다른 탭의 창을 모두 그룹 탭으로 옮깁니다(id). all 이면 보이는 스페이스의 다른 탭을 모두 옮깁니다.
+            "tab.join" => {
+                let Some(target) = Self::owned(a, "pane").or_else(|| self.model.focused_pane()) else { return self.fail("no pane to join into") };
+                let Some(into) = self.model.tab_of(&target).map(|t| t.id.clone()) else { return self.fail(format!("no pane {target:?}")) };
+                let ids: Vec<String> = if a.get("all").and_then(Value::as_bool).unwrap_or(false) {
+                    self.model.space_of(&into).map(|s| s.tabs.iter().filter(|t| t.id != into).map(|t| t.id.clone()).collect()).unwrap_or_default()
+                } else {
+                    let Some(id) = Self::owned(a, "id") else { return self.fail("tab.join needs id or all") };
+                    vec![id]
+                };
+                // 뒤에서부터 넣어, 탭 순서대로 target 뒤에 늘어서게 합니다.
+                for id in ids.iter().rev() {
+                    if !self.model.join_tab(id, &target, true) {
+                        return self.fail(format!("cannot join tab {id:?} into {target:?}"));
+                    }
+                }
+                self.model.focus_pane(&target);
+            }
             "tab.move" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab") };
                 let moved = match (a.get("index").and_then(Value::as_u64), a.get("by").and_then(Value::as_i64)) {
@@ -3992,6 +4014,14 @@ impl AppWindow {
                 if self.model.tab_of(&pane).is_none() { return self.fail(format!("no pane {pane:?}")) }
                 let at = window.mouse_position();
                 self.pane_press(&pane, at, cx);
+            }
+            // HERDR 한국어 판: 끄는 동안 창 머리가 포인터 아래의 그룹 탭과 그 앞 · 뒤를 알립니다. 놓으면 그 자리에 들어갑니다.
+            "pane.drop_at" => {
+                let Some(pane) = Self::owned(a, "pane") else { return self.fail("pane.drop_at needs pane") };
+                let after = a.get("after").and_then(Value::as_bool).unwrap_or(true);
+                if self.pane_drag.is_some() {
+                    self.pane_drop_at = Some((pane, after));
+                }
             }
             "pane.zoom" => {
                 if let Some(pane) = Self::owned(a, "pane").or_else(|| self.model.focused_pane()) {

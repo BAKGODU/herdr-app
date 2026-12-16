@@ -833,7 +833,7 @@ export default class Chat extends View {
         .border_color(this.inputFocused ? t.accent : t.input).bg(t.background).text_size(13).text_color(t.foreground))
       // 왼쪽(모델 · 추론 수준 · 모드 · 컨텍스트 · 안내)은 창이 좁으면 다음 줄로 내리고, 오른쪽(주소 · 중지 · 보내기)은 늘 보이게 둡니다.
       .child(h_flex().gap(8).items_start()
-        .child(h_flex().flex_1().min_w(0).flex_wrap().gap_x(8).gap_y(2).items_center()
+        .child(h_flex().flex_1().min_w(0).overflow_hidden().flex_wrap().gap_x(8).gap_y(2).items_center()
           .children(this.status(t))
           .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(hint)))
         .child(h_flex().flex_none().gap(8).items_center()
@@ -849,9 +849,10 @@ export default class Chat extends View {
     // 모델 · 추론 수준 · 권한 모드 단추입니다. 누르면 입력 칸 바로 위에 그 메뉴가 열리고, 다시 누르거나 Esc 로 닫습니다.
     const chip = (id, text, menu) => {
       const open = this.menu === menu;
-      return h_flex().id(id).h(20).px(6).flex_none().items_center().rounded(5).cursor_pointer()
+      // 창이 좁아 칩 하나가 왼쪽 묶음보다 넓으면 묶음 폭까지만 두고 글자는 말줄임으로 자릅니다(오른쪽 주소 칸 위로 넘치지 않게).
+      return h_flex().id(id).h(20).px(6).max_w_full().min_w(0).items_center().rounded(5).cursor_pointer()
         .text_size(11).text_color(open ? t.foreground : t.dim).when(open, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => this.openMenu(menu, cx)).child(text);
+        .on_click((_e, cx) => this.openMenu(menu, cx)).child(div().min_w(0).truncate().child(text));
     };
     // 어댑터가 실제 모델을 알면(modelLabel) 그것을, 아니면 고른 모델 이름을 씁니다.
     const model = this.chat.modelLabel ?? this.chat.models.find(m => m.value === this.chat.model)?.label ?? this.chat.model;
