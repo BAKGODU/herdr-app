@@ -1,7 +1,7 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
-import { View, div, svg } from "gpui-kit";
+import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, run } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, run, appHome } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -57,6 +57,74 @@ const key = () => JSON.stringify(location());
 const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}${path}`;
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000;
+
+// HERDR ko: PDF 는 운영체제에 들어 있는 PDF 엔진으로 쪽마다 그림(PNG)을 그려 보입니다. 따로 설치할 것이 없습니다.
+// macOS 는 PDFKit(osascript 의 JavaScript), Windows 는 Windows.Data.Pdf(PowerShell)를 씁니다.
+// 한 번에 앞 PDF_PAGES 쪽을 긴 변 PDF_EDGE px 로 그리고, 그림과 쪽 크기(pages.json)는 앱 폴더의 data/pdf-preview/<파일 · 수정 시각 해시>/ 에 둡니다.
+const PDF_PAGES = 30, PDF_EDGE = 1600;
+// 인자: PDF 경로, 그림 폴더, 긴 변 px, 그릴 쪽 수. 답: {"count":전체 쪽 수,"pages":[{"w","h"}]} 또는 {"error"}.
+const MAC_PDF = [
+  'ObjC.import("PDFKit"); ObjC.import("AppKit");',
+  "function run(argv) {",
+  "  const doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));",
+  '  if (doc.isNil() || doc.isLocked) return JSON.stringify({ error: doc.isNil() ? "unreadable" : "locked" });',
+  "  const count = Number(doc.pageCount), pages = [];",
+  "  for (let i = 0; i < Math.min(count, Number(argv[3])); i++) {",
+  "    const page = doc.pageAtIndex(i), box = page.boundsForBox($.kPDFDisplayBoxCropBox);",
+  "    let w = box.size.width, h = box.size.height;",
+  "    if (Number(page.rotation) % 180 !== 0) [w, h] = [h, w];",
+  "    const scale = Number(argv[2]) / Math.max(w, h);",
+  "    const rep = $.NSBitmapImageRep.imageRepWithData(page.thumbnailOfSizeForBox($.NSMakeSize(w * scale, h * scale), $.kPDFDisplayBoxCropBox).TIFFRepresentation);",
+  '    rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $()).writeToFileAtomically(argv[1] + "/p" + (i + 1) + ".png", true);',
+  "    pages.push({ w: Number(rep.pixelsWide), h: Number(rep.pixelsHigh) });",
+  "  }",
+  "  const json = JSON.stringify({ count, pages });",
+  '  $(json).writeToFileAtomicallyEncodingError(argv[1] + "/pages.json", true, $.NSUTF8StringEncoding, null);',
+  "  return json;",
+  "}",
+].join("\n");
+// Windows PowerShell 5.1 은 WinRT 의 비동기 호출을 기다리려면 AsTask 로 바꿔야 합니다.
+// 큰따옴표는 쓰지 않습니다. PowerShell 5.1 이 다른 프로그램에 넘기는 인자에서 큰따옴표를 지워, 넘겨받은 스크립트가 깨질 수 있습니다.
+const WIN_PDF = [
+  "param($pdf, $dir, $edge, $upto)",
+  "$ErrorActionPreference = 'Stop'",
+  "Get-ChildItem -LiteralPath (Split-Path $dir) -Directory -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-7) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue",
+  "New-Item -ItemType Directory -Force -Path $dir | Out-Null",
+  "Add-Type -AssemblyName System.Runtime.WindowsRuntime",
+  "$m = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 }",
+  "$op = $m | Where-Object { $_.GetParameters()[0].ParameterType.Name -match '^IAsyncOperation.1$' } | Select-Object -First 1",
+  "$act = $m | Where-Object { $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' } | Select-Object -First 1",
+  "function Wait-Op($o, [type]$t) { $task = $op.MakeGenericMethod($t).Invoke($null, @($o)); $task.Wait(); $task.Result }",
+  "function Wait-Act($a) { $act.Invoke($null, @($a)).Wait() }",
+  "[void][Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]",
+  "[void][Windows.Data.Pdf.PdfDocument, Windows.Data.Pdf, ContentType = WindowsRuntime]",
+  "$file = Wait-Op ([Windows.Storage.StorageFile]::GetFileFromPathAsync($pdf)) ([Windows.Storage.StorageFile])",
+  "try { $doc = Wait-Op ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($file)) ([Windows.Data.Pdf.PdfDocument]) } catch { return (ConvertTo-Json -Compress @{ error = 'locked' }) }",
+  "$folder = Wait-Op ([Windows.Storage.StorageFolder]::GetFolderFromPathAsync($dir)) ([Windows.Storage.StorageFolder])",
+  "$pages = @()",
+  "for ($i = 0; $i -lt [Math]::Min([int]$doc.PageCount, [int]$upto); $i++) {",
+  "  $page = $doc.GetPage($i); $w = $page.Size.Width; $h = $page.Size.Height; $scale = [double]$edge / [Math]::Max($w, $h)",
+  "  $o = New-Object Windows.Data.Pdf.PdfPageRenderOptions",
+  "  $o.DestinationWidth = [uint32][Math]::Round($w * $scale); $o.DestinationHeight = [uint32][Math]::Round($h * $scale)",
+  "  $out = Wait-Op ($folder.CreateFileAsync('p' + ($i + 1) + '.png', [Windows.Storage.CreationCollisionOption]::ReplaceExisting)) ([Windows.Storage.StorageFile])",
+  "  $s = Wait-Op ($out.OpenAsync([Windows.Storage.FileAccessMode]::ReadWrite)) ([Windows.Storage.Streams.IRandomAccessStream])",
+  "  Wait-Act ($page.RenderToStreamAsync($s, $o)); $s.Dispose(); $page.Dispose()",
+  "  $pages += @{ w = [int]$o.DestinationWidth; h = [int]$o.DestinationHeight }",
+  "}",
+  "$json = ConvertTo-Json -Compress @{ count = [int]$doc.PageCount; pages = $pages }",
+  "[IO.File]::WriteAllText((Join-Path $dir 'pages.json'), $json)",
+  "$json",
+].join("\n");
+
+// PowerShell 의 홑따옴표 글자입니다. 둥근 홑따옴표도 따옴표로 읽으므로 같이 겹칩니다.
+const psQuote = text => "'" + text.replace(/['‘’‚‛]/g, "$&$&") + "'";
+
+// 그림 폴더 이름에 쓰는 짧은 해시(FNV-1a)입니다.
+function hash(text) {
+  let h = 0x811c9dc5;
+  for (const ch of text) h = Math.imul(h ^ ch.codePointAt(0), 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, "0");
+}
 
 async function directory(path, on) {
   const windowsDirectory = async () => {
@@ -232,8 +300,9 @@ export default class Files extends View {
   }
 
   show(path, cx) {
-    this.code?.release(); this.code = null; this.file = path; this.fileError = null;
+    this.code?.release(); this.code = null; this.file = path; this.fileError = null; this.pdf = null;
     if (!path || !cx) return;
+    if (/\.pdf$/i.test(path)) return this.showPdf(path, cx);
     const context = this.context, root = this.root, on = this.on;
     cx.spawn(async cx => {
       try {
@@ -248,6 +317,53 @@ export default class Files extends View {
       } catch { if (this.file === path && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { cx.notify(); }
     });
+  }
+
+  // HERDR ko: PDF 의 앞 쪽들을 그림으로 그려 둡니다. 같은 파일 · 수정 시각이면 전에 그린 그림을 씁니다.
+  showPdf(path, cx) {
+    const context = this.context, root = this.root, on = this.on, platform = window()?.platform, win = platform === "windows";
+    if (on || (platform !== "macos" && !win)) { this.fileError = "PDF previews work for files on this computer"; return; }
+    this.pdf = { loading: true };
+    cx.spawn(async cx => {
+      const failed = () => { if (this.file === path && this.current(context)) { this.pdf = null; this.fileError = "Cannot preview this PDF (locked or unreadable)"; } };
+      try {
+        const native = p => win ? p.replace(/\//g, "\\") : p;
+        const file = native(under(root, path)), base = native(`${appHome()}/data/pdf-preview`);
+        const stamp = win
+          ? await exec("powershell", ["-NoProfile", "-NonInteractive", "-Command", `& { param($p) $i = Get-Item -LiteralPath $p; '' + $i.LastWriteTimeUtc.Ticks + ' ' + $i.Length } ${psQuote(file)}`])
+          : await exec("stat", ["-f", "%m %z", file]);
+        const dir = native(`${base}/${hash(`${file}|${stamp.stdout.trim()}`)}`);
+        let info = JSON.parse(await readTextFile(native(`${dir}/pages.json`)) ?? "null");
+        if (!info && win) {
+          const r = await exec("powershell", ["-NoProfile", "-NonInteractive", "-Command", `& {\n${WIN_PDF}\n} ${psQuote(file)} ${psQuote(dir)} ${PDF_EDGE} ${PDF_PAGES}`], { timeout: 120000 });
+          info = JSON.parse(r.stdout.trim() || "null");
+        } else if (!info) {
+          // 만든 지 일주일 넘은 그림 폴더는 지웁니다(다시 열면 새로 그립니다).
+          await exec("find", [base, "-mindepth", "1", "-maxdepth", "1", "-mtime", "+7", "-exec", "rm", "-rf", "{}", "+"]).catch(() => {});
+          await exec("mkdir", ["-p", dir]);
+          const r = await exec("osascript", ["-l", "JavaScript", "-e", MAC_PDF, file, dir, String(PDF_EDGE), String(PDF_PAGES)], { timeout: 120000 });
+          info = JSON.parse(r.stdout.trim() || "null");
+        }
+        if (this.file !== path || !this.current(context)) return;
+        if (!info?.pages?.length) return failed();
+        this.pdf = { file, win, count: info.count, pages: info.pages.map((page, i) => ({ ...page, image: native(`${dir}/p${i + 1}.png`) })) };
+      } catch { failed(); }
+      finally { cx.notify(); }
+    });
+  }
+
+  // HERDR ko: 그린 쪽을 패널 폭에 맞춰 위에서 아래로 보입니다. 앞 PDF_PAGES 쪽만 그리고, 전체는 바깥 앱으로 엽니다.
+  pdfView(t) {
+    const pdf = this.pdf;
+    if (pdf.loading) return div().p(12).text_color(t.dim).child("Rendering PDF…");
+    const width = Math.max(120, (this.pdfWidth ?? 320) - 20);
+    return v_flex().id("files-pdf").flex_1().min_h(0).overflow_y_scrollbar().p(10).gap(10)
+      .on_size_change((size, cx) => { if (Math.abs((this.pdfWidth ?? 0) - size.width) >= 1) { this.pdfWidth = size.width; cx.notify(); } })
+      .child(h_flex().flex_none().gap(8).items_center().text_size(11.5).text_color(t.dim)
+        .child(div().flex_1().min_w(0).truncate().child(pdf.pages.length < pdf.count ? `Showing the first ${pdf.pages.length} of ${pdf.count} pages` : `${pdf.count} pages`))
+        .child(h_flex().id("files-pdf-open").flex_none().h(22).px(8).items_center().rounded(5).border_1().border_color(t.border).cursor_pointer()
+          .hover(st => st.bg(t.hover)).on_click(() => { exec(pdf.win ? "explorer.exe" : "open", [pdf.file]).catch(() => {}); }).child("Open externally")))
+      .children(pdf.pages.map(page => image(page.image).flex_none().w(width).h(Math.round(width * page.h / page.w)).rounded(4)));
   }
 
   rows(prefix, depth, out, t) {
@@ -295,6 +411,7 @@ export default class Files extends View {
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
       .when(Boolean(this.file), el => el.child(this.code
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
+        : this.pdf ? this.pdfView(t)
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
   }
 }

@@ -171,3 +171,8 @@ re:Attached files:\n\{\}
 - 더 쓸 일이 없는 에이전트는 `hc kill <이름>` 으로 끝냅니다.
 - 다른 대화 · 터미널은 `hc ls` 로 보고 `hc send <이름> "<글>"` 로 보냅니다. 남이 보낸 글은 보낸 쪽이 적힌 사용자 메시지로 들어옵니다.
 사용자가 맡기라고 하거나 검토 · 나눠 하기가 분명히 도움이 될 때만 다른 에이전트를 띄웁니다.
+
+# 파일 패널이 PDF 를 그릴 때 osascript · PowerShell 에 넘기는 스크립트(defaults/mods/files/main.js 의 MAC_PDF · WIN_PDF)입니다. 화면 글자가 아닙니다
+JavaScript
+-NonInteractive
+re:(ObjC\.import|function run\(argv\)|const (doc|count|page|scale|rep|json) |let w = |if \(Number\(page|for \(let i = 0; i < Math\.min|pages\.push\(|return JSON\.stringify\(|return json;|Add-Type |\[void\]\[Windows\.).*
