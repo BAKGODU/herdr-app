@@ -5682,9 +5682,14 @@ impl AppWindow {
                 .absolute()
                 .when(row, |d| d.top_0().bottom_0().left(px((width - hit) / 2.0)).w(px(hit)).cursor_col_resize())
                 .when(!row, |d| d.left_0().right_0().top(px((width - hit) / 2.0)).h(px(hit)).cursor_row_resize())
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| {
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     if let Some(space) = this.model.space_of(&container)
                         && this.require_document(space.machine.as_deref()).is_err() { return; }
+                    // HERDR 한국어 판: 탭 안의 창을 나눈 줄을 두 번 누르면 양쪽을 반씩 나눕니다.
+                    if e.click_count >= 2 && this.even_divider(&container, index, window, cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
                     this.drag = Some(Drag { container: container.clone(), index, axis });
                     cx.stop_propagation();
                     if tracks_drag_color {
@@ -5713,6 +5718,26 @@ impl AppWindow {
             }
         }
         sep.into_any_element()
+    }
+
+    /// HERDR 한국어 판: 탭 안에서 창을 나눈 줄의 양쪽 무게를 같게 맞춥니다(5:5).
+    /// 바깥 틀(사이드바 · 패널)의 줄은 너비를 px 로 두어 반씩 나누면 지나치게 넓어지므로 맞추지 않습니다.
+    fn even_divider(&mut self, container: &str, index: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.chrome.find(container).is_some() { return false; }
+        let Some(node) = self.model.tabs().find_map(|tab| tab.root.find(container)) else { return false };
+        let Some((a, b, DividerResize::Both)) = self.resizable_divider(node, index) else { return false };
+        let weight = |size: Option<Span>| match size { Some(Span::Weight { weight }) => weight, _ => 1.0 };
+        let half = (weight(a.size) + weight(b.size)) / 2.0;
+        let (a_id, b_id) = (a.id.clone(), b.id.clone());
+        let Some(children) = self.find_node_mut(container).and_then(|parent| parent.children_mut()) else { return false };
+        for child in children.iter_mut().filter(|child| child.id == a_id || child.id == b_id) {
+            child.size = Some(Span::Weight { weight: half });
+        }
+        self.save();
+        self.publish(cx);
+        self.flush_documents(false, window, cx);
+        cx.notify();
+        true
     }
 
     fn finish_divider_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -7504,6 +7529,46 @@ export default class Bar extends View {
         cx.run_until_parked();
         assert_eq!(crate::mods::shared("probe.down"), Some(json!("c3")));
         assert_eq!(crate::mods::shared("probe.up"), Some(json!(["c3", "c1"])), "the tab bar gets the release, not the pane drag");
+    }
+
+    // HERDR 한국어 판: 탭 안의 창을 나눈 줄을 두 번 누르면 3:1 이던 두 창이 반씩(무게 2:2) 됩니다(even_divider).
+    #[test]
+    fn a_double_click_on_a_split_divider_evens_the_panes() {
+        in_own_process("even_split");
+    }
+
+    #[gpui::test]
+    fn even_split(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("even_split") { return; }
+        let layout = json!({"id":"test","type":"column","children":[
+            {"id":"tabs","type":"block","content":{"tab":"active"}}
+        ]});
+        let (view, cx) = open_window(cx, "split-probe", "export default () => null;", layout);
+        cx.simulate_resize(gpui::size(gpui::px(400.), gpui::px(300.)));
+        view.update_in(cx, |this, window, cx| {
+            let mut tab = crate::model::Tab::new("c1", "one", "x1", "");
+            tab.root = serde_json::from_value(json!({"id":"split1","type":"row","children":[
+                {"id":"x1","type":"block","size":{"weight":3},"content":{"mod":"none"}},
+                {"id":"x2","type":"block","size":{"weight":1},"content":{"mod":"none"}}
+            ]})).unwrap();
+            this.model.add_space("s", "s", "/", tab);
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| { window.draw(cx).clear(cx); });
+        let weights = |view: &gpui::Entity<super::AppWindow>, cx: &mut gpui::VisualTestContext| view.update(cx, |this, _| {
+            let node = this.model.tabs().find_map(|tab| tab.root.find("split1")).unwrap();
+            node.children().iter().map(|c| match c.size { Some(crate::layout::Size::Weight { weight }) => weight, _ => 1.0 }).collect::<Vec<_>>()
+        });
+        assert_eq!(weights(&view, cx), [3.0, 1.0]);
+        // 시험 창은 코어가 없어 누르기 처리가 문서 확인(require_document)에서 먼저 빠지므로, 두 번 누를 때 부르는 함수를 직접 부릅니다.
+        let evened = view.update_in(cx, |this, window, cx| this.even_divider("split1", 0, window, cx));
+        cx.run_until_parked();
+        assert!(evened);
+        assert_eq!(weights(&view, cx), [2.0, 2.0], "a double click evens the two sides");
+        // 탭 밖(바깥 틀)의 줄은 맞추지 않습니다.
+        assert!(!view.update_in(cx, |this, window, cx| this.even_divider("test", 0, window, cx)));
     }
 
     #[test]
