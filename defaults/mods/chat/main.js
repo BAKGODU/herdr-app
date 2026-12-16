@@ -137,10 +137,13 @@ export default class Chat extends View {
     if (info) remember(this.pane, null);
     // 중계가 사라졌으면 저장해 둔 세션을 이어서 띄웁니다. 대화 목록에서 연 탭(props.resume)보다 저장값이 최근입니다.
     const resume = mine?.session ?? p.resume ?? null;
+    // HERDR 한국어 판: 대화 목록의 복제(props.fork)는 처음 열 때만 새 대화로 갈라 냅니다. 그 뒤에는 저장된 새 세션을 잇습니다.
+    const fork = !mine?.session && Boolean(p.fork);
     if (resume) {
-      if (!mine?.title) this.title = `${this.chat.name}: ${short(p.title || resume)}`;
+      const copy = fork ? (settings().language === "ko" ? " (복제)" : " (copy)") : "";
+      if (!mine?.title) this.title = `${this.chat.name}: ${short(p.title || resume)}${copy}`;
       this.retitle();
-      await this.chat.resume(String(resume), cx);
+      await this.chat.resume(String(resume), cx, fork);
       this.save();
       await this.pin(cx);
       return;

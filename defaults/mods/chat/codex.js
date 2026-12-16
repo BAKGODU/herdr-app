@@ -147,9 +147,13 @@ export class Codex {
 
   async openThread(thread) {
     const rules = { cwd: this.folder, approvalPolicy: this.rules.policy, sandbox: this.rules.sandbox, ...(this.model ? { model: this.model } : {}), ...this.guide() };
-    const r = thread
-      ? await this.call("thread/resume", { threadId: thread, ...rules, excludeTurns: true })
-      : await this.call("thread/start", rules);
+    const from = this.forkFrom;
+    this.forkFrom = null;
+    const r = from
+      ? await this.call("thread/fork", { threadId: from, ...rules, excludeTurns: true })
+      : thread
+        ? await this.call("thread/resume", { threadId: thread, ...rules, excludeTurns: true })
+        : await this.call("thread/start", rules);
     this.thread = r.thread?.id ?? thread;
     this.effort(r);
     this.defaults();
@@ -536,7 +540,17 @@ export class Codex {
     return (r.data ?? []).map(x => ({ id: x.id, at: x.updatedAt ?? x.createdAt, title: firstLine(x.name || x.preview || x.id, 80) }));
   }
 
-  async resume(id, cx) {
+  // fork 면 이어 가지 않고 같은 기록의 새 스레드(thread/fork)를 엽니다(대화 목록의 복제).
+  async resume(id, cx, fork = false) {
+    if (fork) {
+      this.forkFrom = id;
+      if (this.pid === null) await this.start(cx, null);
+      else {
+        await this.ready;
+        await this.open(null);
+      }
+      return this.read(this.thread);
+    }
     if (this.pid === null) return this.start(cx, id).then(() => this.read(id));
     await this.ready;
     const r = await this.call("thread/resume", { threadId: id, cwd: this.folder, approvalPolicy: this.rules.policy, sandbox: this.rules.sandbox, ...(this.model ? { model: this.model } : {}), ...this.guide() });

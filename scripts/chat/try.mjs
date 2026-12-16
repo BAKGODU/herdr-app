@@ -7,6 +7,7 @@
 //   HC_SESSION=hct node scripts/chat/try.mjs claude relay,queue,stop,reattach,resumeattach,move   (hc send · hc interrupt · 다시 붙기 · 옆으로 옮기기)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude midturn,picture,question   (일하는 중에 보내기 · 그림 보내기 · 질문 도구)
 //   HC_SESSION=hct node scripts/chat/try.mjs codex subagent   (하위 에이전트의 모델 표시 · 메인 턴 끝, claude 도 됨)
+//   HC_SESSION=hct node scripts/chat/try.mjs claude fork   (대화 목록의 복제: 같은 기록 · 다른 세션 id, codex 도 됨)
 //   HC_SESSION=hct node scripts/chat/try.mjs codex delegate   (hc 로 다른 회사 검토 템플릿에 맡기기, claude 도 됨. 두 회사 사용량이 듭니다)
 // 에이전트는 중계(target/debug/herdr-app chat-host)로 HC_SESSION 코어의 터미널에서 돕니다. 사용자가 쓰는 코어와 섞이지 않게 따로 둡니다.
 // 오간 줄은 모두 시험 폴더(마지막 줄에 경로가 나옴)의 talk.log 에 남습니다.
@@ -368,6 +369,22 @@ const SCENARIOS = {
     const said = c.ui.entries.filter(e => e.kind === "assistant").map(e => e.text).join("\n");
     const left = JSON.parse(hc("ls", "--json")).terminals?.some(t => t.name === "helper") ?? false;
     out(`asks ${c.ui.asks} | 답에 바다거북 ${said.includes("바다거북")} | helper 남음 ${left}`);
+    c.chat.end();
+  },
+  // 대화 목록의 복제입니다. 같은 기록을 가진 새 세션 · 스레드로 갈라 내고(Claude --fork-session · Codex thread/fork), id 가 원래와 다른지 봅니다.
+  async fork() {
+    const a = await open("fork");
+    await turn(a, "내 이름은 웅입니다. 알겠다고만 답하세요.");
+    const id = a.chat.session ?? a.chat.thread;
+    a.chat.end();
+    const c = make("fork");
+    await c.chat.resume(id, cx, true);
+    await until(() => c.ui.isReady);
+    out(`restored ${c.ui.entries.length} entries`);
+    await turn(c, "내 이름이 뭐라고 했죠? 이름만 답하세요.");
+    const copy = c.chat.session ?? c.chat.thread;
+    dump(c, c.ui.entries.length - 2);
+    out(`original ${id} | copy ${copy} | different ${Boolean(copy) && copy !== id}`);
     c.chat.end();
   },
   // 대화 목록의 옆으로 옮기기입니다. 옛 창이 붙은 채로 새 창이 같은 중계에 먼저 붙어도, 옛 창은 중계를 끝내지 않고 물러납니다.

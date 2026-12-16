@@ -50,7 +50,7 @@ export class Claude {
   }
 
   // relayed: 중계(코어 터미널)에서 띄울 때입니다. 그때만 hc 안내를 붙입니다.
-  args(resume, relayed = false) {
+  args(resume, relayed = false, fork = false) {
     const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"];
     if (relayed) args.push("--append-system-prompt", hcGuide("claude"));
@@ -58,19 +58,24 @@ export class Claude {
     if (this.mode !== "default") args.push("--permission-mode", this.mode);
     if (this.effortLevel) args.push("--effort", this.effortLevel);
     if (resume) args.push("--resume", resume);
+    // HERDR 한국어 판: 복제는 같은 기록으로 새 세션 id 를 만듭니다(claude --fork-session). 새 id 는 첫 질문 때 init 이 알립니다.
+    if (resume && fork) args.push("--fork-session");
     return args;
   }
 
   // 새 중계를 띄워 붙습니다. resume 이 있으면 그 세션을 이어 갑니다.
   async start(cx, resume = null) {
     this.end();
-    this.session = resume;
+    // 복제로 띄울 때는 원래 세션 id 를 내 것으로 두지 않습니다(새 id 는 init 이 알림). 복제는 이번 한 번만입니다.
+    const fork = Boolean(this.forkNext);
+    this.forkNext = false;
+    this.session = fork ? null : resume;
     // 새 프로세스는 금액 누계를 0 부터 셉니다.
     this.costTotal = 0;
     const token = this.token = {};
     let relay = null;
     try {
-      relay = await launch("claude", ["claude", ...this.args(resume, true)], this.folder);
+      relay = await launch("claude", ["claude", ...this.args(resume, true, fork)], this.folder);
     } catch (e) {
       this.ui.notice(`No terminal address: ${e?.message ?? e}`, "dim");
     }
@@ -80,7 +85,7 @@ export class Claude {
     }
     if (!relay) {
       // 중계를 못 띄우면 claude 를 바로 띄웁니다(다른 에이전트가 이 대화에 보낼 수 없습니다).
-      this.pid = startProcess("claude", this.args(resume), { cwd: this.folder });
+      this.pid = startProcess("claude", this.args(resume, false, fork), { cwd: this.folder });
       cx.spawn(async cx => this.pump(this.pid, cx));
       return this.initialize(null);
     }
@@ -622,8 +627,10 @@ export class Claude {
   }
 
   // 지난 대화의 글을 항목으로 되살리고, 그 세션을 이어서 띄웁니다.
-  async resume(id, cx) {
+  // fork 면 같은 기록을 가진 새 세션으로 갈라 냅니다(대화 목록의 복제).
+  async resume(id, cx, fork = false) {
     await this.load(id);
+    this.forkNext = fork;
     await this.start(cx, id);
   }
 

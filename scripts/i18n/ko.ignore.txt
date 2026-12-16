@@ -445,3 +445,6 @@ re:(?s)\};\n.*
 {} file{}
 Commit {} file{}
 in {}
+
+# 대화 목록 복제 탭의 이름 끝(defaults/mods/chat/main.js)입니다. 한국어 화면은 코드가 (복제) 를 붙여 이 글자가 나오지 않습니다
+(copy)

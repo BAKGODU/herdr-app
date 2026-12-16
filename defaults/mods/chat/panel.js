@@ -269,8 +269,17 @@ export class SessionPanel {
     return v_flex().id(`menu-${key}`).w(180).p(4).rounded(8).border_1().border_color(t.border).bg(t.popover).text_color(t.foreground)
       .on_mouse_down_out((_e, cx) => { if (this.menu === key) { this.menu = null; cx.notify(); } })
       .child(entry(`menu-rename-${key}`, "Rename", cx => this.startRename(item, key, title, cx)))
-      .child(entry(`menu-beside-${key}`, "Open beside", cx => { this.menu = null; this.open(item, true); cx.notify(); }))
+      .child(entry(`menu-open-${key}`, "Open chat", cx => { this.menu = null; this.open(item, false); cx.notify(); }))
+      .child(entry(`menu-duplicate-${key}`, "Duplicate", cx => this.duplicate(item, cx)))
       .children(chatTargets(item.kind).map(k => entry(`menu-handoff-${k}-${key}`, CONTINUE_IN[k], cx => this.handOff(item, k, cx))));
+  }
+
+  // HERDR 한국어 판: 오른쪽 클릭 메뉴의 복제입니다. 같은 기록을 가진 새 대화(Claude --fork-session · Codex thread/fork)를
+  // 지금 묶음의 새 탭으로 엽니다. 원래 대화는 그대로 두고, 이어 쓰면 두 대화가 따로 갈라집니다.
+  duplicate(item, cx) {
+    this.menu = null;
+    run("tab.new", { mod: "chat", name: item.title, props: { ...this.props(item), fork: true } });
+    cx.notify();
   }
 
   // 오른쪽 클릭 메뉴의 "…로 이어 하기" 입니다. 그 세션의 기록 파일 경로를 첫 질문에 넣은 다른 에이전트의 대화 탭을 엽니다(sessions.js).
