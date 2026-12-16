@@ -30,6 +30,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+/// HERDR 한국어 판: 초점 창이 바뀐 뒤 초점 테두리를 강조색으로 보이는 시간입니다.
+const FOCUS_FLASH: Duration = Duration::from_millis(1200);
+
 const HEADER_HEIGHT: f32 = 30.0;
 const HANDLE: f32 = 6.0;
 
@@ -595,6 +598,9 @@ pub struct AppWindow {
     pointer: Point<Pixels>,
     /// Where a press on a `window_drag` node started, until it moves the window.
     drag_from: Option<Point<Pixels>>,
+    /// HERDR 한국어 판: 마지막으로 본 초점(탭, 창)과, 초점 테두리를 강조색으로 보일 끝 시각입니다.
+    focus_seen: Option<(String, String)>,
+    focus_flash: Option<Instant>,
     titlebar_applied: Option<(crate::layout::Titlebar, Option<[f32; 2]>)>,
     blur_applied: bool,
     focused_pane: Option<String>,
@@ -722,6 +728,8 @@ impl AppWindow {
             initial_view: std::fs::read_to_string(file("view.json")).ok().and_then(|s| serde_json::from_str(&s).ok()),
             pointer: Point::default(),
             drag_from: None,
+            focus_seen: None,
+            focus_flash: None,
             titlebar_applied: None,
             // Windows open opaque: leave the platform alone until a layout asks for blur.
             blur_applied: false,
@@ -5213,6 +5221,25 @@ impl AppWindow {
         })
     }
 
+    /// HERDR 한국어 판: 초점 테두리를 아직 강조색으로 보일 때입니다.
+    fn focus_flashing(&self) -> bool {
+        self.focus_flash.is_some_and(|until| Instant::now() < until)
+    }
+
+    /// HERDR 한국어 판: 보이는 탭의 초점 창이 바뀌었으면 테두리를 잠깐 보이고, 시간이 지나면 다시 그립니다.
+    fn note_focus(&mut self, cx: &mut Context<Self>) {
+        let now = self.model.active_tab().and_then(|tab| Some((tab.id.clone(), tab.focused.clone()?)));
+        if now == self.focus_seen {
+            return;
+        }
+        self.focus_seen = now;
+        self.focus_flash = Some(Instant::now() + FOCUS_FLASH);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FOCUS_FLASH).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        }).detach();
+    }
+
     /// The shown tab block's pane frame, if its panes are framed now: when
     /// the tab is split, or always with `lone`.
     fn pane_frame(&self) -> Option<pane_size::TabFrame<'_>> {
@@ -5258,7 +5285,12 @@ impl AppWindow {
     fn frame_pane(&self, n: &Node, frame: pane_size::TabFrame<'_>, on: bool, inner: AnyElement, scope: corners::Scope<'_>, cx: &mut Context<Self>) -> AnyElement {
         let own_cover = scope.pane_cover();
         let cover = own_cover.as_ref().or_else(|| scope.active());
-        let line = frame.border(on);
+        // HERDR 한국어 판: 초점 테두리는 초점이 옮겨 온 뒤 잠깐(FOCUS_FLASH)만 강조색으로 보입니다.
+        // 그 뒤에는 같은 굵기의 보통 선으로 그려 창 크기가 그대로입니다. 굵기가 다르면 지금처럼 계속 보입니다.
+        let line = match (frame.border(on), frame.border(false)) {
+            (Some(focus), Some(rest)) if on && !self.focus_flashing() && rest.width == focus.width => Some(rest),
+            (line, _) => line,
+        };
         let f = frame.style;
         let group = SharedString::from(format!("pane-{}", n.id));
         let mut el = div().size_full().relative().flex().flex_col().overflow_hidden().group(group.clone());
@@ -6534,6 +6566,7 @@ fn shadow(el: Div, s: Option<&str>) -> Div {
 
 impl Render for AppWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.note_focus(cx);
         crate::bench::count(&crate::bench::WINDOW);
         let _timed = crate::bench::timed(&crate::bench::WINDOW_US);
         crate::bench::frame_start();
