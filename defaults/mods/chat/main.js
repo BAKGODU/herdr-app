@@ -93,12 +93,17 @@ export default class Chat extends View {
     const p = props() ?? {};
     const handed = saved(this.pane) ? null : p.attach ?? null;
     const info = saved(this.pane) ?? handed;
-    if (info?.kind === this.chat.kind && await alive(info.name)) {
-      if (info.model !== undefined) this.chat.model = info.model;
-      if (info.mode !== undefined) this.chat.mode = info.mode;
-      if (info.effort) this.chat.effortLevel = info.effort;
-      if (typeof info.costTotal === "number") this.chat.costTotal = info.costTotal;
-      if (info.title) this.title = info.title;
+    // 고른 모델 · 권한 모드 · 추론 수준과 제목은 중계가 살아 있든 없든 되살립니다(재부팅하면 중계가 사라집니다).
+    const mine = info?.kind === this.chat.kind ? info : null;
+    if (mine) {
+      if (mine.model !== undefined) this.chat.model = mine.model;
+      if (mine.mode !== undefined) this.chat.mode = mine.mode;
+      if (mine.effort) this.chat.effortLevel = mine.effort;
+      if (mine.title) this.title = mine.title;
+    }
+    if (mine && await alive(mine.name)) {
+      // 금액 누계는 같은 프로세스일 때만 이어 셉니다.
+      if (typeof mine.costTotal === "number") this.chat.costTotal = mine.costTotal;
       try {
         await this.chat.attach(cx, info, true);
         if (handed) this.save();
@@ -110,10 +115,12 @@ export default class Chat extends View {
       }
     }
     if (info) remember(this.pane, null);
-    if (p.resume) {
-      this.title = `${this.chat.name}: ${short(p.title || p.resume)}`;
+    // 중계가 사라졌으면 저장해 둔 세션을 이어서 띄웁니다. 대화 목록에서 연 탭(props.resume)보다 저장값이 최근입니다.
+    const resume = mine?.session ?? p.resume ?? null;
+    if (resume) {
+      if (!mine?.title) this.title = `${this.chat.name}: ${short(p.title || resume)}`;
       this.retitle();
-      await this.chat.resume(String(p.resume), cx);
+      await this.chat.resume(String(resume), cx);
       this.save();
       await this.pin(cx);
       return;

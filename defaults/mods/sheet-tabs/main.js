@@ -58,6 +58,9 @@ export default class Tabs extends View {
       return;
     }
     this.pressed = null;
+    // HERDR 한국어 판: 탭을 끄는 중인지와 놓으면 들어갈 자리(탭 줄의 0 ~ 탭 수)입니다.
+    this.dragging = false;
+    this.dropAt = null;
     this.scroll = ScrollHandle.new();
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
     this.shown = [];
@@ -216,6 +219,29 @@ export default class Tabs extends View {
       }));
   }
 
+  // HERDR 한국어 판: 누른 탭을 끄는 동안 들어갈 자리(at)를 고칩니다. 제자리(바로 앞 · 뒤)면 끄는 중이 아닙니다.
+  dragOver(at, shown, e, cx) {
+    if (!this.pressed || e.pressed_button !== "left") return;
+    const from = shown.findIndex(tab => tab.id === this.pressed);
+    const moving = from >= 0 && at !== from && at !== from + 1;
+    const dropAt = moving ? at : null;
+    if (moving === this.dragging && dropAt === this.dropAt) return;
+    this.dragging = moving;
+    this.dropAt = dropAt;
+    cx.notify();
+  }
+
+  // 탭 줄에서 놓았습니다. 끄는 중이었으면 들어갈 자리로 옮깁니다(tab.move 의 index 는 1 부터, 옮기는 탭을 뺀 순서).
+  drop(shown, cx) {
+    const from = this.pressed, at = this.dropAt, dragging = this.dragging;
+    this.pressed = null; this.dragging = false; this.dropAt = null;
+    if (!dragging || !from || at === null) return;
+    const src = shown.findIndex(tab => tab.id === from);
+    if (src < 0) return;
+    run("tab.move", { id: from, index: at <= src ? at + 1 : at });
+    cx?.notify();
+  }
+
   render(cx) {
     const t = theme();
     if (this.menu) return this.renderMenu(t);
@@ -288,6 +314,8 @@ export default class Tabs extends View {
         // HERDR 한국어 판: 보이지 않는 탭은 끌어서 보이는 창 가장자리에 놓으면 그쪽에 나눠 붙습니다(tab.drag). 탭 줄에 놓으면 지금처럼 고르기 · 순서 바꾸기입니다.
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); else if (!c.active) run("tab.drag", { id: c.id }); })
         .on_mouse_up("left", () => {
+          // 끄는 중이면 탭 줄(sheet-tab-row)의 놓기가 들어갈 자리로 옮깁니다.
+          if (this.dragging) return;
           const from = this.pressed; this.pressed = null;
           if (from && from !== c.id && shown.some(tab => tab.id === from)) run("tab.move", { id: from, index: i + 1 });
           else run("tab.select", { id: c.id });
@@ -304,6 +332,12 @@ export default class Tabs extends View {
           .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
       return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).items_start().flex_none()
         .when(c.active && !compact, el => el.px(9))
+        // HERDR 한국어 판: 끄는 동안 탭의 왼쪽 반이면 앞, 오른쪽 반이면 뒤를 들어갈 자리로 보입니다.
+        .on_mouse_move((e, cx) => this.dragOver(e.local_position.x < e.bounds.width / 2 ? i : i + 1, shown, e, cx))
+        .when(this.dragging && c.id === this.pressed, el => el.opacity(0.5))
+        .when(this.dragging && this.dropAt === i, el => el.child(div().absolute().left(0).top(6).bottom(0).w(2).rounded(1).bg(t.accent)))
+        .when(this.dragging && this.dropAt === shown.length && i === shown.length - 1,
+          el => el.child(div().absolute().right(0).top(6).bottom(0).w(2).rounded(1).bg(t.accent)))
         // A rename or status dot on this or an earlier tab can push the active one out.
         .on_size_change((size, cx) => {
           this.widths.set(c.id, size.width / settings().zoom);
@@ -354,8 +388,13 @@ export default class Tabs extends View {
         this.rowWidth = width;
         cx.notify();
       })
-      .on_window_mouse_move(e => { if (e.pressed_button !== "left") this.pressed = null; })
-      .on_mouse_up("left", () => { this.pressed = null; })
+      .on_window_mouse_move((e, cx) => {
+        if (e.pressed_button === "left") return;
+        const was = this.dragging;
+        this.pressed = null; this.dragging = false; this.dropAt = null;
+        if (was) cx?.notify();
+      })
+      .on_mouse_up("left", (_e, cx) => this.drop(shown, cx))
       .on_scroll_wheel((e, cx) => { this.wheel(e); this.measure(cx); })
       .when(Boolean(sidebar?.hidden), el => el.child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         .child(Button.new("restore-sidebar").size(28).flex_none().flex().items_center().justify_center().rounded(6)
@@ -372,7 +411,8 @@ export default class Tabs extends View {
       .when(hiddenRight.length > 0, el => el.child(more("right", hiddenRight)))
       .child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
-      .child(div().flex_1())
+      // HERDR 한국어 판: 탭 뒤 빈자리로 끌면 맨 끝이 들어갈 자리입니다.
+      .child(div().id("tab-row-end").flex_1().h_full().on_mouse_move((e, cx) => this.dragOver(shown.length, shown, e, cx)))
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
         .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))

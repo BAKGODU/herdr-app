@@ -7408,6 +7408,71 @@ mod tests {
         (view, cx)
     }
 
+    // HERDR 한국어 판: 탭 줄처럼 누를 때 tab.drag 를 부르는 mod 로, 보이지 않는 탭을 끌어 탭 줄에서 놓아도 놓기는 탭 줄이 받는지 봅니다.
+    // 시험 창은 코어가 없어 tab.move 자체는 "lost the core" 로 실패하므로, 탭 줄이 받은 누르기 · 놓기만 봅니다.
+    #[test]
+    fn a_dragged_hidden_tab_still_drops_on_the_tab_bar() {
+        in_own_process("tab_bar_reorder");
+    }
+
+    #[gpui::test]
+    fn tab_bar_reorder(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("tab_bar_reorder") { return; }
+        let bar = r#"
+import { View, div } from "gpui-kit";
+import { spaces, run, setShared } from "herdr";
+export default class Bar extends View {
+  init() { this.pressed = null; }
+  render() {
+    const tabs = spaces().find(s => s.active)?.tabs ?? [];
+    return div().id("bar").flex().w_full().h(30).children(tabs.map((c, i) => div().id(`tab-${c.id}`).w(100).h(30).flex_none()
+      .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; setShared("probe.down", c.id); if (!c.active) run("tab.drag", { id: c.id }); })
+      .on_mouse_up("left", () => {
+        const from = this.pressed; this.pressed = null; setShared("probe.up", [from, c.id]);
+        if (from && from !== c.id) run("tab.move", { id: from, index: i + 1 });
+        else run("tab.select", { id: c.id });
+      })
+      .child(c.id)));
+  }
+}
+"#;
+        let layout = json!({"id":"test","type":"column","children":[
+            {"id":"bar","type":"block","size":{"px":30},"content":{"mod":"tab-bar-probe"}},
+            {"id":"tabs","type":"block","content":{"tab":"active"}}
+        ]});
+        let (view, cx) = open_window(cx, "tab-bar-probe", bar, layout);
+        view.update_in(cx, |this, window, cx| {
+            let mut first = crate::model::Tab::new("c1", "one", "x1", "");
+            first.root = crate::layout::Node::block("x1", crate::layout::Content::Mod { name: "none".into(), props: json!({}) });
+            this.model.add_space("s", "s", "/", first);
+            for (tab, pane) in [("c2", "x2"), ("c3", "x3")] {
+                let mut t = crate::model::Tab::new(tab, tab, pane, "");
+                t.root = crate::layout::Node::block(pane, crate::layout::Content::Mod { name: "none".into(), props: json!({}) });
+                this.model.add_tab_unselected("s", t);
+            }
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| { window.draw(cx).clear(cx); });
+        let order = |view: &gpui::Entity<super::AppWindow>, cx: &mut gpui::VisualTestContext| view.update(cx, |this, _| {
+            this.model.spaces.iter().find(|p| p.id == "s").map(|p| p.tabs.iter().map(|c| c.id.clone()).collect::<Vec<_>>()).unwrap_or_default()
+        });
+        assert_eq!(order(&view, cx), ["c1", "c2", "c3"]);
+        // macOS 는 창 맨 위 28px 가 창을 끄는 띠(MAC_STRIP)라 그 아래 탭 줄을 누릅니다.
+        let at = |x: f32| gpui::point(gpui::px(x), gpui::px(43.));
+        cx.simulate_mouse_down(at(250.), gpui::MouseButton::Left, gpui::Modifiers::default());
+        cx.run_until_parked();
+        for x in [230., 180., 120., 60., 50.] {
+            cx.simulate_mouse_move(at(x), gpui::MouseButton::Left, gpui::Modifiers::default());
+            cx.run_until_parked();
+        }
+        cx.simulate_mouse_up(at(50.), gpui::MouseButton::Left, gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(crate::mods::shared("probe.down"), Some(json!("c3")));
+        assert_eq!(crate::mods::shared("probe.up"), Some(json!(["c3", "c1"])), "the tab bar gets the release, not the pane drag");
+    }
+
     #[test]
     fn initial_options_preserve_saved_clicks() {
         in_own_process("saved_clicks_with_options");
