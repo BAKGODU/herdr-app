@@ -1,7 +1,7 @@
 // HERDR 한국어 판: 대화 탭의 에이전트를 코어 터미널에서 중계 프로그램(src/chat_host.rs, herdr-app chat-host)으로 돌립니다.
 // 대화마다 터미널 이름 · 주소(claude-1a2b3c · t7)가 생겨 다른 에이전트가 hc send · hc read · hc wait 로 주고받습니다.
 // 대화 탭은 중계의 유닉스 소켓에 붙습니다. 앱을 꺼도 중계는 남고, 다시 켜면 같은 창(paneId)이 다시 붙습니다.
-import { hc, exec, appHome, appExecutable, connectProcess, shared, setShared } from "herdr";
+import { hc, exec, appHome, appExecutable, connectProcess, shared, setShared, window } from "herdr";
 
 // 창 id → { name, sock, kind } 입니다. 앱을 다시 켤 때 다시 붙을 중계를 찾습니다.
 const SAVED = "chat.relays";
@@ -51,7 +51,9 @@ export async function alive(name) {
 }
 
 // hc run --bg 로 중계를 띄우고 { name, sock, kind } 를 돌려줍니다. argv 는 에이전트 명령입니다(["claude", "-p", …]).
+// 중계는 유닉스 소켓을 써서 윈도우에서는 null 을 줍니다. 부르는 쪽은 에이전트를 바로 띄웁니다.
 export async function launch(kind, argv, folder) {
+  if (window()?.platform === "windows") return null;
   const name = `${kind}-${Math.random().toString(16).slice(2, 8).padEnd(6, "0")}`;
   const dir = `${appHome()}/data/chat`;
   // 유닉스 소켓 경로는 macOS 에서 104바이트까지입니다.

@@ -328,6 +328,7 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - 앱의 PATH 를 넘겨 코어가 아닌 앱이 찾는 `claude` · `codex` 를 씁니다.
   - 소켓 경로가 100바이트를 넘으면 `/tmp/herdr-chat-<이름>.sock` 을 씁니다.
   - 중계를 못 띄우면 예전처럼 `startProcess` 로 바로 띄우고, 주소 없이 실행한다고 알립니다.
+  - 윈도우에서는 중계가 없어(`chat-host` 는 유닉스 소켓을 씀) 알림 없이 바로 띄웁니다.
 - **중계(`src/chat_host.rs`)**
   - 에이전트와는 표준 입출력, 대화 탭과는 소켓으로 한 줄에 JSON 하나씩 넘깁니다.
   - 상태는 OSC 7501(`state=working:app=claude-code`)로 알려 `hc wait` · `hc get` 이 읽습니다.
