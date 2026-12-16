@@ -698,7 +698,12 @@
     "Stopping…": "중지하는 중…",
     "Usage": "사용량",
     "Weekly": "주간",
-    "Limit": "한도"
+    "Limit": "한도",
+    "Continue in Claude": "Claude로 이어 하기",
+    "Continue in Codex": "Codex로 이어 하기",
+    "Continue in Gemini": "Gemini로 이어 하기",
+    "Continue in…": "다른 에이전트로…",
+    "Could not find the history file": "대화 기록 파일을 찾지 못했습니다"
   },
   "pieces": {
     "left": "왼쪽",

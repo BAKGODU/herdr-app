@@ -11,6 +11,7 @@ import { Gemini } from "./gemini.js";
 import { fence, tail, raw, diffLines, tint } from "./common.js";
 import { saved, remember, alive, moving, moved } from "./relay.js";
 import { SessionPanel } from "./panel.js";
+import { chatTargets, checkTargets, handOff, CONTINUE_IN } from "./sessions.js";
 
 // 화면에 그리는 마지막 항목 수입니다. 앞 항목은 숨긴 수만 알립니다.
 const SHOWN = 300;
@@ -443,6 +444,7 @@ export default class Chat extends View {
 
   openMenu(name, cx) {
     this.menu = this.menu === name ? null : name;
+    if (this.menu === "handoff") cx.spawn(async cx => { await checkTargets(); cx.notify(); });
     if (this.menu === "tasks") this.tick(cx);
     cx.notify();
   }
@@ -624,6 +626,26 @@ export default class Chat extends View {
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().child(item.label))
         .when(Boolean(item.description), el => el.child(div().truncate().text_size(11).text_color(t.dim).child(item.description))))));
+  }
+
+  // 다른 에이전트로 이어 하기 메뉴입니다. 이 대화의 기록 파일 경로를 첫 질문에 넣은 다른 에이전트의 대화 탭을 이 창의 묶음에 엽니다(sessions.js).
+  handoffView(t) {
+    return v_flex().id("chat-handoff").w_full().flex_none().px(6).py(5).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(12.5)
+      .children(chatTargets(this.chat.kind).map(k => h_flex().id(`handoff-${k}`).h(28).px(8).items_center().rounded(6).flex_none().cursor_pointer()
+        .hover(s => s.bg(t.selected)).on_click((_e, cx) => this.handOff(k, cx)).child(CONTINUE_IN[k])));
+  }
+
+  handOff(target, cx) {
+    this.menu = null;
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        await handOff(this.chat.kind, this.folder, this.chat.session ?? this.chat.thread, target, this.pane);
+      } catch (e) {
+        this.notice(String(e?.message ?? e), "error");
+        cx.notify();
+      }
+    });
   }
 
   // 추론 수준 단추 줄입니다. 모델 메뉴 맨 위와, 입력 아래 추론 수준을 눌렀을 때 입력 칸 위에 씁니다.
@@ -813,6 +835,7 @@ export default class Chat extends View {
       : this.waiting() ? "Waiting for your approval"
       : this.busy ? "Working… Enter adds to this turn, Esc stops"
       : "Enter to send, Shift+Enter for a new line";
+    const status = this.status(t);
     const stop = h_flex().id("chat-stop").h(24).px(10).items_center().rounded(6).cursor_pointer().border_1().border_color(t.input).bg(t.raised)
       .text_size(11.5).text_color(t.foreground).hover(s => s.opacity(0.88)).on_click((_e, cx) => this.stop(cx)).child("Stop");
     const send = h_flex().id("chat-send").h(24).px(10).items_center().rounded(6).cursor_pointer().bg(t.solid)
@@ -826,25 +849,30 @@ export default class Chat extends View {
     return v_flex().flex_none().px(12).pt(8).pb(10).gap(6).border_t_1().border_color(t.border).bg(t.chrome)
       .when(this.menu === "model" || this.menu === "mode", el => el.child(this.menuView(t)))
       .when(this.menu === "tasks" && this.tasks.length > 0, el => el.child(this.tasksView(t)))
+      .when(this.menu === "handoff", el => el.child(this.handoffView(t)))
       .when(this.menu === "effort" && (this.chat.efforts ?? []).length > 0, el => el.child(this.effortRow(t, "composer-effort").px(2).pb(2)))
       .when(this.images.length > 0, el => el.child(pics))
       .when(this.files.length > 0, el => el.child(files))
       .child(Textarea.new(this.input).w_full().px(10).py(7).rounded(9).border_1()
         .border_color(this.inputFocused ? t.accent : t.input).bg(t.background).text_size(13).text_color(t.foreground))
-      // 왼쪽(모델 · 추론 수준 · 모드 · 컨텍스트 · 안내)은 창이 좁으면 다음 줄로 내리고, 오른쪽(주소 · 중지 · 보내기)은 늘 보이게 둡니다.
-      .child(h_flex().gap(8).items_start()
-        .child(h_flex().flex_1().min_w(0).overflow_hidden().flex_wrap().gap_x(8).gap_y(2).items_center()
-          .children(this.status(t))
+      // HERDR 한국어 판: 입력 아래는 두 줄입니다. 윗줄은 고르는 단추(모델 · 추론 수준 · 모드 · 다른 에이전트로),
+      // 아랫줄은 컨텍스트 · 작업 · 안내와 오른쪽의 주소 · 중지 · 보내기입니다. 윗줄은 창이 좁으면 다음 줄로 내립니다.
+      .child(v_flex().gap(3)
+        .child(h_flex().min_w(0).overflow_hidden().flex_wrap().gap_x(8).gap_y(2).items_center().children(status.picks))
+        .child(h_flex().gap(8).items_center()
+        .child(h_flex().flex_1().min_w(0).overflow_hidden().gap(8).items_center()
+          .children(status.facts)
           .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(hint)))
         .child(h_flex().flex_none().gap(8).items_center()
           // 다른 에이전트가 hc send · hc read 로 이 대화를 부를 때 쓰는 터미널 주소 · 이름입니다. 마우스를 올리면 폴더가 보입니다.
           .when(Boolean(this.chat.terminal), el => el.child(div().id("chat-address").flex_none().px(6).rounded(5).border_1().border_color(t.border)
             .text_size(10.5).text_color(t.dim).tooltip(this.folder.replace(home(), "~")).child(raw(`${this.chat.terminal} · ${this.chat.relay?.name ?? ""}`))))
           .when(this.busy, el => el.child(stop))
-          .child(send)));
+          .child(send))));
   }
 
   // 입력 칸 아래 상태입니다. 문맥 사용량, 돌고 있는 작업 수(누르면 목록), 생각 수준을 VS Code 확장처럼 둡니다.
+  // HERDR 한국어 판: picks(고르는 단추, 윗줄)와 facts(컨텍스트 · 작업, 아랫줄)로 나눠 줍니다.
   status(t) {
     // 모델 · 추론 수준 · 권한 모드 단추입니다. 누르면 입력 칸 바로 위에 그 메뉴가 열리고, 다시 누르거나 Esc 로 닫습니다.
     const chip = (id, text, menu) => {
@@ -857,9 +885,12 @@ export default class Chat extends View {
     // 어댑터가 실제 모델을 알면(modelLabel) 그것을, 아니면 고른 모델 이름을 씁니다.
     const model = this.chat.modelLabel ?? this.chat.models.find(m => m.value === this.chat.model)?.label ?? this.chat.model;
     const mode = this.chat.modes.find(m => m.value === this.chat.mode)?.label ?? this.chat.mode;
-    const out = [chip("chat-model", model, "model")];
-    if (this.effortLabel) out.push(chip("chat-effort", `Effort ${this.effortLabel}`, "effort"));
-    out.push(chip("chat-mode", mode, "mode"));
+    const picks = [chip("chat-model", model, "model")];
+    if (this.effortLabel) picks.push(chip("chat-effort", `Effort ${this.effortLabel}`, "effort"));
+    picks.push(chip("chat-mode", mode, "mode"));
+    // 질문이 한 번 오간 세션만 다른 에이전트로 넘길 기록이 있습니다(Gemini 는 질문 전에도 세션 id 가 있습니다).
+    if ((this.chat.session ?? this.chat.thread) && this.entries.some(e => e.kind === "user")) picks.push(chip("chat-handoff", "Continue in…", "handoff"));
+    const out = [];
     const c = this.ctx;
     if (c && typeof c.percent === "number") {
       const pct = Math.max(0, Math.min(100, Math.round(c.percent)));
@@ -875,7 +906,7 @@ export default class Chat extends View {
         .on_click((_e, cx) => this.openMenu("tasks", cx))
         .child(this.tasks.length === 1 ? "1 task" : `${this.tasks.length} tasks`));
     }
-    return out;
+    return { picks, facts: out };
   }
 
   // 돌고 있는 작업 목록입니다. 종류 · 설명 · 걸린 시간과 중지 단추를 둡니다.

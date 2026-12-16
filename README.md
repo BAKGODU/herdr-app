@@ -123,6 +123,7 @@
   - VS Code 의 Claude 확장처럼 Claude · Codex · Gemini 를 탭 하나에 대화 하나로 엽니다.
   - 대화는 코어에서 돌아, 앱을 꺼도 이어지고 다른 에이전트가 `hc send` 로 부릅니다.
   - 대화의 에이전트는 hc 쓰는 법을 받아, 요청하면 다른 에이전트에게 검토 · 작업을 맡깁니다.
+  - 대화를 다른 에이전트의 새 탭으로 넘겨 이어 갑니다(받는 쪽이 이전 기록 파일을 읽음).
   - 맡길 역할(Codex 검토자 reviewer · Claude 작업자 worker)은 `scripts/chat/templates/` 를 `~/.config/herdr-core/templates/` 에 복사해 둡니다.
 - **언어 서버**
   - Python · TypeScript · Terraform · YAML · Rust 등 언어마다 서버를 찾아 붙입니다.

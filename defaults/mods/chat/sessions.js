@@ -5,8 +5,9 @@
 // - Herdr 대화 탭에서 열린 세션: shared("chat.relays")(relay.js · main.js 가 씁니다)
 // - 로그인한 계정: claude auth status --json, codex app-server 의 account/read(대화 탭은 같은 CLI 를 띄우므로 같은 계정입니다)
 // - 사용량: claude 의 get_usage 제어 요청, codex app-server 의 account/rateLimits/read(둘 다 모델을 부르지 않습니다)
+// - 다른 에이전트로 이어 하기(handOff): 세션의 기록 파일을 찾아, 받는 에이전트의 새 대화 탭 첫 질문에 경로를 넣습니다
 // 계정 바꾸기(claudeLogin · codexLogin)만 로그인을 씁니다. 로그아웃하지 않고 새 로그인으로 덮어써서, 취소하면 지금 계정이 남습니다.
-import { exec, hc, home, shared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors } from "herdr";
+import { exec, hc, home, appHome, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors } from "herdr";
 import { firstLine } from "./common.js";
 
 const VSCODE_DB = () => `${home()}/Library/Application Support/Code/User/globalStorage/state.vscdb`;
@@ -232,6 +233,83 @@ export async function codexAccount() {
   } finally {
     stopProcess(pid);
   }
+}
+
+// ---- 다른 에이전트로 이어 하기 ----
+// 기록을 새 파일로 내보내지 않고, 받는 에이전트의 첫 질문에 이전 기록 파일 경로와 뽑기 명령(mods/chat/history.py)을 적어 보냅니다.
+// 받는 쪽이 그 명령으로 최근 질문 · 답만 읽어 이어 갑니다. 보내는 쪽은 모델을 부르지 않습니다.
+
+export const AGENT_NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
+// 메뉴 글자입니다. 번역표가 글자 그대로 찾도록 이름을 끼워 만들지 않습니다.
+export const CONTINUE_IN = { claude: "Continue in Claude", codex: "Continue in Codex", gemini: "Continue in Gemini" };
+// 새 메뉴(new-menu)가 knownAgents() 결과를 남기는 공유 값입니다. 이 컴퓨터는 "" 칸입니다.
+const KNOWN = "new-menu.agents";
+
+// 이 컴퓨터에 설치된 대화 에이전트 중 except 를 뺀 것입니다. 아직 확인 전이면 셋 다 둡니다.
+export function chatTargets(except) {
+  const known = shared(KNOWN)?.[""];
+  return Object.keys(AGENT_NAMES).filter(k => k !== except && (!known?.length || known.some(a => a.key === k && a.installed)));
+}
+
+// 설치된 에이전트를 다시 확인해 그 공유 값을 채웁니다. 코어가 1분 동안 결과를 재사용해 자주 불러도 가볍습니다.
+export async function checkTargets() {
+  const agents = await knownAgents({}).catch(() => null);
+  if (agents) setShared(KNOWN, { ...shared(KNOWN), "": agents });
+}
+
+// 세션의 기록 파일 경로입니다. 못 찾으면 null 입니다.
+// - Claude: ~/.claude/projects/<폴더>/<id>.jsonl
+// - Codex: 상태 DB 의 threads.rollout_path, 없으면 ~/.codex 아래 *-<id>.jsonl
+// - Gemini: ~/.gemini/tmp/<프로젝트>/chats 아래 그 세션 id 가 적힌 파일(파일 이름의 짧은 id 로 먼저 찾음)
+export async function historyFile(kind, folder, id) {
+  const sid = String(id ?? "");
+  if (!/^[A-Za-z0-9_-]{8,}$/.test(sid)) return null;
+  let script;
+  let args;
+  if (kind === "claude") {
+    script = '[ -f "$1" ] && printf "%s" "$1"';
+    args = [`${await claudeDir(folder)}/${sid}.jsonl`];
+  } else if (kind === "codex") {
+    const db = await codexDb();
+    const r = db ? await exec("sqlite3", ["-readonly", db, `select rollout_path from threads where id=${quote(sid)};`], { timeout: 5000 }).catch(() => null) : null;
+    script = '[ -n "$1" ] && [ -f "$1" ] && { printf "%s" "$1"; exit 0; }; find "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions" -name "*-$2.jsonl" 2>/dev/null | head -n 1 | tr -d "\\n"';
+    args = [r?.code === 0 ? r.stdout.trim() : "", sid];
+  } else if (kind === "gemini") {
+    script = [
+      'for f in "$HOME"/.gemini/tmp/*/chats/*"${1%%-*}"*; do',
+      '  [ -f "$f" ] && grep -qF -- "$1" "$f" && { printf "%s" "$f"; exit 0; }',
+      "done",
+      'grep -rlF -- "$1" "$HOME"/.gemini/tmp/*/chats 2>/dev/null | head -n 1 | tr -d "\\n"',
+    ].join("\n");
+    args = [sid];
+  } else {
+    return null;
+  }
+  const out = await exec("sh", ["-c", script, "sh", ...args], { timeout: 20000 }).catch(() => null);
+  return out?.stdout.trim() || null;
+}
+
+// 받는 에이전트에게 보내는 첫 질문입니다.
+export function handoffTask(from, file) {
+  const python = window()?.platform === "windows" ? "python" : "python3";
+  const read = `${python} "${appHome()}/mods/chat/history.py" "${file}"`;
+  return [
+    `이전 ${AGENT_NAMES[from] ?? from} 대화를 이어서 해 주세요.`,
+    `대화 기록 파일: ${file}`,
+    "기록 파일은 도구 출력까지 들어 있어 큽니다. 통째로 읽지 말고, 아래 명령으로 최근 질문 · 답만 뽑아 읽어 주세요.",
+    `${read} --tail 40000`,
+    `더 앞이 필요하면 ${read} --skip 40000 처럼 건너뛸 글자 수를 늘려 앞부분을 읽습니다.`,
+    "읽은 뒤 지금까지 한 일과 남은 일을 짧게 정리하고, 제 지시를 기다려 주세요.",
+  ].join("\n");
+}
+
+// from 에이전트의 세션을 target 에이전트의 새 대화 탭으로 넘깁니다.
+// near(그 세션이 열린 창)가 있으면 그 창의 묶음에, 없으면 지금 초점 창의 묶음에 탭으로 넣습니다.
+export async function handOff(from, folder, id, target, near = null) {
+  const file = await historyFile(from, folder, id);
+  if (!file) throw new Error("Could not find the history file");
+  if (near) run("pane.focus", { pane: near });
+  run("tab.new", { mod: "chat", name: AGENT_NAMES[target] ?? target, group: true, props: { agent: target, folder, task: handoffTask(from, file) } });
 }
 
 // HERDR 한국어 판: Claude 세션 이름을 바꿉니다. 터미널 claude 의 /rename 처럼 기록 파일(<id>.jsonl) 끝에 custom-title 줄을 붙이고,

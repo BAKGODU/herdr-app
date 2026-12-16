@@ -6,7 +6,7 @@ import { v_flex, h_flex, Popup, InputState, Input } from "gpui-base";
 import { spaces, run, openOverlay, layout, home, focused, panes, setShared } from "herdr";
 import { when, raw } from "./common.js";
 import { saved, markMoving } from "./relay.js";
-import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeUsage, claudeLogin, codexLogin, renameClaude, renameCodex } from "./sessions.js";
+import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeUsage, claudeLogin, codexLogin, renameClaude, renameCodex, chatTargets, checkTargets, handOff, CONTINUE_IN } from "./sessions.js";
 
 // 목록은 30초, 상태(점)는 4초마다 다시 읽습니다. 패널이 보일 때만 읽습니다.
 const LIST_MS = 30000;
@@ -131,7 +131,7 @@ export class SessionPanel {
     return { agent: item.kind, folder: this.folder, resume: item.id, title: item.title };
   }
 
-  // Herdr 에서 열려 있으면 그 탭으로 가고, 아니면 새 탭(beside 면 지금 창 옆)에 엽니다.
+  // Herdr 에서 열려 있으면 그 탭으로 가고, 아니면 지금 묶음의 새 탭(beside 면 지금 창 옆)에 엽니다.
   // 다른 탭에 열린 대화를 beside 로 열면 그 창을 지금 창 옆으로 옮깁니다.
   // 옆에 열 때는 VS Code 의 옆에 열기처럼 그 줄의 창 너비를 같게 맞춥니다(pane.split even).
   // 다른 곳(VS Code · 터미널)에서 열린 Claude 세션은 묻고 엽니다.
@@ -231,7 +231,27 @@ export class SessionPanel {
     return v_flex().id(`menu-${key}`).w(180).p(4).rounded(8).border_1().border_color(t.border).bg(t.popover).text_color(t.foreground)
       .on_mouse_down_out((_e, cx) => { if (this.menu === key) { this.menu = null; cx.notify(); } })
       .child(entry(`menu-rename-${key}`, "Rename", cx => this.startRename(item, key, title, cx)))
-      .child(entry(`menu-beside-${key}`, "Open beside", cx => { this.menu = null; this.open(item, true); cx.notify(); }));
+      .child(entry(`menu-beside-${key}`, "Open beside", cx => { this.menu = null; this.open(item, true); cx.notify(); }))
+      .children(chatTargets(item.kind).map(k => entry(`menu-handoff-${k}-${key}`, CONTINUE_IN[k], cx => this.handOff(item, k, cx))));
+  }
+
+  // 오른쪽 클릭 메뉴의 "…로 이어 하기" 입니다. 그 세션의 기록 파일 경로를 첫 질문에 넣은 다른 에이전트의 대화 탭을 엽니다(sessions.js).
+  // 이 세션이 Herdr 탭에 열려 있으면 그 창의 묶음에, 아니면 지금 초점 창의 묶음에 넣습니다.
+  handOff(item, target, cx) {
+    this.menu = null;
+    cx.notify();
+    const here = openInHerdr().get(`${item.kind}:${item.id}`);
+    cx.spawn(async cx => {
+      try {
+        await handOff(item.kind, this.folder, item.id, target, here?.pane ?? null);
+      } catch (e) {
+        this.notice = String(e?.message ?? e);
+        cx.notify();
+        await cx.sleep(8000);
+        this.notice = null;
+        cx.notify();
+      }
+    });
   }
 
   toggle(key, cx) {
@@ -256,7 +276,7 @@ export class SessionPanel {
         .child(button("new-claude", "+ Claude", () => this.fresh("claude")))
         .child(button("new-codex", "+ Codex", () => this.fresh("codex")))
         .child(button("reload", "↻", cx => this.refresh(cx, true))))
-      .when(Boolean(this.notice), el => el.child(div().px(12).py(6).flex_none().text_size(11.5).text_color(t.ansi1).child(raw(this.notice))))
+      .when(Boolean(this.notice), el => el.child(div().px(12).py(6).flex_none().text_size(11.5).text_color(t.ansi1).child(this.notice)))
       .child(v_flex().id("chat-sessions-list").flex_1().min_h(0).overflow_y_scrollbar().py(4).children(rows))
       .when(this.usage.claude.length + this.usage.codex.length > 0, el => el.child(this.usageView(t)));
   }
@@ -341,7 +361,12 @@ export class SessionPanel {
     const hovered = this.hovered === key;
     const row = h_flex().id(`row-${key}`).h(28).mx(4).px(8).gap(8).items_center().rounded(6).cursor_pointer()
       .hover(s => s.bg(t.hover)).when(this.menu === key, el => el.bg(t.hover))
-      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu = key; cx.notify(); })
+      .on_mouse_down("right", (_e, cx) => {
+        cx.stop_propagation();
+        this.menu = key;
+        cx.notify();
+        cx.spawn(async cx => { await checkTargets(); cx.notify(); });
+      })
       .on_hover((on, cx) => {
         if (on) this.hovered = key;
         else if (this.hovered === key) this.hovered = null;
@@ -358,7 +383,7 @@ export class SessionPanel {
         .text_size(11).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground))
         .on_click((_e, cx) => { cx.stop_propagation(); this.open(item, true); })
         .child(here ? "Move beside" : "Open beside")));
-    // HERDR 한국어 판: 오른쪽 클릭하면 줄 아래에 메뉴(이름 바꾸기 · 옆에 열기)가 열립니다.
+    // HERDR 한국어 판: 오른쪽 클릭하면 줄 아래에 메뉴(이름 바꾸기 · 옆에 열기 · 다른 에이전트로 이어 하기)가 열립니다.
     return Popup.new(`row-menu-${key}`, row).anchor("top_right").when(this.menu === key, el => el.content(this.menuView(t, item, key, title)));
   }
 

@@ -176,3 +176,9 @@ re:Attached files:\n\{\}
 JavaScript
 -NonInteractive
 re:(ObjC\.import|function run\(argv\)|const (doc|count|page|scale|rep|json) |let w = |if \(Number\(page|for \(let i = 0; i < Math\.min|pages\.push\(|return JSON\.stringify\(|return json;|Add-Type |\[void\]\[Windows\.).*
+
+# 다른 에이전트로 이어 하기(defaults/mods/chat/sessions.js 의 historyFile · handoffTask)의 sqlite 인자와 받는 에이전트에게 보내는 첫 질문입니다. 화면 글자가 아닙니다
+select rollout_path from threads where id={};
+{} "{}/mods/chat/history.py" "{}"
+{} --tail 40000
+더 앞이 필요하면 {} --skip 40000 처럼 건너뛸 글자 수를 늘려 앞부분을 읽습니다.
