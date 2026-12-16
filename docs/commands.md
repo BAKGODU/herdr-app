@@ -19,7 +19,7 @@ Mods can add their own actions, which are not listed here.
 
 ## `space.new`
 
-Make a space: its name (default: none, so it's called after where its first terminal is), the folder its terminals start in (default: the focused terminal's), its first tab's name (default: none, so it's called by its number), optionally an agent (argv) and its first message (task), and the machine it lives on (`hc machine ls`; default the focused space's machine for keys and clicks, this computer for scripts; empty string: this computer; its terminals start in that machine's home unless folder). It is shown at once; focus false keeps the shown space and tab (with no space shown, the new space is shown).
+Make a space: its name (default: none, so it's called after where its first terminal is), the folder its terminals start in (default: the focused terminal's), its first tab's name (default: none, so it's called by its number), optionally an agent (argv) and its first message (task), and the machine it lives on (`hc machine ls`; default the focused space's machine for keys and clicks, this computer for scripts; empty string: this computer; its terminals start in that machine's home unless folder). It is shown at once; focus false keeps the shown space and tab (with no space shown, the new space is shown). A person's new space (keys, clicks, menus) without argv, task or tab opens with no tab: no shell starts.
 
 | Argument | Required |
 |---|---|
@@ -81,7 +81,7 @@ Make a tab in a space (default: the selected one; name default: none, so it's ca
 
 ## `tab.close`
 
-Close a tab and end its terminals.
+Close a tab and end its terminals. Its space stays, even with no tab left.
 
 | Argument | Required |
 |---|---|
@@ -97,6 +97,14 @@ Rename a tab (asks the person when no name; an empty name: called by its number 
 | `id` | no |
 | `name` | no |
 
+## `tab.drag`
+
+Start dragging a tab, as a tab bar does on a press: released on a pane of the shown tab, the tab's panes join it at that pane's nearest edge and the tab goes; released anywhere else, nothing changes.
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+
 ## `tab.move`
 
 Move a tab (the active one if no id) to a position in its space (1 = first), or `by` places left (-) or right (+), wrapping.
@@ -109,7 +117,7 @@ Move a tab (the active one if no id) to a position in its space (1 = first), or 
 
 ## `pane.split`
 
-Split a pane (default: the focused one) "right" or "down" with a new terminal, or with a mod (`mod`, its `props`) beside it.
+Split a pane (default: the focused one) "right" or "down" with a new terminal, or with a mod (`mod`, its `props`) beside it. With a mod, `even: true` gives every pane in that row or column the same share.
 
 | Argument | Required |
 |---|---|
@@ -118,6 +126,7 @@ Split a pane (default: the focused one) "right" or "down" with a new terminal, o
 | `argv` | no |
 | `mod` | no |
 | `props` | no |
+| `even` | no |
 
 ## `pane.close`
 

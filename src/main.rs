@@ -4,6 +4,9 @@
 mod alert;
 mod badge;
 mod bench;
+// HERDR 한국어 판: 대화 탭의 에이전트를 코어 터미널에서 돌리는 중계.
+#[cfg(unix)]
+mod chat_host;
 mod commands;
 mod control;
 mod core_bin;
@@ -60,6 +63,8 @@ Usage:
   herdr-app status                 what the window shows, and any errors
   herdr-app shot [file.png]        save the current window frame (default: herdr-shot.png)
   herdr-app check <mod folder>     load a mod once and report what's wrong
+  herdr-app chat-host --kind claude|codex --sock <path> -- <agent...>
+                                   the chat tab relay; chat tabs start it in an hc terminal
   herdr-app --skill                Agent Skill: driving the window, and where hc fits
   herdr-app --version
 
@@ -109,6 +114,11 @@ fn prepare_wsl_check() -> Result<(), String> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // HERDR 한국어 판: `herdr-app chat-host …` 는 창 없이 대화 중계만 돌립니다(src/chat_host.rs).
+    #[cfg(unix)]
+    if args.get(1).map(String::as_str) == Some("chat-host") {
+        std::process::exit(chat_host::main(&args[2..]));
+    }
     i18n::install();
     herdr_shell::set_server_resolver(lsp_servers::resolve);
     #[cfg(target_os = "macos")]

@@ -147,6 +147,10 @@ import {
   nextCommand,
   watchFolder,
   startProcess,
+  connectProcess,
+  appExecutable,
+  paneId,
+  quitting,
   writeProcess,
   readProcess,
   processErrors,
@@ -509,6 +513,11 @@ export default class KitchenSink extends View {
       await readProcess(pid);
       processErrors(pid);
       stopProcess(pid);
+      const relay = connectProcess("/fixture/app/chat.sock");
+      stopProcess(relay);
+      void appExecutable();
+      void paneId();
+      void quitting();
       await localStorage.flush();
       this.events.push("async-done");
       acx.notify(this.childEntity);

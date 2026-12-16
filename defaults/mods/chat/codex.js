@@ -1,13 +1,16 @@
 // HERDR 한국어 판: codex app-server 를 띄워 대화 탭(main.js)의 항목으로 옮깁니다.
 // 한 줄에 JSON-RPC 한 건("jsonrpc" 필드 없음)을 주고받습니다. 승인은 서버가 보내는 요청(item/*/requestApproval)에 답합니다.
+// codex 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess } from "herdr";
 import { fence, relative, firstLine } from "./common.js";
+import { launch, connect, end, moving } from "./relay.js";
 
 // 권한 모드입니다. 모드마다 샌드박스와 승인 정책을 정하고, 다음 턴부터 적용합니다.
+// 이름 · 설명은 codex 의 권한 메뉴(Read Only · Default · Full Access)를 따릅니다.
 const MODES = [
-  { value: "read-only", label: "Read only", sandbox: "read-only", policy: "on-request", turn: { type: "readOnly", networkAccess: false } },
-  { value: "auto", label: "Auto", sandbox: "workspace-write", policy: "on-request", turn: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } },
-  { value: "full", label: "Full access", sandbox: "danger-full-access", policy: "never", turn: { type: "dangerFullAccess" } },
+  { value: "read-only", label: "Read Only", description: "Read workspace files, with approval required for edits or internet access", sandbox: "read-only", policy: "on-request", turn: { type: "readOnly", networkAccess: false } },
+  { value: "auto", label: "Default access", description: "Read and edit workspace files and run commands, with approval required for internet access or edits outside the workspace", sandbox: "workspace-write", policy: "on-request", turn: { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false } },
+  { value: "full", label: "Full Access", description: "Use with caution: Codex can edit files outside this workspace and access the internet without approval", sandbox: "danger-full-access", policy: "never", turn: { type: "dangerFullAccess" } },
 ];
 
 export class Codex {
@@ -15,12 +18,17 @@ export class Codex {
     this.folder = folder;
     this.ui = ui;
     this.name = "Codex";
+    this.kind = "codex";
     this.icon = "icons/codex.svg";
     this.modes = MODES;
     this.mode = "auto";
-    this.models = [{ value: "", label: "Default" }];
+    this.models = [{ value: "", label: "Default model" }];
     this.model = "";
+    // 중계 소켓(또는 중계 없이 띄운 codex)의 id 입니다. writeProcess · readProcess 로 씁니다.
     this.pid = null;
+    // 중계 터미널 { name, sock, kind } 와 그 주소(t7)입니다.
+    this.relay = null;
+    this.terminal = null;
     this.thread = null;
     this.turn = null;
     this.seq = 0;
@@ -32,40 +40,130 @@ export class Codex {
     return MODES.find(m => m.value === this.mode) ?? MODES[1];
   }
 
-  start(cx) {
-    this.stop();
-    const pid = startProcess("codex", ["app-server"], { cwd: this.folder });
-    this.pid = pid;
+  // 새 중계를 띄워 붙습니다. thread 가 있으면 그 스레드를 이어 갑니다.
+  async start(cx, thread = null) {
+    this.end();
+    const token = this.token = {};
+    let relay = null;
+    try {
+      relay = await launch("codex", ["codex", "app-server"], this.folder);
+    } catch (e) {
+      this.ui.notice(`No terminal address: ${e?.message ?? e}`, "dim");
+    }
+    if (token !== this.token) {
+      if (relay) end(relay.name);
+      return;
+    }
+    if (relay) {
+      this.relay = relay;
+      this.ui.relayed(this.saved());
+      this.pid = await connect(relay.sock, cx);
+      const hello = await this.hello(this.pid);
+      this.host(hello);
+    } else {
+      // 중계를 못 띄우면 codex 를 바로 띄웁니다(다른 에이전트가 이 대화에 보낼 수 없습니다).
+      this.pid = startProcess("codex", ["app-server"], { cwd: this.folder });
+    }
+    const pid = this.pid;
     cx.spawn(async cx => this.pump(pid, cx));
-    this.ready = this.call("initialize", { clientInfo: { name: "herdr", title: "Herdr", version: "1" }, capabilities: null })
-      .then(() => {
-        this.notify("initialized");
-        return this.call("model/list", {});
-      })
-      .then(r => {
-        const models = (r.data ?? []).filter(m => !m.hidden).map(m => ({ value: m.model, label: m.displayName ?? m.model, description: m.description ?? "", isDefault: m.isDefault }));
-        if (models.length) {
-          this.models = models;
-          if (!this.model) this.model = (models.find(m => m.isDefault) ?? models[0]).value;
-        }
-        this.ui.ready();
-      }, e => this.ui.notice(`initialize: ${e.message ?? e}`, "error"));
+    this.ready = this.initialize(null);
+    await this.ready;
+    await this.open(thread);
   }
 
-  // 새 대화는 프로세스를 그대로 두고 스레드만 새로 엽니다(첫 메시지 때).
-  fresh(cx) {
+  // 돌고 있는 중계에 다시 붙습니다(앱을 다시 켰을 때). initialize 는 중계가 기억한 답을 쓰고, 지난 글을 읽어 그립니다.
+  async attach(cx, relay) {
+    this.relay = relay;
+    this.pid = await connect(relay.sock, cx);
+    const pid = this.pid;
+    const hello = await this.hello(pid);
+    this.host(hello);
+    cx.spawn(async cx => this.pump(pid, cx));
+    this.ready = this.initialize(hello.init?.result ?? null);
+    await this.ready;
+    if (!this.thread) return this.open(null);
+    const r = await this.call("thread/read", { threadId: this.thread, includeTurns: true });
+    if (!this.ui.entries.length) this.load(r.thread?.turns ?? [], this.turn !== null);
+    this.defaults();
+  }
+
+  // 중계의 첫 줄(hello)을 읽습니다.
+  async hello(pid) {
+    let h = null;
+    try { h = JSON.parse(await readProcess(pid) ?? "null")?.herdr_host ?? null; } catch { /* 아래에서 다룹니다 */ }
+    if (h?.type === "hello") return h;
+    stopProcess(pid);
+    this.pid = null;
+    throw new Error("the chat relay did not answer");
+  }
+
+  // initialize 는 프로세스마다 한 번입니다. 다시 붙을 때는 중계가 기억한 답(cached)이 있어 보내지 않습니다.
+  async initialize(cached) {
+    try {
+      if (!cached) {
+        await this.call("initialize", { clientInfo: { name: "herdr", title: "Herdr", version: "1" }, capabilities: null });
+        this.notify("initialized");
+      }
+      const r = await this.call("model/list", {});
+      const models = (r.data ?? []).filter(m => !m.hidden).map(m => ({ value: m.model, label: m.displayName ?? m.model, description: m.description ?? "", isDefault: m.isDefault }));
+      if (models.length) {
+        this.models = models;
+        if (!this.model) this.model = (models.find(m => m.isDefault) ?? models[0]).value;
+      }
+    } catch (e) {
+      this.ui.notice(`initialize: ${e?.message ?? e}`, "error");
+    }
+    this.ui.ready();
+  }
+
+  // 스레드를 엽니다(이어 가거나 새로). 다른 에이전트가 첫 메시지 전에도 hc send 로 보낼 수 있게 미리 엽니다.
+  async open(thread) {
+    const rules = { cwd: this.folder, approvalPolicy: this.rules.policy, sandbox: this.rules.sandbox, ...(this.model ? { model: this.model } : {}) };
+    const r = thread
+      ? await this.call("thread/resume", { threadId: thread, ...rules, excludeTurns: true })
+      : await this.call("thread/start", rules);
+    this.thread = r.thread?.id ?? thread;
+    this.defaults();
+    this.ui.relayed(this.saved());
+  }
+
+  // 터미널(hc send)로 들어온 글로 턴을 열 때 중계가 쓸 설정입니다.
+  defaults() {
+    if (!this.relay) return;
+    this.write({ herdr: "defaults", turn: { approvalPolicy: this.rules.policy, sandboxPolicy: this.rules.turn, ...(this.model ? { model: this.model } : {}) } });
+  }
+
+  // 대화 탭에 다시 붙을 때 쓰는 값입니다(main.js 가 창 id 와 함께 둡니다).
+  saved() {
+    return this.relay ? { ...this.relay, session: this.thread, model: this.model, mode: this.mode } : null;
+  }
+
+  // 새 대화는 프로세스를 그대로 두고 스레드만 새로 엽니다.
+  async fresh(cx) {
     this.thread = null;
     this.turn = null;
     this.items = new Map();
-    if (this.pid === null) this.start(cx);
-    else this.ui.ready();
+    if (this.pid === null) return this.start(cx);
+    await this.ready;
+    await this.open(null);
+    this.ui.ready();
   }
 
-  stop() {
+  // 소켓만 닫습니다. 중계와 codex 는 계속 돕니다(앱을 끌 때).
+  detach() {
     if (this.pid !== null) stopProcess(this.pid);
     this.pid = null;
     for (const w of this.waiting.values()) w.reject(new Error("stopped"));
     this.waiting.clear();
+  }
+
+  // 중계와 codex 를 끝냅니다(탭을 닫을 때).
+  end() {
+    this.token = null;
+    this.detach();
+    if (this.relay) end(this.relay.name);
+    this.relay = null;
+    this.terminal = null;
   }
 
   async pump(pid, cx) {
@@ -74,13 +172,42 @@ export class Codex {
       if (line === null || pid !== this.pid) break;
       let m;
       try { m = JSON.parse(line); } catch { continue; }
-      try { this.handle(m); } catch (e) { this.ui.notice(String(e?.message ?? e), "error"); }
+      try {
+        if (m.herdr_host) this.host(m.herdr_host);
+        else this.handle(m);
+      } catch (e) { this.ui.notice(String(e?.message ?? e), "error"); }
       this.ui.changed(cx);
     }
     if (pid !== this.pid) return;
-    const errors = processErrors(pid).trim();
-    this.stop();
+    // 대화 목록에서 다른 창 옆으로 옮기는 중이면 새 창이 중계를 넘겨받았으므로 끝내지 않습니다.
+    if (moving(this.ui.pane)) {
+      this.detach();
+      this.relay = null;
+      return;
+    }
+    const errors = (this.relay ? this.exitErrors ?? "" : processErrors(pid)).trim();
+    this.exitErrors = null;
+    this.end();
+    this.ui.relayed(null);
     this.ui.exited(errors, cx);
+  }
+
+  // 중계가 보낸 줄입니다: 인사 · 다른 에이전트가 넣은 글 · codex 가 끝남.
+  host(h) {
+    switch (h.type) {
+      case "hello":
+        this.terminal = h.terminal ?? null;
+        if (h.session) this.thread = h.session;
+        this.turn = h.turn ?? null;
+        this.ui.attached(h.state === "working" || h.state === "blocked");
+        return;
+      case "input":
+        this.ui.received(h.text ?? "");
+        return;
+      case "exited":
+        this.exitErrors = h.stderr ?? "";
+        return;
+    }
   }
 
   write(message) {
@@ -101,16 +228,9 @@ export class Codex {
 
   async send(text, cx) {
     try {
-      if (this.pid === null) {
-        this.start(cx);
-        await this.ready;
-        if (this.thread) await this.call("thread/resume", { threadId: this.thread, cwd: this.folder, approvalPolicy: this.rules.policy, sandbox: this.rules.sandbox, excludeTurns: true });
-      }
+      if (this.pid === null) await this.start(cx, this.thread);
       await this.ready;
-      if (!this.thread) {
-        const r = await this.call("thread/start", { cwd: this.folder, approvalPolicy: this.rules.policy, sandbox: this.rules.sandbox, ...(this.model ? { model: this.model } : {}) });
-        this.thread = r.thread?.id ?? null;
-      }
+      if (!this.thread) await this.open(null);
       const r = await this.call("turn/start", {
         threadId: this.thread,
         input: [{ type: "text", text, text_elements: [] }],
@@ -131,8 +251,17 @@ export class Codex {
   }
 
   // 모델 · 모드는 다음 turn/start 에 실어 보냅니다.
-  setModel(value) { this.model = value; }
-  setMode(value) { this.mode = value; }
+  setModel(value) {
+    this.model = value;
+    this.defaults();
+    this.ui.relayed(this.saved());
+  }
+
+  setMode(value) {
+    this.mode = value;
+    this.defaults();
+    this.ui.relayed(this.saved());
+  }
 
   handle(m) {
     if (m.method === undefined && m.id !== undefined) {
@@ -279,12 +408,24 @@ export class Codex {
   }
 
   async resume(id, cx) {
-    if (this.pid === null) this.start(cx);
+    if (this.pid === null) return this.start(cx, id).then(() => this.read(id));
     await this.ready;
     const r = await this.call("thread/resume", { threadId: id, cwd: this.folder, approvalPolicy: this.rules.policy, sandbox: this.rules.sandbox, ...(this.model ? { model: this.model } : {}) });
     this.thread = r.thread?.id ?? id;
+    this.load(r.thread?.turns ?? []);
+    this.defaults();
+    this.ui.relayed(this.saved());
+  }
+
+  async read(id) {
+    const r = await this.call("thread/read", { threadId: id, includeTurns: true });
+    this.load(r.thread?.turns ?? []);
+  }
+
+  // 지난 턴의 항목을 대화 항목으로 되살립니다. live 면 끝나지 않은 항목을 작업 중으로 둡니다.
+  load(turns, live = false) {
     this.items = new Map();
-    for (const turn of r.thread?.turns ?? []) {
+    for (const turn of turns) {
       for (const item of turn.items ?? []) {
         if (item.type === "userMessage") {
           const text = (item.content ?? []).filter(c => c.type === "text").map(c => c.text).join("\n");
@@ -295,7 +436,7 @@ export class Codex {
       }
     }
     for (const t of this.items.values()) {
-      if (t.status === "running") t.status = "done";
+      if (t.status === "running" && !live) t.status = "done";
       t.open = false;
     }
   }

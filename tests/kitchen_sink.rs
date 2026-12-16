@@ -295,6 +295,10 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ("feedbackClearImages", Value::Null),
         // HERDR 한국어 판: 대화 탭의 줄 단위 프로세스 API. 여기서는 아무것도 띄우지 않습니다.
         ("startProcess", json!(1)),
+        ("connectProcess", json!(2)),
+        ("appExecutable", json!("/fixture/app/herdr-app")),
+        ("paneId", json!("pe-fixture")),
+        ("quitting", json!(false)),
         ("writeProcess", json!(true)),
         ("processErrors", json!("")),
         ("stopProcess", Value::Null),

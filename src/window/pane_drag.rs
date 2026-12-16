@@ -5,6 +5,8 @@ use crate::layout::Edge;
 pub(super) struct PaneDrag {
     pane: String,
     tab: String,
+    /// HERDR 한국어 판: 탭 줄에서 끄는 탭(`tab.drag`)이면 그 탭 id 입니다. 이때 `pane` 은 비어 있습니다.
+    from_tab: Option<String>,
     down: Point<Pixels>,
     moving: bool,
     target: Option<(String, Option<Edge>)>,
@@ -20,6 +22,17 @@ fn drop_zone(bounds: Bounds<Pixels>, at: Point<Pixels>) -> Option<Option<Edge>> 
     let (distance, edge) = [(x, Edge::Left), (1. - x, Edge::Right), (y, Edge::Top), (1. - y, Edge::Bottom)]
         .into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
     Some((distance < 0.25).then_some(edge))
+}
+
+/// HERDR 한국어 판: 탭을 끌 때는 창 어디에 놓아도 가장 가까운 가장자리에 붙입니다(가운데 바꾸기는 없음).
+fn nearest_edge(bounds: Bounds<Pixels>, at: Point<Pixels>) -> Option<Edge> {
+    if !bounds.contains(&at) || bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
+        return None;
+    }
+    let x = f32::from(at.x - bounds.origin.x) / f32::from(bounds.size.width);
+    let y = f32::from(at.y - bounds.origin.y) / f32::from(bounds.size.height);
+    [(x, Edge::Left), (1. - x, Edge::Right), (y, Edge::Top), (1. - y, Edge::Bottom)]
+        .into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, edge)| edge)
 }
 
 /// The top row of a pane without a top header.
@@ -90,19 +103,38 @@ impl AppWindow {
     pub(super) fn pane_press(&mut self, pane: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
         if self.pane_movable(pane) {
             self.pane_drag = Some(PaneDrag {
-                pane: pane.to_owned(), tab: self.model.active_tab().unwrap().id.clone(),
+                pane: pane.to_owned(), tab: self.model.active_tab().unwrap().id.clone(), from_tab: None,
                 down: at, moving: false, target: None,
             });
             cx.notify();
         }
     }
 
+    /// HERDR 한국어 판: 탭 줄이 탭을 누를 때 부릅니다(`tab.drag`). 보이는 탭의 창에 놓으면 그 탭의 창을 그 가장자리에 붙입니다.
+    /// 보이는 탭 자신이나 다른 스페이스의 탭은 끌지 않습니다. 놓기 전까지는 아무것도 바꾸지 않습니다.
+    pub(super) fn tab_press(&mut self, tab: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(shown) = self.model.active_tab() else { return };
+        let same_space = self.model.space_of(tab).zip(self.model.space_of(&shown.id)).is_some_and(|(a, b)| a.id == b.id);
+        if shown.id == tab || !same_space {
+            return;
+        }
+        self.pane_drag = Some(PaneDrag {
+            pane: String::new(), tab: shown.id.clone(), from_tab: Some(tab.to_owned()),
+            down: at, moving: false, target: None,
+        });
+        cx.notify();
+    }
+
     fn pane_target(&self, at: Point<Pixels>) -> Option<(String, Option<Edge>)> {
         let d = self.pane_drag.as_ref()?;
         let tab = self.model.active_tab().filter(|t| t.id == d.tab && t.zoomed.is_none())?;
         let bounds = self.bounds.borrow();
+        let whole_tab = d.from_tab.is_some();
         tab.shown().visible_blocks().into_iter().filter(|n| n.is_pane() && n.id != d.pane)
-            .find_map(|n| Some((n.id.clone(), drop_zone(*bounds.get(&n.id)?, at)?)))
+            .find_map(|n| {
+                let b = *bounds.get(&n.id)?;
+                Some((n.id.clone(), if whole_tab { Some(nearest_edge(b, at)?) } else { drop_zone(b, at)? }))
+            })
     }
 
     fn pane_move(&mut self, at: Point<Pixels>, pressed: bool, cx: &mut Context<Self>) {
@@ -129,6 +161,19 @@ impl AppWindow {
     fn pane_release(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let target = self.pane_target(at);
         let Some(d) = self.pane_drag.take() else { return false };
+        // HERDR 한국어 판: 탭을 창 밖(탭 줄 등)에서 놓거나 움직이지 않았으면, 탭 줄이 고르기 · 순서 바꾸기를 하도록 넘깁니다.
+        if let Some(from) = d.from_tab {
+            let Some((target, Some(edge))) = target.filter(|_| d.moving) else {
+                cx.notify();
+                return false;
+            };
+            if self.model.merge_tab(&from, &target, edge) {
+                self.sync(window, cx);
+            }
+            cx.defer_in(window, |this, window, cx| this.restore_focus(window, cx));
+            cx.notify();
+            return true;
+        }
         if !d.moving {
             cx.notify();
             return true;
@@ -158,8 +203,10 @@ impl AppWindow {
                 .bg(c("accent").opacity(0.18)).border_2().border_color(c("accent")).into_any_element())
         });
         let this = cx.entity().downgrade();
+        // HERDR 한국어 판: 탭을 끄는 중에는 창 위에 있을 때만 가립니다. 탭 줄 위에서는 탭 줄이 놓기를 받습니다.
+        let covering = self.pane_drag.as_ref().is_some_and(|d| d.from_tab.is_none() || d.target.is_some());
         div().id("pane-drag-layer").absolute().inset_0()
-            .when(self.pane_drag.is_some(), |d| d.occlude().cursor(CursorStyle::ClosedHand))
+            .when(covering, |d| d.occlude().cursor(CursorStyle::ClosedHand))
             .children(preview).child(canvas(
             |_, _, _| {},
             move |_, _, window, _| {
@@ -185,7 +232,7 @@ impl AppWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::{STRIP, drop_zone, inherited_movable, top_strip};
+    use super::{STRIP, drop_zone, inherited_movable, nearest_edge, top_strip};
     use crate::layout::{Axis, Content, Edge, Node};
     use gpui::{Bounds, point, px, size};
     #[test]
@@ -197,6 +244,16 @@ mod tests {
             assert_eq!(drop_zone(b, point(px(x), px(y))), expected);
         }
     }
+    #[test]
+    fn a_dragged_tab_takes_the_nearest_edge_anywhere_in_the_pane() {
+        let b = Bounds::new(point(px(100.), px(200.)), size(px(800.), px(400.)));
+        // HERDR 한국어 판: 가운데도 가장 가까운 가장자리이고, 창 밖은 없습니다.
+        for (x, y, expected) in [(480., 400., Some(Edge::Left)), (520., 400., Some(Edge::Right)),
+            (500., 250., Some(Edge::Top)), (500., 560., Some(Edge::Bottom)), (99., 400., None)] {
+            assert_eq!(nearest_edge(b, point(px(x), px(y))), expected);
+        }
+    }
+
     #[test]
     fn hover_strip_is_only_the_panes_top_edge() {
         let b = Bounds::new(point(px(100.), px(200.)), size(px(800.), px(400.)));

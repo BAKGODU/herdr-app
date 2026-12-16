@@ -43,6 +43,9 @@ pub(crate) struct LineProcess {
     input: Option<std::sync::mpsc::Sender<String>>,
     lines: async_channel::Receiver<String>,
     stderr: Arc<Mutex<String>>,
+    /// `connectProcess` 로 붙은 소켓. 버리면 양쪽을 닫습니다.
+    #[cfg(unix)]
+    socket: Option<std::os::unix::net::UnixStream>,
 }
 
 impl LineProcess {
@@ -62,36 +65,8 @@ impl LineProcess {
             return Err(format!("{command}: no pipes"));
         };
 
-        let (input, to_write) = std::sync::mpsc::channel::<String>();
-        std::thread::spawn(move || {
-            let mut stdin = stdin;
-            for line in to_write {
-                if stdin.write_all(line.as_bytes()).and_then(|()| stdin.flush()).is_err() {
-                    break;
-                }
-            }
-        });
-
-        // 한 줄씩 넘깁니다. 줄 끝(\n, \r\n)은 떼고, UTF-8 이 아닌 바이트는 바꿔 넣습니다.
-        let (sender, lines) = async_channel::unbounded::<String>();
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(stdout);
-            let mut buf = Vec::new();
-            loop {
-                buf.clear();
-                match reader.read_until(b'\n', &mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        while buf.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
-                            buf.pop();
-                        }
-                        if sender.send_blocking(String::from_utf8_lossy(&buf).into_owned()).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
+        let input = writer(stdin);
+        let lines = reader(stdout);
 
         let kept = Arc::new(Mutex::new(String::new()));
         let keep = kept.clone();
@@ -114,7 +89,17 @@ impl LineProcess {
             }
         });
 
-        Ok(Self { child: Some(child), input: Some(input), lines, stderr: kept })
+        Ok(Self { child: Some(child), input: Some(input), lines, stderr: kept, #[cfg(unix)] socket: None })
+    }
+
+    /// 유닉스 소켓에 붙어 같은 방식(한 줄씩)으로 주고받습니다. 대화 중계(src/chat_host.rs)에 붙을 때 씁니다.
+    #[cfg(unix)]
+    pub(crate) fn connect(path: &str) -> Result<Self, String> {
+        let stream = std::os::unix::net::UnixStream::connect(path).map_err(|e| format!("cannot connect to {path}: {e}"))?;
+        let (Ok(reading), Ok(writing)) = (stream.try_clone(), stream.try_clone()) else {
+            return Err(format!("{path}: cannot share the socket"));
+        };
+        Ok(Self { child: None, input: Some(writer(writing)), lines: reader(reading), stderr: Arc::default(), socket: Some(stream) })
     }
 
     /// 한 줄을 씁니다(줄 끝이 없으면 붙임). 이미 끝났으면 false 입니다.
@@ -135,9 +120,50 @@ impl LineProcess {
     }
 }
 
+/// 받은 줄을 쓰는 스레드. 보내는 쪽을 버리면 끝나며 입력을 닫습니다.
+fn writer(mut sink: impl Write + Send + 'static) -> std::sync::mpsc::Sender<String> {
+    let (input, to_write) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for line in to_write {
+            if sink.write_all(line.as_bytes()).and_then(|()| sink.flush()).is_err() {
+                break;
+            }
+        }
+    });
+    input
+}
+
+/// 한 줄씩 넘깁니다. 줄 끝(\n, \r\n)은 떼고, UTF-8 이 아닌 바이트는 바꿔 넣습니다.
+fn reader(source: impl Read + Send + 'static) -> async_channel::Receiver<String> {
+    let (sender, lines) = async_channel::unbounded::<String>();
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(source);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    while buf.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+                        buf.pop();
+                    }
+                    if sender.send_blocking(String::from_utf8_lossy(&buf).into_owned()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    lines
+}
+
 impl Drop for LineProcess {
     fn drop(&mut self) {
         self.input = None;
+        #[cfg(unix)]
+        if let Some(socket) = self.socket.take() {
+            let _ = socket.shutdown(std::net::Shutdown::Both);
+        }
         if let Some(child) = self.child.take() {
             std::thread::spawn(move || stop(child));
         }
@@ -192,10 +218,10 @@ fn id(a: &herdr_shell::HostArguments) -> Result<u32, HostError> {
     u32::try_from(a.integer(0)?).map_err(|_| HostError::new("not a process id"))
 }
 
-/// `herdr` 모듈에 `startProcess` · `writeProcess` · `readProcess` · `processErrors` · `stopProcess` 를 붙입니다.
+/// `herdr` 모듈에 `startProcess` · `connectProcess` · `appExecutable` · `writeProcess` · `readProcess` · `processErrors` · `stopProcess` 를 붙입니다.
 pub(crate) fn functions(module: HostModule) -> HostModule {
     let running = Rc::new(Running::default());
-    let (start, write, read, errors, stop) = (running.clone(), running.clone(), running.clone(), running.clone(), running);
+    let (start, connect, write, read, errors, stop) = (running.clone(), running.clone(), running.clone(), running.clone(), running.clone(), running);
     module
         .function("startProcess", move |a| {
             let command = a.string(0)?.to_owned();
@@ -208,6 +234,23 @@ pub(crate) fn functions(module: HostModule) -> HostModule {
             start.next.set(id);
             start.by_id.borrow_mut().insert(id, process);
             Ok(HostValue::Number(f64::from(id)))
+        })
+        .function("connectProcess", move |a| {
+            let path = a.string(0)?.to_owned();
+            if super::checking() {
+                return Err(HostError::new(format!("check: connectProcess `{path}` does not connect during a check")));
+            }
+            #[cfg(unix)]
+            let process = LineProcess::connect(&path).map_err(HostError::new)?;
+            #[cfg(not(unix))]
+            let process: LineProcess = return Err(HostError::new("connectProcess needs a Unix socket"));
+            let id = connect.next.get() + 1;
+            connect.next.set(id);
+            connect.by_id.borrow_mut().insert(id, process);
+            Ok(HostValue::Number(f64::from(id)))
+        })
+        .function("appExecutable", |_| {
+            Ok(HostValue::Str(std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()))
         })
         .function("writeProcess", move |a| {
             let id = id(a)?;
@@ -254,6 +297,26 @@ mod tests {
         // 입력이 닫히면 프로그램이 스스로 끝나며 마지막 줄을 냅니다.
         assert_eq!(lines.recv_blocking().unwrap(), "bye");
         assert!(lines.recv_blocking().is_err());
+    }
+
+    #[test]
+    fn a_socket_carries_lines_both_ways() {
+        let dir = std::env::temp_dir().join(format!("hlp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut out = stream.try_clone().unwrap();
+            let line = BufReader::new(stream).lines().next().unwrap().unwrap();
+            out.write_all(format!("got {line}\n").as_bytes()).unwrap();
+        });
+        let process = LineProcess::connect(path.to_str().unwrap()).unwrap();
+        assert!(process.send("안녕"));
+        assert_eq!(process.lines().recv_blocking().unwrap(), "got 안녕");
+        server.join().unwrap();
+        drop(process);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

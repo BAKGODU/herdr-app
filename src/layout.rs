@@ -879,6 +879,19 @@ impl Node {
         true
     }
 
+    /// HERDR 한국어 판: `child` 가 든 행 · 열의 칸을 같은 비율로 맞춥니다. 픽셀로 고정한 칸은 그대로 둡니다.
+    pub fn even_around(&mut self, child: &str) -> bool {
+        let Some(parent) = self.parent_of(child).map(|p| p.id.clone()) else { return false };
+        let Some(p) = self.find_mut(&parent) else { return false };
+        if p.axis().is_none() { return false }
+        for c in p.children_mut().into_iter().flatten() {
+            if !matches!(c.size, Some(Size::Px { .. })) {
+                c.size = Some(Size::Weight { weight: 1.0 });
+            }
+        }
+        true
+    }
+
     /// Makes `child` the visible child of `stack`.
     pub fn select(&mut self, stack: &str, child: &str) -> bool {
         if let Some(s) = self.find_mut(stack)
@@ -1241,6 +1254,28 @@ mod tests {
         n.split("a", Axis::Row, term("d"), "unused".into());
         n.remove("a");
         assert_eq!((w(&n, "d"), w(&n, "b")), (0.7, 0.3));
+    }
+
+    #[test]
+    fn evening_a_row_gives_its_panes_the_same_share_and_keeps_fixed_ones() {
+        let w = |n: &Node, id: &str| match n.find(id).and_then(|x| x.size) {
+            Some(Size::Weight { weight }) => Some(weight),
+            _ => None,
+        };
+        let mut a = term("a");
+        a.size = Some(Size::Weight { weight: 0.7 });
+        let mut b = term("b");
+        b.size = Some(Size::Weight { weight: 0.3 });
+        let mut fixed = term("f");
+        fixed.size = Some(Size::Px { px: 200.0 });
+        let mut n = Node::container("tab", Axis::Row, vec![a, b, fixed]);
+        // HERDR 한국어 판: 나눈 뒤 맞추면 a · b · c 가 같은 비율이 되고, 픽셀로 고정한 f 는 그대로입니다.
+        n.split("b", Axis::Row, term("c"), "unused".into());
+        assert!(n.even_around("c"));
+        assert_eq!((w(&n, "a"), w(&n, "b"), w(&n, "c")), (Some(1.0), Some(1.0), Some(1.0)));
+        assert_eq!(n.find("f").and_then(|x| x.size), Some(Size::Px { px: 200.0 }));
+        // 부모가 없는 노드(루트)는 맞출 줄이 없습니다.
+        assert!(!n.even_around("tab"));
     }
 
     #[test]

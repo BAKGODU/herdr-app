@@ -1,18 +1,22 @@
 // HERDR 한국어 판: 대화 mod 의 어댑터(defaults/mods/chat/claude.js · codex.js)를 실제 claude · codex 로 돌려 봅니다.
 // 화면 없이 대화 항목만 찍습니다. 짧은 대화마다 사용량이 들고, 로그인한 계정으로 돌아갑니다.
-//   node scripts/chat/try.mjs claude basic,approve,deny,session,interrupt,switch,resume,rewrite
-//   node scripts/chat/try.mjs codex basic,approve,deny,session,interrupt,switch,resume
+//   HC_SESSION=hct node scripts/chat/try.mjs claude basic,approve,deny,session,interrupt,switch,resume,rewrite
+//   HC_SESSION=hct node scripts/chat/try.mjs codex basic,approve,deny,session,interrupt,switch,resume
+//   HC_SESSION=hct node scripts/chat/try.mjs claude relay,queue,stop,reattach,resumeattach,move   (hc send · hc interrupt · 다시 붙기 · 옆으로 옮기기)
+// 에이전트는 중계(target/debug/herdr-app chat-host)로 HC_SESSION 코어의 터미널에서 돕니다. 사용자가 쓰는 코어와 섞이지 않게 따로 둡니다.
 // 오간 줄은 모두 시험 폴더(마지막 줄에 경로가 나옴)의 talk.log 에 남습니다.
 import { registerHooks } from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync, execFile } from "node:child_process";
 
 const MOCK = new URL("./herdr-mock.mjs", import.meta.url).href;
 registerHooks({ resolve: (spec, ctx, next) => (spec === "herdr" ? { url: MOCK, shortCircuit: true } : next(spec, ctx)) });
 const { running } = await import(MOCK);
 const { Claude } = await import("../../defaults/mods/chat/claude.js");
 const { Codex } = await import("../../defaults/mods/chat/codex.js");
+const { markMoving, moved } = await import("../../defaults/mods/chat/relay.js");
 
 const [agent = "claude", which = "basic"] = process.argv.slice(2);
 const WORK = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "herdr-chat-")));
@@ -40,16 +44,19 @@ class UI {
     out(`  ASK ${tool.verb} ${tool.target} [${choices}] session="${label}" -> ${c}`);
     setTimeout(() => { tool.ask.picked = c; if (c === "deny") tool.status = "denied"; answer(c); }, 300);
   }
-  done(summary) { say(`DONE ${summary}`); this.turnDone?.(); }
+  done(summary) { say(`DONE ${summary}`); this.dones = (this.dones ?? 0) + 1; this.turnDone?.(); }
+  relayed() {}
+  attached(working) { say(`ATTACHED working=${working}`); }
+  received(text) { out(`  RECEIVED ${JSON.stringify(text.slice(0, 120))}`); this.add({ kind: "user", text }); }
   exited(errors) { say(`EXITED ${errors.slice(-800)}`); this.turnDone?.(); }
   changed() {}
 }
-const cx = { spawn(fn) { Promise.resolve().then(() => fn(cx)); }, timer: { after(ms, fn) { setTimeout(() => fn(cx), ms); } }, notify() {} };
+const cx = { spawn(fn) { Promise.resolve().then(() => fn(cx)); }, sleep: ms => new Promise(r => setTimeout(r, ms)), timer: { after(ms, fn) { setTimeout(() => fn(cx), ms); } }, notify() {} };
 
 function make(scenario) {
   const ui = new UI();
   const chat = agent === "codex" ? new Codex(WORK, ui) : new Claude(WORK, ui);
-  // 비용을 줄이려고 Claude 는 haiku 로 돌립니다. codex 의 자동 모드는 작업 폴더 쓰기를 묻지 않으므로 승인 시험은 읽기 전용입니다.
+  // 비용을 줄이려고 Claude 는 haiku 로 돌립니다. codex 의 작업 폴더 편집(Default) 모드는 작업 폴더 쓰기를 묻지 않으므로 승인 시험은 읽기 전용입니다.
   if (agent !== "codex" && scenario !== "switch") chat.model = "haiku";
   if (agent === "codex" && ["approve", "deny", "session"].includes(scenario)) chat.mode = "read-only";
   return { ui, chat };
@@ -74,6 +81,11 @@ function dump({ ui }, from = 0) {
   }
 }
 const exists = f => fs.existsSync(path.join(WORK, f));
+const HC = path.join(os.homedir(), ".local/bin/hc");
+const hc = (...args) => execFileSync(HC, args, { encoding: "utf8" }).trim();
+// 오래 기다리는 hc(send --wait)는 이벤트 루프를 막지 않게 따로 돌립니다.
+const hcLater = (...args) => new Promise(r => execFile(HC, args, { encoding: "utf8" }, (_e, stdout, stderr) => r((stdout || stderr).trim())));
+const done = ui => new Promise(r => { ui.turnDone = r; });
 const write = f => `이 폴더에 ${f} 파일을 만들고 hi 한 줄만 적어 주세요. 다른 일은 하지 마세요.`;
 
 const SCENARIOS = {
@@ -82,14 +94,14 @@ const SCENARIOS = {
     out(`models: ${c.chat.models.map(m => m.value).join(", ")} | model: ${c.chat.model} | mode: ${c.chat.mode}`);
     await turn(c, "2 더하기 3 은? 숫자만 답하세요.");
     dump(c);
-    c.chat.stop();
+    c.chat.end();
   },
   async approve() {
     const c = await open("approve");
     await turn(c, write("a.txt"));
     dump(c);
     out(`a.txt ${exists("a.txt")} | asks ${c.ui.asks}`);
-    c.chat.stop();
+    c.chat.end();
   },
   async deny() {
     const c = await open("deny");
@@ -97,7 +109,7 @@ const SCENARIOS = {
     await turn(c, `${write("b.txt")} 거부되면 다시 시도하지 말고 바로 끝내세요.`);
     dump(c);
     out(`b.txt ${exists("b.txt")} | asks ${c.ui.asks}`);
-    c.chat.stop();
+    c.chat.end();
   },
   async session() {
     const c = await open("session");
@@ -107,7 +119,7 @@ const SCENARIOS = {
     await turn(c, write("d.txt"));
     dump(c);
     out(`c.txt ${exists("c.txt")} d.txt ${exists("d.txt")} | asks ${first} then ${c.ui.asks} | mode ${c.chat.mode}`);
-    c.chat.stop();
+    c.chat.end();
   },
   async interrupt() {
     const c = await open("interrupt");
@@ -121,7 +133,7 @@ const SCENARIOS = {
     c.chat.interrupt(); // 쉬는 중의 중단은 보내지 않아야 다음 턴이 살아 있습니다.
     await turn(c, "방금 마지막으로 적은 숫자만 답하세요.");
     dump(c, 1);
-    c.chat.stop();
+    c.chat.end();
   },
   async switch() {
     const c = await open("switch");
@@ -131,7 +143,7 @@ const SCENARIOS = {
     await turn(c, write("e.txt"));
     dump(c);
     out(`e.txt ${exists("e.txt")} | asks ${c.ui.asks} | model ${c.chat.model} | mode ${c.chat.mode}`);
-    c.chat.stop();
+    c.chat.end();
   },
   // 있는 파일을 통째로 다시 쓰면(Write) 쓰기 전 파일과 견준 diff 가 남는지 봅니다.
   async rewrite() {
@@ -141,13 +153,13 @@ const SCENARIOS = {
     dump(c);
     const t = c.ui.entries.find(e => e.kind === "tool" && e.name === "Write");
     out(`write diff:\n${t?.diffs?.[0]?.text ?? "(없음)"}`);
-    c.chat.stop();
+    c.chat.end();
   },
   async resume() {
     const c = await open("resume");
     const list = await c.chat.history();
     out(`history ${list.length}: ${list.slice(0, 3).map(h => `"${h.title}"`).join(" | ")}`);
-    if (!list.length) return c.chat.stop();
+    if (!list.length) return c.chat.end();
     await c.chat.resume(list[0].id, cx);
     await until(() => c.chat.pid !== null);
     const n = c.ui.entries.length;
@@ -155,7 +167,102 @@ const SCENARIOS = {
     dump(c);
     await turn(c, "이 대화에서 앞서 내가 한 부탁을 한 문장으로 답하세요.");
     dump(c, n);
-    c.chat.stop();
+    c.chat.end();
+  },
+  // 다른 에이전트처럼 hc send 로 이 대화에 보냅니다. 대화 탭에는 받은 글로, 터미널 화면(hc read)에는 대화로 남아야 합니다.
+  async relay() {
+    const c = await open("relay");
+    out(`terminal ${c.chat.terminal} name ${c.chat.relay?.name}`);
+    const wait = done(c.ui);
+    const t0 = Date.now();
+    const sent = await hcLater("send", "--wait", "--json", c.chat.relay.name, '<hc from="t9 lead">2 더하기 2 는? 숫자만 답하세요.</hc>');
+    out(`  hc send (${((Date.now() - t0) / 1000).toFixed(1)}s): ${sent.slice(0, 200)}`);
+    await wait;
+    dump(c);
+    out(`hc read:\n${hc("read", c.chat.relay.name, "--lines", "12")}`);
+    out(`hc get: ${JSON.stringify(JSON.parse(hc("get", c.chat.relay.name, "--json")).status)}`);
+    c.chat.end();
+  },
+  // 일하는 중에 hc send 로 보낸 글은 턴이 끝난 뒤에 들어가야 합니다.
+  async queue() {
+    const c = await open("queue");
+    await turn(c, "1부터 200까지 숫자를 쉼표로 이어서 적어 주세요. 도구는 쓰지 마세요.", () => {
+      until(() => c.ui.entries.some(e => e.kind === "assistant" && e.text.length > 20))
+        .then(() => out(`  hc send while working: ${hc("send", c.chat.relay.name, "방금 적은 마지막 숫자만 답하세요.").slice(0, 80)}`), () => {});
+    });
+    out(`  first turn done`);
+    await until(() => c.ui.dones >= 2, 120000);
+    dump(c);
+    c.chat.end();
+  },
+  // hc interrupt 는 지금 턴을 멈춰야 합니다.
+  async stop() {
+    const c = await open("stop");
+    const t0 = Date.now();
+    await turn(c, "1부터 3000까지 숫자를 쉼표로 이어서 빠짐없이 적어 주세요. 도구는 쓰지 마세요.", () => {
+      until(() => c.ui.entries.some(e => e.kind === "assistant" && e.text.length > 40))
+        .then(() => { out(`  -> hc interrupt at ${((Date.now() - t0) / 1000).toFixed(1)}s`); hc("interrupt", c.chat.relay.name); }, () => {});
+    });
+    out(`ended after ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+    await turn(c, "숫자 7 만 답하세요.");
+    dump(c, 1);
+    c.chat.end();
+  },
+  // 앱을 껐다 켠 것처럼 소켓만 닫고, 새 대화 탭이 같은 중계에 다시 붙습니다.
+  async reattach() {
+    const c = await open("reattach");
+    await turn(c, "내 이름은 웅입니다. 알겠다고만 답하세요.");
+    const relay = c.chat.relay;
+    c.chat.detach();
+    out(`detached; alive ${hc("get", relay.name, "--json").includes('"live"')}`);
+    const d = make("reattach");
+    await d.chat.attach(cx, relay, true);
+    await until(() => d.ui.isReady);
+    out(`reattached: terminal ${d.chat.terminal} | models ${d.chat.models.length} | restored ${d.ui.entries.length} entries`);
+    dump(d);
+    await turn(d, "내 이름이 뭐라고 했죠? 이름만 답하세요.");
+    dump(d, d.ui.entries.length - 3);
+    d.chat.end();
+  },
+  // 이어 연 뒤 질문 없이 앱을 껐다 켜도 지난 글이 다시 보여야 합니다(claude 는 첫 질문 전까지 세션 id 를 알리지 않습니다).
+  async resumeattach() {
+    const a = await open("resumeattach");
+    await turn(a, "내 이름은 웅입니다. 알겠다고만 답하세요.");
+    const id = a.chat.session;
+    a.chat.end();
+    const c = make("resumeattach");
+    await c.chat.resume(id, cx);
+    await until(() => c.chat.pid !== null);
+    const relay = c.chat.relay;
+    c.chat.detach();
+    // 중계 이름 · 소켓만 남기고(저장된 세션 id 없음), 중계가 아는 세션 id 로 다시 붙는지 봅니다.
+    const d = make("resumeattach");
+    await d.chat.attach(cx, { name: relay.name, sock: relay.sock, kind: relay.kind }, true);
+    await until(() => d.ui.isReady);
+    out(`resumed ${id} | reattached session ${d.chat.session} | restored ${d.ui.entries.length} entries`);
+    dump(d);
+    d.chat.end();
+  },
+  // 대화 목록의 옆으로 옮기기입니다. 옛 창이 붙은 채로 새 창이 같은 중계에 먼저 붙어도, 옛 창은 중계를 끝내지 않고 물러납니다.
+  async move() {
+    const c = await open("move");
+    c.ui.pane = "pe-old";
+    await turn(c, "내 이름은 웅입니다. 알겠다고만 답하세요.");
+    const relay = c.chat.relay;
+    const alive = () => hc("get", relay.name, "--json").includes('"live"');
+    markMoving("pe-old");
+    const d = make("move");
+    await d.chat.attach(cx, relay, true);
+    await until(() => d.ui.isReady);
+    await until(() => c.chat.pid === null, 5000);
+    out(`old let go: relay ${c.chat.relay} | alive ${alive()} | restored ${d.ui.entries.length} entries`);
+    // 옛 창 닫기가 늦게 와도 중계는 남아야 합니다.
+    c.chat.end();
+    moved("pe-old");
+    out(`after old close: alive ${alive()}`);
+    await turn(d, "내 이름이 뭐라고 했죠? 이름만 답하세요.");
+    dump(d, d.ui.entries.length - 3);
+    d.chat.end();
   },
 };
 

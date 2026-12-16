@@ -402,6 +402,17 @@
                               "bare": true
                             }
                           }
+                        },
+                        {
+                          "id": "sessions",
+                          "type": "block",
+                          "content": {
+                            "mod": "chat",
+                            "props": {
+                              "panel": "sessions",
+                              "bare": true
+                            }
+                          }
                         }
                       ]
                     }

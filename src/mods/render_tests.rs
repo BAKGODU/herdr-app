@@ -155,6 +155,8 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
         json!({"key":"pi", "name":"Pi", "icon":null, "tint":true, "tile":"#334455", "color":"#aabbcc", "shell":false, "agent":true});
     let mut values = BTreeMap::from([
         ("props".into(), props),
+        ("paneId".into(), Value::Null),
+        ("quitting".into(), json!(false)),
         ("checking".into(), json!(false)),
         ("machines".into(), json!([{ "name": null, "layout": "ready" }])),
         ("spaces".into(), json!([])), ("agents".into(), json!([])), ("terminals".into(), json!([])), ("terminalRows".into(), Value::Null), ("panes".into(), json!([])), ("focused".into(), Value::Null),
@@ -238,6 +240,8 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     module = module.async_function("nextCommand", |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
     // HERDR 한국어 판: 대화 탭의 프로세스 API. 렌더 시험에서는 아무것도 띄우지 않습니다.
     module = module.function("startProcess", |_| Err(herdr_shell::HostError::new("no processes in render tests")));
+    module = module.function("connectProcess", |_| Err(herdr_shell::HostError::new("no sockets in render tests")));
+    module = module.function("appExecutable", |_| Ok(HostValue::Str("/Applications/Herdr.app/Contents/MacOS/herdr-app".into())));
     module = module.function("writeProcess", |_| Ok(HostValue::Bool(false)));
     module = module.async_function("readProcess", |_| Ok(async { Ok(HostValue::Null) }));
     module = module.function("processErrors", |_| Ok(HostValue::Str(String::new())));
@@ -272,6 +276,13 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
                 "exec" if first == "hc" && a.get(1).map(from_host) == Some(json!(["--json", "server", "status"])) => {
                     Some(json!({"code":0,"stdout":"{\"core\":{\"name\":\"desktop\"}}","stderr":""}))
                 }
+                // HERDR 한국어 판: 대화 탭은 중계 소켓 폴더를 만들고 앱의 PATH 를 읽은 뒤 hc run 으로 중계를 띄웁니다.
+                // 여기서는 코어가 없어 hc run 이 실패하고, 탭은 그 사실을 대화에 적습니다.
+                "exec" if first == "mkdir" => Some(json!({"code":0,"stdout":"","stderr":""})),
+                "exec" if first == "sh" && a.get(1).map(from_host) == Some(json!(["-c", "printf %s \"$PATH\""])) => {
+                    Some(json!({"code":0,"stdout":"/usr/bin:/bin","stderr":""}))
+                }
+                "hc" if first.get(0) == Some(&json!("run")) => Some(json!({"code":1,"stdout":"","stderr":"no core in render tests"})),
                 // The files panel lists a folder with sh: kind and name pairs.
                 "exec" if first == "sh" && a.get(1).map(from_host).and_then(|v| v.get(2).cloned()) == Some(json!("files")) => {
                     Some(json!({"code":0,"stdout":"d\u{0}src\u{0}f\u{0}README.md\u{0}","stderr":""}))
@@ -739,6 +750,25 @@ fn herdr_tabs_keep_window_controls_and_the_active_tab_in_narrow_windows(cx: &mut
             assert_eq!(tree.contains("mods/files/file.svg"), panels, "{tree}");
             assert_eq!(tree.contains("mods/changes/changes.svg"), panels, "{tree}");
         }
+    }
+}
+
+// HERDR 한국어 판: 기본 레이아웃의 panel-body 에 대화 목록(sessions)이 있어 오른쪽 패널에 대화 단추가 붙습니다.
+// 자리가 모자라면 대화 단추부터 빼고, 파일 · 변경 사항 단추는 본가와 같은 폭에서 남습니다.
+#[gpui::test]
+fn herdr_tabs_show_the_chats_panel_button_when_there_is_room(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    for (width, chats) in [(1400, true), (640, false)] {
+        let mut values = fixture(true, props(), updates("current", "current"));
+        values.insert("checking".into(), json!(true));
+        values.insert("window".into(), json!({"platform":"windows","buttons":true,"maximized":true}));
+        values.get_mut("settings").unwrap()["zoom"] = json!(1.6);
+        values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(268);
+        let setup = format!("this.rowWidth = {} * 1.6;", width - 268);
+        let tree = describe_with_values(cx, &staged, "mods/sheet-tabs", values, Some(&setup)).unwrap();
+        assert!(tree.contains("mods/files/file.svg"), "{width}: {tree}");
+        assert_eq!(tree.contains("mods/chat/chats.svg"), chats, "{width}: {tree}");
     }
 }
 

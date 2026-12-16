@@ -19,6 +19,12 @@ export function exec(command: string, args?: string[], options?: { cwd?: string;
  *  group: stopProcess, or this mod going away, closes its stdin and, if it is still
  *  running after 2 s, ends it and its children. Throws when it can't start. */
 export function startProcess(command: string, args?: string[], options?: { cwd?: string }): number;
+/** Connects to a Unix socket that talks in lines (a chat relay, `herdr-app chat-host`), on this
+ *  computer only. Returns an id for writeProcess, readProcess and stopProcess (which closes it).
+ *  Throws when nothing listens there. */
+export function connectProcess(path: string): number;
+/** The path of this Herdr executable, for starting `herdr-app chat-host` in an hc terminal. */
+export function appExecutable(): string;
 /** Writes one line to its stdin (a newline is added). False once it has ended. */
 export function writeProcess(id: number, line: string): boolean;
 /** Its next stdout line (without the newline), or null once stdout has closed. */
@@ -554,6 +560,12 @@ export type HandleLink = (click: LinkClick) => "handled" | "pass" | Promise<"han
 /** Size is not a prop: root div/h_flex/v_flex.on_size_change reports logical px.
  * The exported View may implement async close(cx) for bounded final cleanup. */
 export function props(): any;
+/** The id of the tab pane this copy fills (`pe…`), the same id `panes()` gives; null for a
+ *  pane header, a float or an overlay. A pane keeps its id across restarts. */
+export function paneId(): string | null;
+/** True while the app or its window is shutting down. A copy's close() can then keep what it
+ *  started running for the next start (closing a tab or pane gives false). */
+export function quitting(): boolean;
 
 /** Reads a value every mod can see (persisted). Live: a copy that read a key
  *  (in render, a callback or a child) re-renders when that key changes. */

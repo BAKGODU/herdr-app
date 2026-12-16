@@ -296,6 +296,16 @@ impl Model {
         self.insert_space(id, name, folder, ctx, false);
     }
 
+    /// HERDR 한국어 판: 탭 없이 빈 스페이스를 추가합니다. 사람이 연 새 스페이스 · 폴더는 셸을 띄우지 않습니다.
+    pub fn add_empty_space(&mut self, id: &str, name: &str, folder: &str, machine: Option<String>, show: bool) {
+        let show = show || self.active_index().is_none();
+        self.spaces.push(Space { id: id.to_owned(), name: name.to_owned(), folder: folder.to_owned(), machine, tabs: vec![], active: None, rest: Default::default() });
+        self.recent.retain(|r| r.name != name);
+        if show {
+            self.active = Some(id.to_owned());
+        }
+    }
+
     fn insert_space(&mut self, id: &str, name: &str, folder: &str, ctx: Tab, show: bool) {
         let show = show || self.active_index().is_none();
         let active = Some(ctx.id.clone());
@@ -340,6 +350,11 @@ impl Model {
     /// Splits a pane with any block: a terminal, or a mod (a viewer beside the shell).
     pub fn split_with(&mut self, target: &str, axis: Axis, block: Node) -> bool {
         self.insert_split(target, axis, block, true)
+    }
+
+    /// HERDR 한국어 판: `pane` 이 든 행 · 열의 칸 너비를 같게 맞춥니다(VS Code 의 옆에 열기처럼).
+    pub fn even_beside(&mut self, pane: &str) -> bool {
+        self.tab_of_mut(pane).is_some_and(|c| c.root.even_around(pane))
     }
 
     fn insert_split(&mut self, target: &str, axis: Axis, block: Node, focus: bool) -> bool {
@@ -390,6 +405,46 @@ impl Model {
         true
     }
 
+    /// HERDR 한국어 판: 같은 스페이스의 다른 탭(`source`)에 있는 창을 모두 `target` 창의 `edge` 쪽에 붙이고, 그 탭은 목록에서 뺍니다.
+    /// 창 id · 터미널 주소가 그대로라 터미널과 모드 창(대화 탭)은 다시 띄우지 않고 이어집니다. 붙인 줄의 칸 너비는 같게 맞춥니다.
+    pub fn merge_tab(&mut self, source: &str, target: &str, edge: crate::layout::Edge) -> bool {
+        use crate::layout::Edge;
+        let Some(into) = self.tab_of(target).filter(|t| t.root.find(target).is_some_and(Node::is_pane)).map(|t| t.id.clone()) else { return false };
+        let Some(space) = self.space_of(&into) else { return false };
+        let Some(from) = space.tab(source).filter(|_| source != into).cloned() else { return false };
+        let machine = space.machine.clone();
+        // 탭 루트는 탭 id 를 쓰므로, 창이 하나면 그 창을, 여럿이면 새 id 를 준 루트를 붙입니다.
+        let mut node = from.root;
+        let mut node = match node.children_mut() {
+            Some(c) if c.len() == 1 => c.remove(0),
+            _ => {
+                node.id = self.fresh_id_on("s", machine.as_deref());
+                node
+            }
+        };
+        let Some(first) = node.panes().first().map(|p| p.id.clone()) else { return false };
+        let focus = from.focused.filter(|p| node.find(p).is_some()).unwrap_or(first);
+        node.size = None;
+        let moved = node.id.clone();
+        let axis = if matches!(edge, Edge::Left | Edge::Right) { Axis::Row } else { Axis::Column };
+        let container = self.fresh_id_on("s", machine.as_deref());
+        let tab = self.tab_mut(&into).unwrap();
+        let mut root = tab.root.clone();
+        if !root.split(target, axis, node, container) {
+            return false;
+        }
+        if matches!(edge, Edge::Left | Edge::Top) {
+            root.swap(&moved, target);
+        }
+        root.even_around(&moved);
+        tab.root = root;
+        tab.zoomed = None;
+        tab.focus(&focus);
+        // 옮긴 창의 터미널은 끝내지 않습니다(remove_tab 이 돌려주는 주소를 닫지 않음).
+        self.remove_tab(source);
+        true
+    }
+
     pub fn swap_panes(&mut self, pane: &str, target: &str) -> Result<(), String> {
         let is_pane = |m: &Model, id: &str| m.tab_of(id).and_then(|c| c.root.find(id)).is_some_and(Node::is_pane);
         if !is_pane(self, pane) {
@@ -410,6 +465,7 @@ impl Model {
     }
 
     /// Removes a pane. Returns what else closed: the tab, and the space if it was its last.
+    /// HERDR 한국어 판: 스페이스는 마지막 탭이 닫혀도 남으므로 둘째 값은 늘 false 입니다.
     pub fn remove_pane(&mut self, pane_id: &str) -> (bool, bool) {
         let Some(c) = self.tab_of_mut(pane_id) else { return (false, false) };
         c.root.remove(pane_id);
@@ -433,6 +489,7 @@ impl Model {
     }
 
     /// Removes a tab. Returns its terminal addresses and whether its space closed.
+    /// HERDR 한국어 판: 마지막 탭이 닫혀도 스페이스는 빈 채로 남깁니다. 스페이스는 스페이스 닫기로만 닫습니다.
     pub fn remove_tab(&mut self, ctx: &str) -> (Vec<String>, bool) {
         let Some(pi) = self.spaces.iter().position(|p| p.tab(ctx).is_some()) else { return (vec![], false) };
         let p = &mut self.spaces[pi];
@@ -442,12 +499,7 @@ impl Model {
             // The tab that slides into the slot, or the last one.
             p.active = p.tabs.get(ci).or(p.tabs.last()).map(|c| c.id.clone());
         }
-        let closed = p.tabs.is_empty();
-        if closed {
-            let id = p.id.clone();
-            self.remove_space(&id);
-        }
-        (addresses(&removed.root), closed)
+        (addresses(&removed.root), false)
     }
 
     /// Removes a space (remembered in `recent`). Returns its terminal addresses.
@@ -874,12 +926,19 @@ mod tests {
     }
 
     #[test]
-    fn closing_the_last_pane_closes_tab_then_space_and_remembers_it() {
+    fn closing_the_last_pane_closes_its_tab_and_leaves_the_space_empty() {
         let mut m = model_with_one();
         m.add_tab("p1", Tab::new("c2", "docs", "x2", "t2"));
         m.add_space("p2", "web", "/src/web", Tab::new("c3", "deploy", "x3", "t3"));
         assert_eq!(m.active.as_deref(), Some("p2"));
-        assert_eq!(m.remove_pane("x3"), (true, true));
+        // HERDR 한국어 판: 마지막 탭이 닫혀도 스페이스는 빈 채로 남습니다.
+        assert_eq!(m.remove_pane("x3"), (true, false));
+        assert_eq!(m.active.as_deref(), Some("p2"));
+        assert!(m.space("p2").is_some_and(|p| p.tabs.is_empty() && p.active.is_none()));
+        assert!(m.active_tab().is_none());
+        assert!(m.recent.is_empty());
+        // 스페이스 닫기로 닫으면 최근 목록에 남습니다.
+        m.remove_space("p2");
         assert_eq!(m.active.as_deref(), Some("p1"));
         assert_eq!(m.recent, [Recent { name: "web".into(), folder: "/src/web".into() }]);
         // A tab closes with its last pane; the space stays while it has another.
@@ -1029,6 +1088,40 @@ mod tests {
         assert_eq!(m.focused_pane().as_deref(), Some("x1"));
         // The arrangement keeps the tab's id with one pane left.
         assert_eq!(m.active_tab().unwrap().root.id, "c1");
+    }
+
+    #[test]
+    fn merging_a_tab_puts_its_panes_on_the_edge_and_drops_the_tab() {
+        use crate::layout::{Edge, Size};
+        let mut m = model_with_one();
+        m.split("x1", Axis::Row, "x2", "t2");
+        assert!(m.add_tab_unselected("p1", Tab::new("c2", "chat", "y1", "u1")));
+        assert!(m.add_tab_unselected("p1", Tab::new("c3", "", "z1", "v1")));
+        m.split("z1", Axis::Column, "z2", "v2");
+        let ids = |m: &Model| m.active_tab().unwrap().root.panes().iter().map(|p| p.id.clone()).collect::<Vec<_>>();
+        // HERDR 한국어 판: 창 하나짜리 탭은 그 창이 x1 왼쪽에 붙고, 그 줄의 칸이 같은 비율이 됩니다.
+        assert!(m.merge_tab("c2", "x1", Edge::Left));
+        assert_eq!(m.active_tab().unwrap().id, "c1");
+        assert_eq!(ids(&m), ["y1", "x1", "x2"]);
+        assert_eq!(m.focused_pane().as_deref(), Some("y1"));
+        assert!(m.tab("c2").is_none());
+        let root = &m.active_tab().unwrap().root;
+        for id in ["y1", "x1", "x2"] {
+            assert_eq!(root.find(id).unwrap().size, Some(Size::Weight { weight: 1.0 }), "{id}");
+        }
+        // 창 여럿인 탭은 새 id 의 컨테이너째 붙고, 그 탭에서 보던 창에 초점이 갑니다.
+        assert!(m.merge_tab("c3", "x2", Edge::Right));
+        assert_eq!(ids(&m), ["y1", "x1", "x2", "z1", "z2"]);
+        assert_eq!(m.focused_pane().as_deref(), Some("z2"));
+        assert!(m.tab("c3").is_none());
+        assert!(m.active_tab().unwrap().root.find("c3").is_none(), "탭 id 를 창 컨테이너에 남기지 않습니다");
+        let mut kept = addresses(&m.active_tab().unwrap().root);
+        kept.sort();
+        assert_eq!(kept, ["t1", "t2", "u1", "v1", "v2"]);
+        // 자기 탭 · 없는 탭 · 창이 아닌 대상은 붙이지 않습니다.
+        assert!(!m.merge_tab("c1", "x1", Edge::Right));
+        assert!(!m.merge_tab("nope", "x1", Edge::Right));
+        assert!(!m.merge_tab("c1", "nope", Edge::Right));
     }
 
     #[test]

@@ -1,15 +1,18 @@
 // HERDR 한국어 판: Claude Code 를 stream-json 으로 띄워 대화 탭(main.js)의 항목으로 옮깁니다.
 // claude -p --input-format stream-json --output-format stream-json 이 주고받는 줄 형식을 따릅니다.
 // 승인은 --permission-prompt-tool stdio 로 control_request(can_use_tool)가 와서 대화 탭이 답합니다.
+// claude 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, home, readTextFile } from "herdr";
 import { fence, relative, firstLine, diff, language } from "./common.js";
+import { launch, connect, end, moving } from "./relay.js";
 
-// 권한 모드입니다. default 는 CLI 에 넘기지 않습니다(claude 의 기본값).
+// 권한 모드입니다. 이름 · 설명은 VS Code 확장의 모드 메뉴를 따릅니다. default 는 CLI 에 넘기지 않습니다(claude 의 기본값).
+// bypassPermissions 는 --dangerously-skip-permissions 로 띄운 세션에서만 바꿀 수 있어 넣지 않습니다.
 const MODES = [
-  { value: "default", label: "Ask before changes" },
-  { value: "acceptEdits", label: "Accept edits" },
-  { value: "plan", label: "Plan only" },
-  { value: "bypassPermissions", label: "Don't ask" },
+  { value: "default", label: "Manual", description: "Asks before edits and most commands" },
+  { value: "acceptEdits", label: "Accept edits", description: "Edits and deletes project files without asking" },
+  { value: "plan", label: "Plan mode", description: "Explores and presents a plan before editing" },
+  { value: "auto", label: "Auto", description: "Runs what it judges lower-risk, blocks the rest, rarely asks" },
 ];
 
 export class Claude {
@@ -17,12 +20,17 @@ export class Claude {
     this.folder = folder;
     this.ui = ui;
     this.name = "Claude";
+    this.kind = "claude";
     this.icon = "icons/claude.svg";
     this.modes = MODES;
     this.mode = "default";
-    this.models = [{ value: "default", label: "Default" }];
+    this.models = [{ value: "default", label: "Default model" }];
     this.model = "default";
+    // 중계 소켓(또는 중계 없이 띄운 claude)의 id 입니다. writeProcess · readProcess 로 씁니다.
     this.pid = null;
+    // 중계 터미널 { name, sock, kind } 와 그 주소(t7)입니다.
+    this.relay = null;
+    this.terminal = null;
     this.session = null;
     this.seq = 0;
     this.waiting = new Map();
@@ -30,38 +38,105 @@ export class Claude {
     this.blocks = new Map();
   }
 
-  start(cx, resume = null) {
-    this.stop();
+  args(resume) {
     const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"];
     if (this.model !== "default") args.push("--model", this.model);
     if (this.mode !== "default") args.push("--permission-mode", this.mode);
     if (resume) args.push("--resume", resume);
-    const pid = startProcess("claude", args, { cwd: this.folder });
-    this.pid = pid;
+    return args;
+  }
+
+  // 새 중계를 띄워 붙습니다. resume 이 있으면 그 세션을 이어 갑니다.
+  async start(cx, resume = null) {
+    this.end();
     this.session = resume;
+    const token = this.token = {};
+    let relay = null;
+    try {
+      relay = await launch("claude", ["claude", ...this.args(resume)], this.folder);
+    } catch (e) {
+      this.ui.notice(`No terminal address: ${e?.message ?? e}`, "dim");
+    }
+    if (token !== this.token) {
+      if (relay) end(relay.name);
+      return;
+    }
+    if (!relay) {
+      // 중계를 못 띄우면 claude 를 바로 띄웁니다(다른 에이전트가 이 대화에 보낼 수 없습니다).
+      this.pid = startProcess("claude", this.args(resume), { cwd: this.folder });
+      cx.spawn(async cx => this.pump(this.pid, cx));
+      return this.initialize(null);
+    }
+    this.relay = relay;
+    this.ui.relayed(this.saved());
+    return this.attach(cx, relay, false);
+  }
+
+  // 돌고 있는 중계에 붙습니다. 다시 붙을 때(again)는 중계가 기억한 initialize 답과 지난 글을 씁니다.
+  async attach(cx, relay, again) {
+    this.relay = relay;
+    const pid = await connect(relay.sock, cx);
+    this.pid = pid;
+    // 첫 줄은 중계의 인사(hello)입니다. 지난 글을 먼저 그린 뒤에 그다음 줄을 읽습니다.
+    let hello = null;
+    try { hello = JSON.parse(await readProcess(pid) ?? "null")?.herdr_host ?? null; } catch { /* 아래에서 다룹니다 */ }
+    if (hello?.type !== "hello") {
+      stopProcess(pid);
+      this.pid = null;
+      throw new Error("the chat relay did not answer");
+    }
+    // 이어 연 claude 는 첫 질문 전까지 세션 id 를 알리지 않아, 중계가 모를 때는 저장해 둔 id 를 씁니다.
+    if (again && relay.session) this.session = relay.session;
+    this.host(hello);
+    if (again && this.session && !this.ui.entries.length) {
+      await this.load(this.session, this.turning).catch(e => this.ui.notice(`history: ${e?.message ?? e}`, "error"));
+    }
     cx.spawn(async cx => this.pump(pid, cx));
-    this.request({ subtype: "initialize" }).then(r => {
-      // 기본 모델 이름은 번역표에 맞게 "Default" 로 씁니다(설명 칸에 실제 모델이 나옵니다).
-      const models = (r.models ?? []).map(m => ({ value: m.value, label: m.value === "default" ? "Default" : m.displayName ?? m.value, description: m.description ?? "" }));
+    return this.initialize(again ? hello.init?.response?.response : null);
+  }
+
+  // 모델 목록 · 권한 모드를 받습니다. 다시 붙을 때는 중계가 기억한 답(cached)을 씁니다.
+  async initialize(cached) {
+    try {
+      const r = cached ?? await this.request({ subtype: "initialize" });
+      // 기본 모델 이름은 번역표에 맞게 "Default model" 로 씁니다(설명 칸에 실제 모델이 나옵니다).
+      const models = (r.models ?? []).map(m => ({ value: m.value, label: m.value === "default" ? "Default model" : m.displayName ?? m.value, description: m.description ?? "" }));
       if (models.length) this.models = models;
-      if (r.current_permission_mode) this.mode = r.current_permission_mode;
-      this.ui.ready();
-    }, e => this.ui.notice(`initialize: ${e.message ?? e}`, "error"));
+      if (r.current_permission_mode && !cached) this.mode = r.current_permission_mode;
+    } catch (e) {
+      this.ui.notice(`initialize: ${e?.message ?? e}`, "error");
+    }
+    this.ui.ready();
+  }
+
+  // 대화 탭에 다시 붙을 때 쓰는 값입니다(main.js 가 창 id 와 함께 둡니다).
+  saved() {
+    return this.relay ? { ...this.relay, session: this.session, model: this.model, mode: this.mode } : null;
   }
 
   fresh(cx) {
     this.tools = new Map();
-    this.start(cx, null);
+    return this.start(cx, null);
   }
 
-  stop() {
+  // 소켓만 닫습니다. 중계와 claude 는 계속 돕니다(앱을 끌 때).
+  detach() {
     if (this.pid !== null) stopProcess(this.pid);
     this.pid = null;
-    this.turning = false;
-    this.interrupting = false;
     for (const w of this.waiting.values()) w.reject(new Error("stopped"));
     this.waiting.clear();
+  }
+
+  // 중계와 claude 를 끝냅니다(탭을 닫거나 다른 대화로 바꿀 때).
+  end() {
+    this.token = null;
+    this.detach();
+    if (this.relay) end(this.relay.name);
+    this.relay = null;
+    this.terminal = null;
+    this.turning = false;
+    this.interrupting = false;
   }
 
   async pump(pid, cx) {
@@ -71,13 +146,47 @@ export class Claude {
       this.cx = cx;
       let m;
       try { m = JSON.parse(line); } catch { continue; }
-      try { this.handle(m); } catch (e) { this.ui.notice(String(e?.message ?? e), "error"); }
+      try {
+        if (m.herdr_host) this.host(m.herdr_host);
+        else this.handle(m);
+      } catch (e) { this.ui.notice(String(e?.message ?? e), "error"); }
       this.ui.changed(cx);
     }
     if (pid !== this.pid) return;
-    const errors = processErrors(pid).trim();
-    this.stop();
+    // 대화 목록에서 다른 창 옆으로 옮기는 중이면 새 창이 중계를 넘겨받았으므로 끝내지 않습니다.
+    if (moving(this.ui.pane)) {
+      this.detach();
+      this.relay = null;
+      return;
+    }
+    const errors = (this.relay ? this.exitErrors ?? "" : processErrors(pid)).trim();
+    this.exitErrors = null;
+    this.end();
+    this.ui.relayed(null);
     this.ui.exited(errors, cx);
+  }
+
+  // 중계가 보낸 줄입니다: 인사 · 다른 에이전트가 넣은 글 · claude 가 끝남.
+  host(h) {
+    switch (h.type) {
+      case "hello":
+        this.terminal = h.terminal ?? null;
+        if (h.session) this.session = h.session;
+        this.turning = h.state === "working" || h.state === "blocked";
+        this.ui.attached(this.turning);
+        return;
+      case "input":
+        this.turning = true;
+        this.interrupting = false;
+        this.ui.received(h.text ?? "");
+        return;
+      case "interrupt":
+        this.interrupting = true;
+        return;
+      case "exited":
+        this.exitErrors = h.stderr ?? "";
+        return;
+    }
   }
 
   write(message) {
@@ -96,8 +205,8 @@ export class Claude {
     this.write({ type: "control_response", response: { subtype: "success", request_id: id, response } });
   }
 
-  send(text, cx) {
-    if (this.pid === null) this.start(cx, this.session);
+  async send(text, cx) {
+    if (this.pid === null) await this.start(cx, this.session);
     this.turning = true;
     this.interrupting = false;
     this.write({ type: "user", message: { role: "user", content: text } });
@@ -113,11 +222,13 @@ export class Claude {
   setModel(value) {
     this.model = value;
     if (this.pid !== null) this.request({ subtype: "set_model", model: value }).catch(e => this.ui.notice(`model: ${e.message ?? e}`, "error"));
+    this.ui.relayed(this.saved());
   }
 
   setMode(value) {
     this.mode = value;
     if (this.pid !== null) this.request({ subtype: "set_permission_mode", mode: value }).catch(e => this.ui.notice(`mode: ${e.message ?? e}`, "error"));
+    this.ui.relayed(this.saved());
   }
 
   handle(m) {
@@ -135,7 +246,9 @@ export class Claude {
       case "control_request": return this.control(m);
       case "system":
         if (m.subtype === "init") {
+          const known = this.session;
           this.session = m.session_id ?? this.session;
+          if (this.session !== known) this.ui.relayed();
           if (m.permissionMode) this.mode = m.permissionMode;
         } else if (m.subtype === "status" && m.status === "compacting") {
           this.ui.notice("Compacting the conversation…", "dim");
@@ -373,6 +486,12 @@ export class Claude {
 
   // 지난 대화의 글을 항목으로 되살리고, 그 세션을 이어서 띄웁니다.
   async resume(id, cx) {
+    await this.load(id);
+    await this.start(cx, id);
+  }
+
+  // 세션 파일(jsonl)의 글을 항목으로 되살립니다. live 면 아직 결과가 없는 도구를 작업 중으로 둡니다.
+  async load(id, live = false) {
     const real = await exec("pwd", ["-P"], { cwd: this.folder }).then(r => r.stdout.trim(), () => this.folder);
     const file = `${home()}/.claude/projects/${(real || this.folder).replace(/[^A-Za-z0-9]/g, "-")}/${id}.jsonl`;
     const out = await exec("sh", ["-c", "grep -E '^\\{\"parentUuid' \"$1\" | awk 'length($0) < 300000' | tail -n 500", "sh", file], { timeout: 60000 });
@@ -385,10 +504,10 @@ export class Claude {
       const c = o.message?.content;
       if (o.type === "user") {
         if (typeof c === "string") {
-          if (!c.startsWith("<")) this.ui.add({ kind: "user", text: c });
+          if (typed(c)) this.ui.add({ kind: "user", text: c });
         } else if (Array.isArray(c)) {
-          const typed = c.filter(b => b.type === "text" && !b.text.startsWith("<")).map(b => b.text).join("\n");
-          if (typed) this.ui.add({ kind: "user", text: typed });
+          const text = c.filter(b => b.type === "text" && typed(b.text)).map(b => b.text).join("\n");
+          if (text) this.ui.add({ kind: "user", text });
           this.results(o.message);
         }
         last = null;
@@ -407,11 +526,15 @@ export class Claude {
       }
     }
     for (const t of this.tools.values()) {
-      if (t.status === "running") t.status = "done";
+      if (t.status === "running" && !live) t.status = "done";
       t.open = false;
     }
-    this.start(cx, id);
   }
+}
+
+// 사람이나 다른 에이전트(<hc from=…>)가 쓴 글입니다. claude 가 붙인 <command-name> 같은 줄은 뺍니다.
+function typed(text) {
+  return Boolean(text) && (!text.startsWith("<") || text.startsWith("<hc "));
 }
 
 function resultText(content) {

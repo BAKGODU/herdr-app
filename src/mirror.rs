@@ -282,7 +282,8 @@ mod tests {
         doc.replace(&mut m, None);
         assert_eq!(m.focused_pane().as_deref(), Some("p"));
         let mut other = model();
-        other.remove_pane("p");
+        // HERDR 한국어 판: 마지막 탭이 닫혀도 스페이스가 남으므로, 스페이스를 닫아 지운 문서를 만듭니다.
+        other.remove_space("s");
         Document::capture(&other, None).replace(&mut m, None);
         assert!(m.active_space().is_none());
     }

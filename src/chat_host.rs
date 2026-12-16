@@ -1,0 +1,851 @@
+//! HERDR 한국어 판: 대화 탭(defaults/mods/chat)의 에이전트를 코어 터미널 안에서 돌리는 중계 프로그램.
+//!
+//! `herdr-app chat-host --kind claude|codex --sock <경로> -- <에이전트 명령…>`
+//!
+//! 대화 탭이 `hc run --bg` 로 띄웁니다. 그래서 대화마다 터미널 주소(`t7`)가 생기고,
+//! 다른 에이전트가 `hc send` · `hc read` · `hc wait` · `hc interrupt` 로 주고받을 수 있습니다.
+//!
+//! - 에이전트(`claude -p` stream-json · `codex app-server`)와는 표준 입출력으로 한 줄에 JSON 하나씩 주고받습니다.
+//! - 대화 탭은 유닉스 소켓(`--sock`)으로 붙어 에이전트의 줄을 그대로 주고받습니다. 끊겨도 대화는 계속됩니다.
+//! - 터미널 입력(`hc send` 의 붙여 넣기 + Enter)은 사용자 메시지로 넣고, Esc · Ctrl+C(`hc interrupt`)는 중지입니다.
+//! - 터미널 화면에는 읽을 수 있는 대화를 쓰고(`hc read`), 상태는 OSC 7501 로 알립니다(`hc wait`).
+//!
+//! 대화 탭과 주고받는 중계 전용 줄은 `{"herdr_host": {...}}`(중계 → 탭) · `{"herdr": ...}`(탭 → 중계) 입니다.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde_json::{json, Map, Value};
+
+/// 에이전트 오류 출력은 끝의 이만큼만 둡니다.
+const STDERR_KEEP: usize = 16 * 1024;
+/// 터미널 화면에 쓰는 한 덩어리의 최대 길이(긴 답은 앞부분만).
+const SHOW_MAX: usize = 4000;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Claude,
+    Codex,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum State {
+    Idle,
+    Working,
+    Blocked,
+    Done,
+    Error,
+}
+
+impl State {
+    fn word(self) -> &'static str {
+        match self {
+            State::Idle => "idle",
+            State::Working => "working",
+            State::Blocked => "blocked",
+            State::Done => "done",
+            State::Error => "error",
+        }
+    }
+}
+
+/// 붙어 있는 대화 탭. 쓰기는 따로 도는 스레드가 맡아, 탭이 읽지 않아도 중계가 멈추지 않습니다.
+struct Client {
+    lines: std::sync::mpsc::Sender<String>,
+    stream: UnixStream,
+    writer: std::thread::JoinHandle<()>,
+}
+
+struct Host {
+    kind: Kind,
+    agent: ChildStdin,
+    client: Option<Client>,
+    state: State,
+    /// Claude 세션 id 또는 Codex 스레드 id.
+    session: Option<String>,
+    /// Codex 의 지금 턴 id(중지에 씁니다).
+    turn: Option<String>,
+    /// Codex: 터미널 입력으로 턴을 열 때 쓸 설정(모델 · 승인 정책 · 샌드박스).
+    defaults: Option<Value>,
+    /// 답을 기다리는 에이전트의 요청(승인 등): (id, 원래 줄). 대화 탭이 다시 붙으면 다시 보냅니다.
+    pending: Vec<(String, String)>,
+    /// 대화 탭이 보낸 요청 중 답을 눈여겨볼 것: (id, 메서드).
+    watch: Vec<(String, String)>,
+    /// initialize 의 답. 다시 붙는 대화 탭은 initialize 를 다시 보내지 않고 이것을 씁니다.
+    init: Option<Value>,
+    /// 일하는 중에 들어온 터미널 입력. 턴이 끝나면 넣습니다.
+    queue: Vec<String>,
+    /// 턴 끝(또는 스레드 열림) 줄을 대화 탭에 넘긴 뒤에 대기열을 넣습니다.
+    drain_next: bool,
+    next: u64,
+    stderr: Arc<Mutex<String>>,
+}
+
+fn lock(host: &Mutex<Host>) -> MutexGuard<'_, Host> {
+    host.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// 터미널 화면에 씁니다(줄 끝은 터미널이 \r\n 으로 바꿉니다).
+fn show(text: &str) {
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(text.as_bytes());
+    let _ = out.flush();
+}
+
+fn clip(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_owned();
+    }
+    let mut cut = max;
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}…", &text[..cut])
+}
+
+fn first_line(text: &str) -> String {
+    clip(text.lines().next().unwrap_or(""), 160)
+}
+
+/// 도구 입력에서 한 줄 요약(명령 · 파일 · 찾는 말)을 고릅니다.
+fn summary(input: &Value) -> String {
+    for key in ["command", "file_path", "notebook_path", "path", "pattern", "url", "query", "description"] {
+        if let Some(text) = input.get(key).and_then(Value::as_str) {
+            return first_line(text);
+        }
+    }
+    String::new()
+}
+
+fn key(id: &Value) -> String {
+    match id {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+impl Host {
+    fn app(&self) -> &'static str {
+        match self.kind {
+            Kind::Claude => "claude-code",
+            Kind::Codex => "codex",
+        }
+    }
+
+    /// 상태를 OSC 7501 로 알립니다(hc 가 status · wait · 알림에 씁니다).
+    fn report(&mut self, state: State) {
+        self.state = state;
+        let kind = if state == State::Blocked { ":kind=permission" } else { "" };
+        show(&format!("\x1b]7501;state={}:app={}{kind}\x1b\\", state.word(), self.app()));
+    }
+
+    fn send_client(&mut self, line: &str) {
+        if let Some(client) = self.client.as_ref()
+            && client.lines.send(format!("{line}\n")).is_err()
+        {
+            self.client = None;
+        }
+    }
+
+    fn send_agent(&mut self, value: &Value) {
+        let _ = self.agent.write_all(format!("{value}\n").as_bytes());
+        let _ = self.agent.flush();
+    }
+
+    fn host_line(&mut self, body: Value) {
+        self.send_client(&json!({ "herdr_host": body }).to_string());
+    }
+
+    fn id(&mut self) -> String {
+        self.next += 1;
+        format!("relay-{}", self.next)
+    }
+
+    /// 대화 탭이 (다시) 붙었습니다: 지금 상태와 답을 기다리는 요청을 보냅니다.
+    fn attach(&mut self, stream: UnixStream) {
+        if let Some(old) = self.client.take() {
+            let _ = old.stream.shutdown(std::net::Shutdown::Both);
+        }
+        let Ok(mut out) = stream.try_clone() else { return };
+        let (lines, queued) = std::sync::mpsc::channel::<String>();
+        let writer = std::thread::spawn(move || {
+            for line in queued {
+                if out.write_all(line.as_bytes()).is_err() {
+                    break;
+                }
+            }
+        });
+        self.client = Some(Client { lines, stream, writer });
+        let hello = json!({
+            "type": "hello",
+            "kind": match self.kind { Kind::Claude => "claude", Kind::Codex => "codex" },
+            "state": self.state.word(),
+            "session": self.session,
+            "turn": self.turn,
+            "init": self.init,
+            "defaults": self.defaults,
+            "terminal": std::env::var("HC_TERMINAL_ID").ok(),
+        });
+        self.host_line(hello);
+        for line in self.pending.iter().map(|(_, line)| line.clone()).collect::<Vec<_>>() {
+            self.send_client(&line);
+        }
+    }
+
+    /// 에이전트가 쓴 한 줄: 상태 · 화면을 고치고 대화 탭에 넘깁니다.
+    fn on_agent(&mut self, line: &str) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            self.send_client(line);
+            return;
+        };
+        let forward = match self.kind {
+            Kind::Claude => self.claude_out(&v),
+            Kind::Codex => self.codex_out(&v),
+        };
+        if forward {
+            self.send_client(line);
+        }
+        if std::mem::take(&mut self.drain_next) {
+            self.drain();
+        }
+    }
+
+    fn claude_out(&mut self, v: &Value) -> bool {
+        match v["type"].as_str().unwrap_or("") {
+            "system" if v["subtype"] == "init" => {
+                self.session = v["session_id"].as_str().map(str::to_owned).or(self.session.take());
+            }
+            "control_request" if v["request"]["subtype"] == "can_use_tool" => {
+                let id = key(&v["request_id"]);
+                self.pending.push((id, v.to_string()));
+                let r = &v["request"];
+                show(&format!("  ⏸ 승인 대기: {} {}\n", r["tool_name"].as_str().unwrap_or(""), summary(&r["input"])));
+                self.report(State::Blocked);
+            }
+            "control_response" => {
+                let id = key(&v["response"]["request_id"]);
+                if id.starts_with("relay-") {
+                    return false;
+                }
+                if self.watch.iter().any(|(w, m)| *w == id && m == "initialize") {
+                    self.init = Some(v.clone());
+                }
+                self.watch.retain(|(w, _)| *w != id);
+            }
+            "assistant" if v["parent_tool_use_id"].is_null() => {
+                for block in v["message"]["content"].as_array().into_iter().flatten() {
+                    match block["type"].as_str().unwrap_or("") {
+                        "text" => show(&format!("\n{}\n", clip(block["text"].as_str().unwrap_or("").trim(), SHOW_MAX))),
+                        "tool_use" => show(&format!("  ▸ {} {}\n", block["name"].as_str().unwrap_or(""), summary(&block["input"]))),
+                        _ => {}
+                    }
+                }
+            }
+            "result" => {
+                let failed = v["is_error"] == true && v["subtype"] != "success";
+                show(if failed { "  ─ 실패\n\n" } else { "  ─ 끝\n\n" });
+                self.report(if failed { State::Error } else { State::Done });
+                self.drain_next = true;
+            }
+            _ => {}
+        }
+        true
+    }
+
+    fn codex_out(&mut self, v: &Value) -> bool {
+        let method = v["method"].as_str().unwrap_or("");
+        if let Some(id) = v.get("id") {
+            let id = key(id);
+            if !method.is_empty() {
+                // 서버 요청(승인 등): 대화 탭이 답할 때까지 둡니다.
+                self.pending.push((id, v.to_string()));
+                if method.ends_with("requestApproval") {
+                    let p = &v["params"];
+                    let what = p["command"].as_str().map(first_line).or_else(|| p["reason"].as_str().map(first_line)).unwrap_or_default();
+                    show(&format!("  ⏸ 승인 대기: {what}\n"));
+                    self.report(State::Blocked);
+                }
+                return true;
+            }
+            // 답: 중계가 보낸 요청의 답은 대화 탭에 넘기지 않습니다.
+            if id.starts_with("relay-") {
+                if let Some(message) = v["error"]["message"].as_str() {
+                    show(&format!("  ! {}\n", first_line(message)));
+                }
+                return false;
+            }
+            if let Some(pos) = self.watch.iter().position(|(w, _)| *w == id) {
+                let (_, asked) = self.watch.remove(pos);
+                match asked.as_str() {
+                    "initialize" => self.init = Some(v.clone()),
+                    "thread/start" | "thread/resume" => {
+                        if let Some(thread) = v["result"]["thread"]["id"].as_str() {
+                            self.session = Some(thread.to_owned());
+                        }
+                        // 스레드가 생기기 전에 받은 터미널 입력을 넣습니다.
+                        if !matches!(self.state, State::Working | State::Blocked) {
+                            self.drain_next = true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return true;
+        }
+        let p = &v["params"];
+        match method {
+            "thread/started" => {
+                if let Some(thread) = p["thread"]["id"].as_str() {
+                    self.session = Some(thread.to_owned());
+                }
+            }
+            "turn/started" => {
+                self.turn = p["turn"]["id"].as_str().map(str::to_owned);
+                if self.state != State::Blocked {
+                    self.report(State::Working);
+                }
+            }
+            "turn/completed" => {
+                self.turn = None;
+                let failed = p["turn"]["status"] == "failed";
+                show(if failed { "  ─ 실패\n\n" } else { "  ─ 끝\n\n" });
+                self.report(if failed { State::Error } else { State::Done });
+                self.drain_next = true;
+            }
+            "item/completed" => {
+                let item = &p["item"];
+                match item["type"].as_str().unwrap_or("") {
+                    "agentMessage" => show(&format!("\n{}\n", clip(item["text"].as_str().unwrap_or("").trim(), SHOW_MAX))),
+                    "commandExecution" => show(&format!("  ▸ 명령 {}\n", first_line(item["command"].as_str().unwrap_or("")))),
+                    "fileChange" => {
+                        let paths: Vec<&str> = item["changes"].as_array().into_iter().flatten().filter_map(|c| c["path"].as_str()).collect();
+                        show(&format!("  ▸ 파일 수정 {}\n", paths.join(", ")));
+                    }
+                    _ => {}
+                }
+            }
+            "error" if p["willRetry"] != true => {
+                show(&format!("  ! {}\n", first_line(p["error"]["message"].as_str().unwrap_or(""))));
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// 대화 탭이 쓴 한 줄: 중계 명령이면 처리하고, 아니면 에이전트에 넘깁니다.
+    fn on_client(&mut self, line: &str) {
+        // 깨진 줄을 넘기면 claude 가 끝나므로 버립니다.
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            show(&format!("  ! 대화 탭이 보낸 줄이 JSON 이 아니라 버렸습니다: {}\n", first_line(line)));
+            return;
+        };
+        if let Some(command) = v.get("herdr") {
+            match command.as_str().unwrap_or("") {
+                "defaults" => self.defaults = Some(v["turn"].clone()),
+                "send" => self.submit(v["text"].as_str().unwrap_or("").to_owned(), false),
+                _ => {}
+            }
+            return;
+        }
+        match self.kind {
+            Kind::Claude => match v["type"].as_str().unwrap_or("") {
+                "control_response" => self.answered(&key(&v["response"]["request_id"])),
+                "control_request" => {
+                    let id = key(&v["request_id"]);
+                    self.watch.push((id, v["request"]["subtype"].as_str().unwrap_or("").to_owned()));
+                }
+                "user" => {
+                    let content = &v["message"]["content"];
+                    let text = match content.as_str() {
+                        Some(text) => text.to_owned(),
+                        None => content.as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n"),
+                    };
+                    show(&format!("\n> {}\n", clip(text.trim(), SHOW_MAX)));
+                    self.report(State::Working);
+                }
+                _ => {}
+            },
+            Kind::Codex => {
+                let method = v["method"].as_str().unwrap_or("");
+                match (v.get("id"), method.is_empty()) {
+                    (Some(id), true) => self.answered(&key(id)),
+                    (Some(id), false) => {
+                        self.watch.push((key(id), method.to_owned()));
+                        if method == "turn/start" {
+                            let mut turn = v["params"].as_object().cloned().unwrap_or_default();
+                            let text = turn.get("input").and_then(Value::as_array).into_iter().flatten().filter_map(|i| i["text"].as_str()).collect::<Vec<_>>().join("\n");
+                            show(&format!("\n> {}\n", clip(text.trim(), SHOW_MAX)));
+                            turn.remove("input");
+                            turn.remove("threadId");
+                            self.defaults = Some(Value::Object(turn));
+                            self.report(State::Working);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.send_agent(&v);
+    }
+
+    /// 승인 요청에 답이 갔습니다.
+    fn answered(&mut self, id: &str) {
+        let before = self.pending.len();
+        self.pending.retain(|(p, _)| p != id);
+        if self.pending.len() != before && self.state == State::Blocked {
+            self.report(State::Working);
+        }
+    }
+
+    /// 터미널(`hc send`) 또는 대화 탭이 넘긴 글: 쉬는 중이면 바로, 일하는 중이면 턴이 끝난 뒤 넣습니다.
+    fn submit(&mut self, text: String, from_terminal: bool) {
+        let text = text.trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        let busy = matches!(self.state, State::Working | State::Blocked);
+        if busy || (self.kind == Kind::Codex && self.session.is_none()) {
+            if from_terminal {
+                show("  (지금 턴이 끝나면 보냅니다)\n");
+            }
+            self.queue.push(text);
+            return;
+        }
+        self.inject(text);
+    }
+
+    fn inject(&mut self, text: String) {
+        show(&format!("\n> {}\n", clip(&text, SHOW_MAX)));
+        self.host_line(json!({ "type": "input", "text": text }));
+        match self.kind {
+            Kind::Claude => {
+                self.send_agent(&json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } }));
+            }
+            Kind::Codex => {
+                let mut params = self.defaults.as_ref().and_then(Value::as_object).cloned().unwrap_or_else(Map::new);
+                params.insert("threadId".into(), json!(self.session));
+                params.insert("input".into(), json!([{ "type": "text", "text": text, "text_elements": [] }]));
+                let id = self.id();
+                self.send_agent(&json!({ "id": id, "method": "turn/start", "params": params }));
+            }
+        }
+        self.report(State::Working);
+    }
+
+    fn drain(&mut self) {
+        if self.queue.is_empty() || (self.kind == Kind::Codex && self.session.is_none()) {
+            return;
+        }
+        let text = std::mem::take(&mut self.queue).join("\n\n");
+        self.inject(text);
+    }
+
+    /// Esc · Ctrl+C(`hc interrupt`): 일하는 중이면 지금 턴을 멈춥니다.
+    fn interrupt(&mut self) {
+        if self.state != State::Working {
+            return;
+        }
+        let id = self.id();
+        match self.kind {
+            Kind::Claude => self.send_agent(&json!({ "type": "control_request", "request_id": id, "request": { "subtype": "interrupt" } })),
+            Kind::Codex => {
+                if let (Some(thread), Some(turn)) = (self.session.clone(), self.turn.clone()) {
+                    self.send_agent(&json!({ "id": id, "method": "turn/interrupt", "params": { "threadId": thread, "turnId": turn } }));
+                }
+            }
+        }
+        // 대화 탭이 실패가 아니라 "멈춤" 으로 적게 알립니다.
+        self.host_line(json!({ "type": "interrupt" }));
+        show("  (중지)\n");
+    }
+}
+
+/// 터미널 입력을 사용자 글 · 중지로 나눕니다. 붙여 넣기(ESC[200~ … ESC[201~)는 그대로 모읍니다.
+#[derive(Default)]
+struct Input {
+    state: InputState,
+    line: Vec<u8>,
+    seq: Vec<u8>,
+}
+
+#[derive(Default, PartialEq)]
+enum InputState {
+    #[default]
+    Normal,
+    Esc,
+    Csi,
+    Osc,
+    Paste,
+}
+
+enum Event {
+    Submit(String),
+    Interrupt,
+}
+
+impl Input {
+    fn feed(&mut self, bytes: &[u8], events: &mut Vec<Event>) {
+        for &b in bytes {
+            match self.state {
+                InputState::Normal => match b {
+                    0x1b => self.state = InputState::Esc,
+                    b'\r' | b'\n' => events.push(Event::Submit(String::from_utf8_lossy(&std::mem::take(&mut self.line)).into_owned())),
+                    0x03 => events.push(Event::Interrupt),
+                    0x7f | 0x08 => {
+                        // UTF-8 한 글자를 지웁니다.
+                        while let Some(last) = self.line.pop() {
+                            if last & 0xC0 != 0x80 {
+                                break;
+                            }
+                        }
+                        show("\x08 \x08");
+                    }
+                    b if b >= 0x20 || b == b'\t' => {
+                        self.line.push(b);
+                        if b < 0x80 {
+                            show(&(b as char).to_string());
+                        }
+                    }
+                    _ => {}
+                },
+                InputState::Esc => {
+                    self.seq.clear();
+                    self.state = match b {
+                        b'[' => InputState::Csi,
+                        b']' => InputState::Osc,
+                        _ => InputState::Normal,
+                    };
+                }
+                InputState::Csi => {
+                    self.seq.push(b);
+                    if (0x40..=0x7e).contains(&b) {
+                        self.state = if self.seq == b"200~" { InputState::Paste } else { InputState::Normal };
+                        self.seq.clear();
+                    }
+                }
+                InputState::Osc => {
+                    let end = b == 0x07 || (b == b'\\' && self.seq.last() == Some(&0x1b));
+                    self.seq.push(b);
+                    if end {
+                        self.state = InputState::Normal;
+                        self.seq.clear();
+                    }
+                }
+                InputState::Paste => {
+                    self.line.push(b);
+                    if self.line.ends_with(b"\x1b[201~") {
+                        let keep = self.line.len() - 6;
+                        self.line.truncate(keep);
+                        self.state = InputState::Normal;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// stdin 이 터미널이면 줄 단위 · 메아리 · 신호 키를 끄고, 끝날 때 되돌립니다.
+struct RawInput(Option<libc::termios>);
+
+impl RawInput {
+    fn enable() -> Self {
+        // SAFETY: fd 0 의 termios 를 읽고 바꿉니다. 터미널이 아니면 아무것도 하지 않습니다.
+        unsafe {
+            if libc::isatty(0) == 0 {
+                return Self(None);
+            }
+            let mut old: libc::termios = std::mem::zeroed();
+            if libc::tcgetattr(0, &mut old) != 0 {
+                return Self(None);
+            }
+            let mut raw = old;
+            raw.c_lflag &= !(libc::ICANON | libc::ECHO | libc::ISIG | libc::IEXTEN);
+            raw.c_iflag &= !(libc::ICRNL | libc::IXON);
+            raw.c_cc[libc::VMIN] = 1;
+            raw.c_cc[libc::VTIME] = 0;
+            libc::tcsetattr(0, libc::TCSANOW, &raw);
+            Self(Some(old))
+        }
+    }
+}
+
+impl Drop for RawInput {
+    fn drop(&mut self) {
+        if let Some(old) = self.0 {
+            // SAFETY: enable 에서 읽어 둔 값으로 되돌립니다.
+            unsafe { libc::tcsetattr(0, libc::TCSANOW, &old) };
+        }
+        show("\x1b[?2004l");
+    }
+}
+
+/// `hc kill` 의 끊기(SIGHUP) · 끝내기(SIGTERM)를 에이전트에 넘깁니다.
+/// 중계는 바로 죽지 않고, 에이전트가 끝나면 평소처럼 대화 탭에 알리고 소켓을 지운 뒤 끝납니다.
+/// 다른 스레드를 띄우기 전에 불러야 모든 스레드가 이 신호를 막은 채로 시작합니다.
+fn forward_signals(child: u32) {
+    // SAFETY: 빈 집합에 두 신호를 넣고 이 스레드(뒤에 띄우는 스레드가 물려받음)에서 막습니다.
+    let set = unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, libc::SIGHUP);
+        libc::sigaddset(&mut set, libc::SIGTERM);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        set
+    };
+    std::thread::spawn(move || {
+        loop {
+            let mut sig = 0;
+            // SAFETY: 위에서 막은 집합을 기다립니다.
+            if unsafe { libc::sigwait(&set, &mut sig) } != 0 {
+                break;
+            }
+            // SAFETY: 이 중계가 띄운 에이전트에만 보냅니다.
+            unsafe { libc::kill(child as libc::pid_t, libc::SIGTERM) };
+        }
+    });
+}
+
+/// 입력이 `ms` 안에 더 오는지 봅니다(Esc 하나와 ESC 로 시작하는 키를 가릅니다).
+fn more_input(ms: i32) -> bool {
+    let mut fd = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+    // SAFETY: pollfd 하나를 넘깁니다.
+    unsafe { libc::poll(&mut fd, 1, ms) > 0 }
+}
+
+pub fn main(args: &[String]) -> i32 {
+    let mut kind = None;
+    let mut sock = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--kind" => kind = rest.next().cloned(),
+            "--sock" => sock = rest.next().cloned(),
+            "--" => break,
+            other => {
+                eprintln!("herdr-app chat-host: unknown argument {other:?}");
+                return 2;
+            }
+        }
+    }
+    let argv: Vec<String> = rest.cloned().collect();
+    let (Some(kind), Some(sock), Some(program)) = (kind, sock, argv.first()) else {
+        eprintln!("usage: herdr-app chat-host --kind claude|codex --sock <path> -- <agent command...>");
+        return 2;
+    };
+    let kind = match kind.as_str() {
+        "claude" => Kind::Claude,
+        "codex" => Kind::Codex,
+        other => {
+            eprintln!("herdr-app chat-host: unknown kind {other:?}");
+            return 2;
+        }
+    };
+
+    let _ = std::fs::remove_file(&sock);
+    let listener = match UnixListener::bind(&sock) {
+        Ok(listener) => listener,
+        Err(e) => {
+            eprintln!("herdr-app chat-host: cannot listen on {sock}: {e}");
+            return 1;
+        }
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600));
+    }
+
+    let mut child = match Command::new(program).args(&argv[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            eprintln!("herdr-app chat-host: cannot run {program}: {e}");
+            let _ = std::fs::remove_file(&sock);
+            return 1;
+        }
+    };
+    let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
+        let _ = child.kill();
+        return 1;
+    };
+    forward_signals(child.id());
+
+    let raw = RawInput::enable();
+    show("\x1b[?2004h");
+    let kept = Arc::new(Mutex::new(String::new()));
+    let host = Arc::new(Mutex::new(Host {
+        kind,
+        agent: stdin,
+        client: None,
+        state: State::Idle,
+        session: match kind { Kind::Claude => resumed(&argv), Kind::Codex => None },
+        turn: None,
+        defaults: None,
+        pending: Vec::new(),
+        watch: Vec::new(),
+        init: None,
+        queue: Vec::new(),
+        drain_next: false,
+        next: 0,
+        stderr: kept.clone(),
+    }));
+    {
+        let mut h = lock(&host);
+        show(&format!("{} 대화 · 이 터미널에 hc send 로 보낸 글은 사용자 메시지로 들어갑니다.\n\n", match kind { Kind::Claude => "Claude", Kind::Codex => "Codex" }));
+        h.report(State::Idle);
+    }
+
+    // 에이전트 출력.
+    let reader = {
+        let host = host.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                lock(&host).on_agent(&line);
+            }
+        })
+    };
+    // 에이전트 오류 출력(끝만 보관).
+    std::thread::spawn(move || {
+        let mut stderr = stderr;
+        let mut chunk = [0u8; 4096];
+        while let Ok(n) = stderr.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            let Ok(mut text) = kept.lock() else { break };
+            text.push_str(&String::from_utf8_lossy(&chunk[..n]));
+            if text.len() > STDERR_KEEP {
+                let mut cut = text.len() - STDERR_KEEP;
+                while !text.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                text.drain(..cut);
+            }
+        }
+    });
+    // 대화 탭(소켓). 새로 붙으면 앞의 것은 끊습니다.
+    {
+        let host = host.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { continue };
+                let Ok(reading) = stream.try_clone() else { continue };
+                lock(&host).attach(stream);
+                let host = host.clone();
+                std::thread::spawn(move || {
+                    for line in BufReader::new(reading).lines() {
+                        let Ok(line) = line else { break };
+                        lock(&host).on_client(&line);
+                    }
+                });
+            }
+        });
+    }
+    // 터미널 입력(hc send · hc interrupt · 사람이 붙어서 친 글).
+    {
+        let host = host.clone();
+        std::thread::spawn(move || {
+            let mut input = Input::default();
+            let mut buf = [0u8; 4096];
+            loop {
+                // SAFETY: fd 0 에서 읽습니다.
+                let n = unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) };
+                if n <= 0 {
+                    break;
+                }
+                let mut events = Vec::new();
+                input.feed(&buf[..n as usize], &mut events);
+                if input.state == InputState::Esc && !more_input(50) {
+                    input.state = InputState::Normal;
+                    events.push(Event::Interrupt);
+                }
+                let mut h = lock(&host);
+                for event in events {
+                    match event {
+                        Event::Submit(text) => {
+                            show("\r\x1b[K");
+                            h.submit(text, true);
+                        }
+                        Event::Interrupt => h.interrupt(),
+                    }
+                }
+            }
+        });
+    }
+
+    let status = child.wait();
+    let _ = reader.join();
+    let code = status.ok().and_then(|s| s.code()).unwrap_or(1);
+    {
+        let mut h = lock(&host);
+        let errors = h.stderr.lock().map(|t| t.clone()).unwrap_or_default();
+        show(&format!("\n에이전트가 끝났습니다(코드 {code}).\n"));
+        if code != 0 && !errors.trim().is_empty() {
+            show(&format!("{}\n", clip(errors.trim(), SHOW_MAX)));
+        }
+        h.host_line(json!({ "type": "exited", "code": code, "stderr": errors }));
+        if let Some(client) = h.client.take() {
+            // 남은 줄을 다 쓴 뒤(1초까지) 닫습니다.
+            drop(client.lines);
+            for _ in 0..20 {
+                if client.writer.is_finished() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let _ = client.stream.shutdown(std::net::Shutdown::Write);
+        }
+    }
+    drop(raw);
+    let _ = std::fs::remove_file(&sock);
+    std::thread::sleep(Duration::from_millis(100));
+    code
+}
+
+/// 이어 여는 claude(`--resume <id>`)는 첫 질문 전까지 세션 id 를 알리지 않아, 띄울 때 받은 값을 먼저 둡니다.
+fn resumed(argv: &[String]) -> Option<String> {
+    argv.windows(2).find(|w| w[0] == "--resume").map(|w| w[1].clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn events(bytes: &[u8]) -> Vec<String> {
+        let mut input = Input::default();
+        let mut out = Vec::new();
+        input.feed(bytes, &mut out);
+        out.into_iter()
+            .map(|e| match e {
+                Event::Submit(text) => format!("submit:{text}"),
+                Event::Interrupt => "interrupt".into(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn bracketed_paste_keeps_newlines_and_enter_submits() {
+        assert_eq!(events("\x1b[200~안녕 첫 줄\n둘째 줄\x1b[201~\r".as_bytes()), vec!["submit:안녕 첫 줄\n둘째 줄"]);
+    }
+
+    #[test]
+    fn keys_and_terminal_replies_are_not_text() {
+        assert_eq!(events(b"\x1b[A\x1b]11;rgb:0/0/0\x07ab\r"), vec!["submit:ab"]);
+        assert_eq!(events(b"\x03"), vec!["interrupt"]);
+    }
+
+    #[test]
+    fn a_resumed_claude_knows_its_session_before_the_first_message() {
+        let argv: Vec<String> = ["claude", "-p", "--resume", "abc-1", "--verbose"].map(String::from).into();
+        assert_eq!(resumed(&argv).as_deref(), Some("abc-1"));
+        assert_eq!(resumed(&argv[..2]), None);
+    }
+
+    #[test]
+    fn backspace_removes_a_whole_character() {
+        assert_eq!(events("가나\x7f\r".as_bytes()), vec!["submit:가"]);
+    }
+}

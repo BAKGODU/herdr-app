@@ -1,12 +1,16 @@
 // HERDR 한국어 판: Claude Code · Codex 를 터미널 화면 대신 VS Code 확장 같은 대화 화면으로 씁니다.
 // 탭 하나가 대화 하나입니다. tab.new {mod: "chat", props: {agent: "claude" | "codex", folder}} 로 엽니다.
-// 프로그램과는 startProcess 로 한 줄씩 JSON 을 주고받고(claude.js · codex.js), 이 파일은 항목을 그립니다.
+// 에이전트는 코어 터미널의 중계(relay.js)에서 돌고, 한 줄씩 JSON 을 주고받는 것은 claude.js · codex.js 가 맡습니다.
+// 이 파일은 항목을 그립니다. 탭을 닫으면 중계를 끝내고, 앱을 끄면 중계를 두었다가 다시 켤 때 다시 붙습니다.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle } from "gpui-base";
-import { theme, props, panes, spaces, run, systemNotify, settings, checking, home, window, shared, setShared } from "herdr";
+import { theme, props, panes, spaces, run, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting } from "herdr";
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { fence, tail, when, raw, diffLines, tint } from "./common.js";
+import { saved, remember, alive, moving, moved } from "./relay.js";
+import { SessionPanel } from "./panel.js";
+import { openInHerdr } from "./sessions.js";
 
 // 화면에 그리는 마지막 항목 수입니다. 앞 항목은 숨긴 수만 알립니다.
 const SHOWN = 300;
@@ -22,7 +26,14 @@ const PICKED = { allow: "Allowed", session: "Allowed", deny: "Denied", expired: 
 export default class Chat extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    this.tab = mine()?.tab ?? null;
+    // 오른쪽 패널의 대화 목록(props {panel: "sessions"})은 panel.js 가 그립니다.
+    if (p.panel === "sessions") {
+      this.panel = new SessionPanel(this, cx);
+      return;
+    }
+    // 이 창의 id 입니다. 앱을 다시 켜도 같아서, 이것으로 돌고 있던 중계를 찾습니다.
+    this.pane = paneId();
+    this.tab = panes().find(x => x.pane === this.pane)?.tab ?? mine()?.tab ?? null;
     // 폴더를 안 받았으면(팔레트) 이 탭이 든 스페이스의 폴더를 씁니다.
     const space = spaces().find(s => s.tabs?.some(tb => tb.id === this.tab)) ?? spaces().find(s => s.active);
     this.folder = p.folder || space?.folder || home();
@@ -54,16 +65,49 @@ export default class Chat extends View {
       this.remote = true;
       return;
     }
-    this.launch(cx, () => this.chat.start(cx));
+    this.launch(cx, cx => this.begin(cx));
     // 새 탭의 창 정보는 init 다음에 들어올 수 있어, 자기 탭을 잠시 더 찾은 뒤 이름을 달고 첫 질문을 보냅니다.
     cx.spawn(async cx => {
-      for (let i = 0; i < 20 && !this.tab; i++) {
+      const listed = () => panes().find(x => x.pane === this.pane);
+      for (let i = 0; i < 20 && !(this.tab && (!this.pane || listed())); i++) {
         await cx.sleep(100);
-        this.tab = mine()?.tab ?? null;
+        this.tab = listed()?.tab ?? this.tab ?? mine()?.tab ?? null;
       }
       this.retitle();
       if (p.task) this.firstTask(String(p.task), cx);
     });
+  }
+
+  // 이 창이 쓰던 중계가 돌고 있으면 다시 붙고, 아니면 새로 띄웁니다.
+  // 대화 목록에서 연 탭(props.resume)은 그 세션을 이어서 띄웁니다.
+  // 대화 목록에서 옆으로 옮긴 창(props.attach)은 옛 창이 쓰던 중계를 넘겨받습니다.
+  async begin(cx) {
+    const p = props() ?? {};
+    const handed = saved(this.pane) ? null : p.attach ?? null;
+    const info = saved(this.pane) ?? handed;
+    if (info?.kind === this.chat.kind && await alive(info.name)) {
+      if (info.model !== undefined) this.chat.model = info.model;
+      if (info.mode !== undefined) this.chat.mode = info.mode;
+      if (info.title) this.title = info.title;
+      try {
+        await this.chat.attach(cx, info, true);
+        this.follow = true;
+        if (handed) this.save();
+        this.retitle();
+        return;
+      } catch (e) {
+        this.notice(`Could not reattach to ${info.name}: ${e?.message ?? e}`, "dim");
+      }
+    }
+    if (info) remember(this.pane, null);
+    if (p.resume) {
+      this.title = `${this.chat.name}: ${short(p.title || p.resume)}`;
+      this.retitle();
+      await this.chat.resume(String(p.resume), cx);
+      this.save();
+      return;
+    }
+    await this.chat.start(cx);
   }
 
   // tab.new {mod: "chat", props: {agent, task}} 로 열면 준비되는 대로 첫 질문을 보냅니다.
@@ -79,18 +123,49 @@ export default class Chat extends View {
     });
   }
 
+  // 앱을 끄는 중이면 소켓만 닫고(다시 켤 때 다시 붙습니다), 탭 · 창을 닫았으면 중계를 끝냅니다.
+  // 대화 목록에서 다른 창 옆으로 옮기는 창이면 소켓만 닫습니다(새 창이 중계를 넘겨받습니다).
   async close() {
-    this.chat.stop();
+    if (this.panel) return;
+    if (this.pane && quitting()) {
+      this.chat.detach();
+      return;
+    }
+    if (moving(this.pane)) {
+      this.chat.detach();
+      moved(this.pane);
+    } else {
+      this.chat.end();
+    }
+    remember(this.pane, null);
+    this.retitleRest();
   }
 
-  launch(cx, start) {
-    try {
-      start();
-    } catch (e) {
-      this.notice(String(e?.message ?? e), "error");
-      this.started = true;
+  // 창이 닫히면 같은 탭에 남은 대화 창 이름을 이어 탭 이름으로 씁니다.
+  retitleRest() {
+    if (!this.tab) return;
+    const rest = panes().filter(x => x.tab === this.tab && x.mod === "chat" && x.pane !== this.pane && x.name);
+    if (rest.length) run("tab.rename", { id: this.tab, name: rest.map(x => x.name).join(" | ") });
+  }
+
+  // 어댑터 일을 비동기 문맥(cx.sleep 이 있는 cx)에서 돌리고, 실패는 대화에 적습니다.
+  launch(cx, work) {
+    cx.spawn(async cx => {
+      try {
+        await work(cx);
+      } catch (e) {
+        this.notice(String(e?.message ?? e), "error");
+        this.started = true;
+        this.busy = false;
+      }
       cx.notify();
-    }
+    });
+  }
+
+  // 다시 켤 때 다시 붙을 수 있게 중계 · 모델 · 모드 · 제목을 창 id 와 함께 둡니다.
+  save() {
+    const info = this.chat.saved();
+    remember(this.pane, info ? { ...info, title: this.title } : null);
   }
 
   // ---- 어댑터가 부르는 것 ----
@@ -107,6 +182,27 @@ export default class Chat extends View {
 
   ready() {
     this.started = true;
+  }
+
+  // 중계가 바뀌었습니다(새로 띄움 · 모델 · 모드 · 끝남).
+  relayed() {
+    this.save();
+  }
+
+  // 중계에 붙었습니다. 일하는 중이면 끝날 때까지 작업 중으로 둡니다.
+  attached(working) {
+    if (working) this.busy = true;
+  }
+
+  // 다른 에이전트가 hc send 로 이 대화에 넣은 글입니다.
+  received(text) {
+    this.add({ kind: "user", text });
+    this.busy = true;
+    this.follow = true;
+    if (this.title === this.chat.name) {
+      this.title = `${this.chat.name}: ${short(envelope(text)?.text ?? text)}`;
+      this.save();
+    }
   }
 
   // 답이 안 온 승인 요청은 턴이 끝나면 닫습니다.
@@ -152,15 +248,18 @@ export default class Chat extends View {
 
   submit(cx) {
     const text = this.input.value().trim();
-    if (!text || this.busy || this.remote || this.waiting()) return;
+    if (!text || !this.started || this.busy || this.remote || this.waiting()) return;
     this.input.set_value("");
     this.add({ kind: "user", text });
     this.busy = true;
     this.follow = true;
     this.menu = null;
-    this.tab = mine()?.tab ?? this.tab;
-    if (this.title === this.chat.name) this.title = `${this.chat.name}: ${short(text)}`;
-    this.launch(cx, () => this.chat.send(text, cx));
+    this.tab = panes().find(x => x.pane === this.pane)?.tab ?? mine()?.tab ?? this.tab;
+    if (this.title === this.chat.name) {
+      this.title = `${this.chat.name}: ${short(text)}`;
+      this.save();
+    }
+    this.launch(cx, cx => this.chat.send(text, cx));
     this.retitle();
     cx.notify();
   }
@@ -184,10 +283,11 @@ export default class Chat extends View {
   fresh(cx) {
     this.entries = [];
     this.busy = false;
+    this.started = false;
     this.menu = null;
     this.title = this.chat.name;
     this.retitle();
-    this.launch(cx, () => this.chat.fresh(cx));
+    this.launch(cx, cx => this.chat.fresh(cx));
     this.input.focus();
     cx.notify();
   }
@@ -210,14 +310,22 @@ export default class Chat extends View {
     if (kind === "model") this.chat.setModel(item.value);
     else if (kind === "mode") this.chat.setMode(item.value);
     else if (kind === "history") {
-      this.chat.stop();
+      // 다른 대화 탭에서 열려 있으면 그 탭으로 갑니다(같은 대화를 두 곳에서 이어 쓰지 않게).
+      const other = openInHerdr().get(`${this.chat.kind}:${item.id}`);
+      if (other && other.pane !== this.pane) {
+        run("pane.focus", { pane: other.pane });
+        return;
+      }
+      this.chat.end();
       this.entries = [];
       this.busy = false;
+      this.started = false;
       this.title = `${this.chat.name}: ${short(item.title)}`;
       this.retitle();
       cx.spawn(async cx => {
         try { await this.chat.resume(item.id, cx); }
-        catch (e) { this.notice(String(e?.message ?? e), "error"); }
+        catch (e) { this.notice(String(e?.message ?? e), "error"); this.started = true; }
+        this.save();
         this.follow = true;
         cx.notify();
       });
@@ -241,28 +349,42 @@ export default class Chat extends View {
     return this.entries.some(e => e.ask && !e.ask.picked);
   }
 
-  // 탭 이름 앞에 상태를 붙입니다(승인 대기 ●, 작업 중 ⋯). 창 머리에는 대화 제목을 답니다.
+  // 창 머리에 상태(승인 대기 ●, 작업 중 ⋯)와 대화 제목을 답니다.
+  // 탭 이름은 그 탭의 대화 창 이름을 이은 것입니다(Claude · Codex 를 나란히 열면 둘 다 보입니다).
   retitle() {
     if (!this.tab) return;
     const mark = this.waiting() ? "● " : this.busy ? "⋯ " : "";
     const name = `${mark}${this.title}`;
-    if (name === this.shownTitle) return;
+    // 자기 창 id(paneId)를 알면 그 창만 고칩니다. 막 나눈 창은 목록에 늦게 들어와, 같은 탭의 다른 대화 창으로 대신하면 그 이름을 덮습니다.
+    const all = panes();
+    const mine = this.pane ? all.find(x => x.pane === this.pane) : all.find(x => x.tab === this.tab && x.mod === "chat");
+    if (name === this.shownTitle && mine?.name === name) return;
     this.shownTitle = name;
-    run("tab.rename", { id: this.tab, name });
-    const pane = panes().find(x => x.tab === this.tab && x.mod === "chat");
-    if (pane && pane.name !== this.title) run("pane.rename", { pane: pane.pane, name: this.title });
+    if (mine && mine.name !== name) run("pane.rename", { pane: mine.pane, name });
+    // 탭의 대화 창 이름을 창 순서대로 잇습니다(자기 창이 아직 목록에 없으면 끝에 둡니다).
+    const names = all.filter(x => x.tab === this.tab && x.mod === "chat").map(x => (x.pane === mine?.pane ? name : x.name || ""));
+    if (!mine) names.push(name);
+    run("tab.rename", { id: this.tab, name: names.length > 1 ? names.filter(Boolean).join(" | ") : name });
   }
 
   // 이 탭을 보고 있지 않을 때만 시스템 알림을 띄웁니다.
   attention(kind) {
-    const mine = panes().find(x => x.tab === this.tab && x.mod === "chat");
+    const mine = this.pane ? panes().find(x => x.pane === this.pane) : panes().find(x => x.tab === this.tab && x.mod === "chat");
     if (window()?.active && mine?.focused) return;
     systemNotify({ tag: `chat-${this.tab ?? this.keys}`, title: this.title, body: kind === "ask" ? "Needs your approval" : "Finished" });
   }
 
   // ---- 그리기 ----
 
-  render() {
+  render(cx) {
+    if (this.panel) return this.panel.render(theme());
+    // 탭을 끌어 다른 탭에 붙이면 이 창의 탭이 바뀝니다. 자기 탭을 다시 잡고 그 탭 이름을 고칩니다.
+    const tab = this.pane ? panes().find(x => x.pane === this.pane)?.tab : null;
+    if (tab && tab !== this.tab) {
+      this.tab = tab;
+      this.shownTitle = null;
+      cx?.timer.after(0, () => this.retitle());
+    }
     const t = theme();
     const mono = settings().font_family ?? "JetBrains Mono";
     const shown = this.entries.slice(-SHOWN);
@@ -298,6 +420,9 @@ export default class Chat extends View {
       .child(image(this.chat.icon).size(15).flex_none())
       .child(div().flex_none().text_size(12.5).font_medium().child(this.chat.name))
       .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(raw(this.folder.replace(home(), "~"))))
+      // 다른 에이전트가 hc send · hc read 로 이 대화를 부를 때 쓰는 터미널 주소 · 이름입니다.
+      .when(Boolean(this.chat.terminal), el => el.child(div().flex_none().px(6).rounded(5).border_1().border_color(t.border)
+        .text_size(11).text_color(t.dim).child(raw(`${this.chat.terminal} · ${this.chat.relay?.name ?? ""}`))))
       .child(chip("model", model, cx => this.openMenu("model", cx)))
       .child(chip("mode", mode, cx => this.openMenu("mode", cx)))
       .child(chip("history", "Previous chats", cx => this.openMenu("history", cx)))
@@ -312,11 +437,21 @@ export default class Chat extends View {
       .border_b_1().border_color(t.border).bg(t.popover).text_size(12.5);
     if (items === null) return list.child(div().px(8).py(5).text_color(t.dim).child("Loading…"));
     if (!items.length) return list.child(div().px(8).py(5).text_color(t.dim).child("No previous conversations in this folder"));
-    return list.children(items.map((item, i) => h_flex().id(`menu-${i}`).h(28).px(8).gap(8).items_center().rounded(6).flex_none().cursor_pointer()
-      .hover(s => s.bg(t.selected)).on_click((_e, cx) => this.pick(kind, item, cx))
-      .child(div().w(12).flex_none().text_color(t.accent).child(item.value !== undefined && item.value === current ? "✓" : ""))
-      .child(div().flex_none().max_w(360).truncate().child(kind === "history" ? raw(item.title) : item.label))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(kind === "history" ? when(item.at) : item.description ?? ""))));
+    const check = item => div().w(12).flex_none().text_color(t.accent).child(item.value !== undefined && item.value === current ? "✓" : "");
+    const row = (item, i) => h_flex().id(`menu-${i}`).px(8).gap(8).rounded(6).flex_none().cursor_pointer()
+      .hover(s => s.bg(t.selected)).on_click((_e, cx) => this.pick(kind, item, cx));
+    // 모드 · 모델은 VS Code 메뉴처럼 이름 아래에 설명을 둡니다. 이전 대화는 제목 옆에 때를 둡니다.
+    if (kind !== "history") {
+      return list.children(items.map((item, i) => row(item, i).py(4).items_start()
+        .child(check(item))
+        .child(v_flex().flex_1().min_w(0)
+          .child(div().truncate().child(item.label))
+          .when(Boolean(item.description), el => el.child(div().truncate().text_size(11).text_color(t.dim).child(item.description))))));
+    }
+    return list.children(items.map((item, i) => row(item, i).h(28).items_center()
+      .child(check(item))
+      .child(div().flex_none().max_w(360).truncate().child(raw(item.title)))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(when(item.at)))));
   }
 
   empty(t) {
@@ -351,9 +486,13 @@ export default class Chat extends View {
   entry(e, t, mono) {
     const md = (id, text) => TextView.markdown(`${id}-${e.key}`, text).selectable().raw_html(false);
     switch (e.kind) {
-      case "user":
-        return v_flex().w_full().px(11).py(8).rounded(8).bg(t.raised).border_1().border_color(t.border)
-          .child(md("u", e.text.replace(/\n/g, "  \n")));
+      case "user": {
+        // 다른 에이전트가 보낸 글(<hc from="t3 lead">…</hc>)은 보낸 쪽을 위에 적습니다.
+        const env = envelope(e.text);
+        return v_flex().w_full().px(11).py(8).gap(4).rounded(8).bg(t.raised).border_1().border_color(env ? t.accent : t.border)
+          .when(Boolean(env), el => el.child(div().text_size(11).text_color(t.dim).child(`From ${env.from}`)))
+          .child(md("u", (env?.text ?? e.text).replace(/\n/g, "  \n")));
+      }
       case "assistant":
         return e.text ? div().w_full().child(md("a", e.text)) : null;
       case "thinking":
@@ -432,6 +571,12 @@ export default class Chat extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(hint))
         .child(action));
   }
+}
+
+// hc send 가 감싼 글입니다: <hc from="t3 lead" reach="…">글</hc>
+function envelope(text) {
+  const m = /^<hc from="([^"]*)"[^>]*>\n?([\s\S]*?)\n?<\/hc>\s*$/.exec(String(text ?? "").trim());
+  return m ? { from: m[1], text: m[2] } : null;
 }
 
 function short(text) {

@@ -1897,7 +1897,7 @@ impl AppWindow {
         let want: HashMap<String, Instance> = mods_visible.into_iter().collect();
         for (slot, inst) in want {
             if !self.copies.contains_key(&slot) {
-                let copy = self.load(inst, window, cx);
+                let copy = self.load(&slot, inst, window, cx);
                 if slot.starts_with("float:")
                     && let Some(root) = &copy.root
                 {
@@ -2127,13 +2127,13 @@ impl AppWindow {
         self.folders.get(name).filter(|folder| folder.has_view)
     }
 
-    fn load(&self, inst: Instance, window: &mut Window, cx: &mut Context<Self>) -> Copy {
+    fn load(&self, slot: &str, inst: Instance, window: &mut Window, cx: &mut Context<Self>) -> Copy {
         let mut copy = Copy { inst, id: 0, root: None, _watch: None, error: None };
         let (Some(runtime), Some(folder)) = (&self.runtime, self.view_mod(&copy.inst.name)) else {
             copy.error = Some(format!("no mod folder ~/.config/herdr-app/mods/{}", copy.inst.name));
             return copy;
         };
-        copy.id = mods::prepare_load(&copy.inst);
+        copy.id = mods::prepare_load(&copy.inst, slot);
         self.mod_stamps.borrow_mut().entry(copy.inst.name.clone()).or_insert_with(|| crate::files::mod_stamp(&folder.dir));
         match runtime.try_load(&folder.dir, window, cx) {
             Ok(root) => {
@@ -3201,7 +3201,7 @@ impl AppWindow {
     }
 
     /// A mod as a pane beside the target (a viewer next to the shell).
-    fn split_mod(&mut self, pane: Option<String>, axis: Axis, name: String, props: Value) -> Result<Value, String> {
+    fn split_mod(&mut self, pane: Option<String>, axis: Axis, name: String, props: Value, even: bool) -> Result<Value, String> {
         let target = pane.or_else(|| self.model.focused_pane()).ok_or("no pane to split")?;
         if self.model.tab_of(&target).is_none() {
             return Err(format!("no pane {target:?}"));
@@ -3213,6 +3213,7 @@ impl AppWindow {
         self.require_document(machine.as_deref())?;
         let new = self.model.fresh_id_on("p", machine.as_deref());
         self.model.split_with(&target, axis, Node::block(new.clone(), Content::Mod { name, props }));
+        if even { self.model.even_beside(&new); }
         Ok(json!({ "pane": new }))
     }
 
@@ -3595,6 +3596,11 @@ impl AppWindow {
         let launch = match name {
             "space.new" => {
                 let (title, folder, argv, task) = tab_args();
+                // HERDR 한국어 판: 사람이 연 새 스페이스 · 폴더는 셸 없이 빈 스페이스로 엽니다(dispatch 의 space.new).
+                // 에이전트(argv) · 첫 질문(task) · 첫 탭 이름(tab)을 주거나 스크립트가 부르면 지금처럼 첫 탭을 띄웁니다.
+                if person && argv.is_none() && task.is_none() && Self::arg(args, "tab").is_none() {
+                    return Ok(None);
+                }
                 let focus = Self::focus(args).ok_or("space.new focus is true or false")?;
                 let machine = Self::owned(args, "machine").filter(|m| !m.is_empty());
                 self.prepare_space(title, folder, Self::arg(args, "tab"), argv, task, machine, focus, window)
@@ -3688,6 +3694,21 @@ impl AppWindow {
         let active_ctx = self.model.active_tab().map(|c| c.id.clone());
         match name {
             // ---- spaces
+            // HERDR 한국어 판: 사람이 연 새 스페이스 · 폴더입니다(prepare_launch 가 셸을 띄우지 않고 넘깁니다).
+            // 폴더는 준 폴더, 없으면 그 머신의 지금 창 폴더, 없으면 홈입니다(prepare_space 와 같습니다).
+            "space.new" => {
+                let Some(focus) = Self::focus(a) else { return self.fail("space.new focus is true or false") };
+                let machine = Self::owned(a, "machine").filter(|m| !m.is_empty());
+                let on = machine.as_deref();
+                let here = self.model.focused_pane().and_then(|p| self.model.address_of(&p))
+                    .filter(|addr| addr.split_once('/').map(|(m, _)| m) == on)
+                    .and_then(|addr| self.cwds.get(&addr).cloned());
+                let folder = Self::owned(a, "folder").or(here).unwrap_or_else(|| if on.is_some() { String::new() } else { home() });
+                let id = self.model.fresh_id_on("sp", on);
+                let name = Self::arg(a, "name").unwrap_or_default().trim().to_owned();
+                self.model.add_empty_space(&id, &name, &folder, machine, focus);
+                self.answer(Ok(json!({ "space": id })));
+            }
             "space.close" => {
                 let Some(id) = Self::owned(a, "id").or_else(|| self.model.active.clone()) else { return self.fail("no space to close") };
                 let Some(p) = self.model.space(&id) else { return self.fail(format!("no space {id:?}")) };
@@ -3740,13 +3761,8 @@ impl AppWindow {
             }
             "tab.close" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab to close") };
-                let Some(p) = self.model.space_of(&id) else { return self.fail(format!("no tab {id:?}")) };
-                // The last tab takes its space with it: ask like closing the space.
-                if p.tabs.len() == 1 {
-                    let mut args = json!({ "id": p.id });
-                    args["confirmed"] = a.get("confirmed").cloned().unwrap_or(Value::Null);
-                    return self.dispatch("space.close", &args, person, window, cx);
-                }
+                if self.model.space_of(&id).is_none() { return self.fail(format!("no tab {id:?}")) }
+                // HERDR 한국어 판: 마지막 탭도 탭만 닫고, 스페이스는 빈 채로 남깁니다(본가는 스페이스 닫기를 물었습니다).
                 let (addrs, _) = self.model.remove_tab(&id);
                 self.close_terminals(addrs, cx);
             }
@@ -3755,6 +3771,13 @@ impl AppWindow {
                 let Some(name) = Self::arg(a, "name") else { return self.fail("tab.rename needs name (empty: its number)") };
                 let Some(c) = self.model.tab_mut(&id) else { return self.fail(format!("no tab {id:?}")) };
                 c.name = name.trim().to_owned();
+            }
+            // HERDR 한국어 판: 탭 줄이 탭을 누르면 부릅니다. 끌어서 보이는 탭의 창 가장자리에 놓으면 그 탭의 창을 거기에 붙입니다(pane_drag.rs).
+            "tab.drag" => {
+                let Some(id) = Self::owned(a, "id") else { return self.fail("tab.drag needs id") };
+                if self.model.space_of(&id).is_none() { return self.fail(format!("no tab {id:?}")) }
+                let at = window.mouse_position();
+                self.tab_press(&id, at, cx);
             }
             "tab.move" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab") };
@@ -3810,7 +3833,9 @@ impl AppWindow {
                     Err(error) => return self.fail(error),
                 };
                 let Some(name) = Self::owned(a, "mod") else { return };
-                let r = self.split_mod(Self::owned(a, "pane"), axis, name, a.get("props").cloned().unwrap_or(Value::Null));
+                // HERDR 한국어 판: even 을 주면 새 창이 든 행 · 열의 칸 너비를 같게 맞춥니다.
+                let even = a.get("even").and_then(Value::as_bool).unwrap_or(false);
+                let r = self.split_mod(Self::owned(a, "pane"), axis, name, a.get("props").cloned().unwrap_or(Value::Null), even);
                 self.answer(r);
             }
             "pane.close" => {
@@ -4601,7 +4626,7 @@ impl AppWindow {
             focus.focus(window, cx);
         }
         if layout.is_none() {
-            let copy = self.load(Instance { name, props }, window, cx);
+            let copy = self.load(&slot, Instance { name, props }, window, cx);
             // Popups (menus) are as tall as what's in them; `height` is the most.
             if fit
                 && let Some(root) = &copy.root
@@ -5043,7 +5068,7 @@ impl AppWindow {
             focus.focus(window, cx);
         }
         for (slot, inst, fit) in reopen {
-            let copy = self.load(inst, window, cx);
+            let copy = self.load(&slot, inst, window, cx);
             if fit
                 && let Some(root) = &copy.root
             {
@@ -8577,6 +8602,65 @@ export default class extends View {
                 }
             }
         }));
+    }
+
+    #[test]
+    fn closing_the_last_tab_keeps_its_space() {
+        in_own_process("last_tab_keeps_space");
+    }
+
+    // HERDR 한국어 판: 마지막 탭을 닫으면 확인 없이 탭만 닫고, 스페이스는 빈 채로 남습니다.
+    #[gpui::test]
+    fn last_tab_keeps_space(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("last_tab_keeps_space") {
+            return;
+        }
+        let (view, cx) = open_window(cx, "unused", "", json!({
+            "id": "root", "type": "block", "content": { "tab": "active" }
+        }));
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            this.model.add_space("sp1", "", "/tmp", crate::model::Tab::new("tb1", "", "p1", "t-none"));
+            this.sync(window, cx);
+            // 코어 문서를 거치지 않고 tab.close 처리만 부릅니다(시험에는 코어가 없습니다).
+            this.dispatch("tab.close", &json!({ "id": "tb1" }), true, window, cx);
+            assert!(this.overlays.is_empty(), "no Close space? dialog");
+            assert!(this.model.space("sp1").is_some_and(|p| p.tabs.is_empty()));
+            assert_eq!(this.model.active.as_deref(), Some("sp1"));
+            assert!(this.model.active_tab().is_none());
+            this.sync(window, cx);
+        }));
+        cx.run_until_parked();
+    }
+
+    #[test]
+    fn a_persons_new_space_starts_no_shell() {
+        in_own_process("new_space_without_shell");
+    }
+
+    // HERDR 한국어 판: 사람이 연 새 스페이스 · 폴더는 셸 없이 빈 스페이스로 열고, 스크립트 · 에이전트 시작은 첫 탭을 띄웁니다.
+    #[gpui::test]
+    fn new_space_without_shell(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("new_space_without_shell") {
+            return;
+        }
+        let (view, cx) = open_window(cx, "unused", "", json!({
+            "id": "root", "type": "block", "content": { "tab": "active" }
+        }));
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            let args = json!({ "folder": "/tmp/empty" });
+            assert!(matches!(this.prepare_launch("space.new", &args, true, window), Ok(None)));
+            assert!(matches!(this.prepare_launch("space.new", &args, false, window), Ok(Some(_))));
+            assert!(matches!(this.prepare_launch("space.new", &json!({ "folder": "/tmp/empty", "argv": ["claude"] }), true, window), Ok(Some(_))));
+            // 코어 문서를 거치지 않고 space.new 처리만 부릅니다(시험에는 코어가 없습니다).
+            this.dispatch("space.new", &args, true, window, cx);
+            let space = this.model.active_space().expect("the new space is shown");
+            assert_eq!(space.folder, "/tmp/empty");
+            assert!(space.tabs.is_empty() && space.active.is_none());
+            this.sync(window, cx);
+        }));
+        cx.run_until_parked();
     }
 
     #[test]
