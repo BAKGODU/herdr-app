@@ -42,8 +42,8 @@
   - `defaults/frame/settings/pages/look.js` 의 `LANGUAGES` 와 `languagePicker`
   - `src/macos.rs` 의 `tr(...)`
   - `src/window.rs` 의 `render_update_pill` 과 `apply_look`(언어가 바뀌면 메뉴 막대를 다시 만듦)
-- `README.md` 는 한국어 판 소개라 본가 README 로 덮지 않습니다.
-  - 본가 README 의 변경은 `README.en.md` 에 옮기고, `README.ko.md` 번역도 맞춥니다.
+- `README.md` 는 한국어 판 소개와 본가 사용법 번역이라 본가 README 로 덮지 않습니다.
+  - 본가 README 의 변경은 `README.en.md` 에 옮기고, `README.md` 의 번역 절도 맞춥니다.
 
 <br>
 
