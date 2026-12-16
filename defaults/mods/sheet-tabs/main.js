@@ -1,6 +1,6 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
+import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, home } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
@@ -19,6 +19,19 @@ function label(tab, lead) {
   const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
   const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
   return (tab.name === prog || !tab.named) && telling ? live : base;
+}
+
+// HERDR 한국어 판: 그룹 탭 이름입니다(창 머리 sheet-pane 의 label 과 같음). 터미널 주소("t16")는 이름으로 쓰지 않습니다.
+function paneLabel(p) {
+  const title = p.title && p.title !== p.terminal && !/^t\d+$/.test(p.title) ? p.title : null;
+  return p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "terminal";
+}
+
+// HERDR 한국어 판: 홈 아래 폴더는 ~ 로 줄여 씁니다.
+function folderOf(cwd) {
+  if (!cwd) return "";
+  const h = home();
+  return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
 }
 
 // Black or white text, whichever reads better on a program's background.
@@ -61,6 +74,9 @@ export default class Tabs extends View {
     // HERDR 한국어 판: 탭을 끄는 중인지와 놓으면 들어갈 자리(탭 줄의 0 ~ 탭 수)입니다.
     this.dragging = false;
     this.dropAt = null;
+    // HERDR 한국어 판: 마우스가 올라간 그룹 탭과, 창을 끄는 동안 알린 놓을 자리({ pane, after })입니다.
+    this.hoverPane = null;
+    this.paneDrop = null;
     this.scroll = ScrollHandle.new();
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
     this.shown = [];
@@ -242,6 +258,22 @@ export default class Tabs extends View {
     cx?.notify();
   }
 
+  // HERDR 한국어 판: 창을 끄는 동안 포인터 아래의 그룹 탭과 그 앞 · 뒤를 앱에 알립니다(pane.drop_at). 놓으면 그 자리로 옮깁니다.
+  overPane(pane, after, cx) {
+    if (this.paneDrop?.pane === pane && this.paneDrop.after === after) return;
+    this.paneDrop = { pane, after };
+    run("pane.drop_at", { pane, after });
+    cx.notify();
+  }
+
+  // 포인터가 탭 줄을 나가면 알린 자리를 지웁니다(그대로 두면 다른 곳에 놓아도 그 자리로 옮겨짐).
+  leavePane(cx) {
+    if (!this.paneDrop) return;
+    this.paneDrop = null;
+    run("pane.drop_at", {});
+    cx.notify();
+  }
+
   render(cx) {
     const t = theme();
     if (this.menu) return this.renderMenu(t);
@@ -250,6 +282,15 @@ export default class Tabs extends View {
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
     const allPanes = panes();
+    // HERDR 한국어 판: 스페이스에 탭이 하나뿐이고 나누지 않았으면(panes() 의 alone) 창 머리 대신 이 줄이 그 그룹의 탭을 그립니다.
+    const members = allPanes.filter(p => p.tab === selected && p.alone).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const alone = members.length > 0;
+    const current = alone ? members.find(o => o.shown) ?? members[0] : null;
+    const paneDragging = allPanes.some(p => p.dragging);
+    if (!paneDragging && this.paneDrop) this.paneDrop = null;
+    // 탭 줄이 보이는 것으로 맞추는 칸입니다: 그룹 탭이면 보이는 창, 아니면 고른 탭입니다.
+    const scrollKey = alone ? current.pane : selected;
+    const scrollAt = alone ? members.indexOf(current) : active;
     const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
     rememberWidth(root, sidebar);
     this.syncSidebar(sidebar);
@@ -261,10 +302,10 @@ export default class Tabs extends View {
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? Math.max(0, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
       : 0;
-    if (selected !== this.selected || active !== this.selectedIndex) {
-      this.selected = selected;
-      this.selectedIndex = active;
-      if (active >= 0) this.scroll.scroll_to_item(active);
+    if (scrollKey !== this.selected || scrollAt !== this.selectedIndex) {
+      this.selected = scrollKey;
+      this.selectedIndex = scrollAt;
+      if (scrollAt >= 0) this.scroll.scroll_to_item(scrollAt);
     }
     // HERDR 한국어 판: 레이아웃의 panel-body 에 대화 목록(sessions)이 있으면 그 버튼도 둡니다.
     const chats = Boolean(findNode(root, "panel-body")?.children?.some(c => c.id === "sessions"));
@@ -277,7 +318,9 @@ export default class Tabs extends View {
     const left = Math.max(compact ? 4 : 11, lightsPadding);
     const right = compact ? 4 : 12;
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
-    const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
+    // HERDR 한국어 판: 그룹 탭을 그릴 때는 나누기 단추 둘(오른쪽 · 아래)의 자리를 뺍니다.
+    const splitWidth = alone ? 2 * 28 : 0;
+    const tabRoom = rowWidth - left - right - restore - captionWidth - 28 - splitWidth;
     // Keep room for the active tab before giving any of it to the panels.
     // 대화(sessions) 단추는 자리가 모자라면 먼저 뺍니다. 파일 · 변경 사항 단추는 본가와 같은 폭에서 보입니다.
     const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0) + (chats ? 72 : 0);
@@ -295,7 +338,7 @@ export default class Tabs extends View {
     // A full-screen program that paints its own background (black, say) fills the sheet under the
     // active tab: the tab takes that color too, so it still reads as part of the sheet.
     const onSheet = allPanes.filter(p => p.tab === selected);
-    const sheetColor = (onSheet.find(p => p.zoomed) ?? (onSheet.length === 1 ? onSheet[0] : null))?.program_background ?? null;
+    const sheetColor = (alone ? current : onSheet.find(p => p.zoomed) ?? (onSheet.length === 1 ? onSheet[0] : null))?.program_background ?? null;
     const sheetInk = sheetColor && inkOn(sheetColor);
     const closeInk = sheetColor && mix(sheetColor, sheetInk, 0.78);
     const foot = side => svg(`mods/sheet-tabs/foot-${side}.svg`).size(9).absolute().bottom(0).text_color(sheetColor ?? t.background);
@@ -348,6 +391,48 @@ export default class Tabs extends View {
         .when(c.active && !compact, el => el.child(foot("left").left(0)))
         .when(c.active && !compact, el => el.child(foot("right").right(0)));
     };
+    // HERDR 한국어 판: 그룹 탭 하나입니다(창 머리 sheet-pane 의 탭과 같은 동작).
+    // 누르면 그 창을 보이고, 누른 채 끌면 옮기며(pane.drag), 두 번 누르면 이름을 바꿉니다.
+    const groupItem = (o, i) => {
+      const on = o === current;
+      const program = o.program;
+      const name = paneLabel(o);
+      const ink = on ? sheetInk ?? t.foreground : t.muted;
+      const squeeze = on && narrowTab;
+      const closable = on || this.hoverPane === o.pane;
+      const mark = paneDragging && this.paneDrop?.pane === o.pane ? this.paneDrop : null;
+      const tab = h_flex().id(`gtab-${o.pane}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(9).items_center().flex_none().text_size(12.5)
+        .when(on, el => el.bg(sheetColor ?? t.background).font_medium()
+          .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 18))).tooltip(name)))
+        .when(!(on && sheetColor), el => el.hover(s => s.bg(t.hover)))
+        .text_color(ink)
+        .on_hover((hovered, cx) => { this.hoverPane = hovered ? o.pane : this.hoverPane === o.pane ? null : this.hoverPane; cx.notify(); })
+        .on_mouse_down("left", (e, cx) => {
+          cx.stop_propagation();
+          if (e.click_count === 2) { run("pane.rename", { pane: o.pane }); return; }
+          if (!on || !o.focused) run("pane.focus", { pane: o.pane });
+          run("pane.drag", { pane: o.pane });
+        })
+        .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(on ? 1 : 0.6)
+          .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
+        .child(div().min_w(0).max_w(170).truncate().child(name))
+        .when(!squeeze && o.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
+        .when(!squeeze && (o.status === "blocked" || o.status === "done"), el => el.child(div().size(6).rounded(3).bg(t[o.status])))
+        .when(!squeeze, el => el.child(div().id(`gclose-${o.pane}`).flex_none().text_color(closeInk ?? t.dim).hover(s => s.text_color(ink))
+          .when(!closable, el => el.opacity(0))
+          .accessibility_label("Close tab").tooltip("Close tab")
+          .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("pane.close", { pane: o.pane }); }).child(svg("mods/pane/close.svg").size(12))));
+      return h_flex().id(`gtab-slot-${o.pane}`).relative().h(TAB_HEIGHT).items_start().flex_none()
+        .when(on && !compact, el => el.px(9))
+        // 창을 끄는 동안 탭의 왼쪽 반이면 앞, 오른쪽 반이면 뒤를 놓을 자리로 알리고 세로줄로 보입니다.
+        .on_mouse_move((e, cx) => { if (paneDragging) this.overPane(o.pane, e.local_position.x >= e.bounds.width / 2, cx); })
+        .when(Boolean(o.dragging), el => el.opacity(0.5))
+        .when(Boolean(mark), el => el.child(div().absolute().top(6).bottom(0).w(2).rounded(1).bg(t.accent)
+          .when(mark.after, d => d.right(0)).when(!mark.after, d => d.left(0))))
+        .child(tab)
+        .when(on && !compact, el => el.child(foot("left").left(0)))
+        .when(on && !compact, el => el.child(foot("right").right(0)));
+    };
     this.shown = shown;
     const ids = new Set(shown.map(tab => tab.id));
     for (const id of this.widths.keys()) if (!ids.has(id)) this.widths.delete(id);
@@ -388,6 +473,7 @@ export default class Tabs extends View {
         this.rowWidth = width;
         cx.notify();
       })
+      .on_hover((hovered, cx) => { if (!hovered) this.leavePane(cx); })
       .on_window_mouse_move((e, cx) => {
         if (e.pressed_button === "left") return;
         const was = this.dragging;
@@ -404,18 +490,30 @@ export default class Tabs extends View {
       .when(hiddenLeft.length > 0, el => el.child(more("left", hiddenLeft)))
       .child(div().relative().flex_initial().min_w(0).h_full()
         .child(h_flex().id("tab-scroll").h_full().items_end().overflow_x_scroll().track_scroll(this.scroll)
-          .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } this.measure(cx); })
-          // HERDR 한국어 판: 탭은 창 머리의 그룹 탭 줄로 고릅니다. 스페이스에 Herdr 탭이 둘 이상일 때만 여기에 탭 칸을 둡니다.
-          .children(shown.length > 1 ? shown.map(item) : []))
+          .on_size_change((_size, cx) => { if (scrollAt >= 0) { this.scroll.scroll_to_item(scrollAt); cx.notify(); } this.measure(cx); })
+          // HERDR 한국어 판: 하나뿐인 탭을 나누지 않았으면 그 그룹의 탭을, Herdr 탭이 둘 이상이면 Herdr 탭을 둡니다.
+          // 나눈 탭 하나면 여기는 비고, 칸마다 창 머리가 그룹 탭을 그립니다.
+          .children(alone ? members.map(groupItem) : shown.length > 1 ? shown.map(item) : []))
         .when(hiddenLeft.length > 0, el => el.child(fade("left")))
         .when(hiddenRight.length > 0, el => el.child(fade("right"))))
       .when(hiddenRight.length > 0, el => el.child(more("right", hiddenRight)))
-      // HERDR 한국어 판: 탭이 하나면 + 는 창 머리의 그룹 탭 줄 끝에 있습니다. 여기에는 탭이 없거나(빈 스페이스) 여럿일 때만 둡니다.
-      .when(shown.length !== 1, el => el.child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
+      // HERDR 한국어 판: 나눈 탭 하나면 + 는 창 머리의 그룹 탭 줄 끝에 있습니다. 여기에는 그룹 탭을 그릴 때, 탭이 없거나(빈 스페이스) 여럿일 때 둡니다.
+      .when(shown.length !== 1 || alone, el => el.child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))))
-      // HERDR 한국어 판: 탭 뒤 빈자리로 끌면 맨 끝이 들어갈 자리입니다.
-      .child(div().id("tab-row-end").flex_1().h_full().on_mouse_move((e, cx) => this.dragOver(shown.length, shown, e, cx)))
+      // HERDR 한국어 판: 탭 뒤 빈자리로 끌면 맨 끝이 들어갈 자리입니다. 그룹 탭을 그릴 때는 보이는 창의 폴더 · 브랜치를 둡니다(창 머리에 있던 것).
+      .child(div().id("tab-row-end").flex_1().min_w(0).h_full().flex().items_end()
+        .on_mouse_move((e, cx) => {
+          if (alone && paneDragging) this.overPane(members[members.length - 1].pane, true, cx);
+          else this.dragOver(shown.length, shown, e, cx);
+        })
+        .when(alone && Boolean(current?.cwd), el => el.child(h_flex().h(TAB_HEIGHT).flex_1().min_w(0).px(8).items_center().justify_end()
+          .text_size(12).text_color(t.dim).child(div().min_w(0).truncate()
+            .child(current.branch ? `${folderOf(current.cwd)} · ${current.branch}` : folderOf(current.cwd))))))
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
+        // HERDR 한국어 판: 그룹 탭을 그릴 때는 창 머리에 있던 나누기 단추를 여기에 둡니다.
+        .when(alone, el => el
+          .child(button("split-right", svg("mods/pane/split-right.svg").size(14), "Split right", () => run("pane.split", { direction: "right", pane: current.pane })))
+          .child(button("split-down", svg("mods/pane/split-down.svg").size(14), "Split down", () => run("pane.split", { direction: "down", pane: current.pane }))))
         .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
         .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
         .when(chatButton, el => el.child(panelButton("sessions", "Chats", "mods/chat/chats.svg")))

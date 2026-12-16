@@ -594,6 +594,9 @@ The tab block says how each pane of the shown tab is wrapped:
   drawn over the terminal so the terminal never resizes. The shipped `pane`
   mod keeps its divider on the terminal-facing edge and reads the frame
   position from `layout()`.
+- `hide_alone: true` on the header skips it while its space has one tab and
+  that tab isn't split (one pane or one group); `panes()[i].alone` is then true
+  and the tab bar mod draws that group's tabs instead.
 - `lone: true` frames a tab's only pane too (default: only when split).
   Set `"focus_lone": false` in the pane frame to keep the regular border
   when the tab has one pane or a pane is zoomed. The header and the rest
@@ -789,9 +792,10 @@ The main ones:
   that exits with a nonzero code within two seconds of launch shows an error
   toast with its exit code and last output lines. Or `tab.new {name?, space?, mod,
   props?, focus?}` for a tab whose only pane is a mod (a file, a board; split a shell
-  in beside it like any tab); with `group: true` either kind instead joins the
-  focused pane's group in the shown tab as a group tab (panes()[i].group; a group's
-  panes share one place and one is shown), `tab.close {id?, confirmed?}` (the space stays,
+  in beside it like any tab). Either kind joins the focused pane's group in that
+  space's selected tab as a group tab by default (panes()[i].group; a group's panes
+  share one place and one is shown), so a space keeps one tab; `group: false` makes a
+  separate tab. `tab.close {id?, confirmed?}` (the space stays,
   even with no tab left),
   `tab.rename {id?, name}` ("": its number again), `tab.move {id?, index | by}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping),
   `tab.select {index | id}`, `tab.next`, `tab.prev`,
@@ -813,9 +817,9 @@ The main ones:
   `pane.zoom {pane?}`, `pane.focus {pane | terminal}`, `pane.go {direction}`,
   `pane.drag {pane?}` (a pane header's group tab press: dropped on another pane's header
   or middle, it joins that pane's group; on an edge, it moves beside that pane's group;
-  on an edge of its own pane, it leaves its group there), `pane.drop_at {pane, after?}`
-  (while dragging, the group tab the header's pointer is over and its side; released
-  on a header, the dragged pane or tab goes there),
+  on an edge of its own pane, it leaves its group there), `pane.drop_at {pane?, after?}`
+  (while dragging, the group tab the pointer is over and its side; released on a
+  header or the tab bar, the dragged pane or tab goes there; no pane forgets it),
   `pane.swap {pane?, direction | target}`, `pane.rename {pane?, name}` ("": unnamed
   again; `panes()[i].name`, kept with its tab), `pane.resize {direction, pane?, px?}` (moves
   the nearest border along that axis by px, default 40, as a drag would; a keyboard

@@ -274,6 +274,10 @@ pub struct Header {
     /// Paint the program's background under the header when one is resolved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub program_background: bool,
+    /// HERDR 한국어 판: 스페이스에 탭이 하나뿐이고 그 탭을 나누지 않았으면 이 머리를 그리지 않습니다.
+    /// 그때는 맨 위 탭 줄(sheet-tabs)이 그 그룹의 탭을 그립니다(`panes()` 의 `alone`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hide_alone: bool,
 }
 
 impl Header {
@@ -890,6 +894,18 @@ impl Node {
             }
         }
         true
+    }
+
+    /// HERDR 한국어 판: 탭을 나누지 않았는지입니다. 창 하나나 그룹(겹친 칸) 하나만 보이면 참입니다(숨긴 갈래는 세지 않음).
+    pub fn single_unit(&self) -> bool {
+        match &self.kind {
+            Kind::Row { children } | Kind::Column { children } => {
+                let mut shown = children.iter().filter(|c| !c.hidden);
+                matches!((shown.next(), shown.next()), (Some(only), None) if only.single_unit())
+            }
+            Kind::Stack { .. } => true,
+            _ => self.is_pane(),
+        }
     }
 
     /// HERDR 한국어 판: 탭 안에서 창 묶음(그룹)은 겹친 칸(stack)입니다. `id` 의 바로 위가 겹친 칸이면 그 그룹을 줍니다.

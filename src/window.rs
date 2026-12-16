@@ -1573,7 +1573,7 @@ impl AppWindow {
         if self.shows_tab()
             && let Some(c) = self.model.active_tab()
         {
-            let header = self.pane_frame().and_then(|f| f.style.header.as_ref()).and_then(|h| match &h.content {
+            let header = self.pane_frame().and_then(|f| f.header()).and_then(|h| match &h.content {
                 HeaderContent::Mod { name, props } => Some((name.clone(), props.clone())),
                 HeaderContent::Builtin(_) => None,
             });
@@ -2265,9 +2265,12 @@ impl AppWindow {
         let focused_pane = if block.is_some() { None } else { m.focused_pane() };
         let mut agents = Vec::new();
         let mut panes = Vec::new();
+        // HERDR 한국어 판: 레이아웃의 창 머리가 hide_alone 이면, 하나뿐이고 나누지 않은 탭의 창은 머리 없이 그려집니다(맨 위 탭 줄이 그룹 탭을 그림).
+        let hide_alone = self.pane_style().and_then(|s| s.header.as_ref()).is_some_and(|h| h.hide_alone);
         for pr in &m.spaces {
             for (ci, ctx) in pr.tabs.iter().enumerate() {
                 let visible: Vec<&str> = ctx.shown().visible_blocks().iter().map(|n| n.id.as_str()).collect();
+                let alone = hide_alone && m.alone(ctx);
                 for p in ctx.root.panes() {
                     let focused = m.active.as_deref() == Some(pr.id.as_str()) && focused_pane.as_deref() == Some(p.id.as_str());
                     let zoomed = ctx.zoomed.as_deref() == Some(p.id.as_str());
@@ -2291,7 +2294,7 @@ impl AppWindow {
                     };
                     // A mod pane: what it shows, no terminal.
                     if let Some(Content::Mod { name, .. }) = p.content() {
-                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id), "group": group, "order": order, "shown": shown, "dragging": dragging }));
+                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id), "group": group, "order": order, "shown": shown, "dragging": dragging, "alone": alone }));
                         // HERDR 한국어 판: 대화 탭은 그 대화를 돌리는 중계 터미널의 상태로 에이전트 목록에 올립니다.
                         if let Some(addr) = m.relays.get(&p.id)
                             && let Some(status) = m.status(addr)
@@ -2310,7 +2313,7 @@ impl AppWindow {
                         "cwd": self.cwds.get(addr), "branch": m.folder_info.get(addr).and_then(|f| f.branch.clone()),
                         "status": m.status(addr), "app": a.and_then(|a| a.app.clone()), "program": self.program(addr),
                         "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id),
-                        "group": group, "order": order, "shown": shown, "dragging": dragging,
+                        "group": group, "order": order, "shown": shown, "dragging": dragging, "alone": alone,
                     }));
                     let Some(status) = m.status(addr) else { continue };
                     agents.push(agent(addr, status, title.unwrap_or_default()));
@@ -3146,6 +3149,10 @@ impl AppWindow {
                 if !self.model.add_to_group(&target, block, focus) {
                     return Err("the target pane changed during launch".into());
                 }
+                // HERDR 한국어 판: 다른 스페이스의 그룹에 넣었어도 focus 면 새 탭처럼 그 스페이스와 탭을 보입니다.
+                if focus {
+                    self.model.select_tab(&tab);
+                }
                 json!({ "space": space, "tab": tab, "pane": pane, "terminal": address })
             }
         };
@@ -3195,7 +3202,7 @@ impl AppWindow {
             .and_then(|a| self.cwds.get(&a).cloned());
         let folder = folder.or_else(here).unwrap_or_else(|| if on.is_some() { String::new() } else { home() });
         let (space, ctx, pane) = (self.model.fresh_id_on("sp", on), self.model.fresh_id_on("tb", on), self.model.fresh_id_on("p", on));
-        let size = self.initial_size(&Tab::new(&ctx, "", &pane, "").root, &pane, window);
+        let size = self.initial_size(&Tab::new(&ctx, "", &pane, "").root, &pane, 1, window);
         TerminalLaunch {
             target: LaunchTarget::Space {
                 name: name.trim().to_owned(),
@@ -3216,7 +3223,8 @@ impl AppWindow {
         let folder = folder.unwrap_or_else(|| self.folder_for(&space));
         let on = self.machine_of(&space);
         let (ctx, pane) = (self.model.fresh_id_on("tb", on.as_deref()), self.model.fresh_id_on("p", on.as_deref()));
-        let size = self.initial_size(&Tab::new(&ctx, "", &pane, "").root, &pane, window);
+        let tabs = self.model.space(&space).map_or(0, |p| p.tabs.len()) + 1;
+        let size = self.initial_size(&Tab::new(&ctx, "", &pane, "").root, &pane, tabs, window);
         Ok(TerminalLaunch {
             target: LaunchTarget::Tab { name: name.trim().to_owned() },
             argv: Self::agent_argv(argv, task, on.as_deref()),
@@ -3224,17 +3232,19 @@ impl AppWindow {
         })
     }
 
-    /// HERDR 한국어 판: `tab.new` 의 group 이 가리키는 창입니다. 보이는 스페이스(또는 그 스페이스를 준 경우)의 보이는 탭에서 초점이 있는 창이고, 없으면 새 탭으로 엽니다.
-    /// 사람이 연 새 탭(⌘T · 메뉴)은 group 을 주지 않아도 그룹에 넣습니다(VS Code 처럼 지금 편집기 그룹에 새 탭).
-    fn group_target(&self, args: &Value, person: bool) -> Option<String> {
-        if !args.get("group").and_then(Value::as_bool).unwrap_or(person) {
+    /// HERDR 한국어 판: `tab.new` 의 group 이 가리키는 창입니다. 그 스페이스(주지 않으면 보이는 스페이스)의 고른 탭에서 초점이 있는 창이고, 탭이 없으면 새 탭으로 엽니다.
+    /// group 을 주지 않아도 그룹에 넣습니다(VS Code 처럼 지금 편집기 그룹에 새 탭). 스페이스마다 Herdr 탭을 하나로 두어, 맨 위 탭 줄이 그 그룹의 탭을 그립니다.
+    /// 따로 Herdr 탭을 만들 때만 group: false 를 줍니다.
+    fn group_target(&self, args: &Value) -> Option<String> {
+        if !args.get("group").and_then(Value::as_bool).unwrap_or(true) {
             return None;
         }
-        let space = self.model.active_space()?;
-        if Self::arg(args, "space").is_some_and(|s| s != space.id) {
-            return None;
-        }
-        self.model.focused_pane()
+        let space = match Self::arg(args, "space") {
+            Some(id) => self.model.space(id)?,
+            None => self.model.active_space()?,
+        };
+        let tab = space.active_tab()?;
+        tab.focused_pane().or_else(|| tab.root.panes().first().map(|p| p.id.clone()))
     }
 
     /// HERDR 한국어 판: 새 터미널을 `target` 창의 그룹에 탭으로 넣을 준비입니다. 폴더는 새 탭과 같게 고릅니다.
@@ -3247,7 +3257,8 @@ impl AppWindow {
         let on = self.machine_of(&space);
         let pane = self.model.fresh_id_on("p", on.as_deref());
         // 새 창은 그룹의 보이는 창과 같은 자리라 크기도 같습니다.
-        let size = self.model.tab(&ctx).and_then(|t| self.initial_size(&t.root, &target, window));
+        let tabs = self.model.space(&space).map_or(1, |p| p.tabs.len());
+        let size = self.model.tab(&ctx).and_then(|t| self.initial_size(&t.root, &target, tabs, window));
         Ok(TerminalLaunch {
             target: LaunchTarget::Group { target, name: name.trim().to_owned() },
             argv: Self::agent_argv(argv, task, on.as_deref()),
@@ -3272,6 +3283,10 @@ impl AppWindow {
             return Err(format!("no pane {target:?}"));
         }
         let tab = self.model.tab_of(&pane).map(|t| t.id.clone());
+        // HERDR 한국어 판: 다른 스페이스의 그룹에 넣었어도 focus 면 새 탭처럼 그 스페이스와 탭을 보입니다.
+        if focus && let Some(tab) = &tab {
+            self.model.select_tab(tab);
+        }
         Ok(json!({ "space": space, "tab": tab, "pane": pane }))
     }
 
@@ -3319,7 +3334,7 @@ impl AppWindow {
         let anchor = root.group_of(&target).map(|g| g.id.clone()).unwrap_or_else(|| target.clone());
         root.split(&anchor, axis, Node::block(new.clone(), Content::Terminal { terminal: String::new() }), "initial-size".into());
         let size = self.model.active_tab().filter(|tab| tab.id == ctx)
-            .and_then(|_| self.initial_size(&root, &new, window));
+            .and_then(|_| self.initial_size(&root, &new, self.model.space(&space).map_or(1, |p| p.tabs.len()), window));
         Ok(TerminalLaunch {
             target: LaunchTarget::Split { target, axis },
             machine: on, space, tab: ctx, pane: new, focus: true, argv, cwd, follow, size,
@@ -3735,7 +3750,7 @@ impl AppWindow {
                 let (title, folder, argv, task) = tab_args();
                 let focus = Self::focus(args).ok_or("tab.new focus is true or false")?;
                 // HERDR 한국어 판: group 이면 보이는 탭의 초점 창 그룹에 탭으로 넣습니다.
-                if let Some(target) = self.group_target(args, person) {
+                if let Some(target) = self.group_target(args) {
                     self.prepare_group(target, title, folder, argv, task, focus, window)?
                 // A person's new tab with no space open starts one.
                 } else if person && args.get("space").is_none() && self.model.active_space().is_none() {
@@ -3887,7 +3902,7 @@ impl AppWindow {
                 let Some(m) = Self::owned(a, "mod") else { return };
                 let props = a.get("props").cloned().unwrap_or(Value::Null);
                 // HERDR 한국어 판: group 이면 보이는 탭의 초점 창 그룹에 탭으로 넣습니다.
-                let r = match self.group_target(a, person) {
+                let r = match self.group_target(a) {
                     Some(target) => self.new_mod_in_group(&target, name, m, props, focus),
                     None => self.new_mod_tab(Self::owned(a, "space"), name, m, props, focus),
                 };
@@ -4017,10 +4032,10 @@ impl AppWindow {
             }
             // HERDR 한국어 판: 끄는 동안 창 머리가 포인터 아래의 그룹 탭과 그 앞 · 뒤를 알립니다. 놓으면 그 자리에 들어갑니다.
             "pane.drop_at" => {
-                let Some(pane) = Self::owned(a, "pane") else { return self.fail("pane.drop_at needs pane") };
+                // HERDR 한국어 판: pane 이 없으면 알린 자리를 지웁니다(맨 위 탭 줄에서 포인터가 나갈 때).
                 let after = a.get("after").and_then(Value::as_bool).unwrap_or(true);
                 if self.pane_drag.is_some() {
-                    self.pane_drop_at = Some((pane, after));
+                    self.pane_drop_at = Self::owned(a, "pane").map(|pane| (pane, after));
                 }
             }
             "pane.zoom" => {
@@ -5366,7 +5381,8 @@ impl AppWindow {
     /// The shown tab block's pane frame, if its panes are framed now: when
     /// the tab is split, or always with `lone`.
     fn pane_frame(&self) -> Option<pane_size::TabFrame<'_>> {
-        pane_size::TabFrame::for_tab(self.pane_style()?, self.model.active_tab()?)
+        let tab = self.model.active_tab()?;
+        pane_size::TabFrame::for_tab(self.pane_style()?, tab, self.model.alone(tab))
     }
 
     fn sync_terminal_padding(&self, cx: &mut Context<Self>) {
@@ -5481,7 +5497,7 @@ impl AppWindow {
         if let Some(v) = veil {
             body = body.child(veil_layer(v));
         }
-        let Some(h) = &f.header else { return finish(el.child(body)) };
+        let Some(h) = frame.header() else { return finish(el.child(body)) };
         let mut head = div().flex_none().h(settings::z(pane_size::header_height(h))).w_full().flex();
         if h.program_background && f.radius.unwrap_or(0.) == 0. && n.radius.unwrap_or(0.) == 0.
             && let Some(term) = self.pane_term(&n.id)
@@ -5610,7 +5626,7 @@ impl AppWindow {
                 }
             }
         };
-        let row = frame.and_then(|f| f.style.header.as_ref()).filter(|h| !h.bottom() && !h.hover()).map(pane_size::header_height);
+        let row = frame.and_then(|f| f.header()).filter(|h| !h.bottom() && !h.hover()).map(pane_size::header_height);
         let el = el.children(self.render_floats(n, cx)).children(self.pane_grip(&n.id, row, cx));
         match own_cover {
             Some(cover) => cover.wrap(el),
@@ -5662,7 +5678,7 @@ impl AppWindow {
                 let body = match self.model.active_tab() {
                     Some(tab) => {
                         let style = self.pane_style();
-                        let frame = style.and_then(|style| pane_size::TabFrame::for_tab(style, tab));
+                        let frame = style.and_then(|style| pane_size::TabFrame::for_tab(style, tab, self.model.alone(tab)));
                         let tab_scope = match (pane.as_ref(), style) {
                             (Some(pane), Some(style)) if std::ptr::eq(pane, style) => scope.for_tab(n, &tab.root, style),
                             _ => scope,
@@ -9381,22 +9397,35 @@ export default class extends View {
         }));
         assert_eq!(shown(cx), ("s1".into(), "a".into()));
 
-        let here = new_tab(json!({ "space": "s1", "mod": "board", "focus": false }), cx);
+        let here = new_tab(json!({ "space": "s1", "mod": "board", "focus": false, "group": false }), cx);
         assert_eq!(here["space"], "s1", "{here}");
         assert_eq!(shown(cx), ("s1".into(), "a".into()));
         let s1_tabs = cx.update(|_, cx| view.read_with(cx, |this, _| this.model.space("s1").unwrap().tabs.len()));
         assert_eq!(s1_tabs, 2);
-        let refused = new_tab(json!({ "space": "s1", "mod": "board", "focus": "false" }), cx);
+        let refused = new_tab(json!({ "space": "s1", "mod": "board", "focus": "false", "group": false }), cx);
         assert!(refused["error"].as_str().is_some_and(|e| e.contains("true or false")), "{refused}");
-        let there = new_tab(json!({ "space": "s2", "mod": "board", "focus": false }), cx);
+        let there = new_tab(json!({ "space": "s2", "mod": "board", "focus": false, "group": false }), cx);
         assert_eq!(there["space"], "s2", "{there}");
         assert_eq!(shown(cx), ("s1".into(), "a".into()));
         let s2_selected = cx.update(|_, cx| view.read_with(cx, |this, _| this.model.space("s2").unwrap().active.clone()));
         assert_eq!(s2_selected.as_deref(), Some("b"), "s2 still opens on its own tab");
 
-        let shown_now = new_tab(json!({ "space": "s2", "mod": "board" }), cx);
+        let shown_now = new_tab(json!({ "space": "s2", "mod": "board", "group": false }), cx);
         let tab = shown_now["tab"].as_str().unwrap().to_owned();
         assert_eq!(shown(cx), ("s2".into(), tab));
+
+        // HERDR 한국어 판: group 을 주지 않으면 그 스페이스의 고른 탭 그룹에 들어가 탭 수가 그대로이고,
+        // focus false 면 보이는 것도 그대로, focus 면 새 탭처럼 그 스페이스와 탭을 보입니다.
+        let tabs = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| view.read_with(cx, |this, _| this.model.space("s1").unwrap().tabs.len()));
+        let before = tabs(cx);
+        let quiet = new_tab(json!({ "space": "s1", "mod": "board", "focus": false }), cx);
+        assert_eq!(quiet["tab"], "a", "{quiet}");
+        assert_eq!(tabs(cx), before);
+        assert_eq!(shown(cx).0, "s2");
+        let loud = new_tab(json!({ "space": "s1", "mod": "board" }), cx);
+        assert_eq!(loud["tab"], "a", "{loud}");
+        assert_eq!(tabs(cx), before);
+        assert_eq!(shown(cx), ("s1".into(), "a".into()));
     }
 
     #[test]

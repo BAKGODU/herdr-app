@@ -66,7 +66,7 @@ Move a space to a position (1 = first).
 
 ## `tab.new`
 
-Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). With group true, it joins the focused pane's group in the shown tab as a group tab instead (name is the pane's), or is a new tab when no tab is shown.
+Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). By default it joins the focused pane's group in that space's selected tab as a group tab instead (name is the pane's), so a space keeps one tab; group false makes a separate tab, as does a space with no tab.
 
 | Argument | Required |
 |---|---|
@@ -269,11 +269,11 @@ Start dragging a pane (default: the focused one), as a pane header's group tab d
 
 ## `pane.drop_at`
 
-While a pane or tab is being dragged, where it goes if released now: before or after (after true, the default) that group tab. A pane header's group tabs call it as the pointer moves over them.
+While a pane or tab is being dragged, where it goes if released now: before or after (after true, the default) that group tab; no pane forgets the place. A pane header's group tabs, and the tab bar's when it shows a lone tab's group, call it as the pointer moves over them.
 
 | Argument | Required |
 |---|---|
-| `pane` | yes |
+| `pane` | no |
 | `after` | no |
 
 ## `pane.zoom`

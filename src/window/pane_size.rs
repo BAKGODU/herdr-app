@@ -16,19 +16,27 @@ pub(super) fn padding(n: &Node) -> (f32, f32) {
 pub(super) struct TabFrame<'a> {
     pub(super) style: &'a PaneFrame,
     show_focus: bool,
+    /// HERDR 한국어 판: 스페이스의 하나뿐인 탭이고 나누지 않았는지(`Model::alone`). 그때 `hide_alone` 머리는 그리지 않습니다.
+    alone: bool,
 }
 
 impl<'a> TabFrame<'a> {
-    pub(super) fn for_tab(style: &'a PaneFrame, tab: &Tab) -> Option<Self> {
-        Self::new(style, tab.root.panes().len(), tab.shown())
+    pub(super) fn for_tab(style: &'a PaneFrame, tab: &Tab, alone: bool) -> Option<Self> {
+        Self::new(style, tab.root.panes().len(), tab.shown(), alone)
     }
 
-    pub(super) fn new(style: &'a PaneFrame, panes: usize, shown: &Node) -> Option<Self> {
+    pub(super) fn new(style: &'a PaneFrame, panes: usize, shown: &Node, alone: bool) -> Option<Self> {
         let split = panes > 1;
         (style.lone || split).then_some(Self {
             style,
             show_focus: style.focus_lone.unwrap_or(true) || (split && !shown.is_pane()),
+            alone,
         })
+    }
+
+    /// HERDR 한국어 판: 창마다 그리는 머리입니다. `hide_alone` 머리는 하나뿐인 탭을 나누지 않았으면 없습니다.
+    pub(super) fn header(self) -> Option<&'a Header> {
+        self.style.header.as_ref().filter(|h| !(h.hide_alone && self.alone))
     }
 
     pub(super) fn border(self, focused: bool) -> Option<&'a Line> {
@@ -148,7 +156,7 @@ fn pane_size(n: &Node, size: Size<Pixels>, target: &str, frame: Option<TabFrame<
     let mut size = inset(bounds.size, 2.0 * x * zoom, 2.0 * y * zoom);
     if let Some(frame) = frame.filter(|_| n.is_pane()) {
         let border = frame.border(focused.contains(&n.id)).map_or(0.0, |line| line.width) * zoom;
-        let header = frame.style.header.as_ref().filter(|h| !h.hover()).map_or(0.0, header_height) * zoom;
+        let header = frame.header().filter(|h| !h.hover()).map_or(0.0, header_height) * zoom;
         size = inset(size, 2.0 * border, 2.0 * border + header);
     }
     Some(size)
@@ -176,17 +184,17 @@ mod tests {
         let focused = HashSet::from(["a".into()]);
         let inner = |frame: TabFrame<'_>| pane_size(&tab.root, size, "a", Some(frame), &focused, 1.).unwrap();
 
-        let frame = TabFrame::new(&style, 1, tab.shown()).unwrap();
+        let frame = TabFrame::new(&style, 1, tab.shown(), false).unwrap();
         assert!(frame.border(true).is_none());
         assert_eq!(inner(frame), gpui::size(px(100.), px(70.)));
 
         style.border = Some(Line { width: 3., color: "border".into() });
-        let frame = TabFrame::new(&style, 1, tab.shown()).unwrap();
+        let frame = TabFrame::new(&style, 1, tab.shown(), false).unwrap();
         assert_eq!(frame.border(true).unwrap().color, "border");
         assert_eq!(inner(frame), gpui::size(px(94.), px(64.)));
 
         style.focus_lone = None;
-        let frame = TabFrame::new(&style, 1, tab.shown()).unwrap();
+        let frame = TabFrame::new(&style, 1, tab.shown(), false).unwrap();
         assert_eq!(frame.border(true).unwrap().color, "accent");
         assert_eq!(inner(frame), gpui::size(px(94.), px(64.)));
     }
@@ -204,20 +212,41 @@ mod tests {
         let focused = HashSet::from(["a".into()]);
         let inner = |shown: &Node, frame: TabFrame<'_>| pane_size(shown, size, "a", Some(frame), &focused, 1.).unwrap();
 
-        let frame = TabFrame::new(&style, 2, tab.shown()).unwrap();
+        let frame = TabFrame::new(&style, 2, tab.shown(), false).unwrap();
         assert_eq!(frame.border(true).unwrap().color, "accent");
         assert!(frame.border(false).is_none());
         assert_eq!(inner(tab.shown(), frame), gpui::size(px(44.), px(74.)));
 
         tab.zoomed = Some("a".into());
-        let frame = TabFrame::new(&style, 2, tab.shown()).unwrap();
+        let frame = TabFrame::new(&style, 2, tab.shown(), false).unwrap();
         assert!(frame.border(true).is_none());
         assert_eq!(inner(tab.shown(), frame), size);
 
         style.focus_lone = None;
-        let frame = TabFrame::new(&style, 2, tab.shown()).unwrap();
+        let frame = TabFrame::new(&style, 2, tab.shown(), false).unwrap();
         assert_eq!(frame.border(true).unwrap().color, "accent");
         assert_eq!(inner(tab.shown(), frame), gpui::size(px(94.), px(74.)));
+    }
+
+    // HERDR 한국어 판: hide_alone 머리는 하나뿐이고 나누지 않은 탭에서만 빠지고, 그 높이만큼 터미널이 커집니다.
+    #[test]
+    fn a_hide_alone_header_goes_only_while_the_tab_is_alone() {
+        let style: PaneFrame = serde_json::from_value(json!({
+            "lone": true,
+            "header": { "height": 10, "content": { "mod": "pane" }, "hide_alone": true }
+        })).unwrap();
+        let tab = Tab::new("tab", "", "a", "t1");
+        let size = gpui::size(px(100.), px(80.));
+        let focused = HashSet::from(["a".into()]);
+        let inner = |frame: TabFrame<'_>| pane_size(&tab.root, size, "a", Some(frame), &focused, 1.).unwrap();
+
+        let alone = TabFrame::new(&style, 1, tab.shown(), true).unwrap();
+        assert!(alone.header().is_none());
+        assert_eq!(inner(alone), size);
+
+        let shared = TabFrame::new(&style, 1, tab.shown(), false).unwrap();
+        assert!(shared.header().is_some());
+        assert_eq!(inner(shared), gpui::size(px(100.), px(70.)));
     }
 }
 
@@ -235,22 +264,23 @@ pub(super) enum HiddenFit {
 }
 
 impl AppWindow {
-    pub(super) fn initial_size(&self, root: &Node, pane: &str, window: &Window) -> Option<(u16, u16)> {
+    /// HERDR 한국어 판: `tabs` 는 이 탭이 들어간 뒤 그 스페이스의 탭 수입니다(하나뿐이고 나누지 않았으면 머리가 없을 수 있음).
+    pub(super) fn initial_size(&self, root: &Node, pane: &str, tabs: usize, window: &Window) -> Option<(u16, u16)> {
         let focused = root.path_to(pane)?.into_iter().collect();
-        self.displayed_size(root, root.panes().len(), pane, &focused, window)
+        self.displayed_size(root, root.panes().len(), pane, &focused, tabs == 1 && root.single_unit(), window)
     }
 
     /// The grid `pane` gets when `tab` is the one shown.
     pub(super) fn shown_size(&self, tab: &Tab, pane: &str, window: &Window) -> Option<(u16, u16)> {
         let focused = tab.focused_pane().and_then(|f| tab.root.path_to(&f)).unwrap_or_default().into_iter().collect();
-        self.displayed_size(tab.shown(), tab.root.panes().len(), pane, &focused, window)
+        self.displayed_size(tab.shown(), tab.root.panes().len(), pane, &focused, self.model.alone(tab), window)
     }
 
     /// `shown`: the tree on screen; `panes`: how many the tab has (its frame needs more than one, or `lone`).
-    fn displayed_size(&self, shown: &Node, panes: usize, pane: &str, focused: &HashSet<String>, window: &Window) -> Option<(u16, u16)> {
+    fn displayed_size(&self, shown: &Node, panes: usize, pane: &str, focused: &HashSet<String>, alone: bool, window: &Window) -> Option<(u16, u16)> {
         let (context, area) = self.context_area()?;
         let frame = match context.content() {
-            Some(Content::Context { pane: Some(frame), .. }) => TabFrame::new(frame, panes, shown),
+            Some(Content::Context { pane: Some(frame), .. }) => TabFrame::new(frame, panes, shown, alone),
             _ => None,
         };
         let zoom = settings::zoom();

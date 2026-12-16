@@ -260,6 +260,12 @@ impl Model {
         self.spaces.iter().find(|p| p.tabs.iter().any(|c| c.id == node || c.root.find(node).is_some()))
     }
 
+    /// HERDR 한국어 판: 스페이스에 탭이 이것 하나뿐이고 나누지 않았는지입니다.
+    /// 그때 `hide_alone` 머리는 그리지 않고, 맨 위 탭 줄이 그룹 탭을 그립니다.
+    pub fn alone(&self, tab: &Tab) -> bool {
+        self.space_of(&tab.id).is_some_and(|s| s.tabs.len() == 1) && tab.root.single_unit()
+    }
+
     /// The tab holding a node (pane, container).
     pub fn tab_of(&self, node: &str) -> Option<&Tab> {
         self.tabs().find(|c| c.root.find(node).is_some())
@@ -1237,6 +1243,22 @@ mod tests {
         let root = &m.active_tab().unwrap().root;
         assert_eq!(root.find("x6").unwrap().title.as_deref(), Some("notes"));
         assert_eq!(group_ids(&m, "x1"), ["x6", "x1", "x4", "x5", "x2", "x3"]);
+    }
+
+    // HERDR 한국어 판: 스페이스에 탭이 하나이고 창 하나나 그룹 하나만 보이면 alone 입니다(맨 위 탭 줄이 그룹 탭을 그림).
+    #[test]
+    fn a_lone_unsplit_tab_is_alone_until_split_or_joined_by_another_tab() {
+        let mut m = model_with_one();
+        let alone = |m: &Model| m.alone(m.active_tab().unwrap());
+        assert!(alone(&m));
+        assert!(m.add_to_group("x1", pane("x2", "t2"), true));
+        assert!(alone(&m), "a group is still one place");
+        m.split("x2", Axis::Row, "x3", "t3");
+        assert!(!alone(&m), "a split tab has a header per place");
+        assert!(m.join_group("x3", "x1", true));
+        assert!(alone(&m), "the split is gone once its pane joins the group");
+        m.add_tab("p1", Tab::new("c2", "docs", "x4", "t4"));
+        assert!(!alone(&m), "two tabs in the space");
     }
 
     #[test]

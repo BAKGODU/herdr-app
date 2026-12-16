@@ -12,6 +12,8 @@ pub(super) struct PaneDrag {
     target: Option<(String, Option<Edge>)>,
     /// HERDR 한국어 판: 포인터가 창 머리(그룹 탭 줄) 위인지. 그때는 끌기 층이 가리지 않아, 머리가 놓을 자리(pane.drop_at)를 알립니다.
     over_header: bool,
+    /// HERDR 한국어 판: 포인터가 탭의 창 위인지. 창 밖(맨 위 탭 줄 등)에서는 가리지 않아, 탭 줄의 그룹 탭이 놓을 자리를 알립니다.
+    in_panes: bool,
 }
 
 /// The outer quarter of a pane chooses its nearest edge; the middle swaps.
@@ -55,6 +57,13 @@ impl AppWindow {
     pub(super) fn pane_dragging(&self, pane: &str) -> bool {
         self.pane_drag.as_ref().is_some_and(|d| d.moving && (d.pane == pane
             || d.from_tab.as_ref().and_then(|t| self.model.tab(t)).is_some_and(|t| t.root.find(pane).is_some())))
+    }
+
+    /// HERDR 한국어 판: 포인터가 보이는 탭의 창 위인지입니다.
+    fn in_panes(&self, at: Point<Pixels>) -> bool {
+        let Some(tab) = self.model.active_tab() else { return false };
+        let bounds = self.bounds.borrow();
+        tab.shown().visible_blocks().into_iter().filter(|n| n.is_pane()).any(|n| bounds.get(&n.id).is_some_and(|b| b.contains(&at)))
     }
 
     /// HERDR 한국어 판: 포인터 아래의 창 머리(그룹 탭 줄)입니다. 머리가 있는 창만 셉니다(손잡이 줄보다 높은 머리).
@@ -125,7 +134,7 @@ impl AppWindow {
         if self.pane_movable(pane) {
             self.pane_drag = Some(PaneDrag {
                 pane: pane.to_owned(), tab: self.model.active_tab().unwrap().id.clone(), from_tab: None,
-                down: at, moving: false, target: None, over_header: false,
+                down: at, moving: false, target: None, over_header: false, in_panes: false,
             });
             cx.notify();
         }
@@ -141,7 +150,7 @@ impl AppWindow {
         }
         self.pane_drag = Some(PaneDrag {
             pane: String::new(), tab: shown.id.clone(), from_tab: Some(tab.to_owned()),
-            down: at, moving: false, target: None, over_header: false,
+            down: at, moving: false, target: None, over_header: false, in_panes: false,
         });
         cx.notify();
     }
@@ -194,10 +203,13 @@ impl AppWindow {
         d.moving = true;
         let target = self.pane_target(at);
         let over_header = self.header_at(at).is_some();
+        let in_panes = self.in_panes(at);
         let d = self.pane_drag.as_mut().unwrap();
         d.target = target;
         d.over_header = over_header;
-        if !over_header {
+        d.in_panes = in_panes;
+        // 창 밖에서는 맨 위 탭 줄이 알린 자리를 둡니다(탭 줄이 포인터가 나갈 때 지움).
+        if !over_header && in_panes {
             self.pane_drop_at = None;
         }
         // 끌기가 시작되면 mod 들이 panes() 의 dragging 을 보게 다시 알립니다.
@@ -221,6 +233,16 @@ impl AppWindow {
         let Some(d) = self.pane_drag.take() else { return false };
         if d.moving {
             self.publish(cx);
+        }
+        // HERDR 한국어 판: 창 밖(맨 위 탭 줄의 그룹 탭)에 놓았으면 탭 줄이 알린 자리로 그룹 안 순서를 바꿉니다.
+        let in_bar = d.moving && d.from_tab.is_none() && !d.over_header && !self.in_panes(at);
+        if let Some((member, after)) = drop_at.clone().filter(|(p, _)| in_bar && self.model.tab_of(p).is_some_and(|tab| tab.id == d.tab)) {
+            if member != d.pane && self.pane_movable(&d.pane) && self.model.join_group(&d.pane, &member, after) {
+                self.sync(window, cx);
+            }
+            cx.defer_in(window, |this, window, cx| this.restore_focus(window, cx));
+            cx.notify();
+            return true;
         }
         // HERDR 한국어 판: 창 머리(그룹 탭 줄)에 놓았으면 머리가 알린 자리(그 탭의 앞 · 뒤)에, 알린 자리가 없으면 그 그룹의 보이는 탭 뒤에 넣습니다.
         let header_place = match (&target, d.moving && d.over_header) {
@@ -297,7 +319,8 @@ impl AppWindow {
         let this = cx.entity().downgrade();
         // HERDR 한국어 판: 탭을 끄는 중에는 창 위에 있을 때만 가립니다. 탭 줄 위에서는 탭 줄이 놓기를 받습니다.
         // 창 머리 위에서도 가리지 않아, 머리의 그룹 탭이 포인터를 받아 놓을 자리(pane.drop_at)를 알립니다.
-        let covering = self.pane_drag.as_ref().is_some_and(|d| !d.over_header && (d.from_tab.is_none() || d.target.is_some()));
+        // 창을 끌 때도 창 밖(맨 위 탭 줄 등)에서는 가리지 않아, 탭 줄의 그룹 탭이 놓을 자리를 알립니다.
+        let covering = self.pane_drag.as_ref().is_some_and(|d| !d.over_header && (if d.from_tab.is_none() { d.in_panes } else { d.target.is_some() }));
         div().id("pane-drag-layer").absolute().inset_0()
             .when(covering, |d| d.occlude().cursor(CursorStyle::ClosedHand))
             .children(preview).child(canvas(

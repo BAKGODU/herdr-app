@@ -147,7 +147,7 @@ fn initial_pane_size(cx: &mut gpui::TestAppContext) {
             }
             _ => {}
         }
-        let predicted = view.update_in(cx, |this, window, _| this.initial_size(&root, &target, window)).expect(label);
+        let predicted = view.update_in(cx, |this, window, _| this.initial_size(&root, &target, 1, window)).expect(label);
         view.update_in(cx, |this, window, cx| {
             let tab = &mut this.model.spaces[0].tabs[0];
             tab.root = root.clone();
@@ -205,10 +205,10 @@ fn hidden_tabs_follow(cx: &mut gpui::TestAppContext) {
     assert_ne!(fitted, before, "a settled window must size the hidden tab's terminals");
     view.update_in(cx, |this, window, cx| {
         let root = &this.model.tab_of("a").unwrap().root;
-        let before_click = this.initial_size(root, "a", window).unwrap();
+        let before_click = this.initial_size(root, "a", this.model.spaces[0].tabs.len(), window).unwrap();
         this.run("layout.show", serde_json::json!({"id":"click-target"}), window, cx);
         let root = &this.model.tab_of("a").unwrap().root;
-        assert_eq!(this.initial_size(root, "a", window), Some(before_click));
+        assert_eq!(this.initial_size(root, "a", this.model.spaces[0].tabs.len(), window), Some(before_click));
     });
 
     let settings = crate::settings::path();
@@ -217,7 +217,7 @@ fn hidden_tabs_follow(cx: &mut gpui::TestAppContext) {
         this.watched.settings = None;
         this.reload_config(window, cx);
         let root = &this.model.tab_of("a").unwrap().root;
-        assert!(this.initial_size(root, "a", window).is_none(), "a new style cannot use old context bounds");
+        assert!(this.initial_size(root, "a", this.model.spaces[0].tabs.len(), window).is_none(), "a new style cannot use old context bounds");
         this.fit_hidden_tabs(window, cx);
     });
     assert_eq!(dims(cx), fitted);

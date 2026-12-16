@@ -363,7 +363,8 @@
                           "mod": "sheet-pane"
                         },
                         "program_background": true,
-                        "height": 32
+                        "height": 32,
+                        "hide_alone": true
                       }
                     }
                   }
