@@ -234,6 +234,39 @@ export async function codexAccount() {
   }
 }
 
+// HERDR 한국어 판: Claude 세션 이름을 바꿉니다. 터미널 claude 의 /rename 처럼 기록 파일(<id>.jsonl) 끝에 custom-title 줄을 붙이고,
+// 세션 폴더의 custom-title.json 도 씁니다. VS Code Claude 확장은 기록 끝 → 이 파일 → 기록 앞 순서로 이름을 고릅니다.
+// 기록 파일은 수백 MB 가 되기도 해 통째로 다시 쓰지 않고 sh 로 줄만 붙입니다(윈도우는 대화 목록처럼 sh 가 있어야 합니다).
+export async function renameClaude(folder, id, name) {
+  if (!/^[0-9a-f-]{8,}$/i.test(id)) throw new Error(`no session ${id}`);
+  const line = JSON.stringify({ type: "custom-title", customTitle: name, sessionId: id });
+  const script = 'cd "$1" && [ -f "$2.jsonl" ] && printf "%s\\n" "$3" >> "$2.jsonl" && mkdir -p "$2" && printf "%s" "$4" > "$2/custom-title.json"';
+  const r = await exec("sh", ["-c", script, "sh", await claudeDir(folder), id, line, JSON.stringify({ customTitle: name })], { timeout: 10000 });
+  if (r.code !== 0) throw new Error(r.stderr.trim() || `no session ${id}`);
+}
+
+// HERDR 한국어 판: Codex 스레드 이름을 바꿉니다. codex app-server 의 thread/name/set 이 상태 DB(threads.name)를 바꿉니다.
+export async function renameCodex(id, name) {
+  const pid = startProcess("codex", ["app-server"], { cwd: home() });
+  try {
+    writeProcess(pid, JSON.stringify({ id: 1, method: "initialize", params: { clientInfo: { name: "herdr", title: "Herdr", version: "1" }, capabilities: null } }));
+    writeProcess(pid, JSON.stringify({ method: "initialized" }));
+    writeProcess(pid, JSON.stringify({ id: 2, method: "thread/name/set", params: { threadId: id, name } }));
+    for (let i = 0; i < 200; i++) {
+      const line = await readProcess(pid);
+      if (line === null) break;
+      let m;
+      try { m = JSON.parse(line); } catch { continue; }
+      if (m.id !== 2) continue;
+      if (m.error) throw new Error(m.error.message ?? `no thread ${id}`);
+      return;
+    }
+    throw new Error("codex app-server did not answer");
+  } finally {
+    stopProcess(pid);
+  }
+}
+
 // Claude 계정 바꾸기입니다. claude auth login 이 브라우저를 열고, 브라우저에서 로그인을 마치면 끝납니다.
 // 돌려주는 것: { done: Promise<{ ok, error }>, cancel() }. 취소하면 { ok: false, error: null } 입니다.
 export function claudeLogin() {

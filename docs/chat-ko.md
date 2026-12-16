@@ -105,6 +105,13 @@
   - 머리의 `+ Claude` · `+ Codex` 는 그 폴더에 새 대화 탭을 엽니다.
 - **Gemini 대화는 목록에 나오지 않습니다.**
   - 새 Gemini 대화는 새 메뉴 · 명령 팔레트로 엽니다.
+- **줄을 오른쪽 클릭하면 이름 바꾸기 · 옆에 열기 메뉴가 열립니다.**
+  - 이름 바꾸기는 그 줄을 입력 칸으로 바꾸고, Enter 로 저장 · Esc 나 다른 곳 누르기로 그만둡니다.
+  - Claude 는 기록 파일 끝에 `custom-title` 줄(터미널 claude 의 `/rename` 과 같은 꼴)을 붙이고 세션 폴더의 `custom-title.json` 도 씁니다.
+  - VS Code Claude 확장도 기록 끝 → `custom-title.json` 순서로 이름을 읽어, 같은 이름으로 보입니다.
+  - Codex 는 `codex app-server` 를 잠깐 띄워 `thread/name/set` 으로 바꿉니다.
+  - 그 대화가 Herdr 탭에 열려 있으면 탭 · 창 이름도 따라 바뀝니다(`shared.json` 의 `chat.renamed`).
+  - Claude 이름 바꾸기는 `sh` 로 기록 파일에 줄을 붙여, 대화 목록처럼 윈도우에서는 `sh` 가 있어야 합니다.
 - **옆에 열기 · 옆으로 옮기기**
   - 줄에 마우스를 올리면 나오는 `옆에 열기` 는 지금 창 오른쪽에 나눠 엽니다.
   - 그 줄의 창 너비는 VS Code 의 옆에 열기처럼 같게 맞춥니다(`pane.split` 의 `even`).

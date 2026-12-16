@@ -2,11 +2,11 @@
 // 지금 스페이스 폴더의 Claude 세션 · Codex 스레드를 묶음별로 보이고, 누르면 그 대화의 탭으로 갑니다.
 // Claude 묶음 · 보관은 VS Code Claude 확장이 둔 것을 그대로 읽기만 합니다.
 import { div, image } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { spaces, run, openOverlay, layout, home, focused, panes } from "herdr";
+import { v_flex, h_flex, Popup, InputState, Input } from "gpui-base";
+import { spaces, run, openOverlay, layout, home, focused, panes, setShared } from "herdr";
 import { when, raw } from "./common.js";
 import { saved, markMoving } from "./relay.js";
-import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeUsage, claudeLogin, codexLogin } from "./sessions.js";
+import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeUsage, claudeLogin, codexLogin, renameClaude, renameCodex } from "./sessions.js";
 
 // 목록은 30초, 상태(점)는 4초마다 다시 읽습니다. 패널이 보일 때만 읽습니다.
 const LIST_MS = 30000;
@@ -38,6 +38,11 @@ export class SessionPanel {
     this.reading = 0;
     // 계정 바꾸기입니다: 에이전트 → { cancel } (브라우저 로그인을 기다리는 중) 또는 { error }(실패, 잠깐 보입니다).
     this.login = { claude: null, codex: null };
+    // 오른쪽 클릭 메뉴가 열린 줄, 이름을 바꾸는 중인 줄({ key, item, state }), 저장 중인 새 이름(줄 → 이름), 잠깐 보이는 알림입니다.
+    this.menu = null;
+    this.renaming = null;
+    this.titles = new Map();
+    this.notice = null;
     cx.spawn(async cx => {
       for (;;) {
         if (this.shown()) await this.refresh(cx).catch(() => {});
@@ -171,6 +176,64 @@ export class SessionPanel {
     run("tab.new", { mod: "chat", name, props: { agent, folder: this.folder } });
   }
 
+  // ---- 이름 바꾸기 ----
+
+  // 오른쪽 클릭 메뉴의 "이름 바꾸기" 입니다. 그 줄을 입력 칸으로 바꾸고, Enter 로 저장 · Esc 나 다른 곳 누르기로 그만둡니다.
+  startRename(item, key, title, cx) {
+    this.menu = null;
+    const state = InputState.new({ value: title });
+    state.set_selected_range({ start: 0, end: title.length });
+    state.on("submit", (_e, cx) => this.finishRename(cx));
+    state.on("blur", (_e, cx) => { if (this.renaming?.state === state) this.cancelRename(cx); });
+    this.renaming = { key, item, state, title };
+    state.focus();
+    cx.notify();
+  }
+
+  cancelRename(cx) {
+    this.renaming = null;
+    cx.notify();
+  }
+
+  // 새 이름을 줄에 바로 보이고, Claude 는 세션 기록에 · Codex 는 app-server 로 저장합니다. 열린 대화 탭은 chat.renamed 를 보고 제목을 바꿉니다(main.js).
+  finishRename(cx) {
+    const r = this.renaming;
+    if (!r) return;
+    this.renaming = null;
+    const name = r.state.value().trim();
+    if (!name || name === r.title) return cx.notify();
+    const { item, key } = r;
+    this.titles.set(key, name);
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        if (item.kind === "claude") await renameClaude(this.folder, item.id, name);
+        else await renameCodex(item.id, name);
+        setShared("chat.renamed", { key, title: name, at: Date.now() });
+        await this.refresh(cx, true);
+        this.titles.delete(key);
+        cx.notify();
+      } catch (e) {
+        this.titles.delete(key);
+        this.notice = `Could not rename: ${e?.message ?? e}`;
+        cx.notify();
+        await cx.sleep(8000);
+        this.notice = null;
+        cx.notify();
+      }
+    });
+  }
+
+  // 줄의 오른쪽 클릭 메뉴입니다. 밖을 누르면 닫힙니다.
+  menuView(t, item, key, title) {
+    const entry = (id, label, action) => h_flex().id(id).h(28).px(10).items_center().rounded(6).cursor_pointer().text_size(12.5)
+      .hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(label);
+    return v_flex().id(`menu-${key}`).w(180).p(4).rounded(8).border_1().border_color(t.border).bg(t.popover).text_color(t.foreground)
+      .on_mouse_down_out((_e, cx) => { if (this.menu === key) { this.menu = null; cx.notify(); } })
+      .child(entry(`menu-rename-${key}`, "Rename", cx => this.startRename(item, key, title, cx)))
+      .child(entry(`menu-beside-${key}`, "Open beside", cx => { this.menu = null; this.open(item, true); cx.notify(); }));
+  }
+
   toggle(key, cx) {
     this.collapsed.set(key, !this.collapsed.get(key));
     cx.notify();
@@ -193,6 +256,7 @@ export class SessionPanel {
         .child(button("new-claude", "+ Claude", () => this.fresh("claude")))
         .child(button("new-codex", "+ Codex", () => this.fresh("codex")))
         .child(button("reload", "↻", cx => this.refresh(cx, true))))
+      .when(Boolean(this.notice), el => el.child(div().px(12).py(6).flex_none().text_size(11.5).text_color(t.ansi1).child(raw(this.notice))))
       .child(v_flex().id("chat-sessions-list").flex_1().min_h(0).overflow_y_scrollbar().py(4).children(rows))
       .when(this.usage.claude.length + this.usage.codex.length > 0, el => el.child(this.usageView(t)));
   }
@@ -262,14 +326,22 @@ export class SessionPanel {
 
   row(t, item) {
     const key = `${item.kind}:${item.id}`;
+    // 이름을 바꾸는 중이면 줄 대신 입력 칸입니다.
+    if (this.renaming?.key === key) {
+      return h_flex().id(`row-${key}`).h(28).mx(4).px(4).items_center()
+        .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.cancelRename(cx); } })
+        .child(Input.new(this.renaming.state).flex_1().h(24).text_size(12.5));
+    }
+    const title = this.titles.get(key) ?? item.title;
     const here = openInHerdr().get(key);
     const elsewhere = item.kind === "claude" ? this.live.get(item.id) : null;
     const status = here ? this.relays.get(here.name) ?? "idle" : elsewhere?.status ?? null;
     // Herdr 탭과 VS Code · 터미널에 함께 열려 있으면 둘 다 표시합니다.
     const places = [here ? "Tab" : null, elsewhere?.where ?? null].filter(Boolean);
     const hovered = this.hovered === key;
-    return h_flex().id(`row-${key}`).h(28).mx(4).px(8).gap(8).items_center().rounded(6).cursor_pointer()
-      .hover(s => s.bg(t.hover))
+    const row = h_flex().id(`row-${key}`).h(28).mx(4).px(8).gap(8).items_center().rounded(6).cursor_pointer()
+      .hover(s => s.bg(t.hover)).when(this.menu === key, el => el.bg(t.hover))
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu = key; cx.notify(); })
       .on_hover((on, cx) => {
         if (on) this.hovered = key;
         else if (this.hovered === key) this.hovered = null;
@@ -278,7 +350,7 @@ export class SessionPanel {
       .on_click((_e, _cx) => this.open(item, false))
       .child(div().w(12).flex_none().text_size(11).text_color(status === "blocked" ? t.accent : status === "working" ? t.foreground : t.done ?? t.dim)
         .child(DOT[status] ?? ""))
-      .child(div().flex_1().min_w(0).truncate().when(Boolean(item.unread), el => el.font_medium()).child(raw(item.title)))
+      .child(div().flex_1().min_w(0).truncate().when(Boolean(item.unread), el => el.font_medium()).child(raw(title)))
       .when(!hovered, el => el.children(places.map(where => div().flex_none().px(5).rounded(4).border_1()
         .border_color(places.length > 1 ? t.accent : t.border).text_size(10.5).text_color(places.length > 1 ? t.accent : t.dim).child(where))))
       .when(!hovered, el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(when(item.at))))
@@ -286,6 +358,8 @@ export class SessionPanel {
         .text_size(11).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground))
         .on_click((_e, cx) => { cx.stop_propagation(); this.open(item, true); })
         .child(here ? "Move beside" : "Open beside")));
+    // HERDR 한국어 판: 오른쪽 클릭하면 줄 아래에 메뉴(이름 바꾸기 · 옆에 열기)가 열립니다.
+    return Popup.new(`row-menu-${key}`, row).anchor("top_right").when(this.menu === key, el => el.content(this.menuView(t, item, key, title)));
   }
 
   claudeRows(t) {

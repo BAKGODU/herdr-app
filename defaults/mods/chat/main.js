@@ -535,6 +535,14 @@ export default class Chat extends View {
 
   render(cx) {
     if (this.panel) return this.panel.render(theme());
+    // 대화 목록에서 이 대화의 이름을 바꾸면(panel.js 의 chat.renamed) 탭 · 창 이름도 따라 바꿉니다.
+    const renamed = shared("chat.renamed");
+    if (renamed && renamed.at !== this.renamedAt && renamed.key === `${this.chat.kind}:${this.chat.session ?? this.chat.thread}`) {
+      this.renamedAt = renamed.at;
+      this.title = `${this.chat.name}: ${short(renamed.title)}`;
+      this.save();
+      cx?.timer.after(0, () => this.retitle());
+    }
     // 탭을 끌어 다른 탭에 붙이면 이 창의 탭이 바뀝니다. 자기 탭을 다시 잡고 그 탭 이름을 고칩니다.
     const tab = this.pane ? panes().find(x => x.pane === this.pane)?.tab : null;
     if (tab && tab !== this.tab) {
