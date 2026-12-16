@@ -274,6 +274,8 @@ export interface PaneInfo {
   dragging?: boolean;
   /** HERDR ko: its space has one tab and that tab isn't split, and the layout's header has hide_alone: no header is drawn and the tab bar draws the group's tabs. */
   alone?: boolean;
+  /** HERDR ko: on a split tab with lift_to, for the shown pane of a group touching the top edge: where that group spans, from the tab bar block's left edge (unzoomed px). Null otherwise. */
+  lift?: { x: number; w: number } | null;
   /** History scroll for a terminal pane's attached view; null for mod panes / alt-screen. Live. */
   scroll?: PaneScroll | null;
   /** Solid program background as #rrggbb under an opted-in header, including

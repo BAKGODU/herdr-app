@@ -597,6 +597,11 @@ The tab block says how each pane of the shown tab is wrapped:
 - `hide_alone: true` on the header skips it while its space has one tab and
   that tab isn't split (one pane or one group); `panes()[i].alone` is then true
   and the tab bar mod draws that group's tabs instead.
+- `lift_to: "<block id>"` on the header (the tab bar block, `tabs` in the
+  shipped layout) also skips it on a split tab for the panes touching the top
+  edge, while the space has one tab and none is zoomed. Their shown pane gets
+  `panes()[i].lift = { x, w }`: where its group spans, from that block's left
+  edge in unzoomed px, so the tab bar draws each group's tabs above it.
 - `lone: true` frames a tab's only pane too (default: only when split).
   Set `"focus_lone": false` in the pane frame to keep the regular border
   when the tab has one pane or a pane is zoomed. The header and the rest

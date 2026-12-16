@@ -263,7 +263,12 @@ impl Model {
     /// HERDR 한국어 판: 스페이스에 탭이 이것 하나뿐이고 나누지 않았는지입니다.
     /// 그때 `hide_alone` 머리는 그리지 않고, 맨 위 탭 줄이 그룹 탭을 그립니다.
     pub fn alone(&self, tab: &Tab) -> bool {
-        self.space_of(&tab.id).is_some_and(|s| s.tabs.len() == 1) && tab.root.single_unit()
+        self.only_tab(tab) && tab.root.single_unit()
+    }
+
+    /// HERDR 한국어 판: 스페이스에 탭이 이것 하나뿐인지입니다. 그때 `lift_to` 머리는 맨 위에 닿은 칸에서 빠집니다.
+    pub fn only_tab(&self, tab: &Tab) -> bool {
+        self.space_of(&tab.id).is_some_and(|s| s.tabs.len() == 1)
     }
 
     /// The tab holding a node (pane, container).

@@ -364,7 +364,8 @@
                         },
                         "program_background": true,
                         "height": 32,
-                        "hide_alone": true
+                        "hide_alone": true,
+                        "lift_to": "tabs"
                       }
                     }
                   }

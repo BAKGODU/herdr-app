@@ -278,6 +278,10 @@ pub struct Header {
     /// 그때는 맨 위 탭 줄(sheet-tabs)이 그 그룹의 탭을 그립니다(`panes()` 의 `alone`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hide_alone: bool,
+    /// HERDR 한국어 판: 이 id 의 레이아웃 블록(맨 위 탭 줄)이, 스페이스의 하나뿐인 탭에서 탭 영역 맨 위에 닿은 칸들의 탭을 그립니다.
+    /// 그 칸들은 머리를 그리지 않고, `panes()` 의 `lift` 에 그 블록 기준 가로 위치 · 폭이 실립니다. `hide_alone` 도 함께 맡습니다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lift_to: Option<String>,
 }
 
 impl Header {
@@ -906,6 +910,15 @@ impl Node {
             Kind::Stack { .. } => true,
             _ => self.is_pane(),
         }
+    }
+
+    /// HERDR 한국어 판: `id` 가 이 배치의 맨 위에 닿는지입니다. 위아래로 나눈 곳(Column)에서는 보이는 첫 칸만 닿습니다.
+    pub fn touches_top(&self, id: &str) -> bool {
+        let Some(path) = self.path_to(id) else { return false };
+        path.windows(2).all(|pair| match self.find(&pair[0]).map(|n| &n.kind) {
+            Some(Kind::Column { children }) => children.iter().find(|c| !c.hidden).is_some_and(|c| c.id == pair[1]),
+            _ => true,
+        })
     }
 
     /// HERDR 한국어 판: 탭 안에서 창 묶음(그룹)은 겹친 칸(stack)입니다. `id` 의 바로 위가 겹친 칸이면 그 그룹을 줍니다.

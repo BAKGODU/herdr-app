@@ -76,6 +76,9 @@ export default class Tabs extends View {
     this.dropAt = null;
     // HERDR 한국어 판: 마우스가 올라간 그룹 탭과, 창을 끄는 동안 알린 놓을 자리({ pane, after })입니다.
     this.hoverPane = null;
+    // HERDR 한국어 판: 나눈 탭의 칸 구간 중 마우스가 올라간 것과, 오른쪽 단추 묶음의 폭(구간 끝을 자를 때 씀)입니다.
+    this.hoverSeg = null;
+    this.rightWidth = 0;
     this.paneDrop = null;
     this.scroll = ScrollHandle.new();
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
@@ -288,6 +291,12 @@ export default class Tabs extends View {
     const current = alone ? members.find(o => o.shown) ?? members[0] : null;
     const paneDragging = allPanes.some(p => p.dragging);
     if (!paneDragging && this.paneDrop) this.paneDrop = null;
+    // HERDR 한국어 판: 나눈 탭에서 맨 위에 닿은 칸(panes() 의 lift)은 창 머리 대신 이 줄의 그 칸 자리에 그룹 탭을 그립니다.
+    // lift 는 이 줄 기준 가로 자리(x, 폭)이고, 칸의 보이는 창에만 실립니다. 같은 그룹의 다른 창은 그 칸의 탭으로 같이 그립니다.
+    const units = alone ? [] : allPanes.filter(p => p.tab === selected && p.lift).map(p => ({
+      key: p.group ?? p.pane, x: p.lift.x, w: p.lift.w, current: p,
+      members: p.group ? allPanes.filter(o => o.group === p.group).sort((a, b) => (a.order ?? 0) - (b.order ?? 0)) : [p],
+    }));
     // 탭 줄이 보이는 것으로 맞추는 칸입니다: 그룹 탭이면 보이는 창, 아니면 고른 탭입니다.
     const scrollKey = alone ? current.pane : selected;
     const scrollAt = alone ? members.indexOf(current) : active;
@@ -393,11 +402,12 @@ export default class Tabs extends View {
     };
     // HERDR 한국어 판: 그룹 탭 하나입니다(창 머리 sheet-pane 의 탭과 같은 동작).
     // 누르면 그 창을 보이고, 누른 채 끌면 옮기며(pane.drag), 두 번 누르면 이름을 바꿉니다.
-    const groupItem = (o, i) => {
-      const on = o === current;
+    // shown: 그 칸에서 보이는 창, lead: 초점이 그 칸에 있는지(나눈 탭에서 초점 없는 칸의 보이는 탭은 흐리게 씁니다).
+    const groupItem = (o, i, shown = current, lead = true) => {
+      const on = o === shown;
       const program = o.program;
       const name = paneLabel(o);
-      const ink = on ? sheetInk ?? t.foreground : t.muted;
+      const ink = on && lead ? sheetInk ?? t.foreground : t.muted;
       const squeeze = on && narrowTab;
       const closable = on || this.hoverPane === o.pane;
       const mark = paneDragging && this.paneDrop?.pane === o.pane ? this.paneDrop : null;
@@ -432,6 +442,30 @@ export default class Tabs extends View {
         .child(tab)
         .when(on && !compact, el => el.child(foot("left").left(0)))
         .when(on && !compact, el => el.child(foot("right").right(0)));
+    };
+    // HERDR 한국어 판: 나눈 탭의 칸 구간 하나입니다. 그 칸의 그룹 탭, + (그 칸에 새 탭), 마우스를 올리면 나누기 단추를 둡니다.
+    // 왼쪽은 창 단추 · 사이드바 열기 단추 뒤에서, 오른쪽은 패널 · 창 단추 앞에서 자릅니다.
+    const segment = (u) => {
+      const start = Math.max(u.x, left + restore);
+      const end = Math.min(u.x + u.w, (Number.isFinite(rowWidth) ? rowWidth : u.x + u.w) - this.rightWidth - right);
+      if (end - start < 60) return null;
+      const lead = u.members.some(o => o.focused);
+      const last = u.members[u.members.length - 1].pane;
+      const hover = this.hoverSeg === u.key;
+      return h_flex().id(`seg-${u.key}`).absolute().left(start).w(end - start).bottom(0).h(TAB_HEIGHT).items_end().overflow_hidden()
+        .on_hover((hovered, cx) => { this.hoverSeg = hovered ? u.key : this.hoverSeg === u.key ? null : this.hoverSeg; cx.notify(); })
+        // 탭이 없는 빈자리에 놓으면 그 칸의 마지막 탭 뒤입니다.
+        .on_mouse_move((_e, cx) => { if (paneDragging) this.overPane(last, true, cx); })
+        .children(u.members.map((o, i) => groupItem(o, i, u.current, lead)))
+        .child(div().h(TAB_HEIGHT).flex_none().flex().items_center().pl(2)
+          .child(button(`seg-new-${u.key}`, svg("mods/workspace-chrome/plus.svg").size(14), "New tab", () => {
+            if (!lead) run("pane.focus", { pane: u.current.pane });
+            openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 });
+          })))
+        .child(div().flex_1().min_w(0).h_full())
+        .when(hover, el => el.child(h_flex().h(TAB_HEIGHT).flex_none().items_center().pr(2)
+          .child(button(`seg-r-${u.key}`, svg("mods/pane/split-right.svg").size(14), "Split right", () => run("pane.split", { direction: "right", pane: u.current.pane })))
+          .child(button(`seg-d-${u.key}`, svg("mods/pane/split-down.svg").size(14), "Split down", () => run("pane.split", { direction: "down", pane: u.current.pane })))));
     };
     this.shown = shown;
     const ids = new Set(shown.map(tab => tab.id));
@@ -509,7 +543,13 @@ export default class Tabs extends View {
         .when(alone && Boolean(current?.cwd), el => el.child(h_flex().h(TAB_HEIGHT).flex_1().min_w(0).px(8).items_center().justify_end()
           .text_size(12).text_color(t.dim).child(div().min_w(0).truncate()
             .child(current.branch ? `${folderOf(current.cwd)} · ${current.branch}` : folderOf(current.cwd))))))
+      // HERDR 한국어 판: 나눈 탭의 칸 구간들입니다(그 칸의 자리에 겹쳐 그림).
+      .children(units.map(segment).filter(Boolean))
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
+        .on_size_change(({ width }, cx) => {
+          const w = width / settings().zoom;
+          if (Math.abs(w - this.rightWidth) > 0.5) { this.rightWidth = w; cx.notify(); }
+        })
         // HERDR 한국어 판: 그룹 탭을 그릴 때는 창 머리에 있던 나누기 단추를 여기에 둡니다.
         .when(alone, el => el
           .child(button("split-right", svg("mods/pane/split-right.svg").size(14), "Split right", () => run("pane.split", { direction: "right", pane: current.pane })))

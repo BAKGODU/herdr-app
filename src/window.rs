@@ -518,6 +518,9 @@ pub struct AppWindow {
     pane_drag: Option<pane_drag::PaneDrag>,
     /// HERDR 한국어 판: 끄는 동안 창 머리(그룹 탭 줄)가 알려 준 놓을 자리입니다: (그룹 탭 창, 그 뒤인지).
     pane_drop_at: Option<(String, bool)>,
+    /// HERDR 한국어 판: 맨 위 탭 줄이 그리는 칸 자리(`lift_spans`)를 마지막으로 알린 값과, 칸 자리가 바뀌면 한 번 더 그릴지입니다.
+    lift_seen: Vec<(String, f32, f32)>,
+    lift_watch: std::rc::Rc<std::cell::Cell<bool>>,
     pane_grip_hover: Option<String>,
     /// Each pane's top row the grip sits centered in: its top header, else a strip.
     pane_grip_rows: RefCell<HashMap<String, f32>>,
@@ -669,6 +672,8 @@ impl AppWindow {
             float_drag: None,
             pane_drag: None,
             pane_drop_at: None,
+            lift_seen: Vec::new(),
+            lift_watch: Default::default(),
             pane_grip_hover: None,
             pane_grip_rows: RefCell::default(),
             win_drag: None,
@@ -1573,12 +1578,13 @@ impl AppWindow {
         if self.shows_tab()
             && let Some(c) = self.model.active_tab()
         {
-            let header = self.pane_frame().and_then(|f| f.header()).and_then(|h| match &h.content {
+            let frame = self.pane_frame();
+            let header = |pane: &str| frame.and_then(|f| f.header_for(pane)).and_then(|h| match &h.content {
                 HeaderContent::Mod { name, props } => Some((name.clone(), props.clone())),
                 HeaderContent::Builtin(_) => None,
             });
             for n in c.shown().visible_blocks() {
-                if let Some((name, props)) = &header
+                if let Some((name, props)) = &header(&n.id)
                     && n.is_pane()
                 {
                     mods.push(pane_header_mod(n, name, props));
@@ -2234,6 +2240,24 @@ impl AppWindow {
     }
 
     /// Tells mods what changed (they re-render only if something did).
+    /// HERDR 한국어 판: 맨 위 탭 줄(`lift_to` 블록)이 그릴 칸들의 가로 자리입니다: (창 id, x, 폭), 그 블록 기준 · 줌을 뺀 px.
+    /// 스페이스의 하나뿐인 탭을 나눴을 때(확대 안 함) 맨 위에 닿은 칸의 보이는 창만 넣습니다. 나누지 않았으면 `alone` 이 맡습니다.
+    fn lift_spans(&self) -> Vec<(String, f32, f32)> {
+        let Some(bar) = self.pane_style().and_then(|s| s.header.as_ref()).and_then(|h| h.lift_to.as_deref()) else { return Vec::new() };
+        let Some(tab) = self.model.active_tab().filter(|t| self.shows_tab() && t.zoomed.is_none() && self.model.only_tab(t) && !t.root.single_unit()) else {
+            return Vec::new();
+        };
+        let bounds = self.bounds.borrow();
+        let Some(b) = bounds.get(bar) else { return Vec::new() };
+        let z = settings::zoom();
+        let round = |v: Pixels| (f32::from(v) / z * 2.).round() / 2.;
+        tab.shown().visible_blocks().into_iter().filter(|n| n.is_pane() && tab.root.touches_top(&n.id)).filter_map(|n| {
+            let unit = tab.root.group_of(&n.id).map_or(n.id.as_str(), |g| g.id.as_str());
+            let u = bounds.get(unit)?;
+            Some((n.id.clone(), round(u.origin.x - b.origin.x), round(u.size.width)))
+        }).collect()
+    }
+
     fn publish(&mut self, cx: &mut Context<Self>) {
         if mods::publish_layout(&self.chrome) {
             self.refresh_snapshot_mods(cx);
@@ -2265,8 +2289,10 @@ impl AppWindow {
         let focused_pane = if block.is_some() { None } else { m.focused_pane() };
         let mut agents = Vec::new();
         let mut panes = Vec::new();
-        // HERDR 한국어 판: 레이아웃의 창 머리가 hide_alone 이면, 하나뿐이고 나누지 않은 탭의 창은 머리 없이 그려집니다(맨 위 탭 줄이 그룹 탭을 그림).
-        let hide_alone = self.pane_style().and_then(|s| s.header.as_ref()).is_some_and(|h| h.hide_alone);
+        // HERDR 한국어 판: 레이아웃의 창 머리가 hide_alone · lift_to 이면, 하나뿐이고 나누지 않은 탭의 창은 머리 없이 그려집니다(맨 위 탭 줄이 그룹 탭을 그림).
+        // lift_to 면 나눈 탭에서도 맨 위에 닿은 칸은 머리 없이 그려지고, 그 칸의 자리를 lift 로 알립니다.
+        let hide_alone = self.pane_style().and_then(|s| s.header.as_ref()).is_some_and(|h| h.hide_alone || h.lift_to.is_some());
+        let lifts: HashMap<String, (f32, f32)> = self.lift_spans().into_iter().map(|(p, x, w)| (p, (x, w))).collect();
         for pr in &m.spaces {
             for (ci, ctx) in pr.tabs.iter().enumerate() {
                 let visible: Vec<&str> = ctx.shown().visible_blocks().iter().map(|n| n.id.as_str()).collect();
@@ -2280,6 +2306,7 @@ impl AppWindow {
                     let group = group.map(|g| g.id.clone());
                     let shown = visible.contains(&p.id.as_str());
                     let dragging = self.pane_dragging(&p.id);
+                    let lift = lifts.get(&p.id).map(|(x, w)| json!({ "x": x, "w": w }));
                     let agent = |addr: &str, status: &str, title: String| {
                         let a = m.agents.get(addr);
                         json!({
@@ -2294,7 +2321,7 @@ impl AppWindow {
                     };
                     // A mod pane: what it shows, no terminal.
                     if let Some(Content::Mod { name, .. }) = p.content() {
-                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id), "group": group, "order": order, "shown": shown, "dragging": dragging, "alone": alone }));
+                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id), "group": group, "order": order, "shown": shown, "dragging": dragging, "alone": alone, "lift": lift }));
                         // HERDR 한국어 판: 대화 탭은 그 대화를 돌리는 중계 터미널의 상태로 에이전트 목록에 올립니다.
                         if let Some(addr) = m.relays.get(&p.id)
                             && let Some(status) = m.status(addr)
@@ -2313,7 +2340,7 @@ impl AppWindow {
                         "cwd": self.cwds.get(addr), "branch": m.folder_info.get(addr).and_then(|f| f.branch.clone()),
                         "status": m.status(addr), "app": a.and_then(|a| a.app.clone()), "program": self.program(addr),
                         "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id),
-                        "group": group, "order": order, "shown": shown, "dragging": dragging, "alone": alone,
+                        "group": group, "order": order, "shown": shown, "dragging": dragging, "alone": alone, "lift": lift,
                     }));
                     let Some(status) = m.status(addr) else { continue };
                     agents.push(agent(addr, status, title.unwrap_or_default()));
@@ -5382,7 +5409,7 @@ impl AppWindow {
     /// the tab is split, or always with `lone`.
     fn pane_frame(&self) -> Option<pane_size::TabFrame<'_>> {
         let tab = self.model.active_tab()?;
-        pane_size::TabFrame::for_tab(self.pane_style()?, tab, self.model.alone(tab))
+        pane_size::TabFrame::for_tab(self.pane_style()?, tab, self.model.only_tab(tab))
     }
 
     fn sync_terminal_padding(&self, cx: &mut Context<Self>) {
@@ -5497,7 +5524,7 @@ impl AppWindow {
         if let Some(v) = veil {
             body = body.child(veil_layer(v));
         }
-        let Some(h) = frame.header() else { return finish(el.child(body)) };
+        let Some(h) = frame.header_for(&n.id) else { return finish(el.child(body)) };
         let mut head = div().flex_none().h(settings::z(pane_size::header_height(h))).w_full().flex();
         if h.program_background && f.radius.unwrap_or(0.) == 0. && n.radius.unwrap_or(0.) == 0.
             && let Some(term) = self.pane_term(&n.id)
@@ -5557,7 +5584,13 @@ impl AppWindow {
         let mut el = div().relative().overflow_hidden().size_full().flex();
         let bounds_map = self.bounds.clone();
         let id = n.id.clone();
-        el = el.child(canvas(move |b, _, _| { bounds_map.borrow_mut().insert(id, b); }, |_, _, _, _| {}).absolute().size_full());
+        let watch = self.lift_watch.clone();
+        el = el.child(canvas(move |b, window, _| {
+            // HERDR 한국어 판: 맨 위 탭 줄이 칸 자리를 따라 그리는 동안에는, 자리가 바뀐 프레임 뒤에 한 번 더 그려 그 자리를 알립니다.
+            if bounds_map.borrow_mut().insert(id, b) != Some(b) && watch.get() {
+                window.request_animation_frame();
+            }
+        }, |_, _, _, _| {}).absolute().size_full());
         el = apply_look(el, n, focused.contains(&n.id));
         if let Some(cover) = scope.active()
             && corners::conflicting_look(n)
@@ -5626,7 +5659,7 @@ impl AppWindow {
                 }
             }
         };
-        let row = frame.and_then(|f| f.header()).filter(|h| !h.bottom() && !h.hover()).map(pane_size::header_height);
+        let row = frame.and_then(|f| f.header_for(&n.id)).filter(|h| !h.bottom() && !h.hover()).map(pane_size::header_height);
         let el = el.children(self.render_floats(n, cx)).children(self.pane_grip(&n.id, row, cx));
         match own_cover {
             Some(cover) => cover.wrap(el),
@@ -5678,7 +5711,7 @@ impl AppWindow {
                 let body = match self.model.active_tab() {
                     Some(tab) => {
                         let style = self.pane_style();
-                        let frame = style.and_then(|style| pane_size::TabFrame::for_tab(style, tab, self.model.alone(tab)));
+                        let frame = style.and_then(|style| pane_size::TabFrame::for_tab(style, tab, self.model.only_tab(tab)));
                         let tab_scope = match (pane.as_ref(), style) {
                             (Some(pane), Some(style)) if std::ptr::eq(pane, style) => scope.for_tab(n, &tab.root, style),
                             _ => scope,
@@ -6731,6 +6764,15 @@ fn shadow(el: Div, s: Option<&str>) -> Div {
 impl Render for AppWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.note_focus(cx);
+        // HERDR 한국어 판: 맨 위 탭 줄이 그리는 칸 자리가 바뀌었으면(칸 경계 끌기 · 창 크기) mod 들에 다시 알립니다.
+        let lifting = self.pane_style().and_then(|s| s.header.as_ref()).is_some_and(|h| h.lift_to.is_some())
+            && self.model.active_tab().is_some_and(|t| self.model.only_tab(t) && !t.root.single_unit());
+        self.lift_watch.set(lifting);
+        let spans = self.lift_spans();
+        if spans != self.lift_seen {
+            self.lift_seen = spans;
+            self.publish(cx);
+        }
         crate::bench::count(&crate::bench::WINDOW);
         let _timed = crate::bench::timed(&crate::bench::WINDOW_US);
         crate::bench::frame_start();
