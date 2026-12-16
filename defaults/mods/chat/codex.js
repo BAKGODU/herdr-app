@@ -43,6 +43,12 @@ export class Codex {
     this.seq = 0;
     this.waiting = new Map();
     this.items = new Map();
+    // 하위 에이전트(multi_agent)의 스레드 id → 그 에이전트 줄입니다.
+    this.agents = new Map();
+    // 이번 턴에 하위 에이전트를 띄웠는지, 쉬는 상태로 먼저 끝낸 턴 id, 턴을 시작한 시각입니다.
+    this.spawned = false;
+    this.closed = null;
+    this.turnStarted = 0;
   }
 
   get rules() {
@@ -209,7 +215,7 @@ export class Codex {
       try { m = JSON.parse(line); } catch { continue; }
       try {
         if (m.herdr_host) this.host(m.herdr_host);
-        else this.handle(m);
+        else this.handle(m, cx);
       } catch (e) { this.ui.notice(String(e?.message ?? e), "error"); }
       this.ui.changed(cx);
     }
@@ -314,7 +320,7 @@ export class Codex {
     this.ui.relayed(this.saved());
   }
 
-  handle(m) {
+  handle(m, cx) {
     if (m.method === undefined && m.id !== undefined) {
       const w = this.waiting.get(m.id);
       if (!w) return;
@@ -325,10 +331,30 @@ export class Codex {
     }
     if (m.id !== undefined) return this.request(m);
     const p = m.params ?? {};
+    // 하위 에이전트(multi_agent)의 스레드 알림도 같은 연결로 옵니다. 메인 스레드 것만 그리고, 하위 에이전트는 마지막 답만 그 에이전트 줄의 결과로 둡니다.
+    if (p.threadId && this.thread && p.threadId !== this.thread) {
+      const t = this.agents.get(p.threadId);
+      if (t && m.method === "item/completed" && p.item?.type === "agentMessage") t.output = p.item.text ?? "";
+      return;
+    }
     switch (m.method) {
       case "turn/started":
         this.turn = p.turn?.id ?? this.turn;
         this.turnTokens = null;
+        this.spawned = false;
+        this.turnStarted = Date.now();
+        return;
+      // 하위 에이전트를 띄운 턴은 메인 턴 끝(turn/completed)이 오지 않아, 메인 스레드가 쉬는 상태가 되면 끝냅니다.
+      case "thread/status/changed":
+        if (this.spawned && this.turn && p.status?.type === "idle") {
+          const turn = this.turn;
+          cx?.timer.after(1500, cx => {
+            if (this.turn !== turn) return;
+            this.closed = turn;
+            this.completeTurn({ status: "completed", durationMs: Date.now() - this.turnStarted });
+            this.ui.changed(cx);
+          });
+        }
         return;
       case "item/started":
       case "item/completed":
@@ -351,16 +377,8 @@ export class Codex {
         return;
       }
       case "turn/completed": {
-        const turn = p.turn ?? {};
-        for (const t of this.items.values()) if (t.status === "running") t.status = "stopped";
-        this.ui.settle();
-        if (turn.status === "failed") this.ui.notice(turn.error?.message ?? "The turn failed", "error");
-        else if (turn.status === "interrupted") this.ui.notice("Stopped", "dim");
-        this.turn = null;
-        // codex 는 금액을 알리지 않아 시간과 토큰만 적습니다.
-        this.ui.done({ ms: turn.durationMs, input: this.turnTokens?.input, output: this.turnTokens?.output });
-        this.turnTokens = null;
-        return;
+        if (p.turn?.id && p.turn.id === this.closed) return;
+        return this.completeTurn(p.turn ?? {});
       }
       case "error":
         if (!p.willRetry) this.ui.notice(p.error?.message ?? "error", "error");
@@ -379,6 +397,19 @@ export class Codex {
     }
   }
 
+  // 턴이 끝났습니다(turn/completed, 또는 하위 에이전트를 띄운 턴은 메인 스레드가 쉬는 상태가 됨).
+  completeTurn(turn) {
+    for (const t of [...this.items.values(), ...this.agents.values()]) if (t.status === "running") t.status = "stopped";
+    this.ui.settle();
+    if (turn.status === "failed") this.ui.notice(turn.error?.message ?? "The turn failed", "error");
+    else if (turn.status === "interrupted") this.ui.notice("Stopped", "dim");
+    this.turn = null;
+    this.spawned = false;
+    // codex 는 금액을 알리지 않아 시간과 토큰만 적습니다.
+    this.ui.done({ ms: turn.durationMs, input: this.turnTokens?.input, output: this.turnTokens?.output });
+    this.turnTokens = null;
+  }
+
   entry(id, make) {
     let t = this.items.get(id);
     if (!t) {
@@ -392,6 +423,20 @@ export class Codex {
   item(item, completed) {
     const rel = p => relative(p, this.folder);
     switch (item.type) {
+      // 하위 에이전트를 띄우거나(started) 끝낸(completed) 기록입니다. 에이전트마다 한 줄을 두고, 띄울 때 고른 모델을 붙입니다.
+      case "subAgentActivity": {
+        const id = item.agentThreadId ?? item.id;
+        let t = this.agents.get(id);
+        if (!t) {
+          t = this.ui.add({ ...tool("Agent", (item.agentPath ?? "").split("/").pop() || "", ""), name: "agent" });
+          this.agents.set(id, t);
+        }
+        this.spawned = true;
+        if (item.model) t.model = this.models.find(x => x.value === item.model)?.label ?? item.model;
+        if (item.kind === "completed") t.status = "done";
+        else if (item.kind === "interrupted") t.status = "stopped";
+        return;
+      }
       case "agentMessage": {
         const t = this.entry(item.id, () => ({ kind: "assistant", text: "" }));
         if (completed && item.text) t.text = item.text;
@@ -491,6 +536,7 @@ export class Codex {
   // 지난 턴의 항목을 대화 항목으로 되살립니다. live 면 끝나지 않은 항목을 작업 중으로 둡니다.
   load(turns, live = false) {
     this.items = new Map();
+    this.agents = new Map();
     for (const turn of turns) {
       for (const item of turn.items ?? []) {
         if (item.type === "userMessage") {
@@ -503,7 +549,7 @@ export class Codex {
         }
       }
     }
-    for (const t of this.items.values()) {
+    for (const t of [...this.items.values(), ...this.agents.values()]) {
       if (t.status === "running" && !live) t.status = "done";
       t.open = false;
     }

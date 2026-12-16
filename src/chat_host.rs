@@ -72,6 +72,10 @@ struct Host {
     said: String,
     /// Codex 의 지금 턴 id(중지에 씁니다).
     turn: Option<String>,
+    /// Codex: 이번 턴에 하위 에이전트(multi_agent)를 띄웠는지. 띄운 턴은 메인 턴 끝(turn/completed)이 오지 않아 쉬는 상태로 끝을 압니다.
+    spawned: bool,
+    /// Codex: 쉬는 상태로 먼저 끝낸 턴 id. 뒤늦게 그 턴의 turn/completed 가 오면 넘어갑니다.
+    closed: Option<String>,
     /// Codex: 터미널 입력으로 턴을 열 때 쓸 설정(모델 · 승인 정책 · 샌드박스).
     defaults: Option<Value>,
     /// 답을 기다리는 에이전트의 요청(승인 등): (id, 원래 줄). 대화 탭이 다시 붙으면 다시 보냅니다.
@@ -306,17 +310,34 @@ impl Host {
             return true;
         }
         let p = &v["params"];
+        // 하위 에이전트(multi_agent)의 스레드 알림도 같은 연결로 옵니다. 메인 스레드 것만 상태 · 터미널 화면에 씁니다(대화 탭에는 넘김).
+        if let (Some(thread), Some(main)) = (p["threadId"].as_str(), self.session.as_deref()) {
+            if thread != main {
+                return true;
+            }
+        }
         match method {
             "thread/started" => {
-                if let Some(thread) = p["thread"]["id"].as_str() {
-                    self.session = Some(thread.to_owned());
+                if self.session.is_none() {
+                    if let Some(thread) = p["thread"]["id"].as_str() {
+                        self.session = Some(thread.to_owned());
+                    }
                 }
             }
             "turn/started" => {
                 self.turn = p["turn"]["id"].as_str().map(str::to_owned);
+                self.spawned = false;
                 if self.state != State::Blocked {
                     self.report(State::Working);
                 }
+            }
+            "turn/completed" if self.closed.is_some() && p["turn"]["id"].as_str() == self.closed.as_deref() => {}
+            "thread/status/changed" if self.spawned && p["status"]["type"] == "idle" && self.state == State::Working => {
+                show("  ─ 끝\n\n");
+                self.closed = self.turn.take();
+                self.spawned = false;
+                self.report(State::Done);
+                self.drain_next = true;
             }
             "turn/completed" => {
                 self.turn = None;
@@ -324,6 +345,11 @@ impl Host {
                 show(if failed { "  ─ 실패\n\n" } else { "  ─ 끝\n\n" });
                 self.report(if failed { State::Error } else { State::Done });
                 self.drain_next = true;
+            }
+            "item/started" if p["item"]["type"] == "subAgentActivity" => {
+                self.spawned = true;
+                let item = &p["item"];
+                show(&format!("  ▸ 하위 에이전트 {} {}\n", item["agentPath"].as_str().unwrap_or(""), item["model"].as_str().unwrap_or("")));
             }
             "item/completed" => {
                 let item = &p["item"];
@@ -799,6 +825,8 @@ pub fn main(args: &[String]) -> i32 {
         session: match kind { Kind::Claude => resumed(&argv), Kind::Codex | Kind::Gemini => None },
         said: String::new(),
         turn: None,
+        spawned: false,
+        closed: None,
         defaults: None,
         pending: Vec::new(),
         watch: Vec::new(),

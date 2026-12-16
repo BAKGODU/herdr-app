@@ -6,6 +6,7 @@
 //   (gemini 는 계정 없이 scripts/chat/fake-gemini.mjs 를 PATH 의 gemini 로 걸어 돌릴 수 있습니다. 그 파일 머리에 거는 법이 있습니다)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude relay,queue,stop,reattach,resumeattach,move   (hc send · hc interrupt · 다시 붙기 · 옆으로 옮기기)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude midturn,picture,question   (일하는 중에 보내기 · 그림 보내기 · 질문 도구)
+//   HC_SESSION=hct node scripts/chat/try.mjs codex subagent   (하위 에이전트의 모델 표시 · 메인 턴 끝, claude 도 됨)
 // 에이전트는 중계(target/debug/herdr-app chat-host)로 HC_SESSION 코어의 터미널에서 돕니다. 사용자가 쓰는 코어와 섞이지 않게 따로 둡니다.
 // 오간 줄은 모두 시험 폴더(마지막 줄에 경로가 나옴)의 talk.log 에 남습니다.
 import { registerHooks } from "node:module";
@@ -79,6 +80,7 @@ function make(scenario) {
   // 비용을 줄이려고 Claude 는 haiku 로 돌립니다. codex 의 작업 폴더 편집(Default) 모드는 작업 폴더 쓰기를 묻지 않으므로 승인 시험은 읽기 전용입니다.
   if (agent === "claude" && scenario !== "switch") chat.model = "haiku";
   if (agent === "codex" && ["approve", "deny", "session"].includes(scenario)) chat.mode = "read-only";
+  if (agent === "codex" && scenario === "subagent") chat.effortLevel = "low";
   return { ui, chat };
 }
 async function open(scenario) {
@@ -96,7 +98,7 @@ async function turn({ ui, chat }, text, after) {
 }
 function dump({ ui }, from = 0) {
   for (const e of ui.entries.slice(from)) {
-    if (e.kind === "tool") out(`  [tool] ${e.verb} ${e.target} status=${e.status}${e.ask ? ` ask=${e.ask.picked}` : ""}`);
+    if (e.kind === "tool") out(`  [tool] ${e.verb} ${e.target} status=${e.status}${e.model ? ` model=${e.model}` : ""}${e.ask ? ` ask=${e.ask.picked}` : ""}`);
     else out(`  [${e.kind}${e.tone ? `:${e.tone}` : ""}] ${JSON.stringify(String(e.text).slice(0, 140))}`);
   }
 }
@@ -184,6 +186,17 @@ const SCENARIOS = {
     await turn(c, "AskUserQuestion 도구로 질문을 하나만 하세요. 질문은 '좋아하는 색은?', header 는 '색', 선택지는 빨강 · 파랑 두 개입니다. 답을 받으면 받은 색 이름만 한 단어로 답하세요.");
     dump(c);
     out(`questions ${c.ui.questions ?? 0} | asks ${c.ui.asks}`);
+    c.chat.end();
+  },
+  // 하위 에이전트를 하나 띄워, 에이전트 줄에 실제 모델이 붙고 메인 턴이 끝나는지 봅니다. 하위 에이전트의 글은 메인 대화에 섞이지 않아야 합니다.
+  async subagent() {
+    const c = await open("subagent");
+    const sub = agent === "codex" ? c.chat.models.at(-1).value : "sonnet";
+    const how = agent === "codex" ? `spawn_agent 로 하위 에이전트를 하나 띄우세요. 모델은 ${sub}, 추론 수준은 low 입니다.` : `Agent 도구로 하위 에이전트를 하나 띄우세요. subagent_type 은 general-purpose, model 은 ${sub} 입니다.`;
+    await turn(c, `${how} 하위 에이전트에게는 '도구를 쓰지 말고 2 더하기 2 의 답 숫자만 적으세요' 라고 시키고, 그 답을 기다려 받은 답만 그대로 전하세요.`);
+    dump(c);
+    const a = c.ui.entries.find(e => e.kind === "tool" && e.verb === "Agent");
+    out(`agent row: model=${a?.model ?? "(없음)"} status=${a?.status} output=${JSON.stringify(String(a?.output ?? "").slice(0, 40))} | dones ${c.ui.dones} | relay ${relayState(c.chat.relay.name)}`);
     c.chat.end();
   },
   async basic() {
