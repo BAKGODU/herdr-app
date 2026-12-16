@@ -105,3 +105,78 @@ Prompts for approval
 Auto-approves edit tools
 Auto-approves all tools
 Read-only mode
+
+# Power Tools 모드가 조각을 이어 만드는 글자
+Show 5 of 20 unchanged lines
+Hide 20 unchanged lines
+1 unchanged line
+Show file list
+Hide commit list
+Replaced 3 matches
+Replaced 1 match
+3 results in 2 files
+1,234 results in 1 file
+Put 2 files back
+3 files were left as they were
+“a.txt” was left as it was
+“a.txt” changed since the search, and 2 others
+in “a.txt” · too much text to undo from here
+in 3 files
+Move to Trash
+Open in VS Code
+“a.txt” and “b.txt”
+“a.txt”, “b.txt” and 3 more
+2 of 5 items
+Notes (3)
+Pinned · src/main.rs
+History · src
+The best 50 of 1,234 matches
+Commit 3 files
+Commit 1 file
+Show 1 of 20 unchanged line
+Hide 1 unchanged line
+Show all 12
+3 changed
+Page 2 of 10
+Line 12
+Lines 3–9
+3 lines deleted here
+12 / 40 viewed
+Move to Recycle Bin
+Open in Obsidian
+Open in TextEdit
+History
+Hide file list
+Show commit list
+1 match
+1 file
+1 result
+1 commit
+1 other
+1 line
+Put 1 file back
+1 result in 1 file
+It can't be read here (too large, or not text)
+It changed since the search
+It changed while it was replaced
+It is no longer there
+It changed since the replace
+Separate lines of history · Fix login → Add tests
+Show 20 unchanged lines
+5 of 20 unchanged lines
+12+ commits
+3 results
+3 commits
+Review
+↑ ↓  Navigate   ·   Enter to compare
+Show 1 unchanged line
+1 of 20 unchanged line
+20 unchanged lines
+# Power Tools git 패널의 상대 시간(git-panel/git.js)
+now
+35m
+1h
+3d
+2w
+5mo
+1y

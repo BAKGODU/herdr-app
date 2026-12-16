@@ -174,6 +174,28 @@ def extract(root, win98=False, raw=None):
                 out.setdefault(label, []).append(f"{f} ({action})")
     return out
 
+def extract_mods(mods_dir, shipped, raw=None):
+    """따로 설치한 모드(Power Tools 등)의 화면 글자 후보 {글자: [위치]}입니다.
+    mods_dir 아래에서 기본 모드(shipped)에 없는 이름의 폴더만 봅니다. 시험 파일(*.test.mjs)은 .js 가 아니라 빠집니다."""
+    out = {}
+    for name in sorted(os.listdir(mods_dir)) if os.path.isdir(mods_dir) else []:
+        top = os.path.join(mods_dir, name)
+        if name in shipped or not os.path.isdir(top): continue
+        for dp, dn, fn in os.walk(top):
+            dn[:] = [d for d in dn if d != "node_modules"]
+            for f in sorted(fn):
+                if not f.endswith(".js"): continue
+                path = os.path.join(dp, f); src = open(path, encoding="utf-8").read()
+                for s, pos, kind in scan(src):
+                    line = src[src.rfind("\n", 0, pos) + 1: src.find("\n", pos)]
+                    if line.lstrip().startswith("import "): continue
+                    s = unescape(s).strip()
+                    if raw is not None and s: raw.add(s)
+                    if not s or not plausible(s): continue
+                    out.setdefault(s, []).append(f"{os.path.relpath(path, mods_dir)}:{src.count(chr(10), 0, pos) + 1}")
+    return out
+
+
 def extract_rust(root):
     """Rust 쪽 화면 글자 후보. 대부분 로그 · 오류라 사전에 남은 항목이 아직 쓰이는지 볼 때만 씁니다."""
     out = {}

@@ -16,6 +16,7 @@
 | `scripts/i18n/check.py` | 사전과 코드를 대조해 빠진 것을 알림 |
 | `scripts/i18n/ko.ignore.txt` | 번역하지 않는 글자 |
 | `scripts/i18n/ko.samples.txt` | 조각을 이어 만드는 글자의 화면 예시 |
+| `scripts/i18n/ko.mods.txt` | 따로 설치하는 모드(Power Tools)의 화면 글자 목록 |
 | `assets/icons/Herdr-ko.icns` | 색을 반전한 앱 아이콘 |
 | `scripts/i18n/invert-icon.swift` | 아이콘 색 반전 도구 |
 
@@ -55,11 +56,12 @@
   python3 -I scripts/i18n/check.py
   ```
 
-- 결과의 다섯 절을 아래처럼 처리하고, 모두 0 이 될 때까지 다시 돌립니다.
+- 결과의 여섯 절을 아래처럼 처리하고, 모두 0 이 될 때까지 다시 돌립니다.
 
   | 절 | 처리 |
   |---|---|
   | 빠진 글자 | 사전에 추가하거나 `ko.ignore.txt` 에 넣음 |
+  | 따로 설치한 모드의 빠진 글자 | 빠진 글자와 같음 |
   | 사전을 거치지 않는 Rust 글자 | `herdr_shell::translate_text` 로 감쌈 |
   | 조립 글자 | 틀을 고치거나 추가 |
   | 안 쓰는 항목 | 본가가 바꾼 문구로 고치거나 지움 |
@@ -67,6 +69,28 @@
 
   - 안 쓰는 항목이 화면에서 조각을 이어 만드는 글자면 지우지 않고 `ko.samples.txt` 에 예시를 넣습니다.
   - 종료 코드는 문제가 있으면 1, 없으면 0 입니다.
+
+<br>
+
+**따로 설치한 모드(Power Tools)**
+
+- 화면 번역은 모드가 그리는 글자를 사전으로 바꾸므로, 레포 밖에 설치한 모드에도 적용됩니다.
+- 기본 점검은 레포의 기본 모드만 보므로, 따로 설치한 모드는 `--mods` 로 그 폴더를 줍니다.
+
+  ```bash
+  python3 -I scripts/i18n/check.py --mods ~/.config/herdr-app/mods
+  ```
+
+  - 기본 모드와 이름이 같은 폴더는 건너뜁니다.
+  - 빠진 글자는 「따로 설치한 모드의 빠진 글자」 절에 나옵니다.
+- 그 모드를 업데이트했으면 목록 파일 `scripts/i18n/ko.mods.txt` 를 새로 씁니다.
+
+  ```bash
+  python3 -I scripts/i18n/check.py --mods ~/.config/herdr-app/mods --save
+  ```
+
+  - `--mods` 없이 돌리면 이 목록을 보고, 그 모드에만 쓰는 사전 항목을 안 쓰는 항목으로 치지 않습니다.
+  - 목록에는 `ko.ignore.txt` 에 넣은 글자가 빠집니다.
 
 <br>
 

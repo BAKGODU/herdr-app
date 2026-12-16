@@ -184,6 +184,9 @@
   ~/.local/bin/herdr-app check ~/.config/herdr-app/mods/file-editor
   ~/.local/bin/herdr-app check ~/.config/herdr-app/mods/file-explorer
   ```
+- **화면 번역**
+  - Power Tools 의 화면 글자도 앱의 번역 사전(`defaults/i18n/ko.json`)으로 바뀝니다.
+  - 새로 받은 뒤에는 `docs/i18n-ko.md` 「따로 설치한 모드(Power Tools)」 의 점검을 돌립니다.
 - **원본을 새로 받았을 때**
   ```bash
   patch -p1 --dry-run -d <원본 클론>/packages/file-editor/mods/file-editor < scripts/powertools/file-editor.patch

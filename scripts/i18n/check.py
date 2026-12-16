@@ -4,6 +4,8 @@
 
   python3 -I scripts/i18n/check.py                 # 저장소 루트에서
   python3 -I scripts/i18n/check.py --seen 수집.txt   # 실행 중 모은 글자도 함께 봄
+  python3 -I scripts/i18n/check.py --mods ~/.config/herdr-app/mods          # 따로 설치한 모드도 봄
+  python3 -I scripts/i18n/check.py --mods ~/.config/herdr-app/mods --save   # 그 글자 목록(ko.mods.txt)을 새로 씀
 
 보는 것
   빠진 글자  mod · frame 코드의 화면 글자 중 사전 · 제외 목록에 없는 것
@@ -15,6 +17,7 @@
 같이 쓰는 파일(scripts/i18n/)
   ko.ignore.txt   번역하지 않는 글자(명령 · 식별자 · 고유 이름 · 조립 글자의 조각)
   ko.samples.txt  코드가 조각을 이어 만드는 글자의 화면 예시. 그 틀이 쓰이는 것으로 칩니다
+  ko.mods.txt     따로 설치하는 모드(Power Tools)의 화면 글자 목록. --mods 없이 돌릴 때 이 목록을 봅니다
 
 조회 규칙은 src/i18n.rs 와 같습니다. 정확 일치 → 대문자 제목 → 틀(글자가 긴 것부터).
 틀의 {} 는 아무 글자, {#} 는 숫자에만 맞습니다.
@@ -23,12 +26,13 @@
 import json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from extract import extract, extract_rust, rust_bypass  # noqa: E402
+from extract import extract, extract_mods, extract_rust, rust_bypass  # noqa: E402
 
 ROOT = "."
 TABLE = "defaults/i18n/ko.json"
 IGNORE = "scripts/i18n/ko.ignore.txt"
 SAMPLES = "scripts/i18n/ko.samples.txt"
+MODS = "scripts/i18n/ko.mods.txt"
 # 번역문에 남으면 안 되는 표기: (찾을 글자, 이유)
 BANNED = [("패널(pane)", "pane 은 창으로 씁니다"), ("—", "em dash 대신 마침표 · 쌍점 · 괄호")]
 
@@ -134,6 +138,7 @@ def main(argv):
     seen = None
     if "--seen" in argv:
         seen = argv[argv.index("--seen") + 1]
+    mods_dir = os.path.expanduser(argv[argv.index("--mods") + 1]) if "--mods" in argv else None
     d = json.load(open(os.path.join(ROOT, TABLE), encoding="utf-8"))
     table = Table(d)
     ignored = load_ignore(os.path.join(ROOT, IGNORE))
@@ -150,6 +155,26 @@ def main(argv):
     print(f"## 빠진 글자 {len(missing)}")
     for s, loc in missing: print(f"- {loc}\t{json.dumps(s, ensure_ascii=False)}")
     problems += len(missing)
+
+    # 따로 설치하는 모드(Power Tools): --mods 면 그 폴더를 읽고, 아니면 ko.mods.txt 목록을 봅니다(한 줄에 JSON 글자 하나)
+    shipped = set(os.listdir(os.path.join(ROOT, "defaults/mods")))
+    if mods_dir:
+        ext = extract_mods(mods_dir, shipped, raw=raw)
+        if "--save" in argv:
+            keep = sorted(s for s in ext if not ignored(s))
+            with open(os.path.join(ROOT, MODS), "w", encoding="utf-8") as f:
+                f.write("# 따로 설치하는 모드(Power Tools)의 화면 글자입니다. check.py --mods <모드 폴더> --save 가 다시 씁니다\n")
+                f.writelines(json.dumps(s, ensure_ascii=False) + "\n" for s in keep)
+    else:
+        ext = {}
+        if os.path.exists(os.path.join(ROOT, MODS)):
+            for line in open(os.path.join(ROOT, MODS), encoding="utf-8"):
+                if line.startswith("#") or not line.strip(): continue
+                s = json.loads(line); raw.add(s); ext.setdefault(s, []).append(MODS)
+    ext_missing = [(s, locs[0]) for s, locs in sorted(ext.items(), key=lambda kv: kv[1][0]) if not ignored(s) and not covered(table, s, used)]
+    print(f"\n## 따로 설치한 모드의 빠진 글자 {len(ext_missing)} ({'폴더 ' + mods_dir if mods_dir else MODS})")
+    for s, loc in ext_missing: print(f"- {loc}\t{json.dumps(s, ensure_ascii=False)}")
+    problems += len(ext_missing)
 
     seen_lines = []
     if seen and os.path.exists(seen):
@@ -206,7 +231,9 @@ def main(argv):
     problems += len(lint)
 
     total = sum(1 for s in cands if not ignored(s))
+    ext_total = sum(1 for s in ext if not ignored(s))
     print(f"\n요약: 코드의 화면 글자 {total}개 중 번역 {total - len([m for m in missing if m[1] != '실행 중'])}개, "
+          f"따로 설치한 모드 {ext_total}개 중 번역 {ext_total - len(ext_missing)}개, "
           f"사전 정확 일치 {len(table.exact)}개 · 틀 {len(table.patterns)}개")
     return 1 if problems else 0
 
