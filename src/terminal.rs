@@ -1829,6 +1829,39 @@ fn image_file(item: &ClipboardItem) -> Option<std::path::PathBuf> {
     Some(path)
 }
 
+/// HERDR 한국어 판: 대화 탭에 붙일 클립보드 그림(스크린샷 · 복사한 그림 파일 5개까지)입니다. (파일, 형식, 바이트)로 줍니다.
+/// 긴 변이 2000px 를 넘는 PNG 는 줄인 사본을 씁니다. 모델이 받는 그림 크기에 제한이 있습니다.
+pub(crate) fn clipboard_images(item: &ClipboardItem) -> Vec<(std::path::PathBuf, &'static str, Vec<u8>)> {
+    let kind = |p: &std::path::Path| match p.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        _ => None,
+    };
+    let mut paths: Vec<std::path::PathBuf> = copied_files(item).unwrap_or_default().into_iter().filter(|p| kind(p).is_some()).take(5).collect();
+    if paths.is_empty() {
+        paths.extend(image_file(item));
+    }
+    paths.into_iter().filter_map(|path| {
+        let mime = kind(&path)?;
+        let bytes = std::fs::read(&path).ok()?;
+        if mime != "image/png" {
+            return Some((path, mime, bytes));
+        }
+        let Ok(image) = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png) else { return Some((path, mime, bytes)) };
+        if image.width().max(image.height()) <= 2000 {
+            return Some((path, mime, bytes));
+        }
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.resize(2000, 2000, image::imageops::FilterType::Triangle).write_to(&mut png, image::ImageFormat::Png).ok()?;
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+        let small = std::env::temp_dir().join(format!("herdr-paste-{stamp}-small.png"));
+        std::fs::write(&small, png.get_ref()).ok()?;
+        Some((small, mime, png.into_inner()))
+    }).collect()
+}
+
 fn paste_image_bytes(format: ImageFormat, bytes: &[u8]) -> Option<(ImageFormat, std::borrow::Cow<'_, [u8]>)> {
     let source = match format {
         ImageFormat::Tiff => image::ImageFormat::Tiff,

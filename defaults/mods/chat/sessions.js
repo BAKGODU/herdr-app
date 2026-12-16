@@ -3,7 +3,8 @@
 // - 다른 곳에서 열린 Claude 세션: ~/.claude/sessions/<pid>.json(VS Code · 터미널의 claude 가 씁니다)
 // - Codex 스레드: ~/.codex/state_<번호>.sqlite 의 threads · thread_sections
 // - Herdr 대화 탭에서 열린 세션: shared("chat.relays")(relay.js · main.js 가 씁니다)
-import { exec, hc, home, shared, panes } from "herdr";
+// - 로그인한 계정: claude auth status --json, codex app-server 의 account/read(대화 탭은 같은 CLI 를 띄우므로 같은 계정입니다)
+import { exec, hc, home, shared, panes, startProcess, writeProcess, readProcess, stopProcess } from "herdr";
 import { firstLine } from "./common.js";
 
 const VSCODE_DB = () => `${home()}/Library/Application Support/Code/User/globalStorage/state.vscdb`;
@@ -151,4 +152,42 @@ export async function relayStatus() {
     for (const t of JSON.parse(r?.stdout ?? "{}").terminals ?? []) if (t.name) out.set(t.name, t.status ?? "idle");
   } catch { /* 코어가 답하지 않음 */ }
   return out;
+}
+
+// 요금제 이름의 첫 글자를 대문자로 씁니다(max → Max, team → Team).
+function plan(word) {
+  return word ? `${word[0].toUpperCase()}${word.slice(1)}` : null;
+}
+
+// Claude 가 쓰는 로그인입니다. { email, plan } 또는 { none: true }(로그인 안 됨)입니다.
+export async function claudeAccount() {
+  const r = await exec("claude", ["auth", "status", "--json"], { timeout: 20000 });
+  const d = JSON.parse(r.stdout || "{}");
+  if (!d.loggedIn) return { none: true };
+  if (d.authMethod && !d.email) return { email: null, plan: d.apiKeySource ? "API key" : d.authMethod };
+  return { email: d.email ?? null, plan: plan(d.subscriptionType) };
+}
+
+// Codex 가 쓰는 로그인입니다. 앱 서버를 잠깐 띄워 account/read 로 묻습니다(모델을 부르지 않아 사용량이 들지 않습니다).
+export async function codexAccount() {
+  const pid = startProcess("codex", ["app-server"], { cwd: home() });
+  try {
+    writeProcess(pid, JSON.stringify({ id: 1, method: "initialize", params: { clientInfo: { name: "herdr", title: "Herdr", version: "1" }, capabilities: null } }));
+    writeProcess(pid, JSON.stringify({ method: "initialized" }));
+    writeProcess(pid, JSON.stringify({ id: 2, method: "account/read", params: {} }));
+    for (let i = 0; i < 200; i++) {
+      const line = await readProcess(pid);
+      if (line === null) break;
+      let m;
+      try { m = JSON.parse(line); } catch { continue; }
+      if (m.id !== 2) continue;
+      const a = m.result?.account;
+      if (!a) return { none: true };
+      if (a.type === "apiKey") return { email: null, plan: "API key" };
+      return { email: a.email ?? null, plan: plan(a.planType) };
+    }
+    return { none: true };
+  } finally {
+    stopProcess(pid);
+  }
 }

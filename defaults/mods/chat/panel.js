@@ -6,7 +6,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { spaces, run, openOverlay, layout, home, focused, panes } from "herdr";
 import { when, raw } from "./common.js";
 import { saved, markMoving } from "./relay.js";
-import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus } from "./sessions.js";
+import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount } from "./sessions.js";
 
 // 목록은 30초, 상태(점)는 4초마다 다시 읽습니다. 패널이 보일 때만 읽습니다.
 const LIST_MS = 30000;
@@ -24,6 +24,9 @@ export class SessionPanel {
     this.collapsed = new Map();
     this.hovered = null;
     this.listAt = 0;
+    // 로그인한 계정입니다. 처음과 ↻ 를 눌렀을 때만 읽습니다.
+    this.accounts = { claude: null, codex: null };
+    this.accountsAt = 0;
     cx.spawn(async cx => {
       for (;;) {
         if (this.shown()) await this.refresh(cx).catch(() => {});
@@ -44,7 +47,15 @@ export class SessionPanel {
     return spaces().find(s => s.active) ?? null;
   }
 
+  // 계정은 목록과 따로 읽어, 느리거나 실패해도 목록을 막지 않습니다.
+  accountsLater(cx) {
+    this.accountsAt = Date.now();
+    claudeAccount().then(a => { this.accounts.claude = a; cx.notify(); }, () => { this.accounts.claude = { failed: true }; cx.notify(); });
+    codexAccount().then(a => { this.accounts.codex = a; cx.notify(); }, () => { this.accounts.codex = { failed: true }; cx.notify(); });
+  }
+
   async refresh(cx, force = false) {
+    if (force || !this.accountsAt) this.accountsLater(cx);
     const folder = this.space()?.folder ?? home();
     const stale = force || folder !== this.folder || Date.now() - this.listAt > LIST_MS;
     if (stale) {
@@ -140,10 +151,18 @@ export class SessionPanel {
       .child(v_flex().id("chat-sessions-list").flex_1().min_h(0).overflow_y_scrollbar().py(4).children(rows));
   }
 
-  heading(t, icon, text) {
+  // 머리줄 오른쪽에 그 에이전트가 쓰는 계정과 요금제를 적습니다.
+  heading(t, icon, text, account) {
+    const who = !account ? null
+      : account.none ? "Not logged in"
+      : account.failed ? null
+      : !account.email && account.plan === "API key" ? "API key"
+      : raw([account.email, account.plan].filter(Boolean).join(" · "));
     return h_flex().px(12).pt(10).pb(4).gap(6).items_center()
       .child(image(icon).size(13).flex_none())
-      .child(div().text_size(11.5).font_medium().text_color(t.dim).child(text));
+      .child(div().flex_none().text_size(11.5).font_medium().text_color(t.dim).child(text))
+      .when(Boolean(who), el => el.child(div().flex_1()).child(div().min_w(0).truncate().text_size(10.5)
+        .text_color(account?.none ? t.ansi1 : t.dim).child(who)));
   }
 
   group(t, key, label, items, collapsed, raw_label = false) {
@@ -190,7 +209,7 @@ export class SessionPanel {
     const byId = new Map(list.map(x => [x.id, { ...x, unread: vs.unread.includes(x.id) }]));
     const hidden = new Set(vs.hidden);
     const grouped = new Set();
-    const rows = [this.heading(t, "icons/claude.svg", "Claude")];
+    const rows = [this.heading(t, "icons/claude.svg", "Claude", this.accounts.claude)];
     for (const g of vs.groups) {
       const items = (g.sessionIds ?? []).map(id => byId.get(id)).filter(x => x && !hidden.has(x.id));
       for (const x of items) grouped.add(x.id);
@@ -205,7 +224,7 @@ export class SessionPanel {
 
   codexRows(t) {
     const { threads, sections } = this.codex ?? { threads: [], sections: [] };
-    const rows = [this.heading(t, "icons/codex.svg", "Codex")];
+    const rows = [this.heading(t, "icons/codex.svg", "Codex", this.accounts.codex)];
     const live = threads.filter(x => !x.archived);
     rows.push(...this.group(t, "codex-pinned", "Pinned", live.filter(x => x.pinned), false));
     for (const s of sections) rows.push(...this.group(t, `codex-${s.id}`, s.name, live.filter(x => !x.pinned && x.section === s.id), false, true));

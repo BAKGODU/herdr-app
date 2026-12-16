@@ -3,14 +3,13 @@
 // 에이전트는 코어 터미널의 중계(relay.js)에서 돌고, 한 줄씩 JSON 을 주고받는 것은 claude.js · codex.js 가 맡습니다.
 // 이 파일은 항목을 그립니다. 탭을 닫으면 중계를 끝내고, 앱을 끄면 중계를 두었다가 다시 켤 때 다시 붙습니다.
 import { View, div, image } from "gpui-kit";
-import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle } from "gpui-base";
-import { theme, props, panes, spaces, run, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting } from "herdr";
+import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle, InputState, Input, NumberInput } from "gpui-base";
+import { theme, props, panes, spaces, run, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages } from "herdr";
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
-import { fence, tail, when, raw, diffLines, tint } from "./common.js";
+import { fence, tail, raw, diffLines, tint } from "./common.js";
 import { saved, remember, alive, moving, moved } from "./relay.js";
 import { SessionPanel } from "./panel.js";
-import { openInHerdr } from "./sessions.js";
 
 // 화면에 그리는 마지막 항목 수입니다. 앞 항목은 숨긴 수만 알립니다.
 const SHOWN = 300;
@@ -43,11 +42,13 @@ export default class Chat extends View {
     this.busy = false;
     this.started = false;
     this.menu = null;
-    this.history = null;
     this.follow = true;
     this.input = TextareaState.new({ placeholder: p.agent === "codex" ? "Ask Codex" : "Ask Claude", submit_on_enter: true });
     this.input.set_auto_grow(1, 12);
     this.input.on("submit", (e, cx) => { if (!e.shift) this.submit(cx); });
+    // 글이 아닌 붙여 넣기(스크린샷 · 복사한 그림 파일)는 보낼 그림으로 붙입니다.
+    this.images = [];
+    this.input.on("paste_other", (_e, cx) => this.paste(cx));
     this.inputFocused = true;
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
@@ -205,9 +206,35 @@ export default class Chat extends View {
     }
   }
 
-  // 답이 안 온 승인 요청은 턴이 끝나면 닫습니다.
+  // 답이 안 온 승인 요청 · 질문은 턴이 끝나면 닫습니다.
   settle() {
-    for (const e of this.entries) if (e.ask && !e.ask.picked) e.ask.picked = "expired";
+    for (const e of this.entries) {
+      if (e.ask && !e.ask.picked) e.ask.picked = "expired";
+      if (e.form && !e.form.done) e.form.done = "expired";
+    }
+  }
+
+  // 일하는 중에 보낸 글이 다음 턴으로 넘어가 새 턴이 시작됐습니다.
+  working() {
+    this.busy = true;
+    this.follow = true;
+  }
+
+  // 질문 도구(AskUserQuestion)의 질문을 양식으로 받습니다. answer 에 {질문 글: 답} 또는 null(건너뜀)을 넘깁니다.
+  question(tool, questions, answer) {
+    tool.form = {
+      answer,
+      done: null,
+      questions: questions.map(q => {
+        const kind = q.kind ?? "choice";
+        const value = kind === "number" ? String(q.defaultValue ?? q.min ?? 0) : "";
+        const placeholder = kind === "choice" ? "Type your own answer" : q.placeholder ?? "";
+        return { ...q, kind, picked: [], other: false, state: InputState.new({ placeholder, value }) };
+      }),
+    };
+    tool.open = true;
+    this.follow = true;
+    this.attention("ask");
   }
 
   ask(tool, choices, reason, label, answer) {
@@ -246,21 +273,72 @@ export default class Chat extends View {
 
   // ---- 사람이 하는 것 ----
 
+  // 일하는 중에도 보냅니다. Claude 는 그 턴에 넣거나 끝난 뒤 새 턴으로, Codex 는 turn/steer 로 그 턴에 넣습니다.
   submit(cx) {
     const text = this.input.value().trim();
-    if (!text || !this.started || this.busy || this.remote || this.waiting()) return;
+    const images = this.images;
+    if ((!text && !images.length) || !this.started || this.remote) return;
     this.input.set_value("");
-    this.add({ kind: "user", text });
+    this.images = [];
+    this.add({ kind: "user", text, images: images.map(i => i.path) });
     this.busy = true;
     this.follow = true;
     this.menu = null;
     this.tab = panes().find(x => x.pane === this.pane)?.tab ?? mine()?.tab ?? this.tab;
-    if (this.title === this.chat.name) {
+    if (this.title === this.chat.name && text) {
       this.title = `${this.chat.name}: ${short(text)}`;
       this.save();
     }
-    this.launch(cx, cx => this.chat.send(text, cx));
+    this.launch(cx, cx => this.chat.send(text, cx, images));
     this.retitle();
+    cx.notify();
+  }
+
+  paste(cx) {
+    let got = [];
+    try { got = clipboardImages(); } catch (e) { this.notice(`paste: ${e?.message ?? e}`, "error"); }
+    if (!got.length) return;
+    this.images.push(...got);
+    this.input.focus();
+    cx.notify();
+  }
+
+  // 질문의 선택지를 고릅니다. 여럿 고르기면 켜고 끄고, 하나 고르기면 바꿉니다.
+  pickOption(q, label, cx) {
+    if (q.multiSelect) q.picked = q.picked.includes(label) ? q.picked.filter(x => x !== label) : [...q.picked, label];
+    else {
+      q.picked = [label];
+      q.other = false;
+    }
+    cx.notify();
+  }
+
+  pickOther(q, cx) {
+    q.other = q.multiSelect ? !q.other : true;
+    if (!q.multiSelect) q.picked = [];
+    if (q.other) q.state.focus();
+    cx.notify();
+  }
+
+  // 고른 답을 보냅니다. 답하지 않은 질문은 빼고, 여럿 고른 답은 쉼표로 잇습니다.
+  answerForm(e, skip, cx) {
+    const f = e.form;
+    if (!f || f.done) return;
+    if (skip) {
+      f.done = "skipped";
+      f.answer(null);
+    } else {
+      const answers = {};
+      for (const q of f.questions) {
+        const own = q.state.value().trim();
+        const a = q.kind === "choice" ? [...q.picked, ...(q.other && own ? [own] : [])].join(", ") : own;
+        if (a) answers[q.question] = a;
+      }
+      f.done = answers;
+      f.answer(answers);
+    }
+    this.retitle();
+    this.input.focus();
     cx.notify();
   }
 
@@ -280,28 +358,8 @@ export default class Chat extends View {
     cx.notify();
   }
 
-  fresh(cx) {
-    this.entries = [];
-    this.busy = false;
-    this.started = false;
-    this.menu = null;
-    this.title = this.chat.name;
-    this.retitle();
-    this.launch(cx, cx => this.chat.fresh(cx));
-    this.input.focus();
-    cx.notify();
-  }
-
   openMenu(name, cx) {
     this.menu = this.menu === name ? null : name;
-    if (this.menu === "history") {
-      this.history = null;
-      cx.spawn(async cx => {
-        try { this.history = await this.chat.history(); }
-        catch (e) { this.history = []; this.notice(`history: ${e?.message ?? e}`, "error"); }
-        cx.notify();
-      });
-    }
     cx.notify();
   }
 
@@ -309,27 +367,6 @@ export default class Chat extends View {
     this.menu = null;
     if (kind === "model") this.chat.setModel(item.value);
     else if (kind === "mode") this.chat.setMode(item.value);
-    else if (kind === "history") {
-      // 다른 대화 탭에서 열려 있으면 그 탭으로 갑니다(같은 대화를 두 곳에서 이어 쓰지 않게).
-      const other = openInHerdr().get(`${this.chat.kind}:${item.id}`);
-      if (other && other.pane !== this.pane) {
-        run("pane.focus", { pane: other.pane });
-        return;
-      }
-      this.chat.end();
-      this.entries = [];
-      this.busy = false;
-      this.started = false;
-      this.title = `${this.chat.name}: ${short(item.title)}`;
-      this.retitle();
-      cx.spawn(async cx => {
-        try { await this.chat.resume(item.id, cx); }
-        catch (e) { this.notice(String(e?.message ?? e), "error"); this.started = true; }
-        this.save();
-        this.follow = true;
-        cx.notify();
-      });
-    }
     this.input.focus();
     cx.notify();
   }
@@ -346,7 +383,7 @@ export default class Chat extends View {
   // ---- 상태 ----
 
   waiting() {
-    return this.entries.some(e => e.ask && !e.ask.picked);
+    return this.entries.some(e => (e.ask && !e.ask.picked) || (e.form && !e.form.done));
   }
 
   // 창 머리에 상태(승인 대기 ●, 작업 중 ⋯)와 대화 제목을 답니다.
@@ -424,34 +461,24 @@ export default class Chat extends View {
       .when(Boolean(this.chat.terminal), el => el.child(div().flex_none().px(6).rounded(5).border_1().border_color(t.border)
         .text_size(11).text_color(t.dim).child(raw(`${this.chat.terminal} · ${this.chat.relay?.name ?? ""}`))))
       .child(chip("model", model, cx => this.openMenu("model", cx)))
-      .child(chip("mode", mode, cx => this.openMenu("mode", cx)))
-      .child(chip("history", "Previous chats", cx => this.openMenu("history", cx)))
-      .child(chip("new", "New chat", cx => this.fresh(cx)));
+      .child(chip("mode", mode, cx => this.openMenu("mode", cx)));
   }
 
   menuView(t) {
     const kind = this.menu;
-    const items = kind === "model" ? this.chat.models : kind === "mode" ? this.chat.modes : this.history;
-    const current = kind === "model" ? this.chat.model : kind === "mode" ? this.chat.mode : null;
+    const items = kind === "model" ? this.chat.models : this.chat.modes;
+    const current = kind === "model" ? this.chat.model : this.chat.mode;
     const list = v_flex().id("chat-menu").flex_none().max_h(320).overflow_y_scrollbar().px(6).py(5)
       .border_b_1().border_color(t.border).bg(t.popover).text_size(12.5);
-    if (items === null) return list.child(div().px(8).py(5).text_color(t.dim).child("Loading…"));
-    if (!items.length) return list.child(div().px(8).py(5).text_color(t.dim).child("No previous conversations in this folder"));
     const check = item => div().w(12).flex_none().text_color(t.accent).child(item.value !== undefined && item.value === current ? "✓" : "");
     const row = (item, i) => h_flex().id(`menu-${i}`).px(8).gap(8).rounded(6).flex_none().cursor_pointer()
       .hover(s => s.bg(t.selected)).on_click((_e, cx) => this.pick(kind, item, cx));
-    // 모드 · 모델은 VS Code 메뉴처럼 이름 아래에 설명을 둡니다. 이전 대화는 제목 옆에 때를 둡니다.
-    if (kind !== "history") {
-      return list.children(items.map((item, i) => row(item, i).py(4).items_start()
-        .child(check(item))
-        .child(v_flex().flex_1().min_w(0)
-          .child(div().truncate().child(item.label))
-          .when(Boolean(item.description), el => el.child(div().truncate().text_size(11).text_color(t.dim).child(item.description))))));
-    }
-    return list.children(items.map((item, i) => row(item, i).h(28).items_center()
+    // 모드 · 모델은 VS Code 메뉴처럼 이름 아래에 설명을 둡니다.
+    return list.children(items.map((item, i) => row(item, i).py(4).items_start()
       .child(check(item))
-      .child(div().flex_none().max_w(360).truncate().child(raw(item.title)))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(when(item.at)))));
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().child(item.label))
+        .when(Boolean(item.description), el => el.child(div().truncate().text_size(11).text_color(t.dim).child(item.description))))));
   }
 
   empty(t) {
@@ -489,9 +516,13 @@ export default class Chat extends View {
       case "user": {
         // 다른 에이전트가 보낸 글(<hc from="t3 lead">…</hc>)은 보낸 쪽을 위에 적습니다.
         const env = envelope(e.text);
-        return v_flex().w_full().px(11).py(8).gap(4).rounded(8).bg(t.raised).border_1().border_color(env ? t.accent : t.border)
+        const pics = e.images ?? [];
+        return v_flex().w_full().px(11).py(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(env ? t.accent : t.border)
           .when(Boolean(env), el => el.child(div().text_size(11).text_color(t.dim).child(`From ${env.from}`)))
-          .child(md("u", (env?.text ?? e.text).replace(/\n/g, "  \n")));
+          .when(pics.length > 0, el => el.child(h_flex().gap(6).flex_wrap().children(pics.map((path, i) => div().id(`pic-${e.key}-${i}`)
+            .size(96).rounded(6).overflow_hidden().border_1().border_color(t.border).bg(t.background).child(image(path).size_full())))))
+          .when(!pics.length && e.pictures > 0, el => el.child(div().text_size(11).text_color(t.dim).child(`${e.pictures} images attached`)))
+          .when(Boolean(e.text), el => el.child(md("u", (env?.text ?? e.text).replace(/\n/g, "  \n"))));
       }
       case "assistant":
         return e.text ? div().w_full().child(md("a", e.text)) : null;
@@ -520,9 +551,9 @@ export default class Chat extends View {
   }
 
   tool(e, t, mono, md) {
-    const open = this.isOpen(e) || Boolean(e.ask && !e.ask.picked);
+    const pending = Boolean(e.ask && !e.ask.picked) || Boolean(e.form && !e.form.done);
+    const open = this.isOpen(e) || pending;
     const color = { running: t.dim, done: t.done, error: t.ansi1, denied: t.ansi1, stopped: t.dim }[e.status] ?? t.dim;
-    const pending = e.ask && !e.ask.picked;
     const out = tail(e.output);
     const body = v_flex().px(10).pb(9).gap(6)
       .when(Boolean(e.diffs?.length), el => el.child(this.diff(e, t, mono)))
@@ -537,8 +568,65 @@ export default class Chat extends View {
         .child(div().flex_none().text_size(12.5).font_medium().child(e.verb))
         .child(div().flex_1().min_w(0).truncate().font_family(mono).text_size(12).text_color(t.dim).child(raw(e.target)))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(open ? "▾" : "▸"))))
-      .when(open && Boolean(e.detail || out.text || e.diffs?.length), el => el.child(body))
+      .when(open && !e.form && Boolean(e.detail || out.text || e.diffs?.length), el => el.child(body))
+      .when(Boolean(e.form), el => el.child(this.form(e, t)))
       .when(Boolean(e.ask), el => el.child(this.approval(e, t, md)));
+  }
+
+  // 질문 양식입니다. 답한 뒤에는 질문마다 고른 답을 한 줄씩 남깁니다.
+  form(e, t) {
+    const f = e.form;
+    if (f.done === "skipped" || f.done === "expired") {
+      return div().px(10).pb(10).text_size(11.5).text_color(t.dim).child(f.done === "skipped" ? "Skipped" : "Not answered");
+    }
+    if (f.done) {
+      return v_flex().px(10).pb(10).gap(4).children(f.questions.map(q => h_flex().gap(8).items_start().text_size(12)
+        .child(div().flex_none().max_w(220).text_color(t.dim).child(raw(q.header || q.question)))
+        .child(f.done[q.question] ? div().flex_1().min_w(0).child(raw(f.done[q.question])) : div().flex_1().text_color(t.dim).child("No answer"))));
+    }
+    const box = el => el.w_full().px(9).py(6).gap(8).items_start().rounded(7).cursor_pointer().border_1().hover(s => s.opacity(0.9));
+    const field = state => div().w_full().h(30).px(8).flex().items_center().rounded(6).border_1().border_color(t.input).bg(t.background)
+      .on_mouse_down("left", (_ev, cx) => cx.stop_propagation()).child(Input.new(state).w_full().text_size(12.5).text_color(t.foreground));
+    const questions = f.questions.map((q, qi) => {
+      const mark = on => (q.multiSelect ? (on ? "■" : "□") : on ? "●" : "○");
+      const option = (o, oi) => {
+        const on = q.picked.includes(o.label);
+        return box(h_flex().id(`q-${e.key}-${qi}-${oi}`)).border_color(on ? t.accent : t.border).bg(on ? t.raised : t.background)
+          .on_click((_ev, cx) => this.pickOption(q, o.label, cx))
+          .child(div().w(14).flex_none().text_color(on ? t.accent : t.dim).child(mark(on)))
+          .child(v_flex().flex_1().min_w(0).gap(1)
+            .child(div().text_size(12.5).font_medium().child(raw(o.label)))
+            .when(Boolean(o.description), el => el.child(div().text_size(11.5).text_color(t.dim).child(raw(o.description)))));
+      };
+      const shown = q.options?.find(o => q.picked.includes(o.label) && o.preview);
+      return v_flex().w_full().gap(6)
+        .child(h_flex().gap(6).items_center()
+          .when(Boolean(q.header), el => el.child(div().px(6).rounded(4).border_1().border_color(t.border).bg(t.raised).text_size(10.5).text_color(t.dim).child(raw(q.header))))
+          .when(Boolean(q.multiSelect), el => el.child(div().text_size(10.5).text_color(t.dim).child("Choose any"))))
+        .child(div().text_size(12.5).font_medium().child(raw(q.question)))
+        .when(Boolean(q.description), el => el.child(div().text_size(11.5).text_color(t.dim).child(raw(q.description))))
+        .when(q.kind === "choice", el => el
+          .children((q.options ?? []).map(option))
+          .child(box(h_flex().id(`q-${e.key}-${qi}-other`)).border_color(q.other ? t.accent : t.border).bg(q.other ? t.raised : t.background)
+            .on_click((_ev, cx) => this.pickOther(q, cx))
+            .child(div().w(14).flex_none().text_color(q.other ? t.accent : t.dim).child(mark(q.other)))
+            .child(div().flex_1().text_size(12.5).font_medium().child("Other")))
+          .when(q.other, el => el.child(field(q.state)))
+          .when(Boolean(shown), el => el.child(TextView.markdown(`pv-${e.key}-${qi}`, fence(shown.preview)).selectable().raw_html(false))))
+        .when(q.kind === "text", el => el.child(field(q.state)))
+        .when(q.kind === "number", el => el.child(h_flex().gap(8).items_center()
+          .child(div().w(160).on_mouse_down("left", (_ev, cx) => cx.stop_propagation()).child(NumberInput.new(q.state)))
+          .child(div().text_size(11.5).text_color(t.dim).child(raw(`${q.min} ~ ${q.max}${q.unit ? ` ${q.unit}` : ""}`)))));
+    });
+    const button = (id, label, primary, onClick) => h_flex().id(`${id}-${e.key}`).h(28).px(12).items_center().rounded(7).flex_none().cursor_pointer()
+      .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
+      .text_color(primary ? t.solid_foreground : t.foreground).text_size(12).font_medium()
+      .hover(s => s.opacity(0.88)).on_click(onClick).child(label);
+    return v_flex().px(10).pb(10).gap(14)
+      .children(questions)
+      .child(h_flex().gap(6).items_center()
+        .child(button("form-send", "Submit answers", true, (_ev, cx) => this.answerForm(e, false, cx)))
+        .child(button("form-skip", "Skip", false, (_ev, cx) => this.answerForm(e, true, cx))));
   }
 
   approval(e, t, md) {
@@ -556,20 +644,27 @@ export default class Chat extends View {
 
   composer(t) {
     const hint = !this.started ? "Starting…"
+      : this.entries.some(e => e.form && !e.form.done) ? "Answer the questions above"
       : this.waiting() ? "Waiting for your approval"
-      : this.busy ? "Working… Esc to stop"
+      : this.busy ? "Working… Enter adds to this turn, Esc stops"
       : "Enter to send, Shift+Enter for a new line";
-    const action = this.busy
-      ? h_flex().id("chat-stop").h(24).px(10).items_center().rounded(6).cursor_pointer().border_1().border_color(t.input).bg(t.raised)
-        .text_size(11.5).text_color(t.foreground).hover(s => s.opacity(0.88)).on_click((_e, cx) => this.stop(cx)).child("Stop")
-      : h_flex().id("chat-send").h(24).px(10).items_center().rounded(6).cursor_pointer().bg(t.solid)
-        .text_size(11.5).text_color(t.solid_foreground).hover(s => s.opacity(0.88)).on_click((_e, cx) => this.submit(cx)).child("Send");
+    const stop = h_flex().id("chat-stop").h(24).px(10).items_center().rounded(6).cursor_pointer().border_1().border_color(t.input).bg(t.raised)
+      .text_size(11.5).text_color(t.foreground).hover(s => s.opacity(0.88)).on_click((_e, cx) => this.stop(cx)).child("Stop");
+    const send = h_flex().id("chat-send").h(24).px(10).items_center().rounded(6).cursor_pointer().bg(t.solid)
+      .text_size(11.5).text_color(t.solid_foreground).hover(s => s.opacity(0.88)).on_click((_e, cx) => this.submit(cx)).child("Send");
+    const pics = h_flex().gap(6).flex_wrap().children(this.images.map((img, i) => div().id(`att-${i}`).relative().size(56).rounded(6)
+      .overflow_hidden().border_1().border_color(t.border).bg(t.background).child(image(img.path).size_full())
+      .child(div().id(`att-x-${i}`).absolute().top(2).right(2).size(16).rounded(8).flex().items_center().justify_center()
+        .bg(t.chrome).border_1().border_color(t.border).text_size(10).text_color(t.foreground).cursor_pointer()
+        .on_click((_e, cx) => { this.images.splice(i, 1); cx.notify(); }).child("×"))));
     return v_flex().flex_none().px(12).pt(8).pb(10).gap(6).border_t_1().border_color(t.border).bg(t.chrome)
+      .when(this.images.length > 0, el => el.child(pics))
       .child(Textarea.new(this.input).w_full().px(10).py(7).rounded(9).border_1()
         .border_color(this.inputFocused ? t.accent : t.input).bg(t.background).text_size(13).text_color(t.foreground))
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(hint))
-        .child(action));
+        .when(this.busy, el => el.child(stop))
+        .child(send));
   }
 }
 

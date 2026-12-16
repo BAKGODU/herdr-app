@@ -3,6 +3,7 @@
 //   HC_SESSION=hct node scripts/chat/try.mjs claude basic,approve,deny,session,interrupt,switch,resume,rewrite
 //   HC_SESSION=hct node scripts/chat/try.mjs codex basic,approve,deny,session,interrupt,switch,resume
 //   HC_SESSION=hct node scripts/chat/try.mjs claude relay,queue,stop,reattach,resumeattach,move   (hc send · hc interrupt · 다시 붙기 · 옆으로 옮기기)
+//   HC_SESSION=hct node scripts/chat/try.mjs claude midturn,picture,question   (일하는 중에 보내기 · 그림 보내기 · 질문 도구)
 // 에이전트는 중계(target/debug/herdr-app chat-host)로 HC_SESSION 코어의 터미널에서 돕니다. 사용자가 쓰는 코어와 섞이지 않게 따로 둡니다.
 // 오간 줄은 모두 시험 폴더(마지막 줄에 경로가 나옴)의 talk.log 에 남습니다.
 import { registerHooks } from "node:module";
@@ -10,6 +11,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, execFile } from "node:child_process";
+import { createRequire } from "node:module";
+const require_ = createRequire(import.meta.url);
 
 const MOCK = new URL("./herdr-mock.mjs", import.meta.url).href;
 registerHooks({ resolve: (spec, ctx, next) => (spec === "herdr" ? { url: MOCK, shortCircuit: true } : next(spec, ctx)) });
@@ -48,6 +51,14 @@ class UI {
   relayed() {}
   attached(working) { say(`ATTACHED working=${working}`); }
   received(text) { out(`  RECEIVED ${JSON.stringify(text.slice(0, 120))}`); this.add({ kind: "user", text }); }
+  working() { this.workings = (this.workings ?? 0) + 1; out("  WORKING 새 턴이 시작됨"); }
+  // 질문 도구: 질문마다 마지막 선택지를 고릅니다.
+  question(tool, questions, answer) {
+    this.questions = (this.questions ?? 0) + 1;
+    const answers = Object.fromEntries(questions.map(q => [q.question, q.options?.at(-1)?.label ?? "모름"]));
+    out(`  QUESTION ${JSON.stringify(questions.map(q => [q.question, (q.options ?? []).map(o => o.label)]))} -> ${JSON.stringify(answers)}`);
+    setTimeout(() => answer(answers), 300);
+  }
   exited(errors) { say(`EXITED ${errors.slice(-800)}`); this.turnDone?.(); }
   changed() {}
 }
@@ -88,7 +99,61 @@ const hcLater = (...args) => new Promise(r => execFile(HC, args, { encoding: "ut
 const done = ui => new Promise(r => { ui.turnDone = r; });
 const write = f => `이 폴더에 ${f} 파일을 만들고 hi 한 줄만 적어 주세요. 다른 일은 하지 마세요.`;
 
+// 8x8 빨간 PNG 입니다(그림 보내기 시험).
+function redPng() {
+  const zlib = require_("node:zlib");
+  const crc = b => { let c = ~0; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(8, 0); ihdr.writeUInt32BE(8, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const rows = Buffer.concat(Array.from({ length: 8 }, () => Buffer.from([0, ...Array(8).fill([255, 0, 0]).flat()])));
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}
+const relayState = name => JSON.parse(hc("ls", "--json")).terminals?.find(t => t.name === name)?.status ?? "?";
+
 const SCENARIOS = {
+  // 글만 쓰는 턴 중에 둘째 글을 보내면 턴이 끝난 뒤 새 턴으로 처리되고, 화면 · 중계가 다시 작업 중이 돼야 합니다.
+  async midturn() {
+    const c = await open("midturn");
+    const first = done(c.ui);
+    c.ui.add({ kind: "user", text: "first" });
+    c.chat.send("1부터 150까지 숫자를 쉼표로 이어서 적어 주세요. 도구는 쓰지 마세요.", cx);
+    await until(() => c.ui.entries.some(e => e.kind === "assistant" && e.text.length > 10));
+    out("  -> 일하는 중에 둘째 글을 보냄");
+    c.ui.add({ kind: "user", text: "second" });
+    c.chat.send("방금 적은 마지막 숫자만 답하세요.", cx);
+    await first;
+    out(`  first turn done | dones ${c.ui.dones}`);
+    const second = done(c.ui);
+    await until(() => c.ui.workings > 0 || c.ui.dones > 1, 20000).catch(() => {});
+    if (c.ui.workings) {
+      await sleep(300);
+      out(`  relay state during 2nd turn: ${relayState(c.chat.relay.name)}`);
+      await second;
+    }
+    out(`  workings ${c.ui.workings ?? 0} | dones ${c.ui.dones} | relay after: ${relayState(c.chat.relay.name)}`);
+    dump(c, 2);
+    c.chat.end();
+  },
+  async picture() {
+    const c = await open("picture");
+    const file = path.join(WORK, "red.png");
+    const png = redPng();
+    fs.writeFileSync(file, png);
+    const images = [{ path: file, mediaType: "image/png", data: png.toString("base64") }];
+    c.ui.add({ kind: "user", text: "picture", images: [file] });
+    const d = done(c.ui);
+    c.chat.send("이 그림은 무슨 색인가요? 색 이름 한 단어로만 답하세요.", cx, images);
+    await d;
+    dump(c, 1);
+    c.chat.end();
+  },
+  async question() {
+    const c = await open("question");
+    await turn(c, "AskUserQuestion 도구로 질문을 하나만 하세요. 질문은 '좋아하는 색은?', header 는 '색', 선택지는 빨강 · 파랑 두 개입니다. 답을 받으면 받은 색 이름만 한 단어로 답하세요.");
+    dump(c);
+    out(`questions ${c.ui.questions ?? 0} | asks ${c.ui.asks}`);
+    c.chat.end();
+  },
   async basic() {
     const c = await open("basic");
     out(`models: ${c.chat.models.map(m => m.value).join(", ")} | model: ${c.chat.model} | mode: ${c.chat.mode}`);

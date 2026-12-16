@@ -138,17 +138,6 @@ export class Codex {
     return this.relay ? { ...this.relay, session: this.thread, model: this.model, mode: this.mode } : null;
   }
 
-  // 새 대화는 프로세스를 그대로 두고 스레드만 새로 엽니다.
-  async fresh(cx) {
-    this.thread = null;
-    this.turn = null;
-    this.items = new Map();
-    if (this.pid === null) return this.start(cx);
-    await this.ready;
-    await this.open(null);
-    this.ui.ready();
-  }
-
   // 소켓만 닫습니다. 중계와 codex 는 계속 돕니다(앱을 끌 때).
   detach() {
     if (this.pid !== null) stopProcess(this.pid);
@@ -226,14 +215,24 @@ export class Codex {
     this.write(params === undefined ? { method } : { method, params });
   }
 
-  async send(text, cx) {
+  // 턴이 돌고 있으면 turn/steer 로 그 턴에 넣고, 그사이 끝났으면 새 턴을 엽니다. 그림은 파일 경로(localImage)로 보냅니다.
+  async send(text, cx, images = []) {
+    const input = [...(text ? [{ type: "text", text, text_elements: [] }] : []), ...images.map(i => ({ type: "localImage", path: i.path }))];
     try {
       if (this.pid === null) await this.start(cx, this.thread);
       await this.ready;
       if (!this.thread) await this.open(null);
+      if (this.turn) {
+        try {
+          await this.call("turn/steer", { threadId: this.thread, input, expectedTurnId: this.turn });
+          return;
+        } catch {
+          // 턴이 막 끝났습니다. 새 턴으로 보냅니다.
+        }
+      }
       const r = await this.call("turn/start", {
         threadId: this.thread,
-        input: [{ type: "text", text, text_elements: [] }],
+        input,
         approvalPolicy: this.rules.policy,
         sandboxPolicy: this.rules.turn,
         ...(this.model ? { model: this.model } : {}),
@@ -429,7 +428,9 @@ export class Codex {
       for (const item of turn.items ?? []) {
         if (item.type === "userMessage") {
           const text = (item.content ?? []).filter(c => c.type === "text").map(c => c.text).join("\n");
-          if (text) this.ui.add({ kind: "user", text });
+          const images = (item.content ?? []).filter(c => c.type === "localImage").map(c => c.path);
+          const pictures = (item.content ?? []).filter(c => c.type === "image").length;
+          if (text || images.length || pictures) this.ui.add({ kind: "user", text, images, pictures });
         } else {
           this.item(item, true);
         }

@@ -115,11 +115,6 @@ export class Claude {
     return this.relay ? { ...this.relay, session: this.session, model: this.model, mode: this.mode } : null;
   }
 
-  fresh(cx) {
-    this.tools = new Map();
-    return this.start(cx, null);
-  }
-
   // 소켓만 닫습니다. 중계와 claude 는 계속 돕니다(앱을 끌 때).
   detach() {
     if (this.pid !== null) stopProcess(this.pid);
@@ -205,11 +200,14 @@ export class Claude {
     this.write({ type: "control_response", response: { subtype: "success", request_id: id, response } });
   }
 
-  async send(text, cx) {
+  // 일하는 중에 보내도 됩니다. claude 가 그 턴에 넣거나, 턴이 끝난 뒤 새 턴으로 처리합니다(system init 이 다시 옵니다).
+  async send(text, cx, images = []) {
     if (this.pid === null) await this.start(cx, this.session);
     this.turning = true;
     this.interrupting = false;
-    this.write({ type: "user", message: { role: "user", content: text } });
+    const pictures = images.map(i => ({ type: "image", source: { type: "base64", media_type: i.mediaType, data: i.data } }));
+    const content = pictures.length ? [...pictures, ...(text ? [{ type: "text", text }] : [])] : text;
+    this.write({ type: "user", message: { role: "user", content } });
   }
 
   // 쉬고 있을 때 보낸 중단은 다음 턴을 끊으므로, 응답 중일 때만 보냅니다.
@@ -250,6 +248,12 @@ export class Claude {
           this.session = m.session_id ?? this.session;
           if (this.session !== known) this.ui.relayed();
           if (m.permissionMode) this.mode = m.permissionMode;
+          // 일하는 중에 보낸 글이 다음 턴으로 넘어가 새 턴이 시작됐습니다.
+          if (!this.turning) {
+            this.turning = true;
+            this.interrupting = false;
+            this.ui.working();
+          }
         } else if (m.subtype === "status" && m.status === "compacting") {
           this.ui.notice("Compacting the conversation…", "dim");
         }
@@ -341,6 +345,14 @@ export class Claude {
     }
     const t = this.tools.get(r.tool_use_id) ?? this.tool(r.tool_use_id ?? `ask-${m.request_id}`, r.tool_name, r.input ?? {});
     if (r.input) this.describe(t, r.input);
+    // 질문 도구(AskUserQuestion)는 고른 답을 updatedInput 의 answers(질문 글 → 고른 이름, 여럿이면 쉼표로 이음)로 돌려줍니다.
+    if (r.tool_name === "AskUserQuestion") {
+      this.ui.question(t, r.input?.questions ?? [], answers => {
+        if (!answers) this.reply(m.request_id, { behavior: "deny", message: "The user declined to answer the questions." });
+        else this.reply(m.request_id, { behavior: "allow", updatedInput: { ...(r.input ?? {}), answers } });
+      });
+      return;
+    }
     // "이번 대화 동안 허용" 은 제안된 규칙을 이 세션에만 넣습니다(설정 파일에 쓰지 않습니다).
     const rules = (r.permission_suggestions ?? []).map(s => ({ ...s, destination: "session" }));
     const choices = rules.length ? ["allow", "session", "deny"] : ["allow", "deny"];
@@ -372,6 +384,13 @@ export class Claude {
         t.target = input.description || firstLine(input.command);
         t.detail = fence(input.command ?? "", "bash");
         return;
+      case "AskUserQuestion": {
+        const qs = input.questions ?? [];
+        t.verb = "Question";
+        t.target = qs.map(q => q.header || q.question).filter(Boolean).join(" · ");
+        t.detail = "";
+        return;
+      }
       case "Read":
         t.verb = "Read";
         t.target = rel(input.file_path);
@@ -507,7 +526,8 @@ export class Claude {
           if (typed(c)) this.ui.add({ kind: "user", text: c });
         } else if (Array.isArray(c)) {
           const text = c.filter(b => b.type === "text" && typed(b.text)).map(b => b.text).join("\n");
-          if (text) this.ui.add({ kind: "user", text });
+          const pictures = c.filter(b => b.type === "image").length;
+          if (text || pictures) this.ui.add({ kind: "user", text, pictures });
           this.results(o.message);
         }
         last = null;

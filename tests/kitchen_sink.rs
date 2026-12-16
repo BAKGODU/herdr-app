@@ -299,6 +299,7 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ("appExecutable", json!("/fixture/app/herdr-app")),
         ("paneId", json!("pe-fixture")),
         ("quitting", json!(false)),
+        ("clipboardImages", json!([])),
         ("writeProcess", json!(true)),
         ("processErrors", json!("")),
         ("stopProcess", Value::Null),

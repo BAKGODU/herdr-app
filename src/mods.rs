@@ -1651,6 +1651,18 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
         .function("paneId", move |_| Ok(pane.clone().map_or(HostValue::Null, Into::into)))
         // HERDR 한국어 판: 앱 · 윈도우를 닫는 정리(final_cleanup) 중이면 true. close() 가 탭 닫기와 가릅니다.
         .function("quitting", |_| Ok(HostValue::Bool(FINAL_KILLS.with_borrow(Option::is_some))))
+        // HERDR 한국어 판: 클립보드의 그림을 [{path, mediaType, data(base64)}] 로 줍니다. 대화 탭의 그림 붙여 넣기가 씁니다.
+        .function("clipboardImages", |_| {
+            use base64::Engine as _;
+            let item = herdr_shell::with_current_app(|cx| cx.read_from_clipboard()).flatten();
+            let images = item.map(|i| crate::terminal::clipboard_images(&i)).unwrap_or_default();
+            let out = images.into_iter().map(|(path, mime, bytes)| json!({
+                "path": path.to_string_lossy(),
+                "mediaType": mime,
+                "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            }));
+            Ok(to_host(&Value::Array(out.collect())))
+        })
         .function("shared", {
             let reads = reads.clone();
             move |a| {

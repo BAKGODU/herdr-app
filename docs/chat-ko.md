@@ -7,8 +7,9 @@
 | 도구 | 한 줄 제목, 누르면 명령 · 출력 · diff |
 | 파일 편집 | 바뀐 줄과 앞뒤 3줄을 펼친 채로 보임 |
 | 승인 | 카드의 허용 · 같은 요청 묻지 않기 · 거부 단추 |
-| 입력 | Enter 보내기, Shift+Enter 줄 바꿈, Esc 중지 |
-| 머리 | 모델 · 권한 모드 · 이전 대화 · 새 대화 |
+| 질문 | 질문 도구는 선택지 양식으로 답함 |
+| 입력 | Enter 보내기(일하는 중에도), Esc 중지, ⌘V 그림 |
+| 머리 | 모델 · 권한 모드 |
 | 상태 | 창 이름 앞에 작업 중 `⋯` · 승인 대기 `●` |
 | 알림 | 다른 탭 · 앱을 볼 때 승인 요청 · 끝남을 시스템 알림으로 |
 | 주소 | 머리에 터미널 주소 · 이름(`t7 · claude-1a2b3c`) |
@@ -49,7 +50,7 @@
   - 앱을 다시 켜서 되살아난 탭은 `task` 를 다시 보내지 않습니다.
 - **탭 이름**
   - 첫 질문을 보내면 `Claude: <질문 앞 24자>` 로 바뀝니다.
-  - 이전 대화를 이어가면 그 대화의 제목으로 바뀝니다.
+  - 대화 목록에서 이어 열면 그 대화의 제목으로 바뀝니다.
   - 창 머리의 이름도 탭 이름과 같게 바꿉니다.
   - 한 탭에 대화 창이 둘 이상이면 창 이름을 ` | ` 로 이어 탭 이름으로 씁니다.
   - 대화 창 하나가 닫히면 같은 탭에 남은 대화 창 이름으로 탭 이름을 다시 씁니다.
@@ -104,7 +105,6 @@
   - 그런 줄에는 `VS Code` · `터미널` 표시가 붙고, 누르면 확인 창을 거쳐 엽니다.
   - Herdr 대화 탭의 중계(`herdr-app chat-host`)가 띄운 claude 는 이 판정에서 뺍니다.
   - Herdr 탭과 VS Code 에 함께 열린 줄은 `탭` · `VS Code` 를 둘 다 강조색으로 표시합니다.
-  - 대화 탭의 `이전 대화` 에서 고른 대화가 다른 Herdr 탭에 열려 있으면 그 탭으로 갑니다.
 - **줄 앞 표시**
   | 표시 | 뜻 |
   |---|---|
@@ -119,6 +119,11 @@
 - **다시 읽는 때**
   - 패널이 보일 때만 읽고, 상태는 4초, 목록은 30초마다 다시 읽습니다.
   - 스페이스를 바꾸거나 `↻` 를 누르면 바로 다시 읽습니다.
+- **Claude · Codex 머리줄 오른쪽에 로그인한 계정과 요금제를 적습니다.**
+  - Claude 는 `claude auth status --json` 의 `email` · `subscriptionType` 입니다.
+  - Codex 는 `codex app-server` 를 잠깐 띄워 `account/read` 로 묻고, 모델을 부르지 않아 사용량이 들지 않습니다.
+  - 패널을 처음 볼 때와 `↻` 를 누를 때만 읽습니다(`defaults/mods/chat/sessions.js` 의 `claudeAccount` · `codexAccount`).
+  - 대화 탭은 이 컴퓨터에 설치된 `claude` · `codex` 를 띄우므로, 그 CLI 에 로그인한 계정을 그대로 씁니다.
 - **레이아웃**
   - 기본 레이아웃(`defaults/layouts/main.json`)의 `panel-body` 에 `sessions` 칸이 있습니다.
   - 직접 만든 레이아웃은 `panel-body` 에 같은 칸을 넣으면 `대화` 단추가 생깁니다.
@@ -169,8 +174,6 @@
 | 다시 켜기 | 같은 창이 다시 붙고 지난 글을 다시 그림 |
 | 탭 · 창 닫기 | 끝남 |
 | 대화 목록의 옆으로 옮기기 | 계속 돌고, 새 창이 넘겨받음 |
-| 이전 대화 · 새 대화(Claude) | 앞 중계를 끝내고 새로 띄움 |
-| 새 대화(Codex) | 같은 중계에서 새 스레드를 엶 |
 
 <br>
 
@@ -229,6 +232,31 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
 <br>
 <br>
 
+## 보내기
+
+| 상황 | Claude | Codex |
+|---|---|---|
+| 쉬는 중 | 새 턴 | `turn/start` |
+| 일하는 중, 도구 사이 | 그 턴에 넣음 | `turn/steer` 로 그 턴에 넣음 |
+| 일하는 중, 글만 씀 | 그 턴이 끝난 뒤 새 턴 | `turn/steer` 로 그 턴에 넣음 |
+| 그림 | `image` 블록(base64) | `localImage`(파일 경로) |
+
+<br>
+
+- **일하는 중에도 보낼 수 있습니다.**
+  - 보낸 글은 바로 대화에 보이고, 입력창 아래에 `중지` · `보내기` 가 함께 있습니다.
+  - Claude 가 새 턴을 열면(`system init`) 대화 탭과 중계(`src/chat_host.rs`)가 다시 작업 중으로 바뀝니다.
+  - Codex 의 `turn/steer` 가 실패하면(그사이 턴이 끝남) `turn/start` 로 다시 보냅니다.
+- **스크린샷은 입력창에 ⌘V 로 붙입니다.**
+  - 글이 아닌 붙여 넣기(`paste_other`)에서 클립보드 그림을 읽어 입력창 위에 작게 보이고, `×` 로 뺍니다.
+  - 복사한 그림 파일(png · jpg · gif · webp)은 5개까지 붙습니다.
+  - 긴 변이 2000px 를 넘는 PNG 는 줄인 사본을 보냅니다.
+  - mod API `clipboardImages()`(`src/mods.rs`, `src/terminal.rs` 의 `clipboard_images`)가 그림을 임시 파일로 두고 base64 와 함께 줍니다.
+  - 지난 대화를 다시 열 때는 30만 글자가 넘는 줄을 읽지 않아, 큰 그림을 붙인 글은 보이지 않습니다.
+
+<br>
+<br>
+
 ## 승인
 
 | 단추 | Claude | Codex |
@@ -250,16 +278,23 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - 거부가 `cancel` 이면 그 턴이 끝나고 "중지했습니다" 가 보입니다.
   - 규칙을 더하는 결정(`acceptWithExecpolicyAmendment`)은 단추로 두지 않습니다.
 - **답하지 않은 승인 요청은 턴이 끝나면 "답하지 않음" 으로 닫힙니다.**
+- **Claude 의 질문 도구(AskUserQuestion)는 승인 단추 대신 질문 양식으로 보입니다.**
+  - 선택(choice) · 글(text) · 숫자(number) 질문을 그리고, 선택 질문에는 직접 입력(Other)이 붙습니다.
+  - 선택지 아래에 설명을 적고, 고른 선택지에 미리보기(preview)가 있으면 그 아래에 보입니다.
+  - `답 보내기` 는 `allow` 의 `updatedInput.answers`(질문 글 → 고른 이름)로 답합니다.
+  - 여러 개 고르기(`multiSelect`)의 답은 쉼표로 잇습니다.
+  - `건너뛰기` 는 `deny` 로 답합니다.
+  - 답한 뒤에는 질문마다 고른 답을 한 줄씩 남깁니다.
 
 <br>
 <br>
 
-## 이전 대화
+## 이어 열기
+
+지난 대화는 오른쪽 패널의 대화 목록에서 열고, 새 대화는 그 머리의 `+ Claude` · `+ Codex` 로 엽니다.
 
 | 항목 | Claude | Codex |
 |---|---|---|
-| 목록 | 폴더의 기록 파일 최근 30개 | `thread/list` 의 `cwd` 30개 |
-| 제목 | 붙인 제목 · 자동 제목 · 마지막 질문 · 첫 질문 | 이름 · 첫 질문 |
 | 이어가기 | `claude --resume <id>` 로 다시 띄움 | `thread/resume` |
 | 되살리는 글 | 기록 파일의 마지막 500줄 | 스레드의 모든 턴 |
 
@@ -269,6 +304,7 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - 위치는 `~/.claude/projects/<폴더 실제 경로의 영숫자 밖 글자를 - 로 바꾼 이름>/<id>.jsonl` 입니다.
   - 제목은 파일 끝 2MB 의 `custom-title` · `ai-title` · `last-prompt` 줄에서 읽습니다.
   - 30만 자가 넘는 줄(큰 도구 결과)은 되살리지 않습니다.
+  - 어댑터의 `history()`(폴더의 최근 30개)는 시험 도구의 `resume` 시나리오가 씁니다.
 - **프로그램이 끝난 뒤 보내면 같은 대화를 이어서 띄웁니다.**
   - 새 중계를 띄우고, Claude 는 세션 id 로 `--resume`, Codex 는 스레드 id 로 `thread/resume` 합니다.
 
@@ -406,12 +442,16 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   HC_SESSION=hct node scripts/chat/try.mjs claude basic,approve,deny,session,interrupt,switch,resume,rewrite
   HC_SESSION=hct node scripts/chat/try.mjs codex basic,approve,deny,session,interrupt,switch,resume
   HC_SESSION=hct node scripts/chat/try.mjs claude relay,queue,stop,reattach,resumeattach,move
+  HC_SESSION=hct node scripts/chat/try.mjs claude midturn,picture,question
   ```
   - 중계는 `target/debug/herdr-app` 을, 코어는 `HC_SESSION` 의 것을 씁니다.
   - 쓰고 있는 코어와 섞이지 않게 `HC_SESSION` 을 따로 둡니다.
   - `relay` · `queue` · `stop` · `reattach` 는 `hc send` · 대기열 · `hc interrupt` · 다시 붙기를 봅니다.
   - `resumeattach` 는 이어 연 대화를 질문 없이 다시 붙여도 지난 글이 보이는지 봅니다.
   - `move` 는 옛 창이 붙은 채로 새 창이 먼저 붙어도 중계가 남는지 봅니다(옆으로 옮기기).
+  - `midturn` 은 글만 쓰는 턴에 둘째 글을 넣어, 새 턴에서 대화 탭 · 중계가 다시 작업 중이 되는지 봅니다.
+  - `picture` 는 8x8 빨간 PNG 를 보내 색을 답하는지 봅니다.
+  - `question` 은 질문 도구에 마지막 선택지로 답해, 그 답이 Claude 에 닿는지 봅니다.
   - 임시 폴더에서 짧은 대화를 돌리고 항목 · 승인 · 만든 파일 · 남은 프로세스를 찍습니다.
   - 로그인한 계정의 사용량이 듭니다.
   - Claude 는 비용을 줄이려고 Haiku 로 돌립니다.

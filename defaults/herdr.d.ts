@@ -566,6 +566,10 @@ export function paneId(): string | null;
 /** True while the app or its window is shutting down. A copy's close() can then keep what it
  *  started running for the next start (closing a tab or pane gives false). */
 export function quitting(): boolean;
+/** The clipboard's images (a screenshot, or up to 5 copied image files), each in a file of
+ *  its own; `data` is the file's base64. A PNG over 2000 px on a side comes scaled down.
+ *  [] when the clipboard holds none. */
+export function clipboardImages(): { path: string; mediaType: string; data: string }[];
 
 /** Reads a value every mod can see (persisted). Live: a copy that read a key
  *  (in render, a callback or a child) re-renders when that key changes. */

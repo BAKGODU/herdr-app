@@ -217,6 +217,10 @@ impl Host {
         match v["type"].as_str().unwrap_or("") {
             "system" if v["subtype"] == "init" => {
                 self.session = v["session_id"].as_str().map(str::to_owned).or(self.session.take());
+                // 일하는 중에 보낸 글이 그 턴에 들어가지 못하면, 결과(result) 뒤에 새 턴이 init 으로 시작합니다.
+                if !matches!(self.state, State::Working | State::Blocked) {
+                    self.report(State::Working);
+                }
             }
             "control_request" if v["request"]["subtype"] == "can_use_tool" => {
                 let id = key(&v["request_id"]);

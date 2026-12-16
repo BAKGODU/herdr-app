@@ -71,6 +71,7 @@ export function shared(key) { return SHARED.get(key) ?? null; }
 export function setShared(key, value) { SHARED.set(key, value); return null; }
 export function paneId() { return "pe-test"; }
 export function quitting() { return false; }
+export function clipboardImages() { return globalThis.CLIPBOARD_IMAGES ?? []; }
 export function panes() { return globalThis.PANES ?? []; }
 
 export function writeProcess(id, line) {
