@@ -830,6 +830,7 @@
     "{#} more lines": "{#}줄 더 있음",
     "Open a chat that is open in {}?": "{}에서 열려 있는 대화를 열까요?",
     "Context {#}%": "컨텍스트 {}%",
+    "In {} · Out {} tokens": "입력 {} · 출력 {} 토큰",
     "{#} tasks": "작업 {}개",
     "Effort {}": "추론 수준 {}",
     "Resets {}": "{} 초기화",

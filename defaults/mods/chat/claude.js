@@ -32,6 +32,8 @@ export class Claude {
     // 생각 수준입니다. effortLevel 은 사용자가 고른 값(null 은 설정 파일대로), shownEffort 는 claude 가 지금 쓰는 값입니다.
     this.effortLevel = null;
     this.shownEffort = null;
+    // claude 가 알린 금액 누계(total_cost_usd)입니다. 턴마다 이 값과의 차이를 그 턴의 금액으로 씁니다.
+    this.costTotal = 0;
     // 중계 소켓(또는 중계 없이 띄운 claude)의 id 입니다. writeProcess · readProcess 로 씁니다.
     this.pid = null;
     // 중계 터미널 { name, sock, kind } 와 그 주소(t7)입니다.
@@ -58,6 +60,8 @@ export class Claude {
   async start(cx, resume = null) {
     this.end();
     this.session = resume;
+    // 새 프로세스는 금액 누계를 0 부터 셉니다.
+    this.costTotal = 0;
     const token = this.token = {};
     let relay = null;
     try {
@@ -167,7 +171,7 @@ export class Claude {
 
   // 대화 탭에 다시 붙을 때 쓰는 값입니다(main.js 가 창 id 와 함께 둡니다).
   saved() {
-    return this.relay ? { ...this.relay, session: this.session, model: this.model, mode: this.mode, effort: this.effortLevel } : null;
+    return this.relay ? { ...this.relay, session: this.session, model: this.model, mode: this.mode, effort: this.effortLevel, costTotal: this.costTotal } : null;
   }
 
   // 소켓만 닫습니다. 중계와 claude 는 계속 돕니다(앱을 끌 때).
@@ -413,9 +417,14 @@ export class Claude {
     else if (m.is_error || (m.subtype && m.subtype !== "success")) {
       this.ui.notice(String(m.result || (m.errors ?? []).join("\n") || m.subtype), "error");
     }
-    const cost = typeof m.total_cost_usd === "number" ? `$${m.total_cost_usd.toFixed(2)}` : "";
-    const time = typeof m.duration_ms === "number" ? `${(m.duration_ms / 1000).toFixed(1)}s` : "";
-    this.ui.done([time, cost].filter(Boolean).join(" · "));
+    // usage 는 이 턴만의 토큰이고, total_cost_usd 는 프로세스가 시작된 뒤의 누계(API 가격으로 셈)라 지난 누계와의 차이를 씁니다.
+    const total = typeof m.total_cost_usd === "number" ? m.total_cost_usd : null;
+    const cost = total === null ? undefined : total >= this.costTotal ? total - this.costTotal : total;
+    if (total !== null) this.costTotal = total;
+    const u = m.usage;
+    const input = u ? (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) : undefined;
+    this.ui.done({ ms: m.duration_ms, input, output: u?.output_tokens, cost });
+    this.ui.relayed(this.saved());
     this.contextLater();
   }
 

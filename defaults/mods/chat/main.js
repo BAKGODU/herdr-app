@@ -97,6 +97,7 @@ export default class Chat extends View {
       if (info.model !== undefined) this.chat.model = info.model;
       if (info.mode !== undefined) this.chat.mode = info.mode;
       if (info.effort) this.chat.effortLevel = info.effort;
+      if (typeof info.costTotal === "number") this.chat.costTotal = info.costTotal;
       if (info.title) this.title = info.title;
       try {
         await this.chat.attach(cx, info, true);
@@ -289,11 +290,13 @@ export default class Chat extends View {
     if (!this.tasks.length && this.menu === "tasks") this.menu = null;
   }
 
-  done(summary) {
+  // 턴이 끝났습니다. stats 는 그 턴만의 { ms(걸린 시간), input · output(토큰), cost(달러) } 이고, 없는 값은 빠집니다.
+  done(stats) {
     this.busy = false;
     // 턴 안에서 돈 작업(하위 에이전트 등)은 턴과 함께 끝납니다. 백그라운드 작업만 남깁니다.
     this.tasks = this.tasks.filter(x => x.background);
-    if (summary) this.notice(summary, "meta");
+    const parts = typeof stats === "string" ? [stats].filter(Boolean) : turnParts(stats);
+    if (parts.length) this.add({ kind: "notice", tone: "meta", parts });
     this.attention("done");
   }
 
@@ -450,9 +453,16 @@ export default class Chat extends View {
     cx.notify();
   }
 
-  // 추론 수준은 고른 뒤에도 메뉴를 열어 두어 모델을 이어서 고를 수 있게 합니다.
+  // 사람이 대화를 굴리거나 끌었습니다. 바로 다시 그려 위로 올렸는지 봅니다.
+  touch(cx) {
+    this.touchedAt = Date.now();
+    cx.notify();
+  }
+
+  // 모델 메뉴에서 고르면 메뉴를 열어 두어 모델을 이어서 고를 수 있게 하고, 입력 칸 위 줄에서 고르면 닫습니다.
   pickEffort(value, cx) {
     this.chat.setEffort?.(value);
+    if (this.menu === "effort") this.menu = null;
     cx.notify();
   }
 
@@ -537,8 +547,10 @@ export default class Chat extends View {
     if (visible) {
       const off = this.scroll.offset(), view = this.scroll.viewport_size(), all = this.scroll.content_size();
       const bottom = off.y + view.height >= all.height - 24;
+      // 위로 올라간 것은 사람이 굴리거나 끈 직후(touched)에만 따라가기를 끕니다. 글 높이를 새로 재거나 탭이 다시 보일 때 바뀌는 위치로는 끄지 않습니다.
+      const touched = Date.now() - (this.touchedAt ?? 0) < 1000;
       if (this.follow || bottom) this.stick = true;
-      else if (off.y < this.lastY - 1) this.stick = false;
+      else if (touched && off.y < this.lastY - 1) this.stick = false;
       if (this.stick) this.scroll.scroll_to_item(rows.length);
       this.lastY = off.y;
       this.follow = this.stick && Date.now() < this.pinUntil;
@@ -547,29 +559,12 @@ export default class Chat extends View {
     return v_flex().id("chat").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .on_drop((e, cx) => this.drop(e.paths, cx))
       .size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
-      .child(this.header(t))
-      .when(this.menu === "model" || this.menu === "mode", el => el.child(this.menuView(t)))
       .child(v_flex().id("chat-log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).px(16).py(12).gap(10)
+        .on_scroll_wheel((_e, cx) => this.touch(cx))
+        .on_mouse_move((e, cx) => { if (e.pressed_button === "left") this.touch(cx); })
         .children(rows)
         .child(div().h(1).flex_none()))
       .child(this.composer(t));
-  }
-
-  header(t) {
-    const model = this.chat.models.find(m => m.value === this.chat.model)?.label ?? this.chat.model;
-    const mode = this.chat.modes.find(m => m.value === this.chat.mode)?.label ?? this.chat.mode;
-    const chip = (id, text, action) => h_flex().id(id).h(24).px(8).gap(4).items_center().rounded(6).flex_none().cursor_pointer()
-      .text_size(11.5).text_color(this.menu === id ? t.foreground : t.dim).when(this.menu === id, el => el.bg(t.selected))
-      .hover(s => s.bg(t.hover)).on_click((_e, cx) => action(cx)).child(text);
-    return h_flex().h(36).px(10).gap(6).items_center().flex_none().border_b_1().border_color(t.border).bg(t.chrome)
-      .child(image(this.chat.icon).size(15).flex_none())
-      .child(div().flex_none().text_size(12.5).font_medium().child(this.chat.name))
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(raw(this.folder.replace(home(), "~"))))
-      // 다른 에이전트가 hc send · hc read 로 이 대화를 부를 때 쓰는 터미널 주소 · 이름입니다.
-      .when(Boolean(this.chat.terminal), el => el.child(div().flex_none().px(6).rounded(5).border_1().border_color(t.border)
-        .text_size(11).text_color(t.dim).child(raw(`${this.chat.terminal} · ${this.chat.relay?.name ?? ""}`))))
-      .child(chip("model", model, cx => this.openMenu("model", cx)))
-      .child(chip("mode", mode, cx => this.openMenu("mode", cx)));
   }
 
   menuView(t) {
@@ -577,27 +572,31 @@ export default class Chat extends View {
     const items = kind === "model" ? this.chat.models : this.chat.modes;
     const current = kind === "model" ? this.chat.model : this.chat.mode;
     // 스크롤 막대 감싸개(overflow_y_scrollbar)는 최대 높이까지 채워 빈 공간이 생겨, 높이가 항목에 맞는 overflow_y_scroll 을 씁니다.
-    const list = v_flex().id("chat-menu").flex_none().max_h(360).overflow_y_scroll().px(6).py(5)
-      .border_b_1().border_color(t.border).bg(t.popover).text_size(12.5);
+    const list = v_flex().id("chat-menu").w_full().flex_none().max_h(360).overflow_y_scroll().px(6).py(5)
+      .rounded(8).border_1().border_color(t.border).bg(t.background).text_size(12.5);
     const check = item => div().w(12).flex_none().text_color(t.accent).child(item.value !== undefined && item.value === current ? "✓" : "");
     const row = (item, i) => h_flex().id(`menu-${i}`).px(8).gap(8).rounded(6).flex_none().cursor_pointer()
       .hover(s => s.bg(t.selected)).on_click((_e, cx) => this.pick(kind, item, cx));
     // 모델 메뉴 맨 위에는 VS Code 처럼 지금 모델이 고를 수 있는 추론 수준을 둡니다.
     const efforts = kind === "model" ? this.chat.efforts ?? [] : [];
-    const effortRow = h_flex().id("menu-effort").px(8).pt(3).pb(7).mb(3).gap(6).items_center().flex_wrap().border_b_1().border_color(t.border)
-      .child(div().flex_none().mr(4).text_size(11.5).text_color(t.dim).child("Effort"))
-      .children(efforts.map((e, i) => {
-        const on = e.value === this.chat.shownEffort;
-        return h_flex().id(`effort-${i}`).h(22).px(8).flex_none().items_center().rounded(5).cursor_pointer().text_size(11.5)
-          .border_1().border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.dim).when(on, el => el.bg(t.selected))
-          .hover(s => s.bg(t.hover)).on_click((_e, cx) => this.pickEffort(e.value, cx)).child(e.label);
-      }));
     // 모드 · 모델은 VS Code 메뉴처럼 이름 아래에 설명을 둡니다.
-    return list.when(efforts.length > 0, el => el.child(effortRow)).children(items.map((item, i) => row(item, i).py(4).items_start()
+    return list.when(efforts.length > 0, el => el.child(this.effortRow(t, "menu-effort").pt(3).pb(7).mb(3).border_b_1().border_color(t.border))).children(items.map((item, i) => row(item, i).py(4).items_start()
       .child(check(item))
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().child(item.label))
         .when(Boolean(item.description), el => el.child(div().truncate().text_size(11).text_color(t.dim).child(item.description))))));
+  }
+
+  // 추론 수준 단추 줄입니다. 모델 메뉴 맨 위와, 입력 아래 추론 수준을 눌렀을 때 입력 칸 위에 씁니다.
+  effortRow(t, id) {
+    return h_flex().id(id).px(8).gap(6).items_center().flex_wrap()
+      .child(div().flex_none().mr(4).text_size(11.5).text_color(t.dim).child("Effort"))
+      .children((this.chat.efforts ?? []).map((e, i) => {
+        const on = e.value === this.chat.shownEffort;
+        return h_flex().id(`${id}-${i}`).h(22).px(8).flex_none().items_center().rounded(5).cursor_pointer().text_size(11.5)
+          .border_1().border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.dim).when(on, el => el.bg(t.selected))
+          .hover(s => s.bg(t.hover)).on_click((_e, cx) => this.pickEffort(e.value, cx)).child(e.label);
+      }));
   }
 
   empty(t) {
@@ -657,6 +656,9 @@ export default class Chat extends View {
         return this.tool(e, t, mono, md);
       case "notice":
         if (e.raw) return div().w_full().text_color(t.ansi1).child(md("n", fence(e.text)));
+        // 턴 끝 줄은 조각마다 따로 그려 조각마다 번역표를 거칩니다.
+        if (e.parts) return h_flex().gap(5).items_center().text_size(11).text_color(t.dim)
+          .children(e.parts.flatMap((p, i) => (i ? [div().child(raw("·")), div().child(p)] : [div().child(p)])));
         return div().text_size(e.tone === "meta" ? 11 : 12).text_color(e.tone === "error" ? t.ansi1 : t.dim).child(e.text);
     }
     return null;
@@ -780,7 +782,9 @@ export default class Chat extends View {
         .on_click((_e, cx) => { this.images.splice(i, 1); cx.notify(); }).child("×"))));
     const files = h_flex().gap(6).flex_wrap().children(this.files.map((f, i) => fileChip(t, `file-${i}`, f, cx => { this.files.splice(i, 1); cx.notify(); })));
     return v_flex().flex_none().px(12).pt(8).pb(10).gap(6).border_t_1().border_color(t.border).bg(t.chrome)
+      .when(this.menu === "model" || this.menu === "mode", el => el.child(this.menuView(t)))
       .when(this.menu === "tasks" && this.tasks.length > 0, el => el.child(this.tasksView(t)))
+      .when(this.menu === "effort" && (this.chat.efforts ?? []).length > 0, el => el.child(this.effortRow(t, "composer-effort").px(2).pb(2)))
       .when(this.images.length > 0, el => el.child(pics))
       .when(this.files.length > 0, el => el.child(files))
       .child(Textarea.new(this.input).w_full().px(10).py(7).rounded(9).border_1()
@@ -788,13 +792,27 @@ export default class Chat extends View {
       .child(h_flex().gap(8).items_center()
         .children(this.status(t))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(hint))
+        // 다른 에이전트가 hc send · hc read 로 이 대화를 부를 때 쓰는 터미널 주소 · 이름입니다. 마우스를 올리면 폴더가 보입니다.
+        .when(Boolean(this.chat.terminal), el => el.child(div().id("chat-address").flex_none().px(6).rounded(5).border_1().border_color(t.border)
+          .text_size(10.5).text_color(t.dim).tooltip(this.folder.replace(home(), "~")).child(raw(`${this.chat.terminal} · ${this.chat.relay?.name ?? ""}`))))
         .when(this.busy, el => el.child(stop))
         .child(send));
   }
 
   // 입력 칸 아래 상태입니다. 문맥 사용량, 돌고 있는 작업 수(누르면 목록), 생각 수준을 VS Code 확장처럼 둡니다.
   status(t) {
-    const out = [];
+    // 모델 · 추론 수준 · 권한 모드 단추입니다. 누르면 입력 칸 바로 위에 그 메뉴가 열리고, 다시 누르거나 Esc 로 닫습니다.
+    const chip = (id, text, menu) => {
+      const open = this.menu === menu;
+      return h_flex().id(id).h(20).px(6).flex_none().items_center().rounded(5).cursor_pointer()
+        .text_size(11).text_color(open ? t.foreground : t.dim).when(open, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+        .on_click((_e, cx) => this.openMenu(menu, cx)).child(text);
+    };
+    const model = this.chat.models.find(m => m.value === this.chat.model)?.label ?? this.chat.model;
+    const mode = this.chat.modes.find(m => m.value === this.chat.mode)?.label ?? this.chat.mode;
+    const out = [chip("chat-model", model, "model")];
+    if (this.effortLabel) out.push(chip("chat-effort", `Effort ${this.effortLabel}`, "effort"));
+    out.push(chip("chat-mode", mode, "mode"));
     const c = this.ctx;
     if (c && typeof c.percent === "number") {
       const pct = Math.max(0, Math.min(100, Math.round(c.percent)));
@@ -810,10 +828,6 @@ export default class Chat extends View {
         .on_click((_e, cx) => this.openMenu("tasks", cx))
         .child(this.tasks.length === 1 ? "1 task" : `${this.tasks.length} tasks`));
     }
-    // 누르면 모델 메뉴를 엽니다(맨 위에서 추론 수준을 바꿉니다).
-    if (this.effortLabel) out.push(h_flex().id("chat-effort").h(20).px(6).flex_none().items_center().rounded(5).cursor_pointer()
-      .text_size(11).text_color(this.menu === "model" ? t.foreground : t.dim).hover(s => s.bg(t.hover))
-      .on_click((_e, cx) => this.openMenu("model", cx)).child(`Effort ${this.effortLabel}`));
     return out;
   }
 
@@ -835,6 +849,22 @@ export default class Chat extends View {
           .when(!task.stopping, el => el.cursor_pointer().hover(s => s.opacity(0.88)).on_click((_e, cx) => this.stopTask(task, cx)))
           .child(task.stopping ? "Stopping…" : "Stop"))));
   }
+}
+
+// 턴 끝 줄의 조각입니다: 걸린 시간, 토큰(입력 · 출력), 금액(그 턴에 늘어난 만큼, API 가격으로 셈).
+function turnParts(s = {}) {
+  const parts = [];
+  if (typeof s.ms === "number") parts.push(`${(s.ms / 1000).toFixed(1)}s`);
+  if (typeof s.input === "number" && typeof s.output === "number") parts.push(`In ${tokens(s.input)} · Out ${tokens(s.output)} tokens`);
+  if (typeof s.cost === "number") parts.push(`$${s.cost.toFixed(s.cost < 1 ? 3 : 2)}`);
+  return parts;
+}
+
+// 토큰 수를 줄여 씁니다. 한국어면 만 단위(3.1만), 그 밖에는 k 단위(31k)입니다.
+function tokens(n) {
+  const short = x => x.toFixed(1).replace(/\.0$/, "");
+  if (settings().language === "ko") return n >= 10000 ? `${short(n / 10000)}만` : String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return n >= 1000 ? `${short(n / 1000)}k` : String(n);
 }
 
 // hc send 가 감싼 글입니다: <hc from="t3 lead" reach="…">글</hc>

@@ -31,6 +31,8 @@ export class Codex {
     this.effortLevel = null;
     this.configEffort = null;
     this.shownEffort = null;
+    // 이 턴 동안 받은 요청별 토큰(thread/tokenUsage/updated 의 last)을 더한 값입니다. 턴이 끝나면 비웁니다.
+    this.turnTokens = null;
     // 중계 소켓(또는 중계 없이 띄운 codex)의 id 입니다. writeProcess · readProcess 로 씁니다.
     this.pid = null;
     // 중계 터미널 { name, sock, kind } 와 그 주소(t7)입니다.
@@ -321,6 +323,7 @@ export class Codex {
     switch (m.method) {
       case "turn/started":
         this.turn = p.turn?.id ?? this.turn;
+        this.turnTokens = null;
         return;
       case "item/started":
       case "item/completed":
@@ -349,7 +352,9 @@ export class Codex {
         if (turn.status === "failed") this.ui.notice(turn.error?.message ?? "The turn failed", "error");
         else if (turn.status === "interrupted") this.ui.notice("Stopped", "dim");
         this.turn = null;
-        this.ui.done(typeof turn.durationMs === "number" ? `${(turn.durationMs / 1000).toFixed(1)}s` : "");
+        // codex 는 금액을 알리지 않아 시간과 토큰만 적습니다.
+        this.ui.done({ ms: turn.durationMs, input: this.turnTokens?.input, output: this.turnTokens?.output });
+        this.turnTokens = null;
         return;
       }
       case "error":
@@ -358,6 +363,10 @@ export class Codex {
       case "thread/tokenUsage/updated": {
         // 마지막 요청이 쓴 토큰(입력 + 출력)을 모델의 문맥 창에 견줍니다.
         const u = p.tokenUsage ?? {};
+        if (u.last) {
+          const sum = this.turnTokens ?? { input: 0, output: 0 };
+          this.turnTokens = { input: sum.input + (u.last.inputTokens ?? 0), output: sum.output + (u.last.outputTokens ?? 0) };
+        }
         const used = u.last?.totalTokens, max = u.modelContextWindow;
         if (typeof used === "number" && max) this.ui.context({ percent: Math.round(used / max * 100), used, max });
         return;

@@ -94,5 +94,6 @@ Codex stopped
 Weekly Fable
 Resets 12-18 15:00
 Context 5%
+In 3.1만 · Out 820 tokens
 3 tasks
 Effort Extra high

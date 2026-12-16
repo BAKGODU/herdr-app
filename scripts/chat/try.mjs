@@ -47,7 +47,7 @@ class UI {
     out(`  ASK ${tool.verb} ${tool.target} [${choices}] session="${label}" -> ${c}`);
     setTimeout(() => { tool.ask.picked = c; if (c === "deny") tool.status = "denied"; answer(c); }, 300);
   }
-  done(summary) { say(`DONE ${summary}`); this.dones = (this.dones ?? 0) + 1; this.turnDone?.(); }
+  done(summary) { say(`DONE ${typeof summary === "string" ? summary : JSON.stringify(summary)}`); this.dones = (this.dones ?? 0) + 1; this.turnDone?.(); }
   relayed() {}
   attached(working) { say(`ATTACHED working=${working}`); }
   received(text) { out(`  RECEIVED ${JSON.stringify(text.slice(0, 120))}`); this.add({ kind: "user", text }); }
