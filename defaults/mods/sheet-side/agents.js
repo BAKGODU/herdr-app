@@ -6,6 +6,21 @@ const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;
 const sections = { blocked: "Needs you", done: "Done", working: "Working", idle: "Idle" };
 export const groupedBySpace = () => shared("agents.sort") === "grouped";
+// HERDR 한국어 판: 글자는 모두 번역표를 거칩니다. 하위 에이전트의 설명 · 모델 이름은 보이지 않는 글자(U+2060)를 앞에 붙여 그대로 둡니다.
+const raw = text => `\u2060${text ?? ""}`;
+
+// HERDR 한국어 판: hc 로 띄운 에이전트의 모델입니다. 실행 명령의 -m · --model 값을 읽고, 없으면 그 CLI 의 기본 모델로 봅니다.
+// 이름은 대화 mod 가 모은 계정 정보(chat.roster, 각 CLI 가 알려 준 모델 목록)의 이름을 씁니다.
+function launchedModel(k) {
+  const words = [k.foreground?.argv, k.argv].flatMap(a => (Array.isArray(a) ? a : [])).join(" ");
+  const kind = /\bcodex\b/.test(words) || k.agent === "codex" ? "codex" : /\bclaude\b/.test(words) || k.agent === "claude-code" ? "claude" : /\bgemini\b/.test(words) ? "gemini" : null;
+  if (!kind) return null;
+  const roster = (shared("chat.roster")?.agents ?? []).find(a => a.kind === kind);
+  const value = /(?:^|\s)(?:-m|--model)(?:\s+|=)["']?([\w.:\/\[\]-]+)/.exec(words)?.[1] ?? null;
+  const known = roster?.models?.find(m => (value ? m.value === value : m.isDefault));
+  if (value) return known?.label ?? value;
+  return known ? `${known.value === "default" ? "Default" : known.label}` : null;
+}
 
 // Keep the same title rules as the shipped Agents list.
 const clean = s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
@@ -236,12 +251,13 @@ export class AgentList {
     const pic = appIcon(k.program, 14, t);
     return h_flex().id(`helper-${parent}-${k.address}`).h(26).pl(28).pr(8).rounded(7).flex_none().items_center()
       .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
-      .on_click(() => run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
+      .on_click(() => k.inner ? run("pane.focus", { pane: k.pane }) : run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
         .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
+      .when(Boolean(k.model), el => el.child(div().flex_none().ml(6).text_size(11).text_color(t.dim).child(raw(k.model))))
       .child(mark(t, status, byPriority));
   }
 
@@ -269,10 +285,20 @@ export class AgentList {
       return members.flatMap((k, i) => {
         const last = i === members.length - 1;
         const status = listed.get(k.address) ?? (k.status === "error" ? "blocked" : k.status === "done" ? "idle" : k.status);
-        return [{ terminal: k, status, lines: [...lead, last ? "└" : "├"] }, ...tree(k.address, [...lead, last ? "" : "│"])];
+        return [{ terminal: { ...k, model: launchedModel(k) }, status, lines: [...lead, last ? "└" : "├"] }, ...tree(k.address, [...lead, last ? "" : "│"])];
       });
     };
-    const helpers = new Map(list.map(a => [a.address, tree(a.address)]));
+    // HERDR 한국어 판: 대화 탭이 돌리는 하위 에이전트(chat mod 의 chat.subagents, 대화 터미널 주소별)를 hc 로 띄운 자식보다 먼저 붙입니다.
+    // 터미널이 없는 줄이라 누르면 그 대화의 창으로 갑니다.
+    const subagents = shared("chat.subagents") ?? {};
+    const inner = a => {
+      const kids = tree(a.address), subs = subagents[a.address] ?? [];
+      return [...subs.map((sub, i) => ({
+        terminal: { address: `sub-${a.address}-${sub.key}`, name: raw(sub.name), model: sub.model, pane: a.pane, program: a.program, inner: true },
+        status: "working", lines: [i === subs.length - 1 && !kids.length ? "└" : "├"],
+      })), ...kids];
+    };
+    const helpers = new Map(list.map(a => [a.address, inner(a)]));
     const nested = new Set([...helpers.values()].flatMap(ks => ks.map(k => k.terminal.address)));
     const status = a => [a.status, ...helpers.get(a.address).map(k => k.status === "done" ? "idle" : k.status)]
       .reduce((top, next) => urgency(next) > urgency(top) ? next : top, null);

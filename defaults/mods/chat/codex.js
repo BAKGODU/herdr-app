@@ -138,7 +138,14 @@ export class Codex {
   }
 
   // 스레드를 엽니다(이어 가거나 새로). 다른 에이전트가 첫 메시지 전에도 hc send 로 보낼 수 있게 미리 엽니다.
-  async open(thread) {
+  // HERDR 한국어 판: 여는 중에 첫 질문이 오면(준비 직후 보내는 이어 하기 탭 등) 새로 열지 않고 여는 중인 것을 기다립니다.
+  // 따로 열면 스레드가 둘 생기고, 턴이 돈 스레드의 끝 알림을 다른 스레드 것으로 보고 걸러 턴이 끝나지 않습니다.
+  open(thread) {
+    if (!this.opening) this.opening = this.openThread(thread).finally(() => { this.opening = null; });
+    return this.opening;
+  }
+
+  async openThread(thread) {
     const rules = { cwd: this.folder, approvalPolicy: this.rules.policy, sandbox: this.rules.sandbox, ...(this.model ? { model: this.model } : {}), ...this.guide() };
     const r = thread
       ? await this.call("thread/resume", { threadId: thread, ...rules, excludeTurns: true })
@@ -507,8 +514,19 @@ export class Codex {
     // 영구 규칙을 더하는 결정(…Amendment)은 버튼으로 두지 않습니다.
     const offered = (p.availableDecisions ?? ["accept", "acceptForSession", "decline", "cancel"]).filter(d => typeof d === "string");
     const decide = { allow: "accept", session: "acceptForSession", deny: offered.includes("decline") ? "decline" : "cancel" };
-    const choices = ["allow", ...(offered.includes("acceptForSession") ? ["session"] : []), "deny"];
-    this.ui.ask(t, choices, p.reason ?? "", "Allow for this conversation", choice => this.write({ id: m.id, result: { decision: decide[choice] } }));
+    // HERDR 한국어 판: hc 의 샌드박스 밖 실행은 Codex 가 "이번 대화 동안" 을 주지 않아 명령마다 묻습니다.
+    // hc 만으로 된 명령이면 Herdr 가 그 단추를 붙이고, 고른 대화에서는 다음 hc 명령을 묻지 않고 허용합니다(앱을 다시 켜면 다시 묻습니다).
+    const hcSession = command && !offered.includes("acceptForSession") && onlyHc(unwrap(p.command));
+    if (hcSession && this.hcAllowed) {
+      this.write({ id: m.id, result: { decision: "accept" } });
+      return;
+    }
+    const choices = ["allow", ...(offered.includes("acceptForSession") || hcSession ? ["session"] : []), "deny"];
+    const label = hcSession ? "Allow hc for this conversation" : "Allow for this conversation";
+    this.ui.ask(t, choices, p.reason ?? "", label, choice => {
+      if (hcSession && choice === "session") this.hcAllowed = true;
+      this.write({ id: m.id, result: { decision: hcSession && choice === "session" ? "accept" : decide[choice] } });
+    });
   }
 
   async history() {
@@ -559,6 +577,28 @@ export class Codex {
 
 function tool(verb, target, detail) {
   return { kind: "tool", verb, target, detail, output: "", status: "running" };
+}
+
+// HERDR 한국어 판: hc 만으로 된 명령인지 봅니다. && · ; 로 이은 조각이 모두 hc 로 시작해야 하고,
+// 명령 치환($( ) · 백틱) · 리다이렉트 · 파이프 · 백그라운드(&) · 줄바꿈 · 따옴표 밖 역슬래시가 있으면 아닙니다(따옴표 안의 글은 인자로 봅니다).
+export function onlyHc(command) {
+  const s = (command ?? "").trim();
+  if (!s || /`|\$\(/.test(s)) return false;
+  let bare = "", quote = null;
+  for (const ch of s) {
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      bare += " _ ";
+      continue;
+    }
+    bare += ch;
+  }
+  if (quote || /[<>|\n\\&]/.test(bare.replace(/&&/g, " "))) return false;
+  return bare.split(/&&|;/).every(part => /^\s*hc(\s|$)/.test(part));
 }
 
 // codex 는 명령을 /bin/zsh -lc "…" 로 감싸 보냅니다. 보일 때는 안쪽 명령만 씁니다.

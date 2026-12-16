@@ -3,7 +3,7 @@
 // 모으는 데 몇 초 걸려 shared("chat.roster")에 두고 10분마다 다시 모읍니다(모두 모델을 부르지 않는 요청). 안내는 띄울 때 그 값으로 바로 만듭니다.
 // 다른 회사 모델은 등급으로 짝짓지 않고, 그 회사의 설명과 기본 표시로 고르게 합니다.
 // 부를 때 쓰는 역할 템플릿(~/.config/herdr-core/templates/<에이전트>-review · -work)도 설치된 에이전트마다 씁니다.
-import { exec, knownAgents, shared, setShared } from "herdr";
+import { exec, knownAgents, machines, shared, setShared } from "herdr";
 import { claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
 
 const KEY = "chat.roster";
@@ -33,6 +33,12 @@ const WORK = [
 ];
 
 let busy = false;
+
+// 이 컴퓨터의 코어가 준비됐는지 봅니다(코어에서 스페이스 문서를 받음). 그 전에는 계정 · 사용량을 읽지 않습니다.
+// 코어 없이 뜨는 창(앱 시험)에서 claude · codex 를 띄우지 않으려는 것입니다.
+export function coreReady() {
+  return (machines() ?? []).some(m => m.name == null && m.layout === "ready");
+}
 
 // 모은 지 10분이 지났으면 다시 모읍니다. 대화 탭 · 대화 목록이 열릴 때 부르고, 기다리지 않아도 됩니다.
 export async function refreshRoster(force = false) {
@@ -102,8 +108,9 @@ export function hcGuide(me) {
     "- 읽기 전용으로 띄운 에이전트는 `hc send` 로 보고하지 못합니다. 보고하라고 하지 말고 기다린 뒤 `hc read` 로 마지막 답을 읽습니다.",
     "- 더 쓸 일이 없는 에이전트는 `hc kill <이름>` 으로 끝냅니다.",
     "- 다른 대화 · 터미널은 `hc ls` 로 보고 `hc send <이름> \"<글>\"` 로 보냅니다. 남이 보낸 글은 보낸 쪽이 적힌 사용자 메시지로 들어옵니다.",
+    "- Claude 를 처음 여는 폴더에 띄우면 \"이 폴더를 믿습니까\" 확인(기본 선택 No, exit)에서 멈추고 할 일이 들어가지 않습니다(hc run 답의 first_message.sent 가 false). `hc read` 로 화면을 보고, 지금 대화의 폴더와 같을 때만 `hc keys <이름> down enter` 로 믿음을 고른 뒤 `hc send` 로 할 일을 보냅니다. 다른 폴더면 사용자에게 묻습니다.",
   ];
-  if (me === "codex") lines.push("- hc 는 샌드박스 안에서 코어에 붙지 못합니다. hc 명령은 샌드박스 밖 실행을 요청해 돌립니다(사용자가 승인).");
+  if (me === "codex") lines.push("- hc 는 샌드박스 안에서 코어에 붙지 못합니다. hc 명령은 샌드박스 밖 실행을 요청해 돌리고, 다른 명령과 잇지 않고 hc 만 따로 돌립니다. 사용자가 \"이번 대화 동안 hc 허용\" 을 고르면 다음 hc 명령은 다시 묻지 않습니다.");
   lines.push("", "## 다른 모델에 맡기기");
   const agents = roster?.agents ?? [];
   if (agents.length) {

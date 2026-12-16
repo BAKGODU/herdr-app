@@ -316,8 +316,10 @@ export default class Tabs extends View {
       if (scrollAt >= 0) this.scroll.scroll_to_item(scrollAt);
     }
     // HERDR 한국어 판: 레이아웃의 panel-body 에 대화 목록(sessions)이 있으면 그 버튼도 둡니다.
-    const chats = Boolean(findNode(root, "panel-body")?.children?.some(c => c.id === "sessions"));
-    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), ...(chats ? ["sessions"] : [])];
+    // 패널이 왼쪽 메뉴 안에 있으면(탭 줄로 바꿔 봄) 이 줄에는 패널 단추를 두지 않습니다.
+    const sidePanel = Boolean(findNode(sidebar, "panel-body"));
+    const chats = !sidePanel && Boolean(findNode(root, "panel-body")?.children?.some(c => c.id === "sessions"));
+    const enabled = sidePanel ? [] : [...(shared("workspace.panels") ?? ["files", "changes"]), ...(chats ? ["sessions"] : [])];
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;
@@ -481,7 +483,7 @@ export default class Tabs extends View {
     const rect = PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
     const fade = side => div().absolute().top(0).h_full().w(36).when(side === "left", el => el.left(0)).when(side === "right", el => el.right(0))
       .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.chrome}00`, t.chrome)).absolute().top(0).left(0).size_full());
-    const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
+    const panel = sidePanel ? null : findNode(root, "panel"), body = findNode(root, "panel-body");
     this.syncPanel(space, panel, body, enabled, cx);
     const panelButton = (id, label, icon) => {
       const on = panel && !panel.hidden && body?.active === id;

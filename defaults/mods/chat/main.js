@@ -12,7 +12,7 @@ import { fence, tail, raw, diffLines, tint } from "./common.js";
 import { saved, remember, alive, moving, moved } from "./relay.js";
 import { SessionPanel } from "./panel.js";
 import { chatTargets, checkTargets, handOff, CONTINUE_IN } from "./sessions.js";
-import { refreshRoster } from "./roster.js";
+import { refreshRoster, coreReady } from "./roster.js";
 
 // 화면에 그리는 마지막 항목 수입니다. 앞 항목은 숨긴 수만 알립니다.
 const SHOWN = 300;
@@ -24,17 +24,29 @@ const DIFF_LINES = 400;
 const MARK = { running: "…", done: "✓", error: "✗", denied: "⊘", stopped: "■" };
 const CHOICE = { allow: "Allow", deny: "Deny" };
 const PICKED = { allow: "Allowed", session: "Allowed", deny: "Denied", expired: "Not answered" };
+// 대화마다 돌고 있는 하위 에이전트입니다(publishSubagents). 왼쪽 에이전트 목록이 읽습니다.
+const SUBAGENTS = "chat.subagents";
 
 export default class Chat extends View {
   init(_props, cx) {
     const p = props() ?? {};
     // HERDR 한국어 판: 에이전트에게 붙일 '다른 모델에 맡기기' 안내의 재료(설치 · 로그인 · 모델 · 사용량)를 10분에 한 번 모읍니다(roster.js).
-    cx.spawn(async () => { await refreshRoster().catch(() => {}); });
-    // 오른쪽 패널의 대화 목록(props {panel: "sessions"})은 panel.js 가 그립니다.
-    if (p.panel === "sessions") {
-      this.panel = new SessionPanel(this, cx);
+    cx.spawn(async cx => {
+      while (!coreReady()) await cx.sleep(1000);
+      await refreshRoster().catch(() => {});
+    });
+    // 대화 목록(props {panel: "sessions"})과 사용량 칸(props {panel: "usage"})은 panel.js 가 그립니다.
+    if (p.panel === "sessions" || p.panel === "usage") {
+      this.panel = new SessionPanel(this, cx, p);
       return;
     }
+    // 작업 목록이 펼쳐져 있는 동안 1초마다 다시 그려 걸린 시간을 늘립니다.
+    cx.spawn(async cx => {
+      for (;;) {
+        await cx.sleep(1000);
+        if (!this.tasksFolded && this.tasks.length) cx.notify();
+      }
+    });
     // 이 창의 id 입니다. 앱을 다시 켜도 같아서, 이것으로 돌고 있던 중계를 찾습니다.
     this.pane = paneId();
     this.tab = panes().find(x => x.pane === this.pane)?.tab ?? mine()?.tab ?? null;
@@ -61,6 +73,8 @@ export default class Chat extends View {
     this.effortLabel = null;
     this.ctx = null;
     this.tasks = [];
+    // HERDR 한국어 판: 작업 목록은 작업이 있으면 펼쳐 보이고, 입력 아래 칩으로 접습니다. 작업이 모두 끝나면 다시 펼침으로 돌아갑니다.
+    this.tasksFolded = false;
     this.input.on("paste_other", (_e, cx) => this.paste(cx));
     this.inputFocused = true;
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
@@ -161,6 +175,12 @@ export default class Chat extends View {
   // 대화 목록에서 다른 창 옆으로 옮기는 창이면 소켓만 닫습니다(새 창이 중계를 넘겨받습니다).
   async close() {
     if (this.panel) return;
+    // 닫히는 대화의 하위 에이전트는 에이전트 목록에서 뺍니다.
+    const subs = { ...(shared(SUBAGENTS) ?? {}) };
+    if (this.subagentsAt && subs[this.subagentsAt]) {
+      delete subs[this.subagentsAt];
+      setShared(SUBAGENTS, subs);
+    }
     if (this.pane && quitting()) {
       this.chat.detach();
       return;
@@ -292,7 +312,7 @@ export default class Chat extends View {
 
   taskEnded(id) {
     this.tasks = this.tasks.filter(x => x.id !== id);
-    if (!this.tasks.length && this.menu === "tasks") this.menu = null;
+    if (!this.tasks.length) this.tasksFolded = false;
   }
 
   // 돌고 있는 백그라운드 작업의 전체 목록입니다. 목록에 없는 백그라운드 작업은 끝난 것으로 봅니다.
@@ -300,7 +320,7 @@ export default class Chat extends View {
     const ids = new Set(list.map(x => x.id));
     this.tasks = this.tasks.filter(x => !x.background || ids.has(x.id));
     for (const x of list) this.taskStarted({ ...x, background: true });
-    if (!this.tasks.length && this.menu === "tasks") this.menu = null;
+    if (!this.tasks.length) this.tasksFolded = false;
   }
 
   // 턴이 끝났습니다. stats 는 그 턴만의 { ms(걸린 시간), input · output(토큰), cost(달러) } 이고, 없는 값은 빠집니다.
@@ -448,18 +468,14 @@ export default class Chat extends View {
   openMenu(name, cx) {
     this.menu = this.menu === name ? null : name;
     if (this.menu === "handoff") cx.spawn(async cx => { await checkTargets(); cx.notify(); });
-    if (this.menu === "tasks") this.tick(cx);
     cx.notify();
   }
 
-  // 작업 목록이 열려 있는 동안 1초마다 다시 그려 걸린 시간을 늘립니다.
-  tick(cx) {
-    cx.timer.after(1000, cx => {
-      if (this.menu !== "tasks") return;
-      cx.notify();
-      this.tick(cx);
-    });
+  toggleTasks(cx) {
+    this.tasksFolded = !this.tasksFolded;
+    cx.notify();
   }
+
 
   stopTask(task, cx) {
     this.chat.stopTask?.(task.id);
@@ -538,8 +554,34 @@ export default class Chat extends View {
 
   // ---- 그리기 ----
 
+  // HERDR 한국어 판: 지금 돌고 있는 하위 에이전트(Claude 의 Agent 도구 · Codex 의 spawn_agent)를 공유 값 chat.subagents 에
+  // 이 대화의 터미널 주소별로 둡니다: { t7: [{ key, name, model }] }. 왼쪽 에이전트 목록(sheet-side)이 이 대화 줄 아래에 그립니다.
+  publishSubagents() {
+    const address = this.chat?.terminal ?? null;
+    // 도구 항목은 앞에서 도는 하위 에이전트이고, 백그라운드로 띄운 Claude 하위 에이전트는 작업 목록(local_agent)에만 남습니다.
+    // 같은 설명이면 하나로 두고, 모델은 같은 설명의 Agent 항목(고른 모델 또는 실제 모델)에서 가져옵니다.
+    const agentsRun = this.entries.filter(e => e.kind === "tool" && e.verb === "Agent");
+    const running = agentsRun.filter(e => e.status === "running");
+    const modelOf = name => agentsRun.findLast?.(e => e.target === name)?.model ?? agentsRun.filter(e => e.target === name).at(-1)?.model ?? null;
+    const list = address ? [
+      ...running.map(e => ({ key: `e${e.key}`, name: e.target || "Agent", model: e.model ?? null })),
+      ...this.tasks.filter(x => x.kind === "local_agent" && !running.some(e => e.target === x.description))
+        .map(x => ({ key: `k${x.id}`, name: x.description || x.agent || "Agent", model: modelOf(x.description) })),
+    ] : [];
+    const sig = JSON.stringify([address, list]);
+    if (sig === this.subagentsSig) return;
+    const all = { ...(shared(SUBAGENTS) ?? {}) };
+    if (this.subagentsAt && this.subagentsAt !== address) delete all[this.subagentsAt];
+    if (address && list.length) all[address] = list;
+    else if (address) delete all[address];
+    this.subagentsSig = sig;
+    this.subagentsAt = address;
+    setShared(SUBAGENTS, all);
+  }
+
   render(cx) {
     if (this.panel) return this.panel.render(theme());
+    this.publishSubagents();
     // 대화 목록에서 이 대화의 이름을 바꾸면(panel.js 의 chat.renamed) 탭 · 창 이름도 따라 바꿉니다.
     const renamed = shared("chat.renamed");
     if (renamed && renamed.at !== this.renamedAt && renamed.key === `${this.chat.kind}:${this.chat.session ?? this.chat.thread}`) {
@@ -851,7 +893,7 @@ export default class Chat extends View {
     const files = h_flex().gap(6).flex_wrap().children(this.files.map((f, i) => fileChip(t, `file-${i}`, f, cx => { this.files.splice(i, 1); cx.notify(); })));
     return v_flex().flex_none().px(12).pt(8).pb(10).gap(6).border_t_1().border_color(t.border).bg(t.chrome)
       .when(this.menu === "model" || this.menu === "mode", el => el.child(this.menuView(t)))
-      .when(this.menu === "tasks" && this.tasks.length > 0, el => el.child(this.tasksView(t)))
+      .when(!this.tasksFolded && this.tasks.length > 0, el => el.child(this.tasksView(t)))
       .when(this.menu === "handoff", el => el.child(this.handoffView(t)))
       .when(this.menu === "effort" && (this.chat.efforts ?? []).length > 0, el => el.child(this.effortRow(t, "composer-effort").px(2).pb(2)))
       .when(this.images.length > 0, el => el.child(pics))
@@ -903,10 +945,10 @@ export default class Chat extends View {
         .child(`Context ${pct}%`));
     }
     if (this.tasks.length) {
-      const open = this.menu === "tasks";
+      const open = !this.tasksFolded;
       out.push(h_flex().id("chat-tasks").h(20).px(6).flex_none().items_center().rounded(5).cursor_pointer()
         .text_size(11).text_color(open ? t.foreground : t.accent).when(open, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => this.openMenu("tasks", cx))
+        .on_click((_e, cx) => this.toggleTasks(cx))
         .child(this.tasks.length === 1 ? "1 task" : `${this.tasks.length} tasks`));
     }
     return { picks, facts: out };

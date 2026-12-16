@@ -1,11 +1,13 @@
-// HERDR 한국어 판: 오른쪽 패널의 대화 목록입니다(레이아웃 panel-body 의 sessions, props {panel: "sessions"}).
+// HERDR 한국어 판: 대화 목록입니다(레이아웃 panel-body 의 sessions, props {panel: "sessions"}).
 // 지금 스페이스 폴더의 Claude 세션 · Codex 스레드를 묶음별로 보이고, 누르면 그 대화의 탭으로 갑니다.
 // Claude 묶음 · 보관은 VS Code Claude 확장이 둔 것을 그대로 읽기만 합니다.
+// 같은 클래스가 왼쪽 메뉴의 사용량 칸(props {panel: "usage"})도 그립니다. 사용량 칸이 따로 있는 레이아웃은 목록에 {usage: false} 를 줍니다.
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Popup, InputState, Input } from "gpui-base";
-import { spaces, run, openOverlay, layout, home, focused, panes, setShared } from "herdr";
+import { spaces, run, openOverlay, layout, home, focused, panes, setShared, shared, settings } from "herdr";
 import { when, raw } from "./common.js";
 import { saved, markMoving } from "./relay.js";
+import { coreReady } from "./roster.js";
 import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeUsage, claudeLogin, codexLogin, renameClaude, renameCodex, chatTargets, checkTargets, handOff, CONTINUE_IN } from "./sessions.js";
 
 // 목록은 30초, 상태(점)는 4초마다 다시 읽습니다. 패널이 보일 때만 읽습니다.
@@ -13,6 +15,8 @@ const LIST_MS = 30000;
 const STATUS_MS = 4000;
 // 계정 · 사용량은 처음, ↻, 그리고 패널이 보이는 동안 5분마다 읽습니다.
 const ACCOUNT_MS = 300000;
+// 목록 · 사용량 칸이 같이 보일 때 계정을 두 번 읽지 않게, 읽은 값을 여기 둡니다: { at, accounts, usage }.
+const ACCOUNTS = "chat.accounts";
 const DOT = { working: "⋯", blocked: "●", done: "✓", idle: "", error: "✗" };
 // 에이전트마다 이름 · 아이콘 · 색입니다. 색은 아이콘의 색(Claude 주황, Codex 파랑)이고, 두 에이전트를 한눈에 가르려고 씁니다.
 const AGENTS = {
@@ -21,8 +25,11 @@ const AGENTS = {
 };
 
 export class SessionPanel {
-  constructor(view, cx) {
+  constructor(view, cx, options = {}) {
     this.view = view;
+    // "sessions"(대화 목록) 또는 "usage"(사용량 칸)입니다. 목록의 usage: false 는 맨 아래 사용량 카드를 빼라는 뜻입니다.
+    this.kind = options.panel === "usage" ? "usage" : "sessions";
+    this.showUsage = options.usage !== false;
     this.folder = null;
     this.claude = null;
     this.codex = null;
@@ -45,16 +52,36 @@ export class SessionPanel {
     this.notice = null;
     cx.spawn(async cx => {
       for (;;) {
-        if (this.shown()) await this.refresh(cx).catch(() => {});
+        if (this.shown()) {
+          if (this.kind === "usage") this.usageTick(cx);
+          else await this.refresh(cx).catch(() => {});
+        }
         await cx.sleep(STATUS_MS);
       }
     });
   }
 
-  // 오른쪽 패널이 열려 있고 이 목록이 골라져 있을 때입니다.
+  // 사용량 칸은 목록을 읽지 않고 계정 · 사용량만 읽습니다. 목록 쪽이 더 새로 읽었으면(계정 바꾸기 등) 그 값으로 바꿉니다.
+  usageTick(cx) {
+    const kept = shared(ACCOUNTS);
+    if (!this.reading && kept && kept.at > this.accountsAt) {
+      this.accountsAt = kept.at;
+      this.accounts = { ...kept.accounts };
+      this.usage = { ...kept.usage };
+      cx.notify();
+    }
+    if (Date.now() - this.accountsAt > ACCOUNT_MS) this.accountsLater(cx);
+  }
+
+  // 패널(오른쪽 패널이나 왼쪽 메뉴의 탭 칸)이 보이고 이 목록이 골라져 있을 때입니다. 사용량 칸은 왼쪽 메뉴가 보이면 늘 보입니다.
   shown() {
     const find = (n, id) => (!n || typeof n !== "object" ? null : n.id === id ? n : (n.children ?? []).reduce((a, c) => a ?? find(c, id), null));
     const L = layout();
+    if (!coreReady()) return false;
+    const sidebar = find(L, "sidebar");
+    const inSidebar = Boolean(find(sidebar, "panel-body"));
+    if (inSidebar && sidebar.hidden) return false;
+    if (this.kind === "usage") return true;
     const panel = find(L, "panel"), body = find(L, "panel-body");
     return Boolean(panel && !panel.hidden && body?.active === "sessions");
   }
@@ -67,8 +94,19 @@ export class SessionPanel {
   accountsLater(cx, again = false) {
     if (this.reading && !again) return;
     this.accountsAt = Date.now();
+    // 다른 칸(목록 · 사용량)이 방금 읽은 값이 있으면 그것을 씁니다. ↻ · 계정 바꾸기(again)는 늘 새로 읽습니다.
+    const kept = shared(ACCOUNTS);
+    if (!again && kept && Date.now() - kept.at < ACCOUNT_MS) {
+      this.accounts = { ...kept.accounts };
+      this.usage = { ...kept.usage };
+      cx.notify();
+      return;
+    }
     this.reading += 3;
-    const end = () => { this.reading--; cx.notify(); };
+    const end = () => {
+      if (--this.reading === 0) setShared(ACCOUNTS, { at: Date.now(), accounts: this.accounts, usage: this.usage });
+      cx.notify();
+    };
     claudeAccount().then(a => { this.accounts.claude = a; }, () => { this.accounts.claude = { failed: true }; }).then(end);
     claudeUsage().then(u => { this.usage.claude = u; }, () => {}).then(end);
     codexAccount().then(a => { this.accounts.codex = a; this.usage.codex = a.usage ?? []; }, () => { this.accounts.codex = { failed: true }; }).then(end);
@@ -262,6 +300,7 @@ export class SessionPanel {
   // ---- 그리기 ----
 
   render(t) {
+    if (this.kind === "usage") return this.usageBox(t);
     const rows = [];
     if (this.claude === null) {
       rows.push(div().px(12).py(10).text_size(12).text_color(t.dim).child("Loading…"));
@@ -278,7 +317,23 @@ export class SessionPanel {
         .child(button("reload", "↻", cx => this.refresh(cx, true))))
       .when(Boolean(this.notice), el => el.child(div().px(12).py(6).flex_none().text_size(11.5).text_color(t.ansi1).child(this.notice)))
       .child(v_flex().id("chat-sessions-list").flex_1().min_h(0).overflow_y_scrollbar().py(4).children(rows))
-      .when(this.usage.claude.length + this.usage.codex.length > 0, el => el.child(this.usageView(t)));
+      .when(this.showUsage && this.usage.claude.length + this.usage.codex.length > 0, el => el.child(this.usageView(t)));
+  }
+
+  // 왼쪽 메뉴의 사용량 칸입니다. 카드 높이에 맞춰 이 칸의 높이를 바꾸고(layout.resize), 읽은 값이 없으면 높이 0 으로 둡니다.
+  usageBox(t) {
+    // 사이드바를 접은 동안(폭 160 미만, sheet-side 의 접힌 모양)에는 카드가 잘리므로 숨깁니다.
+    const L = layout();
+    const width = sidebarNode(L)?.size?.px;
+    const folded = typeof width === "number" && width < 160;
+    const has = !folded && this.usage.claude.length + this.usage.codex.length > 0;
+    return (has ? this.usageView(t).w_full() : div().w_full().h(0)).on_size_change(({ height }) => {
+      const px = Math.ceil(height / (Number(settings().zoom) || 1));
+      const id = usageNode(L);
+      if (!id || px === this.fitted) return;
+      this.fitted = px;
+      run("layout.resize", { id, px });
+    });
   }
 
   // 맨 아래에 에이전트마다 사용량 한도를 막대로 보입니다(쓴 비율과 초기화 시각).
@@ -439,4 +494,27 @@ function besideOf() {
 function away(here) {
   const tab = panes().find(x => x.pane === here.pane)?.tab;
   return Boolean(tab) && tab !== focused()?.tab;
+}
+
+// 레이아웃에서 사용량 칸(chat mod, props {panel: "usage"})이 든 칸의 id 입니다.
+function usageNode(n) {
+  if (!n || typeof n !== "object") return null;
+  const c = n.content;
+  if (c?.mod === "chat" && c.props?.panel === "usage") return n.id ?? null;
+  for (const child of n.children ?? []) {
+    const found = usageNode(child);
+    if (found) return found;
+  }
+  return null;
+}
+
+// 레이아웃의 사이드바 칸입니다(폭으로 접혔는지 봅니다).
+function sidebarNode(n) {
+  if (!n || typeof n !== "object") return null;
+  if (n.id === "sidebar") return n;
+  for (const child of n.children ?? []) {
+    const found = sidebarNode(child);
+    if (found) return found;
+  }
+  return null;
 }

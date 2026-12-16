@@ -734,6 +734,37 @@ fn tabs_leave_room_for_macos_traffic_lights(cx: &mut TestAppContext) {
     }
 }
 
+// HERDR 한국어 판: 기본 레이아웃은 패널(panel · panel-body)을 왼쪽 메뉴의 탭 칸에 둡니다.
+// 오른쪽 패널을 쓰는 레이아웃의 탭 줄 단추를 보려고, 왼쪽 메뉴의 패널을 빼고 오른쪽(맨 끝)에 숨은 패널을 둡니다.
+fn with_right_panel(layout: &mut Value) {
+    fn drop_panel(node: &mut Value) {
+        if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+            children.retain(|c| c["id"] != "panel");
+            children.iter_mut().for_each(drop_panel);
+        }
+    }
+    drop_panel(layout);
+    let block = |id: &str| json!({"id": id, "type": "block"});
+    layout["children"].as_array_mut().unwrap().push(json!({"id": "panel", "type": "column", "hidden": true, "children": [
+        {"id": "panel-body", "type": "stack", "active": "files", "children": [block("files"), block("changes"), block("sessions")]}
+    ]}));
+}
+
+// HERDR 한국어 판: 패널이 왼쪽 메뉴에 있으면(기본 레이아웃) 탭 줄에 파일 · 변경 사항 · 대화 단추를 두지 않습니다.
+#[gpui::test]
+fn herdr_tabs_leave_panel_buttons_to_the_sidebar_tabs(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let mut values = fixture(true, props(), updates("current", "current"));
+    values.insert("checking".into(), json!(true));
+    values.insert("window".into(), json!({"platform":"windows","buttons":true,"maximized":true}));
+    let setup = format!("this.rowWidth = {};", 1400 - 268);
+    let tree = describe_with_values(cx, &staged, "mods/sheet-tabs", values, Some(&setup)).unwrap();
+    for icon in ["mods/files/file.svg", "mods/changes/changes.svg", "mods/chat/chats.svg"] {
+        assert!(!tree.contains(icon), "{icon}: {tree}");
+    }
+}
+
 #[gpui::test]
 fn herdr_tabs_keep_window_controls_and_the_active_tab_in_narrow_windows(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
@@ -745,6 +776,7 @@ fn herdr_tabs_keep_window_controls_and_the_active_tab_in_narrow_windows(cx: &mut
             values.insert("window".into(), json!({"platform":platform,"buttons":true,"maximized":true}));
             values.get_mut("settings").unwrap()["zoom"] = json!(1.6);
             values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(sidebar);
+            with_right_panel(values.get_mut("layout").unwrap());
             let setup = format!("this.rowWidth = {} * 1.6;", width - sidebar);
             let tree = describe_with_values(cx, &staged, "mods/sheet-tabs", values, Some(&setup)).unwrap();
             for visible in ["win-min.svg", "win-restore.svg", "win-close.svg"] {
@@ -758,7 +790,7 @@ fn herdr_tabs_keep_window_controls_and_the_active_tab_in_narrow_windows(cx: &mut
     }
 }
 
-// HERDR 한국어 판: 기본 레이아웃의 panel-body 에 대화 목록(sessions)이 있어 오른쪽 패널에 대화 단추가 붙습니다.
+// HERDR 한국어 판: 오른쪽 패널의 panel-body 에 대화 목록(sessions)이 있으면 대화 단추가 붙습니다.
 // 자리가 모자라면 대화 단추부터 빼고, 파일 · 변경 사항 단추는 본가와 같은 폭에서 남습니다.
 #[gpui::test]
 fn herdr_tabs_show_the_chats_panel_button_when_there_is_room(cx: &mut TestAppContext) {
@@ -770,6 +802,7 @@ fn herdr_tabs_show_the_chats_panel_button_when_there_is_room(cx: &mut TestAppCon
         values.insert("window".into(), json!({"platform":"windows","buttons":true,"maximized":true}));
         values.get_mut("settings").unwrap()["zoom"] = json!(1.6);
         values.get_mut("layout").unwrap()["children"][0]["size"]["px"] = json!(268);
+        with_right_panel(values.get_mut("layout").unwrap());
         let setup = format!("this.rowWidth = {} * 1.6;", width - 268);
         let tree = describe_with_values(cx, &staged, "mods/sheet-tabs", values, Some(&setup)).unwrap();
         assert!(tree.contains("mods/files/file.svg"), "{width}: {tree}");

@@ -76,6 +76,18 @@ export function clipboardImages() { return globalThis.CLIPBOARD_IMAGES ?? []; }
 export function clipboardFiles() { return globalThis.CLIPBOARD_FILES ?? []; }
 export function droppedFiles() { return { images: [], files: [] }; }
 export function panes() { return globalThis.PANES ?? []; }
+// 이 컴퓨터의 코어가 준비된 것으로 둡니다(roster.js 의 coreReady).
+export function machines() { return [{ name: null, layout: "ready" }]; }
+// 앱처럼 PATH 에서 찾은 에이전트를 돌려줍니다. roster.js 가 안내에 넣을 에이전트를 고를 때 씁니다.
+export async function knownAgents() {
+  return Promise.all(["claude", "codex", "gemini"].map(key => exec("sh", ["-c", `command -v ${key}`])
+    .then(r => ({ key, installed: r.code === 0 && r.stdout.trim() !== "" }), () => ({ key, installed: false }))));
+}
+// 앱 명령(tab.new 등)은 화면이 없어 기록만 합니다.
+export function run(command, args) {
+  globalThis.LOG?.(`RUN ${command} ${JSON.stringify(args ?? {})}`);
+  return null;
+}
 
 export function writeProcess(id, line) {
   const p = procs.get(id);

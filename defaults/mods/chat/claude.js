@@ -557,6 +557,8 @@ export class Claude {
         t.verb = "Agent";
         t.target = input.description ?? "";
         t.detail = input.prompt ?? "";
+        // HERDR 한국어 판: 띄울 때 고른 모델(sonnet · fable 등)을 먼저 붙이고, 끝나면 실제로 쓴 모델(resolvedModel)로 바꿉니다.
+        if (input.model && !t.model) t.model = `${input.model[0].toUpperCase()}${input.model.slice(1)}`;
         return;
       case "TodoWrite":
         t.verb = "Plan";

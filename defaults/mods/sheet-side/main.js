@@ -1,16 +1,23 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, hc, keys, layout, openOverlay, props, run, setShared, shared, spaces, theme, updates, window } from "herdr";
+import { agents, checking, hc, keys, layout, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
+
+// HERDR 한국어 판: 왼쪽 메뉴 탭 줄(props {part: "switch"})이 바꿔 보는 레이아웃 panel-body 의 칸과 이름입니다. 이 순서로 놓습니다.
+const TABS = { spaces: "Spaces", files: "Files", changes: "Changes", sessions: "Chats" };
+// 사이드바를 접을 때 보던 탭입니다. 접힌 동안은 스페이스 아이콘만 보이고, 펼치면 이 탭으로 돌아갑니다.
+const BEFORE_RAIL = "sheet-side.tab-before-rail";
 
 export default class SheetSide extends View {
   init(_props, cx) {
     const options = props();
     if (options?.menu) { this.menu = new SidebarMenu(options, cx); return; }
     this.part = options?.part ?? "spaces";
+    // 스페이스 목록이 탭 줄 아래 칸에 들어가면 검색 줄 · "스페이스" 머리를 탭 줄이 대신 그립니다.
+    this.bare = Boolean(options?.bare);
     const persist = !checking();
     if (this.part === "spaces") {
       this.spaces = new SpaceList(cx, persist);
@@ -124,8 +131,52 @@ export default class SheetSide extends View {
     cx.notify();
   }
 
+  // HERDR 한국어 판: 왼쪽 메뉴의 탭 줄입니다. panel-body 의 스페이스 · 파일 · 변경 사항 · 대화 가운데 하나를 골라 그 아래 칸에 보입니다.
+  // 맥에서는 신호등 줄 아래의 검색 줄도 여기 둡니다(어느 탭을 골라도 보이게). 이 칸(switch)의 높이는 내용에 맞춥니다.
+  switcher(t, narrow, mac, width, root) {
+    const body = findNode(root, "panel-body");
+    const ids = Object.keys(TABS).filter(id => body?.children?.some(c => c.id === id));
+    const select = child => run("layout.select", { stack: "panel-body", child });
+    if (narrow) {
+      // 접힌 사이드바는 스페이스 아이콘만 보입니다. 보던 탭은 펼칠 때 돌려놓습니다.
+      if (body && body.active !== "spaces" && ids.includes("spaces")) {
+        setShared(BEFORE_RAIL, body.active);
+        select("spaces");
+      }
+      return this.fit(div().w_full().h(0));
+    }
+    const before = shared(BEFORE_RAIL);
+    if (before) {
+      setShared(BEFORE_RAIL, null);
+      if (body?.active === "spaces" && ids.includes(before)) select(before);
+    }
+    const searchRow = mac && !window()?.fullscreen;
+    const tab = id => {
+      const on = body?.active === id;
+      return h_flex().id(`sheet-switch-${id}`).h(24).px(7).flex_none().items_center().rounded(6)
+        .text_size(12).text_color(on ? t.foreground : t.muted).when(on, el => el.bg(t.selected).font_medium())
+        .hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => select(id)).child(TABS[id]);
+    };
+    return this.fit(v_flex().w_full().pb(2)
+      .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
+      .child(h_flex().h(30).mt(searchRow ? 4 : 0).px(8).gap(2).items_center()
+        .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden().children(ids.map(tab)))
+        .when(body?.active === "spaces", el => el.child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new")).size(24)))));
+  }
+
+  // 내용 높이에 맞춰 이 mod 가 든 칸의 높이를 바꿉니다(layout.resize). 크기는 창 px 라 줌으로 나눕니다.
+  fit(el) {
+    return el.on_size_change(({ height }) => {
+      const px = Math.ceil(height / (Number(settings().zoom) || 1));
+      if (!this.node || px === this.fitted) return;
+      this.fitted = px;
+      run("layout.resize", { id: this.node, px });
+    });
+  }
+
   spaceList(t, narrow, mac, width) {
-    const searchRow = mac && !narrow && !window()?.fullscreen;
+    const searchRow = mac && !narrow && !window()?.fullscreen && !this.bare;
     const allSpaces = spaces();
     const spaceRows = this.spaces.rows(t, narrow, allSpaces);
     const active = allSpaces.find(s => s.active)?.id;
@@ -140,10 +191,10 @@ export default class SheetSide extends View {
         if (e.pressed_button !== "left") this.cancelSpaceDrag(cx);
       })
       .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
-      .child(this.heading(t, narrow ? "" : "Spaces").mt(1).mx(narrow ? 0 : 8)
+      .when(!this.bare || narrow, el => el.child(this.heading(t, narrow ? "" : "Spaces").mt(1).mx(narrow ? 0 : 8)
         .when(narrow, el => el.justify_center().px(0))
-        .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new"))))
-      .child(v_flex().id("sheet-spaces").flex_1().min_h(0).px(narrow ? 0 : 8)
+        .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new")))))
+      .child(v_flex().id("sheet-spaces").flex_1().min_h(0).px(narrow ? 0 : 8).when(this.bare && !narrow, el => el.pt(2))
         .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
         .on_size_change((_size, cx) => {
           if (this.spaces.activeAt < 0) return;
@@ -194,9 +245,24 @@ export default class SheetSide extends View {
     if (this.part === "top") rememberWidth(root, node);
     switch (this.part) {
       case "top": return this.top(t, narrow, window()?.platform === "macos", width);
+      case "switch":
+        this.node = partNode(root, "switch");
+        return this.switcher(t, narrow, window()?.platform === "macos", width, root);
       case "foot": return this.footer(t, narrow);
       case "agents": return this.agents ? this.agentList(t, narrow) : div().size_full();
       default: return this.spaces ? this.spaceList(t, narrow, window()?.platform === "macos", width) : div().size_full();
     }
   }
+}
+
+// HERDR 한국어 판: 이 mod 의 부분(props {part})이 든 레이아웃 칸의 id 입니다. 탭 줄이 제 칸의 높이를 맞출 때 씁니다.
+function partNode(n, part) {
+  if (!n || typeof n !== "object") return null;
+  const c = n.content;
+  if (c?.mod === "sheet-side" && c.props?.part === part) return n.id ?? null;
+  for (const child of n.children ?? []) {
+    const found = partNode(child, part);
+    if (found) return found;
+  }
+  return null;
 }

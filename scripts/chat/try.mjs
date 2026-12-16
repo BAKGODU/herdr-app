@@ -7,6 +7,7 @@
 //   HC_SESSION=hct node scripts/chat/try.mjs claude relay,queue,stop,reattach,resumeattach,move   (hc send · hc interrupt · 다시 붙기 · 옆으로 옮기기)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude midturn,picture,question   (일하는 중에 보내기 · 그림 보내기 · 질문 도구)
 //   HC_SESSION=hct node scripts/chat/try.mjs codex subagent   (하위 에이전트의 모델 표시 · 메인 턴 끝, claude 도 됨)
+//   HC_SESSION=hct node scripts/chat/try.mjs codex delegate   (hc 로 다른 회사 검토 템플릿에 맡기기, claude 도 됨. 두 회사 사용량이 듭니다)
 // 에이전트는 중계(target/debug/herdr-app chat-host)로 HC_SESSION 코어의 터미널에서 돕니다. 사용자가 쓰는 코어와 섞이지 않게 따로 둡니다.
 // 오간 줄은 모두 시험 폴더(마지막 줄에 경로가 나옴)의 talk.log 에 남습니다.
 import { registerHooks } from "node:module";
@@ -352,6 +353,22 @@ const SCENARIOS = {
     out(`resumed ${id} | reattached session ${d.chat.session} | restored ${d.ui.entries.length} entries`);
     dump(d);
     d.chat.end();
+  },
+  // 다른 회사 모델에 맡기기입니다. 안내(roster.js)를 모은 뒤, 대화의 에이전트가 hc 로 다른 회사의 검토 템플릿을 띄워 답을 받아 오는지 봅니다.
+  // codex 는 hc 마다 샌드박스 밖 실행 승인을, claude 는 Bash 승인을 묻습니다. 승인은 "이번 대화 동안 허용" 을 고릅니다.
+  async delegate() {
+    const { refreshRoster } = await import("../../defaults/mods/chat/roster.js");
+    await refreshRoster(true);
+    const other = agent === "codex" ? "claude" : "codex";
+    const c = await open("delegate");
+    c.ui.policy = (_t, choices) => (choices.includes("session") ? "session" : "allow");
+    fs.writeFileSync(path.join(WORK, "note.txt"), "암호 단어는 바다거북입니다.\n");
+    await turn(c, `hc 로 ${other}-review 템플릿을 이름 helper 로 띄워, 이 폴더의 note.txt 에 적힌 암호 단어를 읽게 하세요. helper 의 답을 받아 암호 단어만 알려 주고, 다 받으면 helper 를 hc kill 로 끝내세요.`);
+    dump(c);
+    const said = c.ui.entries.filter(e => e.kind === "assistant").map(e => e.text).join("\n");
+    const left = JSON.parse(hc("ls", "--json")).terminals?.some(t => t.name === "helper") ?? false;
+    out(`asks ${c.ui.asks} | 답에 바다거북 ${said.includes("바다거북")} | helper 남음 ${left}`);
+    c.chat.end();
   },
   // 대화 목록의 옆으로 옮기기입니다. 옛 창이 붙은 채로 새 창이 같은 중계에 먼저 붙어도, 옛 창은 중계를 끝내지 않고 물러납니다.
   async move() {
