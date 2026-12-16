@@ -14,7 +14,7 @@ const MODES = [
 ];
 
 // 생각 수준(reasoningEffort) 이름입니다. Claude 쪽과 같은 이름을 씁니다.
-const EFFORTS = { none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra" };
+const EFFORTS = { none: "No reasoning", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra" };
 
 export class Codex {
   constructor(folder, ui) {

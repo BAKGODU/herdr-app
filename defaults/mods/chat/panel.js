@@ -325,7 +325,8 @@ function whoText(account) {
     : account.none ? "Not logged in"
     : account.failed ? null
     : !account.email && account.plan === "API key" ? "API key"
-    : raw([account.email, account.plan].filter(Boolean).join(" · "));
+    // 조각마다 raw 를 붙입니다. 번역표는 " · " 로 나눈 조각도 따로 찾아, 요금제 Max 가 "최대" 로 바뀌었습니다.
+    : [account.email, account.plan].filter(Boolean).map(raw).join(" · ");
 }
 
 // 옆에 열 창입니다: 초점이 있는 창, 없으면 지금 탭의 첫 창입니다. 빈 스페이스면 null(새 탭으로 엽니다).

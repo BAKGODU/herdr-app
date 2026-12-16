@@ -566,6 +566,8 @@ export default class Chat extends View {
     return v_flex().id("chat").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .on_drop((e, cx) => this.drop(e.paths, cx))
       .size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
+      // 창 제목(위 탭 이름 줄)과 대화를 선으로 나눕니다.
+      .border_t_1().border_color(t.border)
       .child(v_flex().id("chat-log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).px(16).py(12)
         .on_scroll_wheel((_e, cx) => this.touch(cx))
         .on_mouse_move((e, cx) => { if (e.pressed_button === "left") this.touch(cx); })
@@ -798,14 +800,17 @@ export default class Chat extends View {
       .when(this.files.length > 0, el => el.child(files))
       .child(Textarea.new(this.input).w_full().px(10).py(7).rounded(9).border_1()
         .border_color(this.inputFocused ? t.accent : t.input).bg(t.background).text_size(13).text_color(t.foreground))
-      .child(h_flex().gap(8).items_center()
-        .children(this.status(t))
-        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(hint))
-        // 다른 에이전트가 hc send · hc read 로 이 대화를 부를 때 쓰는 터미널 주소 · 이름입니다. 마우스를 올리면 폴더가 보입니다.
-        .when(Boolean(this.chat.terminal), el => el.child(div().id("chat-address").flex_none().px(6).rounded(5).border_1().border_color(t.border)
-          .text_size(10.5).text_color(t.dim).tooltip(this.folder.replace(home(), "~")).child(raw(`${this.chat.terminal} · ${this.chat.relay?.name ?? ""}`))))
-        .when(this.busy, el => el.child(stop))
-        .child(send));
+      // 왼쪽(모델 · 추론 수준 · 모드 · 컨텍스트 · 안내)은 창이 좁으면 다음 줄로 내리고, 오른쪽(주소 · 중지 · 보내기)은 늘 보이게 둡니다.
+      .child(h_flex().gap(8).items_start()
+        .child(h_flex().flex_1().min_w(0).flex_wrap().gap_x(8).gap_y(2).items_center()
+          .children(this.status(t))
+          .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(hint)))
+        .child(h_flex().flex_none().gap(8).items_center()
+          // 다른 에이전트가 hc send · hc read 로 이 대화를 부를 때 쓰는 터미널 주소 · 이름입니다. 마우스를 올리면 폴더가 보입니다.
+          .when(Boolean(this.chat.terminal), el => el.child(div().id("chat-address").flex_none().px(6).rounded(5).border_1().border_color(t.border)
+            .text_size(10.5).text_color(t.dim).tooltip(this.folder.replace(home(), "~")).child(raw(`${this.chat.terminal} · ${this.chat.relay?.name ?? ""}`))))
+          .when(this.busy, el => el.child(stop))
+          .child(send)));
   }
 
   // 입력 칸 아래 상태입니다. 문맥 사용량, 돌고 있는 작업 수(누르면 목록), 생각 수준을 VS Code 확장처럼 둡니다.
