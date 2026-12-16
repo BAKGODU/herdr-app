@@ -3,7 +3,7 @@
 // codex 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess } from "herdr";
 import { fence, relative, firstLine } from "./common.js";
-import { launch, connect, end, moving } from "./relay.js";
+import { launch, connect, end, moving, HC_GUIDE } from "./relay.js";
 
 // 권한 모드입니다. 모드마다 샌드박스와 승인 정책을 정하고, 다음 턴부터 적용합니다.
 // 이름 · 설명은 codex 의 권한 메뉴(Read Only · Default · Full Access)를 따릅니다.
@@ -132,7 +132,7 @@ export class Codex {
 
   // 스레드를 엽니다(이어 가거나 새로). 다른 에이전트가 첫 메시지 전에도 hc send 로 보낼 수 있게 미리 엽니다.
   async open(thread) {
-    const rules = { cwd: this.folder, approvalPolicy: this.rules.policy, sandbox: this.rules.sandbox, ...(this.model ? { model: this.model } : {}) };
+    const rules = { cwd: this.folder, approvalPolicy: this.rules.policy, sandbox: this.rules.sandbox, ...(this.model ? { model: this.model } : {}), ...this.guide() };
     const r = thread
       ? await this.call("thread/resume", { threadId: thread, ...rules, excludeTurns: true })
       : await this.call("thread/start", rules);
@@ -167,6 +167,11 @@ export class Codex {
   defaults() {
     if (!this.relay) return;
     this.write({ herdr: "defaults", turn: { approvalPolicy: this.rules.policy, sandboxPolicy: this.rules.turn, ...this.turnChoices() } });
+  }
+
+  // 중계(코어 터미널)에서 돌 때만 hc 안내를 개발자 지시로 붙입니다.
+  guide() {
+    return this.relay ? { developerInstructions: HC_GUIDE } : {};
   }
 
   // 사용자가 고른 모델 · 생각 수준입니다(turn/start 에 싣습니다).
@@ -470,7 +475,7 @@ export class Codex {
   async resume(id, cx) {
     if (this.pid === null) return this.start(cx, id).then(() => this.read(id));
     await this.ready;
-    const r = await this.call("thread/resume", { threadId: id, cwd: this.folder, approvalPolicy: this.rules.policy, sandbox: this.rules.sandbox, ...(this.model ? { model: this.model } : {}) });
+    const r = await this.call("thread/resume", { threadId: id, cwd: this.folder, approvalPolicy: this.rules.policy, sandbox: this.rules.sandbox, ...(this.model ? { model: this.model } : {}), ...this.guide() });
     this.thread = r.thread?.id ?? id;
     this.effort(r);
     this.load(r.thread?.turns ?? []);

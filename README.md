@@ -81,6 +81,8 @@
 - **대화 탭**
   - VS Code 의 Claude 확장처럼 Claude · Codex 를 탭 하나에 대화 하나로 엽니다.
   - 대화는 코어에서 돌아, 앱을 꺼도 이어지고 다른 에이전트가 `hc send` 로 부릅니다.
+  - 대화의 Claude · Codex 는 hc 쓰는 법을 받아, 요청하면 다른 에이전트에게 검토 · 작업을 맡깁니다.
+  - 맡길 역할(Codex 검토자 reviewer · Claude 작업자 worker)은 `scripts/chat/templates/` 를 `~/.config/herdr-core/templates/` 에 복사해 둡니다.
 - **언어 서버**
   - Python · TypeScript · Terraform · YAML · Rust 등 언어마다 서버를 찾아 붙입니다.
   - 서버는 대부분 Homebrew 로 설치하고, 언어별 서버와 설치 명령은 docs/lsp-ko.md 에 있습니다.

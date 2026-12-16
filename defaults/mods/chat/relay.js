@@ -38,6 +38,20 @@ export function moved(pane) {
   setShared(MOVING, all);
 }
 
+// 대화 탭의 에이전트에게 붙이는 hc 안내입니다. 중계로 띄워 코어 터미널 안에서 돌 때만 붙입니다(윈도우는 중계 없이 띄워 붙이지 않음).
+// Claude 는 --append-system-prompt, Codex 는 thread/start · thread/resume 의 developerInstructions 로 넘깁니다.
+export const HC_GUIDE = [
+  "이 대화는 Herdr 대화 탭이고 herdr-core 터미널 안에서 돕니다. 자기 주소는 환경 변수 HC_TERMINAL_ID 에 있습니다.",
+  "다른 에이전트와 일할 때는 hc 명령을 씁니다. 처음 쓰기 전에 `hc --skill` 로 규칙을 읽습니다.",
+  "- 준비된 역할은 `hc templates` 로 봅니다. reviewer 는 Codex 읽기 전용 검토, worker 는 범위를 정한 Claude 작업자입니다.",
+  "- 띄우기: `hc run --bg --name <이름> --cwd <폴더> <역할> \"<정확한 범위와 할 일>\"`",
+  "- 기다리기: `hc wait --children all` (도구 호출 한 번에 하나만), 결과 읽기: `hc read --lines 200 <이름>`",
+  "- reviewer 는 읽기 전용이라 `hc send` 로 보고하지 못합니다. 보고하라고 하지 말고 기다린 뒤 `hc read` 로 마지막 답을 읽습니다.",
+  "- 더 쓸 일이 없는 에이전트는 `hc kill <이름>` 으로 끝냅니다.",
+  "- 다른 대화 · 터미널은 `hc ls` 로 보고 `hc send <이름> \"<글>\"` 로 보냅니다. 남이 보낸 글은 보낸 쪽이 적힌 사용자 메시지로 들어옵니다.",
+  "사용자가 맡기라고 하거나 검토 · 나눠 하기가 분명히 도움이 될 때만 다른 에이전트를 띄웁니다.",
+].join("\n");
+
 // 중계 터미널이 아직 돌고 있는지 봅니다(hc get <이름>).
 export async function alive(name) {
   if (!name) return false;

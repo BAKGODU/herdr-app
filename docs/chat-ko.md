@@ -177,6 +177,24 @@
 - **대화 탭의 에이전트도 `hc` 를 씁니다.**
   - 에이전트는 `HC_TERMINAL_ID` 를 받으므로 `hc send` · `hc run` 으로 다른 에이전트에 일을 맡깁니다.
   - 받은 답은 `<hc from=…>` 글로 이 대화에 들어옵니다.
+  - 대화 탭이 띄운 에이전트는 에이전트 목록에서 그 대화 아래에 묶입니다.
+- **에이전트에게 hc 쓰는 법을 붙여 띄웁니다.**
+  - 안내 글은 `defaults/mods/chat/relay.js` 의 `HC_GUIDE` 입니다.
+  - Claude 는 `--append-system-prompt`, Codex 는 `thread/start` · `thread/resume` 의 `developerInstructions` 로 넘깁니다.
+  - 중계 없이 띄우는 윈도우는 `hc` 를 쓸 수 없어 붙이지 않습니다.
+- **역할 템플릿은 `~/.config/herdr-core/templates/` 에 둡니다.**
+  | 이름 | 명령 | 하는 일 |
+  |---|---|---|
+  | reviewer | `codex -s read-only -a never` | 읽기 전용 검토, 결과는 마지막 답 |
+  | worker | `claude --permission-mode acceptEdits` | 맡긴 범위만 고침 |
+  - 레포의 `scripts/chat/templates/` 를 그 폴더에 복사해 씁니다.
+
+    ```bash
+    mkdir -p ~/.config/herdr-core/templates && cp scripts/chat/templates/*.md ~/.config/herdr-core/templates/
+    ```
+
+  - reviewer 는 읽기 전용 샌드박스라 `hc send` 로 보고하지 못해, 띄운 쪽이 `hc wait` 뒤 `hc read` 로 읽습니다.
+  - 다 쓴 에이전트는 `hc kill <이름>` 으로 끝냅니다.
 
 <br>
 <br>
