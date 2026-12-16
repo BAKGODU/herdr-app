@@ -29,6 +29,9 @@ export class Claude {
     this.mode = "default";
     this.models = [{ value: "default", label: "Default model" }];
     this.model = "default";
+    // 생각 수준입니다. effortLevel 은 사용자가 고른 값(null 은 설정 파일대로), shownEffort 는 claude 가 지금 쓰는 값입니다.
+    this.effortLevel = null;
+    this.shownEffort = null;
     // 중계 소켓(또는 중계 없이 띄운 claude)의 id 입니다. writeProcess · readProcess 로 씁니다.
     this.pid = null;
     // 중계 터미널 { name, sock, kind } 와 그 주소(t7)입니다.
@@ -46,6 +49,7 @@ export class Claude {
       "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"];
     if (this.model !== "default") args.push("--model", this.model);
     if (this.mode !== "default") args.push("--permission-mode", this.mode);
+    if (this.effortLevel) args.push("--effort", this.effortLevel);
     if (resume) args.push("--resume", resume);
     return args;
   }
@@ -104,7 +108,7 @@ export class Claude {
     try {
       const r = cached ?? await this.request({ subtype: "initialize" });
       // 기본 모델 이름은 번역표에 맞게 "Default model" 로 씁니다(설명 칸에 실제 모델이 나옵니다).
-      const models = (r.models ?? []).map(m => ({ value: m.value, label: m.value === "default" ? "Default model" : m.displayName ?? m.value, description: m.description ?? "" }));
+      const models = (r.models ?? []).map(m => ({ value: m.value, label: m.value === "default" ? "Default model" : m.displayName ?? m.value, description: m.description ?? "", efforts: m.supportedEffortLevels ?? [] }));
       if (models.length) this.models = models;
       if (r.current_permission_mode && !cached) this.mode = r.current_permission_mode;
     } catch (e) {
@@ -115,15 +119,33 @@ export class Claude {
     this.contextLater();
   }
 
-  // 생각 수준은 claude 가 알려 주지 않아 설정 파일의 effortLevel 을 읽습니다(뒤에 읽은 파일이 이깁니다).
+  // 지금 모델이 고를 수 있는 생각 수준입니다(모델 메뉴의 추론 수준 줄).
+  get efforts() {
+    return (this.models.find(m => m.value === this.model)?.efforts ?? []).map(value => ({ value, label: EFFORTS[value] ?? value }));
+  }
+
+  // 지금 쓰는 생각 수준입니다(get_settings 의 applied.effort, 모델을 부르지 않습니다). 못 읽으면 설정 파일을 읽습니다.
   effortLater() {
+    if (this.pid === null) return this.effortFromFiles();
+    this.request({ subtype: "get_settings" }).then(r => {
+      const level = r?.applied?.effort ?? r?.effective?.effortLevel ?? null;
+      if (!level) return this.effortFromFiles();
+      this.shownEffort = level;
+      this.ui.effort(EFFORTS[level] ?? level);
+      if (this.cx) this.ui.changed(this.cx);
+    }, () => this.effortFromFiles());
+  }
+
+  // 설정 파일의 effortLevel 입니다(뒤에 읽은 파일이 이깁니다).
+  effortFromFiles() {
     const files = [`${home()}/.claude/settings.json`, `${this.folder}/.claude/settings.json`, `${this.folder}/.claude/settings.local.json`];
     Promise.all(files.map(f => readTextFile(f).catch(() => null))).then(texts => {
       let level = null;
       for (const text of texts) {
         try { level = JSON.parse(text ?? "{}").effortLevel ?? level; } catch { /* 깨진 설정 파일은 건너뜁니다 */ }
       }
-      this.ui.effort(level ? EFFORTS[level] ?? level : null);
+      this.shownEffort = this.effortLevel ?? level;
+      this.ui.effort(this.shownEffort ? EFFORTS[this.shownEffort] ?? this.shownEffort : null);
       if (this.cx) this.ui.changed(this.cx);
     }, () => {});
   }
@@ -145,7 +167,7 @@ export class Claude {
 
   // 대화 탭에 다시 붙을 때 쓰는 값입니다(main.js 가 창 id 와 함께 둡니다).
   saved() {
-    return this.relay ? { ...this.relay, session: this.session, model: this.model, mode: this.mode } : null;
+    return this.relay ? { ...this.relay, session: this.session, model: this.model, mode: this.mode, effort: this.effortLevel } : null;
   }
 
   // 소켓만 닫습니다. 중계와 claude 는 계속 돕니다(앱을 끌 때).
@@ -253,9 +275,22 @@ export class Claude {
     this.request({ subtype: "interrupt" }).catch(e => this.ui.notice(`interrupt: ${e.message ?? e}`, "error"));
   }
 
+  // 모델마다 생각 수준 기본값이 달라, 바꾼 뒤 지금 쓰는 수준을 다시 읽습니다.
   setModel(value) {
     this.model = value;
-    if (this.pid !== null) this.request({ subtype: "set_model", model: value }).catch(e => this.ui.notice(`model: ${e.message ?? e}`, "error"));
+    if (this.pid !== null) this.request({ subtype: "set_model", model: value }).then(() => this.effortLater(), e => this.ui.notice(`model: ${e.message ?? e}`, "error"));
+    this.ui.relayed(this.saved());
+  }
+
+  // 생각 수준은 apply_flag_settings 로 이 대화에만 바꿉니다(VS Code 확장과 같은 방식, 설정 파일은 그대로).
+  setEffort(value) {
+    this.effortLevel = value;
+    this.shownEffort = value;
+    this.ui.effort(EFFORTS[value] ?? value);
+    if (this.pid !== null) {
+      this.request({ subtype: "apply_flag_settings", settings: { effortLevel: value } })
+        .then(() => this.effortLater(), e => this.ui.notice(`effort: ${e.message ?? e}`, "error"));
+    }
     this.ui.relayed(this.saved());
   }
 

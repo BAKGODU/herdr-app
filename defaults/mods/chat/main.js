@@ -96,6 +96,7 @@ export default class Chat extends View {
     if (info?.kind === this.chat.kind && await alive(info.name)) {
       if (info.model !== undefined) this.chat.model = info.model;
       if (info.mode !== undefined) this.chat.mode = info.mode;
+      if (info.effort) this.chat.effortLevel = info.effort;
       if (info.title) this.title = info.title;
       try {
         await this.chat.attach(cx, info, true);
@@ -449,6 +450,12 @@ export default class Chat extends View {
     cx.notify();
   }
 
+  // 추론 수준은 고른 뒤에도 메뉴를 열어 두어 모델을 이어서 고를 수 있게 합니다.
+  pickEffort(value, cx) {
+    this.chat.setEffort?.(value);
+    cx.notify();
+  }
+
   pick(kind, item, cx) {
     this.menu = null;
     if (kind === "model") this.chat.setModel(item.value);
@@ -521,13 +528,22 @@ export default class Chat extends View {
     }
     if (this.busy && !this.waiting()) rows.push(div().text_size(12).text_color(t.dim).child("Working…"));
     // 맨 아래를 따라가는 중이면 새 줄 · 늘어난 글을 따라 내려갑니다. 사용자가 위로 굴리면 멈추고, 다시 맨 아래로 오면 이어 갑니다.
-    const off = this.scroll.offset(), view = this.scroll.viewport_size(), all = this.scroll.content_size();
-    const bottom = off.y + view.height >= all.height - 24;
-    if (this.follow || bottom) this.stick = true;
-    else if (off.y < this.lastY - 1) this.stick = false;
-    if (this.stick) this.scroll.scroll_to_item(rows.length);
-    this.lastY = off.y;
-    this.follow = false;
+    // 다른 탭을 보는 동안에도 새 글마다 그려지는데, 그때 읽는 위치 · 크기는 화면에 없는 값이라 따라가기를 바꾸지 않습니다.
+    // 다시 보이면 글 높이를 새로 재는 동안(1.5초) 맨 아래에 다시 맞춥니다.
+    const shownTab = spaces().find(s => s.active)?.tabs?.find(x => x.active)?.id ?? null;
+    const visible = !this.tab || this.tab === shownTab;
+    if (visible && !this.wasVisible) this.pinUntil = Date.now() + 1500;
+    this.wasVisible = visible;
+    if (visible) {
+      const off = this.scroll.offset(), view = this.scroll.viewport_size(), all = this.scroll.content_size();
+      const bottom = off.y + view.height >= all.height - 24;
+      if (this.follow || bottom) this.stick = true;
+      else if (off.y < this.lastY - 1) this.stick = false;
+      if (this.stick) this.scroll.scroll_to_item(rows.length);
+      this.lastY = off.y;
+      this.follow = this.stick && Date.now() < this.pinUntil;
+      if (this.follow) cx?.timer.after(100, cx => cx.notify());
+    }
     return v_flex().id("chat").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .on_drop((e, cx) => this.drop(e.paths, cx))
       .size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
@@ -560,13 +576,24 @@ export default class Chat extends View {
     const kind = this.menu;
     const items = kind === "model" ? this.chat.models : this.chat.modes;
     const current = kind === "model" ? this.chat.model : this.chat.mode;
-    const list = v_flex().id("chat-menu").flex_none().max_h(320).overflow_y_scrollbar().px(6).py(5)
+    // 스크롤 막대 감싸개(overflow_y_scrollbar)는 최대 높이까지 채워 빈 공간이 생겨, 높이가 항목에 맞는 overflow_y_scroll 을 씁니다.
+    const list = v_flex().id("chat-menu").flex_none().max_h(360).overflow_y_scroll().px(6).py(5)
       .border_b_1().border_color(t.border).bg(t.popover).text_size(12.5);
     const check = item => div().w(12).flex_none().text_color(t.accent).child(item.value !== undefined && item.value === current ? "✓" : "");
     const row = (item, i) => h_flex().id(`menu-${i}`).px(8).gap(8).rounded(6).flex_none().cursor_pointer()
       .hover(s => s.bg(t.selected)).on_click((_e, cx) => this.pick(kind, item, cx));
+    // 모델 메뉴 맨 위에는 VS Code 처럼 지금 모델이 고를 수 있는 추론 수준을 둡니다.
+    const efforts = kind === "model" ? this.chat.efforts ?? [] : [];
+    const effortRow = h_flex().id("menu-effort").px(8).pt(3).pb(7).mb(3).gap(6).items_center().flex_wrap().border_b_1().border_color(t.border)
+      .child(div().flex_none().mr(4).text_size(11.5).text_color(t.dim).child("Effort"))
+      .children(efforts.map((e, i) => {
+        const on = e.value === this.chat.shownEffort;
+        return h_flex().id(`effort-${i}`).h(22).px(8).flex_none().items_center().rounded(5).cursor_pointer().text_size(11.5)
+          .border_1().border_color(on ? t.accent : t.border).text_color(on ? t.foreground : t.dim).when(on, el => el.bg(t.selected))
+          .hover(s => s.bg(t.hover)).on_click((_e, cx) => this.pickEffort(e.value, cx)).child(e.label);
+      }));
     // 모드 · 모델은 VS Code 메뉴처럼 이름 아래에 설명을 둡니다.
-    return list.children(items.map((item, i) => row(item, i).py(4).items_start()
+    return list.when(efforts.length > 0, el => el.child(effortRow)).children(items.map((item, i) => row(item, i).py(4).items_start()
       .child(check(item))
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().child(item.label))
@@ -783,7 +810,10 @@ export default class Chat extends View {
         .on_click((_e, cx) => this.openMenu("tasks", cx))
         .child(this.tasks.length === 1 ? "1 task" : `${this.tasks.length} tasks`));
     }
-    if (this.effortLabel) out.push(div().flex_none().text_size(11).text_color(t.dim).child(`Effort ${this.effortLabel}`));
+    // 누르면 모델 메뉴를 엽니다(맨 위에서 추론 수준을 바꿉니다).
+    if (this.effortLabel) out.push(h_flex().id("chat-effort").h(20).px(6).flex_none().items_center().rounded(5).cursor_pointer()
+      .text_size(11).text_color(this.menu === "model" ? t.foreground : t.dim).hover(s => s.bg(t.hover))
+      .on_click((_e, cx) => this.openMenu("model", cx)).child(`Effort ${this.effortLabel}`));
     return out;
   }
 
@@ -794,7 +824,7 @@ export default class Chat extends View {
       const s = Math.max(0, Math.floor(ms / 1000));
       return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
     };
-    return v_flex().id("chat-task-list").w_full().max_h(200).overflow_y_scrollbar().py(4).rounded(8).border_1().border_color(t.border).bg(t.background)
+    return v_flex().id("chat-task-list").w_full().max_h(200).overflow_y_scroll().py(4).rounded(8).border_1().border_color(t.border).bg(t.background)
       .children(this.tasks.map((task, i) => h_flex().id(`task-${i}`).px(9).py(4).gap(8).items_center().text_size(12)
         .child(div().flex_none().px(5).rounded(4).border_1().border_color(t.border).text_size(10.5).text_color(t.dim)
           .child(task.kind === "local_agent" ? "Agent" : task.kind === "local_bash" ? "Command" : task.kind || "Task"))

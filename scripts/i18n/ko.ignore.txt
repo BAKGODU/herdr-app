@@ -119,7 +119,7 @@ this computer
 # 대화 탭(defaults/mods/chat)이 claude · codex 와 주고받는 프로토콜 이름 · 도구 이름 · 오류 문구입니다. 화면 글자가 아닙니다
 re:(item|turn|thread|model|account)/[A-Za-z/]+
 re:[a-z]+[A-Z][A-Za-z]+
-re:(initialize|interrupt|model|mode|history|paste|drop): \{\}
+re:(initialize|interrupt|model|mode|history|paste|drop|effort): \{\}
 re:(claude|codex) is not running
 Herdr chat does not handle {}
 The user declined this tool use.

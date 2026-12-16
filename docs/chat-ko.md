@@ -10,7 +10,7 @@
 | 질문 | 질문 도구는 선택지 양식으로 답함 |
 | 입력 | Enter 보내기(일하는 중에도), Esc 중지, 그림 · 파일 붙이기 |
 | 입력 아래 | 컨텍스트 사용량 · 작업 수(누르면 목록 · 중지) · 추론 수준 |
-| 머리 | 모델 · 권한 모드 |
+| 머리 | 모델(추론 수준 포함) · 권한 모드 |
 | 상태 | 창 이름 앞에 작업 중 `⋯` · 승인 대기 `●` |
 | 알림 | 승인 요청 · 끝남을 앱 안은 토스트, 다른 앱은 시스템 알림으로 |
 | 에이전트 | 왼쪽 에이전트 목록 · 탭 · 스페이스에 상태 |
@@ -314,7 +314,7 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
 |---|---|---|
 | 컨텍스트 | 턴이 끝날 때 `get_context_usage` | `thread/tokenUsage/updated` |
 | 작업 | `task_started` · `task_updated` 등 | 없음 |
-| 추론 수준 | 설정의 `effortLevel` | `reasoningEffort` |
+| 추론 수준 | `get_settings` 의 `applied.effort` | `reasoningEffort` |
 
 <br>
 
@@ -323,9 +323,15 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - `중지` 는 Claude 에 `stop_task` 제어 요청을 보냅니다.
   - 턴 안에서 돈 작업은 턴이 끝나면 지웁니다.
   - 백그라운드 작업은 `background_tasks_changed` 의 목록에서 빠질 때 지웁니다.
-- **추론 수준은 Claude 설정 파일에서 읽습니다.**
-  - claude 가 시작할 때 알려 주지 않기 때문입니다.
-  - `~/.claude/settings.json`, `<폴더>/.claude/settings.json`, `settings.local.json` 순서로 뒤의 값을 씁니다.
+- **추론 수준은 모델 메뉴 맨 위에서 바꿉니다.**
+  - 입력 아래의 `추론 수준` 을 눌러도 모델 메뉴가 열립니다.
+  - 단추는 지금 모델이 고를 수 있는 수준만 둡니다(Claude `supportedEffortLevels`, Codex `supportedReasoningEfforts`).
+  - Claude 는 `apply_flag_settings` 의 `effortLevel` 로 이 대화에만 바꾸고, 설정 파일은 그대로 둡니다.
+  - Codex 는 다음 `turn/start` 의 `effort` 로 보내고, 그 턴부터 이어집니다.
+  - 고른 수준은 모델 · 모드처럼 창마다 기억해, 다시 띄울 때 Claude 는 `--effort` 로 넘깁니다.
+  - Claude 는 모델마다 기본 수준이 달라, 모델을 바꾸면 지금 쓰는 수준을 다시 읽습니다.
+- **Claude 의 지금 추론 수준은 `get_settings` 로 읽습니다.**
+  - 읽지 못하면 `~/.claude/settings.json`, `<폴더>/.claude/settings.json`, `settings.local.json` 순서로 뒤의 값을 씁니다.
 - **컨텍스트는 75% 부터 노랑, 90% 부터 빨강으로 그립니다.**
 
 <br>
@@ -496,6 +502,9 @@ Claude 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
   - 도구 출력은 끝 120줄만 보입니다.
   - 맨 아래를 보고 있으면 새 글이 와도 맨 아래에 둡니다.
   - 지난 대화를 불러오거나 다시 붙으면 1.5초 동안 다시 그려 맨 아래에 맞춥니다.
+  - 다른 탭을 보는 동안 그린 화면은 위치 · 크기가 맞지 않아 맨 아래 따라가기를 바꾸지 않습니다.
+  - 탭이 다시 보이면 1.5초 동안 맨 아래에 다시 맞춥니다.
+  - 모델 · 모드 메뉴와 작업 목록은 항목 수만큼의 높이로 그립니다.
   - 불러온 마크다운은 그린 뒤에 해석되어 높이가 늘어나기 때문입니다.
 - **번역**
   - 대화 글 · 명령 · 출력은 `TextView` 로 그려 번역표를 거치지 않습니다.

@@ -14,7 +14,7 @@ const MODES = [
 ];
 
 // 생각 수준(reasoningEffort) 이름입니다. Claude 쪽과 같은 이름을 씁니다.
-const EFFORTS = { none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high" };
+const EFFORTS = { none: "None", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra" };
 
 export class Codex {
   constructor(folder, ui) {
@@ -27,6 +27,10 @@ export class Codex {
     this.mode = "auto";
     this.models = [{ value: "", label: "Default model" }];
     this.model = "";
+    // 생각 수준입니다. effortLevel 은 사용자가 고른 값, configEffort 는 스레드를 열 때 codex 설정의 값, shownEffort 는 지금 쓰는 값입니다.
+    this.effortLevel = null;
+    this.configEffort = null;
+    this.shownEffort = null;
     // 중계 소켓(또는 중계 없이 띄운 codex)의 id 입니다. writeProcess · readProcess 로 씁니다.
     this.pid = null;
     // 중계 터미널 { name, sock, kind } 와 그 주소(t7)입니다.
@@ -108,7 +112,10 @@ export class Codex {
         this.notify("initialized");
       }
       const r = await this.call("model/list", {});
-      const models = (r.data ?? []).filter(m => !m.hidden).map(m => ({ value: m.model, label: m.displayName ?? m.model, description: m.description ?? "", isDefault: m.isDefault }));
+      const models = (r.data ?? []).filter(m => !m.hidden).map(m => ({
+        value: m.model, label: m.displayName ?? m.model, description: m.description ?? "", isDefault: m.isDefault,
+        efforts: (m.supportedReasoningEfforts ?? []).map(e => e.reasoningEffort), defaultEffort: m.defaultReasoningEffort ?? null,
+      }));
       if (models.length) {
         this.models = models;
         if (!this.model) this.model = (models.find(m => m.isDefault) ?? models[0]).value;
@@ -116,6 +123,8 @@ export class Codex {
     } catch (e) {
       this.ui.notice(`initialize: ${e?.message ?? e}`, "error");
     }
+    // 다시 붙을 때는 스레드를 새로 열지 않으므로, 모델 목록을 받은 여기서 생각 수준을 한 번 보입니다.
+    this.effort(null);
     this.ui.ready();
   }
 
@@ -131,21 +140,41 @@ export class Codex {
     this.ui.relayed(this.saved());
   }
 
-  // 스레드를 열 때 받은 생각 수준을 입력 칸 아래에 보입니다.
+  // 스레드를 열 때 받은 생각 수준을 입력 칸 아래에 보입니다. 사용자가 고른 수준이 있으면 그것을, codex 설정에 없으면 모델의 기본 수준을 씁니다.
   effort(r) {
-    const level = r?.reasoningEffort ?? null;
-    this.ui.effort(level ? EFFORTS[level] ?? level : null);
+    if (r && "reasoningEffort" in r) this.configEffort = r.reasoningEffort ?? null;
+    const model = this.models.find(m => m.value === this.model);
+    this.shownEffort = this.effortLevel ?? this.configEffort ?? model?.defaultEffort ?? null;
+    this.ui.effort(this.shownEffort ? EFFORTS[this.shownEffort] ?? this.shownEffort : null);
+  }
+
+  // 지금 모델이 고를 수 있는 생각 수준입니다(모델 메뉴의 추론 수준 줄).
+  get efforts() {
+    return (this.models.find(m => m.value === this.model)?.efforts ?? []).map(value => ({ value, label: EFFORTS[value] ?? value }));
+  }
+
+  // 생각 수준은 다음 turn/start 의 effort 로 보냅니다(그 턴부터 이어집니다).
+  setEffort(value) {
+    this.effortLevel = value;
+    this.effort(null);
+    this.defaults();
+    this.ui.relayed(this.saved());
   }
 
   // 터미널(hc send)로 들어온 글로 턴을 열 때 중계가 쓸 설정입니다.
   defaults() {
     if (!this.relay) return;
-    this.write({ herdr: "defaults", turn: { approvalPolicy: this.rules.policy, sandboxPolicy: this.rules.turn, ...(this.model ? { model: this.model } : {}) } });
+    this.write({ herdr: "defaults", turn: { approvalPolicy: this.rules.policy, sandboxPolicy: this.rules.turn, ...this.turnChoices() } });
+  }
+
+  // 사용자가 고른 모델 · 생각 수준입니다(turn/start 에 싣습니다).
+  turnChoices() {
+    return { ...(this.model ? { model: this.model } : {}), ...(this.effortLevel ? { effort: this.effortLevel } : {}) };
   }
 
   // 대화 탭에 다시 붙을 때 쓰는 값입니다(main.js 가 창 id 와 함께 둡니다).
   saved() {
-    return this.relay ? { ...this.relay, session: this.thread, model: this.model, mode: this.mode } : null;
+    return this.relay ? { ...this.relay, session: this.thread, model: this.model, mode: this.mode, effort: this.effortLevel } : null;
   }
 
   // 소켓만 닫습니다. 중계와 codex 는 계속 돕니다(앱을 끌 때).
@@ -247,7 +276,7 @@ export class Codex {
         input,
         approvalPolicy: this.rules.policy,
         sandboxPolicy: this.rules.turn,
-        ...(this.model ? { model: this.model } : {}),
+        ...this.turnChoices(),
       });
       this.turn = r.turn?.id ?? this.turn;
     } catch (e) {
@@ -262,8 +291,12 @@ export class Codex {
   }
 
   // 모델 · 모드는 다음 turn/start 에 실어 보냅니다.
+  // 새 모델이 고른 생각 수준을 받지 않으면 그 모델의 기본 수준으로 돌립니다.
   setModel(value) {
     this.model = value;
+    const m = this.models.find(x => x.value === value);
+    if (this.effortLevel && m?.efforts?.length && !m.efforts.includes(this.effortLevel)) this.effortLevel = null;
+    this.effort(null);
     this.defaults();
     this.ui.relayed(this.saved());
   }
