@@ -127,14 +127,16 @@ test("after exploring, accepted results decide, every tenth goes to the runner-u
     ...Array.from({ length: n }, (_, i) => del("codex", "gpt-6.1-terra", "agent", i < terraOk ? 1 : 0)),
   ];
   const light = (dels: any[], manual = {}) => api.rank(cands, api.summarize([], dels, NOW), manual, NOW).axes.find((a: any) => a.id === "agent").tiers.find((t: any) => t.id === "light");
-  const a = light(mk(6, 2));
+  // 등급 탐색은 모델마다 10건이라, 9건이면 아직 탐색 중입니다.
+  expect(light(mk(9, 2)).state).toBe("explore");
+  const a = light(mk(10, 2));
   expect(a.state).toBe("mine");
   expect(a.order[0].launch).toBe("sonnet");
-  // 맡긴 결과가 모두 19건(10번째 차례)이면 2위를 확인합니다.
-  const b = light([...mk(9, 2), del("claude", "claude-sonnet-5-5", "agent", 1)]);
+  // 맡긴 결과가 모두 29건(10번째 차례)이면 2위를 확인합니다.
+  const b = light([...mk(14, 2), del("codex", "gpt-6.1-terra", "agent", 0)]);
   expect(b.state).toBe("check");
   expect(b.order[0].launch).toBe("gpt-6.1-terra");
-  const c = light(mk(6, 2), { agent: "codex" });
+  const c = light(mk(10, 2), { agent: "codex" });
   expect(c.state).toBe("pinned");
   expect(c.order[0].launch).toBe("gpt-6.1-terra");
 });
@@ -183,10 +185,10 @@ test("the order does not depend on input order when only some candidates have a 
 
 test("the runner-up check counts results outside the window so it keeps cycling", () => {
   const cands = api.candidatesOf(agents, null);
-  const old = [...Array.from({ length: 5 }, () => del("claude", "claude-sonnet-5-5", "agent", 1, 200)), ...Array.from({ length: 5 }, () => del("codex", "gpt-6.1-terra", "agent", 1, 200))];
-  const recent = [...Array.from({ length: 5 }, () => del("claude", "claude-sonnet-5-5", "agent", 1)), ...Array.from({ length: 5 }, () => del("codex", "gpt-6.1-terra", "agent", 0))];
+  const old = [del("claude", "claude-sonnet-5-5", "agent", 1, 200)];
+  const recent = [...Array.from({ length: 11 }, () => del("claude", "claude-sonnet-5-5", "agent", 1)), ...Array.from({ length: 18 }, () => del("codex", "gpt-6.1-terra", "agent", 0))];
   const light = api.rank(cands, api.summarize([], [...old, ...recent], NOW), {}, NOW).axes.find((a: any) => a.id === "agent").tiers.find((t: any) => t.id === "light");
-  // 창 안 10건이지만 누적 20건이라 2위 확인 차례가 아닙니다.
+  // 창 안은 29건(2위 확인 차례)이지만 누적 30건이라 2위 확인 차례가 아닙니다.
   expect(light.state).toBe("mine");
 });
 
@@ -200,7 +202,7 @@ test("the ranking file names the next model for each axis and tier with its reas
   const cands = api.candidatesOf(agents, [{ value: "gemini-4-neon" }]);
   const text = api.rankingText(api.rank(cands, api.summarize([], [], NOW), {}, NOW));
   expect(text).toContain("## 에이전트 코딩(내 턴의 0%)");
-  expect(text).toMatch(/- 가벼움: 다음 (Claude sonnet|Codex gpt-6\.1-terra) \[탐색 중 0\/5\]/);
+  expect(text).toMatch(/- 가벼움: 다음 (Claude sonnet|Codex gpt-6\.1-terra) \[탐색 중 0\/10\]/);
   expect(text).toContain("Gemini gemini-4-neon");
   expect(text).toContain("맡긴 결과 없음");
 });
@@ -208,25 +210,25 @@ test("the ranking file names the next model for each axis and tier with its reas
 test("exploration counts per tier across axes, then each axis cell judges by its own records once it has enough, else by the tier's", () => {
   const cands = api.candidatesOf(agents, null);
   const dels = [
-    ...Array.from({ length: 3 }, () => del("claude", "claude-sonnet-5-5", "agent", 1)),
-    ...Array.from({ length: 2 }, () => del("claude", "claude-sonnet-5-5", "code", 1)),
-    ...Array.from({ length: 5 }, () => del("codex", "gpt-6.1-terra", "image", 1)),
+    ...Array.from({ length: 6 }, () => del("claude", "claude-sonnet-5-5", "agent", 1)),
+    ...Array.from({ length: 4 }, () => del("claude", "claude-sonnet-5-5", "code", 1)),
+    ...Array.from({ length: 10 }, () => del("codex", "gpt-6.1-terra", "image", 1)),
   ];
   const r = api.rank(cands, api.summarize([], dels, NOW), {}, NOW);
   const light = (axis: string) => r.axes.find((a: any) => a.id === axis).tiers.find((t: any) => t.id === "light");
-  // 가벼움 등급은 두 모델 모두 등급 전체 5건이라 탐색이 끝났고, 어느 축도 두 모델이 그 축 5건씩은 아니라 등급 기록으로 고릅니다.
+  // 가벼움 등급은 두 모델 모두 등급 전체 10건이라 탐색이 끝났고, 어느 축도 두 모델이 그 축 5건씩은 아니라 등급 기록으로 고릅니다.
   expect(light("agent")).toMatchObject({ state: "mine", basis: "tier" });
-  expect(light("reason").order[0].delegations).toBe(5);
-  expect(light("agent").order.find((m: any) => m.launch === "sonnet").axisDelegations).toBe(3);
-  // 전체 진행은 4등급 × 2후보 × 5건 = 40건 가운데 10건, 탐색을 마친 등급 1/4 입니다.
-  expect(r.explore).toEqual({ need: 40, got: 10, settled: 1, total: 4 });
+  expect(light("reason").order[0].delegations).toBe(10);
+  expect(light("agent").order.find((m: any) => m.launch === "sonnet").axisDelegations).toBe(6);
+  // 전체 진행은 4등급 × 2후보 × 10건 = 80건 가운데 20건, 탐색을 마친 등급 1/4 입니다.
+  expect(r.explore).toEqual({ need: 80, got: 20, settled: 1, total: 4, per: 10 });
 });
 
 test("an axis whose company is pinned is left out of exploration, and a tier left with only pinned cells drops out of the total", () => {
   const cands = api.candidatesOf(agents, null);
   const all = { agent: "codex", code: "codex", image: "codex", reason: "codex" };
-  expect(api.rank(cands, api.summarize([], [], NOW), all, NOW).explore).toEqual({ need: 0, got: 0, settled: 0, total: 0 });
+  expect(api.rank(cands, api.summarize([], [], NOW), all, NOW).explore).toEqual({ need: 0, got: 0, settled: 0, total: 0, per: 10 });
   const some = api.rank(cands, api.summarize([], [], NOW), { agent: "codex" }, NOW);
-  expect(some.explore.need).toBe(40);
+  expect(some.explore.need).toBe(80);
   expect(some.axes.find((a: any) => a.id === "agent").tiers[0].state).toBe("pinned");
 });

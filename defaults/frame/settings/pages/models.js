@@ -16,8 +16,8 @@ const TIER = { heavy: "Heavy work", medium: "Medium work", light: "Light work", 
 // 칸의 판정 상태입니다(turnlog.js 의 rank). 기록으로 고른 칸은 그 축 기록인지 등급 전체 기록인지 나눕니다(왼쪽 메뉴 모델 탭과 같은 글자).
 const STATE = { explore: "Exploring", check: "Checking 2nd", pinned: "Pinned", only: "Only candidate" };
 const stateOf = tier => (tier.state === "mine" ? (tier.basis === "axis" ? "By this axis" : "By the whole tier") : STATE[tier.state] ?? tier.state);
-// 탐색을 마치는 맡긴 결과 수입니다(mods/chat/turnlog.js 의 MIN_DELEGATIONS 와 같음).
-const MIN_DELEGATIONS = 5;
+// 등급 탐색을 마치는 모델별 맡긴 결과 수입니다. 순위 값의 explore.per(mods/chat/turnlog.js 의 EXPLORE_DELEGATIONS)를 쓰고, 없으면 10입니다.
+const perOf = auto => auto?.explore?.per ?? 10;
 
 const pct = x => `${Math.round((x ?? 0) * 100)}%`;
 // 빈 칸 · 막대 바탕은 강조색의 옅은 단계입니다(왼쪽 메뉴 모델 탭과 같음).
@@ -41,7 +41,7 @@ export const modelsPage = {
     const { need = 0, got = 0, settled = 0, total = 0 } = auto.explore ?? {};
     const summary = this.group(t, "Model priority", [
       this.row(t, "Exploration", "Each model gets 5 delegated results per tier, on any axis. Then each axis picks the model whose results were accepted most, using that axis's records once every model has 5 there and the whole tier's records until then. Every tenth goes to the runner-up.",
-        h_flex().gap(10).items_center().child(this.meter(t, need ? got / need : 1, 140)).child(this.figure(t, `${got}/${need}`))),
+        h_flex().gap(10).items_center().child(this.meter(t, need ? got / need : 1, 140)).child(this.figure(t, pct(need ? got / need : 1)))),
       this.row(t, "Explored tiers", null, this.figure(t, `${settled}/${total}`)),
       this.row(t, "Your records", auto.since ? `Since ${auto.since}` : "None yet",
         h_flex().gap(6).text_size(12).text_color(t.muted).child(div().child(`${auto.turns} turns`)).child(div().child(`${auto.delegations} delegated`))),
@@ -59,7 +59,7 @@ export const modelsPage = {
         setShared(MANUAL, Object.keys(all).length ? all : null);
         cx.notify();
       }));
-      return this.group(t, AXIS[a.id] ?? a.name, [choose, ...a.tiers.filter(x => x.order.length).map(x => this.tierRow(t, a.id, x))]);
+      return this.group(t, AXIS[a.id] ?? a.name, [choose, ...a.tiers.filter(x => x.order.length).map(x => this.tierRow(t, a.id, x, perOf(auto)))]);
     });
     return v_flex().w_full().gap(26).child(summary).children(axes).child(records);
   },
@@ -71,10 +71,10 @@ export const modelsPage = {
       .when(fill > 0, el => el.child(div().h(h).w(Math.max(h, Math.round(w * fill))).rounded(h / 2).bg(t.accent)));
   },
 
-  // 맡긴 결과 n/5 를 다섯 칸으로 그립니다.
-  steps(t, n) {
-    return h_flex().gap(2).flex_none().children(Array.from({ length: MIN_DELEGATIONS }, (_, i) =>
-      div().w(10).h(6).rounded(2).bg(i < n ? t.accent : pale(t))));
+  // 맡긴 결과 n/per 를 per 칸으로 그립니다.
+  steps(t, n, per) {
+    return h_flex().gap(1).flex_none().children(Array.from({ length: per }, (_, i) =>
+      div().w(6).h(6).rounded(1).bg(i < n ? t.accent : pale(t))));
   },
 
   // 큰 숫자 하나(탐색 진행 · 탐색을 마친 칸 수)입니다.
@@ -83,17 +83,17 @@ export const modelsPage = {
   },
 
   // 한 칸(축 · 등급)의 판정 상태 줄입니다. 왼쪽은 등급 · 상태, 오른쪽은 후보마다 이름 · 진행 · 숫자 한 줄이고, "다음" 표시가 붙은 후보가 다음에 맡길 모델입니다.
-  // 진행은 탐색 중이면 맡긴 결과 다섯 칸(n/5), 탐색을 마쳤으면 받아들임 비율 막대(건수)입니다. 턴 기록이 있으면 정상 비율을 덧붙입니다.
+  // 진행은 그 등급이 탐색 중이면 맡긴 결과 칸(n/10), 탐색을 마쳤으면 받아들임 비율 막대(건수)입니다. 턴 기록이 있으면 정상 비율을 덧붙입니다.
   // 조각마다 따로 그려야 번역표가 맞습니다.
-  tierRow(t, axis, tier) {
+  tierRow(t, axis, tier, per) {
     const [next] = tier.order;
     const color = tier.state === "pinned" ? t.accent : t.muted;
     const model = m => {
-      const explored = (m.delegations ?? 0) >= MIN_DELEGATIONS;
+      const explored = tier.state !== "explore" && (m.delegations ?? 0) > 0;
       return h_flex().gap(8).items_center()
         .child(div().w(150).flex_none().truncate().text_color(m === next ? t.foreground : t.muted).when(m === next, el => el.font_medium()).child(m.name))
-        .child(explored ? this.meter(t, m.accepted, 62) : this.steps(t, m.delegations ?? 0))
-        .child(div().w(36).flex_none().text_color(t.dim).child(explored ? pct(m.accepted) : `${m.delegations ?? 0}/${MIN_DELEGATIONS}`))
+        .child(explored ? this.meter(t, m.accepted, 69) : this.steps(t, Math.min(m.delegations ?? 0, per), per))
+        .child(div().w(40).flex_none().text_color(t.dim).child(explored ? pct(m.accepted) : `${m.delegations ?? 0}/${per}`))
         .when(explored, el => el.child(div().flex_none().text_color(t.dim).child(`${m.delegations} delegated`)))
         .when(Boolean(m.judged), el => el.child(div().flex_none().text_color(t.dim).child(`ok ${pct(m.reliable)}`)))
         .when(Boolean(m.shifted), el => el.child(div().flex_none().text_color(t.blocked).child("Changed lately")))

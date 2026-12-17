@@ -12,8 +12,8 @@
 // 맡긴 결과: 에이전트가 DELEGATION_LOG 에 `날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 결과 | 이유` 로 남긴 줄에서 날짜 · 모델 · 축 · 결과만 읽습니다.
 //
 // 고르기: 같은 등급 안의 모델끼리만 견줍니다.
-// - 탐색: 등급마다, 모델별 맡긴 결과가 축과 상관없이 MIN_DELEGATIONS 건이 될 때까지 가장 적게 맡긴 모델에 돌아가며 맡깁니다.
-//   축 × 등급 칸마다 따로 채우면 16칸 × 후보 × 5건이 필요해 드문 칸은 끝나지 않아, 탐색은 등급 단위(4등급 × 후보 × 5건)로 셉니다.
+// - 탐색: 등급마다, 모델별 맡긴 결과가 축과 상관없이 EXPLORE_DELEGATIONS 건이 될 때까지 가장 적게 맡긴 모델에 돌아가며 맡깁니다.
+//   축 × 등급 칸마다 따로 채우면 16칸 × 후보 × 건수가 필요해 드문 칸은 끝나지 않아, 탐색은 등급 단위(4등급 × 후보 × 건수)로 셉니다.
 // - 그 뒤 축 칸마다: 그 칸의 후보가 모두 그 축 결과 MIN_DELEGATIONS 건 이상이면 그 축 기록(basis "axis"), 아니면 그 등급의 모든 축 기록(basis "tier")으로
 //   받아들임 비율(표본이 적으면 낮춰 봄) > 턴 안정성 > 환산 금액 > 그 축의 공개 수치 > 걸린 시간 순입니다.
 //   EXPLORE_EVERY 번에 한 번은 2위에 맡겨, 판이 바뀌거나 패치로 달라진 것을 봅니다.
@@ -42,8 +42,11 @@ export const TIERS = [
 export const END = ["ok", "stopped", "limit", "refused", "error", "exited"];
 // 맡긴 결과의 값입니다.
 export const OUTCOMES = [["받아들임", 1], ["고쳐 씀", 0.5], ["버림", 0]];
-// 한 칸(축 · 등급)의 모델마다 맡긴 결과가 이만큼 쌓이면 탐색을 마칩니다.
+// 축 칸의 모델이 모두 그 축 맡긴 결과를 이만큼 가지면 그 축 기록으로 고릅니다. 받아들임 비율도 이만큼부터 봅니다.
 export const MIN_DELEGATIONS = 5;
+// 등급마다 모델별 맡긴 결과(축과 상관없이)가 이만큼 쌓이면 그 등급의 탐색을 마칩니다.
+// 10건이면 모두 받아들였을 때 하한이 72%(5건은 57%)라 받아들임 90% 와 60% 를 가를 수 있고, 4등급 × 후보 2개면 합 80건입니다.
+export const EXPLORE_DELEGATIONS = 10;
 // 턴 안정성은 판정한 턴이 이만큼 있어야 봅니다.
 export const MIN_TURNS = 10;
 // 탐색을 마친 칸에서 이만큼 맡길 때마다 한 번은 2위에 맡깁니다.
@@ -359,14 +362,14 @@ export function byMerit(a, b, useCost = false) {
 // summary: summarize 의 값, manual: 설정에서 축마다 고른 회사({ agent: "codex" }).
 // 칸의 state: pinned(사용자 지정) · only(후보 하나) · explore(그 등급 탐색 중) · mine(기록으로 고름) · check(2위 확인 차례),
 // basis: 기록으로 고를 때 쓴 기록(axis 그 축 · tier 그 등급의 모든 축). 후보의 delegations 등은 basis 의 값입니다(탐색 중이면 tier).
-// explore: 전체 탐색 진행 { need, got, settled, total }. 회사를 지정해 탐색하지 않는 칸만 남은 등급은 셈에서 뺍니다.
+// explore: 전체 탐색 진행 { need, got, settled, total, per(모델별 건수) }. 회사를 지정해 탐색하지 않는 칸만 남은 등급은 셈에서 뺍니다.
 export function rank(cands, summary, manual = {}, now = Date.now()) {
   const candidateIds = new Set(cands.map(c => `${c.kind}:${c.id}`));
   const pinnedIn = (axisId, pool) => Boolean(manual?.[axisId] && pool.some(c => c.kind === manual[axisId]));
   const tierInfo = TIERS.map(tier => {
     const pool = cands.filter(c => c.tier === tier.id);
     const stats = new Map(pool.map(c => [c, candidateStats(c, summary?.overall ?? [], candidateIds)]));
-    const exploring = pool.length > 1 && pool.some(c => stats.get(c).delegations < MIN_DELEGATIONS);
+    const exploring = pool.length > 1 && pool.some(c => stats.get(c).delegations < EXPLORE_DELEGATIONS);
     const needed = pool.length > 1 && AXES.some(a => !pinnedIn(a.id, pool));
     return { id: tier.id, pool, stats, exploring, needed };
   });
@@ -405,9 +408,9 @@ export function rank(cands, summary, manual = {}, now = Date.now()) {
   });
   const active = tierInfo.filter(ti => ti.needed);
   const explore = {
-    need: active.reduce((a, ti) => a + ti.pool.length * MIN_DELEGATIONS, 0),
-    got: active.reduce((a, ti) => a + ti.pool.reduce((b, c) => b + Math.min(ti.stats.get(c).delegations, MIN_DELEGATIONS), 0), 0),
-    settled: active.filter(ti => !ti.exploring).length, total: active.length,
+    need: active.reduce((a, ti) => a + ti.pool.length * EXPLORE_DELEGATIONS, 0),
+    got: active.reduce((a, ti) => a + ti.pool.reduce((b, c) => b + Math.min(ti.stats.get(c).delegations, EXPLORE_DELEGATIONS), 0), 0),
+    settled: active.filter(ti => !ti.exploring).length, total: active.length, per: EXPLORE_DELEGATIONS,
   };
   return {
     at: now, turns: summary?.turns ?? 0, delegations: summary?.delegations ?? 0, since: summary?.since ?? null,
