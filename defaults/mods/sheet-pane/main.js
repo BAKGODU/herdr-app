@@ -130,6 +130,7 @@ export default class Pane extends View {
     if (!dragging && this.dropAt) this.dropAt = null;
     return h_flex()
       .id(`pane-head-${pane}`)
+      .relative()
       .size_full()
       .pr(14)
       .gap(8)
@@ -159,9 +160,11 @@ export default class Pane extends View {
         .child(svg("mods/pane/unzoom.svg").size(12))
         .child(`Zoomed · ${all.filter(o => o.tab === p.tab).length} panes`)))
       .child(div().flex_1().min_w(0).truncate().text_right().text_color(t.dim).child(p.cwd ? (p.branch ? `${folder(p.cwd)} · ${p.branch}` : folder(p.cwd)) : ""))
-      .when(this.hovered, el => el
+      // HERDR 한국어 판: 마우스를 올리면 나누기 · 확대 단추를 머리 오른쪽 끝 위에 겹쳐 띄웁니다(폴더 · 브랜치 글이 밀리지 않게).
+      .when(this.hovered, el => el.child(h_flex().absolute().top(0).bottom(0).right(14).pl(8).gap(8).items_center()
+        .bg(background ?? t.background)
         .child(this.button(t, `ph-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))
         .child(this.button(t, `ph-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }))
-        .child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane })));
+        .child(this.button(t, `ph-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }))));
   }
 }

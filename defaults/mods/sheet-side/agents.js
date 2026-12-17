@@ -236,16 +236,18 @@ export class AgentList {
           .on_click(toggle).tooltip(folded ? "Show helpers" : "Hide helpers"))
         .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11))
         .when(folded, btn => btn.child(String(members.length)))))
-      .when(this.hovered === a.address, el => el.child(
-        div().id(`pin-${a.address}`).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
-          .hover(s => s.bg(t.hover).text_color(t.foreground))
-          .tooltip(a.pinned ? "Unpin" : "Pin to the top")
-          .on_click((_e, cx) => {
-            cx.stop_propagation();
-            this.togglePin(a, cx);
-          })
-          .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13))))
-      .when(this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)))
+      // HERDR 한국어 판: 마우스를 올리면 지난 시간 자리에 고정 단추를 겹쳐 띄웁니다. 시간 글은 자리를 둔 채 숨겨 이름 폭이 바뀌지 않게 합니다.
+      .child(h_flex().relative().h(18).flex_none().items_center()
+        .child(div().text_size(11.5).text_color(t.dim).when(this.hovered === a.address, el => el.opacity(0)).child(duration))
+        .when(this.hovered === a.address, el => el.child(
+          div().id(`pin-${a.address}`).absolute().right(0).top(0).p(2).rounded(4).text_color(t.dim).cursor_pointer()
+            .hover(s => s.bg(t.hover).text_color(t.foreground))
+            .tooltip(a.pinned ? "Unpin" : "Pin to the top")
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              this.togglePin(a, cx);
+            })
+            .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13)))))
       .child(mark(t, a.status, byPriority && !a.pinned));
   }
 

@@ -1378,7 +1378,7 @@ export default class Chat extends View {
         const env = envelope(e.text);
         const pics = e.images ?? [];
         const files = e.files ?? [];
-        return v_flex().w_full().px(11).py(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(env ? t.accent : t.border)
+        return v_flex().relative().w_full().px(11).py(8).gap(6).rounded(8).bg(t.raised).border_1().border_color(env ? t.accent : t.border)
           .when(Boolean(env), el => el.child(div().text_size(11).text_color(t.dim).child(`From ${env.from}`)))
           .when(pics.length > 0, el => el.child(h_flex().gap(6).flex_wrap().children(pics.map((path, i) => div().id(`pic-${e.key}-${i}`)
             .size(96).rounded(6).overflow_hidden().border_1().border_color(t.border).bg(t.background).child(image(path).size_full())))))
@@ -1388,7 +1388,8 @@ export default class Chat extends View {
           // HERDR 한국어 판: 쉬는 동안 질문에 마우스를 올리면 "여기로 되감기" 를 보입니다.
           .id(`ask-${e.key}`).on_hover((hovered, cx) => { this.hoverAsk = hovered ? e.key : this.hoverAsk === e.key ? null : this.hoverAsk; cx.notify(); })
           // HERDR 한국어 판: 마우스를 올리면 복사와(쉬는 동안) 여기로 되감기를 보입니다.
-          .when(this.hoverAsk === e.key && Boolean(e.text), el => el.child(h_flex().justify_end().gap(6)
+          // 카드 오른쪽 위에 겹쳐 띄워 카드 높이가 바뀌지 않게 합니다(줄을 더하면 대화 전체가 위아래로 움직임).
+          .when(this.hoverAsk === e.key && Boolean(e.text), el => el.child(h_flex().absolute().top(5).right(6).gap(6).p(2).rounded(6).bg(t.raised)
             .child(this.chip(t, `copy-ask-${e.key}`, "Copy", cx => cx.write_to_clipboard(env?.text ?? e.text)))
             .when(!this.busy && this.canRewind() && this.started, row => row
               .child(this.chip(t, `rewind-${e.key}`, "Rewind to here", cx => this.askRewind(e, cx))))));

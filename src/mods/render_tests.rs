@@ -696,6 +696,20 @@ fn inputs_that_appear_later_are_made_before_render(cx: &mut TestAppContext) {
     assert!(tree.contains("sheet-space-filter-close"), "{tree}");
 }
 
+/// HERDR 한국어 판: 마우스를 올렸을 때만 그리는 단추(창 머리의 나누기 · 확대, 에이전트 줄의 고정)도 그리기 오류 없이 그려집니다.
+/// 이 단추들은 줄 위에 겹쳐 떠서 줄 안의 다른 글을 밀지 않습니다.
+#[gpui::test]
+fn hover_only_controls_render(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let tree = describe(cx, &staged, "mods/sheet-pane", true, json!({"pane":"p1"}), updates("current", "current"), Some("this.hovered = true;")).unwrap();
+    assert!(tree.contains("ph-r-p1") && tree.contains("ph-z-p1"), "{tree}");
+    let mut values = fixture(true, json!({"part":"agents"}), updates("current", "current"));
+    values.insert("checking".into(), json!(true));
+    let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, Some(r#"this.agents.hovered = "t1";"#)).unwrap();
+    assert!(tree.contains("pin-t1"), "{tree}");
+}
+
 /// A mod's localStorage write lands on the executor; one that lands after the
 /// staged folder's drop recreates it, and the folder outlives the test.
 #[gpui::test]

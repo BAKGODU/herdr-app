@@ -685,6 +685,7 @@ export class SessionPanel {
     // Herdr 탭과 VS Code · 터미널에 함께 열려 있으면 둘 다 표시합니다.
     const places = [here ? "Tab" : null, elsewhere?.where ?? null].filter(Boolean);
     const hovered = this.hovered === key;
+    const beside = hovered && (!here || away(here));
     const row = h_flex().id(`row-${key}`).h(28).mx(4).px(8).gap(8).items_center().rounded(6).cursor_pointer()
       .hover(s => s.bg(t.hover)).when(this.menu === key, el => el.bg(t.hover))
       .on_mouse_down("right", (_e, cx) => {
@@ -702,13 +703,16 @@ export class SessionPanel {
       .child(div().w(12).flex_none().text_size(11).text_color(status === "blocked" ? t.accent : status === "working" ? t.foreground : t.done ?? t.dim)
         .child(DOT[status] ?? ""))
       .child(div().flex_1().min_w(0).truncate().when(Boolean(item.unread), el => el.font_medium()).child(raw(title)))
-      .when(!hovered, el => el.children(places.map(where => div().flex_none().px(5).rounded(4).border_1()
-        .border_color(places.length > 1 ? t.accent : t.border).text_size(10.5).text_color(places.length > 1 ? t.accent : t.dim).child(where))))
-      .when(!hovered, el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(when(item.at))))
-      .when(hovered && (!here || away(here)), el => el.child(h_flex().id(`beside-${key}`).h(20).px(6).items_center().rounded(5).flex_none()
-        .text_size(11).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground))
-        .on_click((_e, cx) => { cx.stop_propagation(); this.open(item, true); })
-        .child(here ? "Move beside" : "Open beside")));
+      // HERDR 한국어 판: 마우스를 올리면 위치 표시 · 시각 자리에 옆에 열기 단추를 겹쳐 띄웁니다.
+      // 위치 표시 · 시각은 자리를 둔 채 숨겨 제목 폭이 바뀌지 않게 합니다(단추가 더 넓으면 제목 끝 위에 겹침).
+      .child(h_flex().relative().h(20).flex_none().gap(8).items_center()
+        .children(places.map(where => div().flex_none().px(5).rounded(4).border_1().when(beside, el => el.opacity(0))
+          .border_color(places.length > 1 ? t.accent : t.border).text_size(10.5).text_color(places.length > 1 ? t.accent : t.dim).child(where)))
+        .child(div().flex_none().text_size(11).text_color(t.dim).when(beside, el => el.opacity(0)).child(when(item.at)))
+        .when(beside, el => el.child(h_flex().id(`beside-${key}`).absolute().right(0).top(0).h(20).px(6).items_center().rounded(5)
+          .bg(t.hover).text_size(11).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground))
+          .on_click((_e, cx) => { cx.stop_propagation(); this.open(item, true); })
+          .child(here ? "Move beside" : "Open beside"))));
     // HERDR 한국어 판: 오른쪽 클릭하면 줄 아래에 메뉴(이름 바꾸기 · 옆에 열기 · 다른 에이전트로 이어 하기)가 열립니다.
     return Popup.new(`row-menu-${key}`, row).anchor("top_right").when(this.menu === key, el => el.content(this.menuView(t, item, key, title)));
   }
