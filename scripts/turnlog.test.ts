@@ -156,7 +156,7 @@ test("a shifted model keeps its count and is judged by its recent results instea
 
 test("a new version borrows its family's tier, numbers and earlier records for its rate, but still has to be explored itself", () => {
   const cands = api.candidatesOf([{ kind: "codex", models: [model("gpt-6.4-sol")] }, { kind: "claude", models: [model("opus")] }], null);
-  expect(cands[0]).toMatchObject({ id: "gpt-6.4-sol", tier: "medium", benchOlder: true });
+  expect(cands[0]).toMatchObject({ id: "gpt-6.4-sol", tier: "medium", benchOther: "GPT-6.2 Sol" });
   const dels = [...Array.from({ length: 5 }, () => del("codex", "gpt-6.2-sol", "reason", 1)), ...Array.from({ length: 5 }, () => del("claude", "claude-opus-5-5", "reason", 1))];
   const medium = api.rank(cands, api.summarize([], dels, NOW), {}, NOW).axes.find((a: any) => a.id === "reason").tiers.find((t: any) => t.id === "medium");
   const sol = medium.order.find((m: any) => m.id === "gpt-6.4-sol");
@@ -165,10 +165,11 @@ test("a new version borrows its family's tier, numbers and earlier records for i
   expect(sol.delegations).toBe(0);
   expect(medium.state).toBe("explore");
   expect(medium.order[0].id).toBe("gpt-6.4-sol");
-  // 이전 판도 목록에 있으면(둘 다 후보) 이전 판 기록을 새 판에 더하지 않습니다.
-  const both = api.candidatesOf([{ kind: "codex", models: [model("gpt-6.4-sol"), model("gpt-6.2-sol")] }], null);
+  // CLI 가 옛 판도 알려 주면(Codex 의 gpt-6-sol · gpt-6.1-sol) 가장 새 판만 후보이고, 옛 판 기록은 새 판 비율에 참고로 들어갑니다.
+  const both = api.candidatesOf([{ kind: "codex", models: [model("gpt-6-sol"), model("gpt-6.4-sol"), model("gpt-6.2-sol"), model("gpt-5.6-luna"), model("gpt-6-luna")] }], null);
+  expect(both.map((c: any) => c.id).sort()).toEqual(["gpt-6-luna", "gpt-6.4-sol"]);
   const tier = api.rank(both, api.summarize([], dels, NOW), {}, NOW).axes.find((a: any) => a.id === "reason").tiers.find((t: any) => t.id === "medium");
-  expect(tier.order.find((m: any) => m.id === "gpt-6.4-sol").delN).toBe(0);
+  expect(tier.order.find((m: any) => m.id === "gpt-6.4-sol").delN).toBe(5);
 });
 
 test("the order does not depend on input order when only some candidates have a cost", () => {

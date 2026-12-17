@@ -135,10 +135,11 @@ function aliasesOf(agents) {
   return out;
 }
 
-// HERDR 한국어 판: 이 컴퓨터에서 쓸 수 있는 모델입니다: { kind, launch(띄울 때 -m 값), id(정확한 id), name, tier, bench(공개 수치 행), benchOlder }.
+// HERDR 한국어 판: 이 컴퓨터에서 쓸 수 있는 모델입니다: { kind, launch(띄울 때 -m 값), id(정확한 id), name, tier, bench(공개 수치 행), benchOther(공개 수치가 다른 판의 것) }.
+// 같은 계열(Sol · Astra 등)은 가장 새 판만 넣습니다. Codex 는 옛 판(gpt-6-sol · gpt-6.1-sol)도 목록에 알려 주는데, 옛 판에 맡기면 안 되기 때문입니다.
 // Claude · Codex 는 그 CLI 가 알려 준 모델 목록, Gemini 는 대화 탭에서 세션을 열 때 받은 목록(geminiModels)을 씁니다(로그인 · 권한을 확인한 것).
 // Gemini 목록이 없어도 받아들이거나 고쳐 쓴 맡긴 결과가 있으면(geminiRan) 실행을 확인한 것으로 보고 표의 Gemini 모델을 넣습니다.
-// 표에 없는 새 판은 같은 계열의 가장 새 판 수치를 쓰고 benchOlder 로 표시합니다. 계열을 몰라 등급을 정할 수 없는 모델은 넣지 않습니다.
+// 표에 없는 판은 같은 계열의 가장 새 판 수치를 쓰고 benchOther 로 표시합니다. 계열을 몰라 등급을 정할 수 없는 모델은 넣지 않습니다.
 // default · auto 처럼 고정된 모델이 아닌 값은 넣지 않습니다.
 export function candidatesOf(agents, geminiModels, geminiRan = false) {
   const out = [];
@@ -153,10 +154,11 @@ export function candidatesOf(agents, geminiModels, geminiRan = false) {
       const exact = BENCH.find(b => b.kind === a.kind && b.id === id);
       const same = exact ?? BENCH.filter(b => b.kind === a.kind && familyOf(b.id).family === fam.family)
         .sort((x, y) => (newer(familyOf(x.id).version, familyOf(y.id).version) ? -1 : 1))[0];
-      out.push({ kind: a.kind, launch: m.value, id, name: displayName(id), tier, bench: same ?? null, benchOlder: Boolean(same && !exact) });
+      out.push({ kind: a.kind, launch: m.value, id, name: displayName(id), tier, bench: same ?? null, benchOther: same && !exact ? displayName(same.id) : null });
     }
   }
-  return out;
+  // 같은 회사 · 같은 계열은 가장 새 판 하나만 남깁니다.
+  return out.filter(c => !out.some(o => o !== c && o.kind === c.kind && familyOf(o.id).family === familyOf(c.id).family && newer(familyOf(o.id).version, familyOf(c.id).version)));
 }
 
 const AXIS_KO = Object.fromEntries(AXES.map(a => [a.id, a.ko]));
@@ -170,7 +172,7 @@ function basis(m) {
   parts.push(m.delegations ? `맡긴 결과 ${m.delegations}건 · 받아들임 ${pc(m.accepted)}` : "맡긴 결과 없음");
   if (m.judged) parts.push(`턴 ${m.judged}건 · 정상 ${pc(m.reliable)}`);
   if (m.cost != null) parts.push(`턴당 $${m.cost.toFixed(3)}`);
-  if (m.values?.length) parts.push(`공개 ${m.values.map(([k, v]) => `${k} ${v}`).join(" · ")}${m.benchOlder ? "(이전 판 수치)" : ""}`);
+  if (m.values?.length) parts.push(`공개 ${m.values.map(([k, v]) => `${k} ${v}`).join(" · ")}${m.benchOther ? `(${m.benchOther} 수치)` : ""}`);
   else parts.push("공개 수치 없음");
   if (m.shifted) parts.push("최근 달라짐");
   if (m.older) parts.push("이전 판 기록 포함");

@@ -1504,7 +1504,6 @@
     "Models": "모델",
     "Open a chat tab to rank models. Rankings update as you use them.": "대화 탭을 열면 모델 순위를 매깁니다. 쓸수록 순위가 바뀝니다.",
     "Public benchmarks are over 60 days old. Check them again.": "공개 벤치마크를 확인한 지 60일이 지났습니다. 다시 확인해 주세요.",
-    "Mine": "내 기록",
     "Changed lately": "최근 달라짐",
     "No usable model": "쓸 수 있는 모델 없음",
     "No agents working": "작업 중인 에이전트 없음",
@@ -1513,17 +1512,21 @@
     "After each turn, save the model, tokens, time, how it ended and the kind of work (no questions or answers). Kept for 180 days.": "턴이 끝날 때마다 모델 · 토큰 · 걸린 시간 · 끝난 상태 · 일의 종류를 남깁니다(질문 · 답 글은 남기지 않음). 180일 동안 둡니다.",
     "Open a chat tab once. Herdr ranks models from public benchmarks and, as you use them, from your own records.": "대화 탭을 한 번 여세요. 공개 벤치마크로 순위를 매기고, 쓸수록 내 기록으로 매깁니다.",
     "Not available": "쓸 수 없음",
-    "Automatic first tries each model in turn until it has 5 delegated results on that axis and tier, then picks by how often its results were accepted. Pick a company to use it first on that axis.": "자동은 축 · 등급마다 모델별로 맡긴 결과가 5건이 될 때까지 돌아가며 맡기고, 그 뒤에는 결과를 받아들인 비율로 고릅니다. 회사를 고르면 그 축에서 그 회사 모델을 먼저 씁니다.",
     "Heavy work": "무거움",
     "Medium work": "중간",
     "Light work": "가벼움",
     "Lightest work": "제일 가벼움",
     "Exploring": "탐색 중",
     "Checking 2nd": "2위 확인",
-    "No data yet": "기록 없음",
     "No records yet: exploring each model in turn": "아직 기록이 없어 모델마다 돌아가며 맡깁니다",
     "Turn records are off": "턴 기록이 꺼져 있습니다",
-    "Then": "그다음"
+    "By your records": "내 기록으로 고름",
+    "Only candidate": "후보 하나",
+    "Explored": "탐색을 마친 칸",
+    "Each model gets 5 delegated results per axis and tier, then the one whose results were accepted most goes first. Every tenth goes to the runner-up.": "축 · 등급마다 모델별로 맡긴 결과가 5건이 될 때까지 돌아가며 맡기고, 그 뒤에는 결과를 가장 많이 받아들인 모델을 먼저 씁니다. 10번에 한 번은 2위에 맡깁니다.",
+    "Your records": "내 기록",
+    "None yet": "아직 없음",
+    "Use first": "먼저 쓸 회사"
   },
   "pieces": {
     "left": "왼쪽",
@@ -1902,9 +1905,10 @@
     "{} of turns": "턴의 {}",
     "{} delegated": "맡긴 결과 {}건",
     "accepted {}": "받아들임 {}",
-    "${}/turn": "턴당 ${}",
     "Your records: {} turns, {} delegated since {}": "내 기록: 턴 {}건 · 맡긴 결과 {}건({} 부터)",
     "Could not save a turn record: {}": "턴 기록을 저장하지 못했습니다: {}",
-    "Pinned: {}": "지정: {}"
+    "Pinned: {}": "지정: {}",
+    "Since {}": "{} 부터",
+    "Explored {}/{}": "탐색을 마친 칸 {}/{}"
   }
 }

@@ -341,7 +341,7 @@ export function byMerit(a, b, useCost = false) {
 }
 
 // 축 · 등급마다 다음에 맡길 모델과 순서를 정합니다.
-// cands: 이 컴퓨터에서 쓸 수 있는 모델({ kind, launch, id, name, tier, bench, benchOlder }, roster.js 의 candidatesOf),
+// cands: 이 컴퓨터에서 쓸 수 있는 모델({ kind, launch, id, name, tier, bench, benchOther }, roster.js 의 candidatesOf),
 // summary: summarize 의 값, manual: 설정에서 축마다 고른 회사({ agent: "codex" }).
 // 칸의 state: pinned(사용자 지정) · only(후보 하나) · explore(탐색 중) · mine(내 기록으로 고름) · check(2위 확인 차례).
 export function rank(cands, summary, manual = {}, now = Date.now()) {
