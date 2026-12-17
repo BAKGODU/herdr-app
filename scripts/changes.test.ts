@@ -28,6 +28,7 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
   const sleepers: { at: number, wake: () => void }[] = [];
   const watches = new Set<(paths: string[]) => void>();
   const define = (source: string) => new Function("View", "InputState", "spaces", "panes", "focused", "exec", "readTextFile", "watchFolder", "window", "globalThis", "Date",
+    "props", "shared", "setShared", "hc", "run",
     source.replace(/^import .*;\n/gm, "").replace("export default class", "return class"))(
     class {},
     { new: () => ({ on() {}, value: () => "", set_value() {} }) },
@@ -58,6 +59,8 @@ async function panel(statuses: Record<string, Answer<{ files: string[] }>[]> = {
       return Object.assign(promise, { cancel() { watches.delete(deliver); deliver([]); } });
     },
     () => ({ active: at.active }), vm, { now: () => now },
+    // HERDR 한국어 판: 검토 메모가 쓰는 이름입니다(props 없음, 빈 공유 값, hc · 앱 명령은 아무 일도 하지 않음).
+    () => ({}), () => undefined, () => {}, async () => ({ code: 0, stdout: "", stderr: "" }), () => {},
   );
   const Changes = define(source), view = new Changes();
   const ticks: ((cx: unknown) => void)[] = [];

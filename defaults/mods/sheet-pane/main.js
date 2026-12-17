@@ -96,6 +96,11 @@ export default class Pane extends View {
         if (!active) run("pane.focus", { pane: o.pane });
         run("pane.drag", { pane: o.pane });
       })
+      // HERDR 한국어 판: 오른쪽 클릭은 그 창의 메뉴(이름 바꾸기 · 나누기 · 확대 · 새 탭으로 열기 · 닫기)입니다.
+      .on_mouse_down("right", (_e, cx) => {
+        cx.stop_propagation();
+        openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "pane", target: { pane: o.pane, terminal: o.terminal } } });
+      })
       .when(Boolean(pic), (el) => el.child(div().flex_none().opacity(active ? 1 : 0.6).child(pic)))
       .child(div().min_w(0).truncate().font_medium().text_color(active ? (focused ? t.foreground : t.muted) : t.dim).child(label(o)))
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.working).spin(900)))

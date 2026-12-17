@@ -102,3 +102,32 @@ export function tint(color, alpha) {
   const a = Math.round(alpha * 255).toString(16).padStart(2, "0");
   return /^#[0-9a-f]{6}$/i.test(color ?? "") ? `${color}${a}` : /^#[0-9a-f]{8}$/i.test(color ?? "") ? `${color.slice(0, 7)}${a}` : color;
 }
+
+// HERDR 한국어 판: 한도에 걸렸다는 글에서 초기화 시각(ms)을 읽습니다. 모르면 null 입니다(Orca 의 claude-limit-line.ts · codex-usage-limits.ts 와 같은 꼴).
+// Claude 옛 꼴 "Claude AI usage limit reached|<초>", Codex "... try again at 3:05 PM." · "try again at Jan 2nd, 2027 3:05 PM."
+export function limitResetFromText(text, now = Date.now()) {
+  const t = String(text ?? "");
+  const legacy = /Claude AI usage limit reached\|(\d{9,11})/i.exec(t);
+  if (legacy) return Number(legacy[1]) * 1000;
+  // Claude 새 꼴 "resets 3pm" · "resets 3:30pm" 은 이 컴퓨터 시각으로 보고, 지났으면 다음 날입니다(보통은 rate_limit_event 의 시각이 먼저 옵니다).
+  const r = /\bresets (\d{1,2})(?::(\d{2}))? ?([ap]m)\b/i.exec(t);
+  if (r) {
+    const d = new Date(now);
+    const at = new Date(d.getFullYear(), d.getMonth(), d.getDate(), (Number(r[1]) % 12) + (r[3].toLowerCase() === "pm" ? 12 : 0), Number(r[2] ?? 0)).getTime();
+    return at > now ? at : at + 24 * 60 * 60 * 1000;
+  }
+  const m = /\btry again at (?:([a-z]{3}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}):(\d{2}) ([ap]m)\./i.exec(t);
+  if (!m) return null;
+  const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  const d = new Date(now);
+  const month = m[1] ? months.indexOf(m[1].toLowerCase()) : d.getMonth();
+  if (month < 0) return null;
+  const hour = (Number(m[4]) % 12) + (m[6].toLowerCase() === "pm" ? 12 : 0);
+  const at = new Date(m[3] ? Number(m[3]) : d.getFullYear(), month, m[2] ? Number(m[2]) : d.getDate(), hour, Number(m[5])).getTime();
+  return at > now ? at : null;
+}
+
+// 한도에 걸렸다는 글인지 봅니다(초기화 시각을 못 읽어도).
+export function looksLimited(text) {
+  return /usage limit|hit your (?:[\w-]+ )*limit|rate limit|try again at|limit reached/i.test(String(text ?? ""));
+}

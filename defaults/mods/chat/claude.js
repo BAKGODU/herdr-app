@@ -3,9 +3,10 @@
 // 승인은 --permission-prompt-tool stdio 로 control_request(can_use_tool)가 와서 대화 탭이 답합니다.
 // claude 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, home, readTextFile } from "herdr";
-import { fence, relative, firstLine, diff, language } from "./common.js";
+import { fence, relative, firstLine, diff, language, limitResetFromText, looksLimited } from "./common.js";
 import { launch, connect, end, moving } from "./relay.js";
 import { hcGuide } from "./roster.js";
+import { withAccount, activeAccount } from "./accounts.js";
 
 // 권한 모드입니다. 이름 · 설명은 VS Code 확장의 모드 메뉴를 따릅니다. default 는 CLI 에 넘기지 않습니다(claude 의 기본값).
 // bypassPermissions 는 --dangerously-skip-permissions 로 띄운 세션에서만 바꿀 수 있어 넣지 않습니다.
@@ -50,7 +51,7 @@ export class Claude {
   }
 
   // relayed: 중계(코어 터미널)에서 띄울 때입니다. 그때만 hc 안내를 붙입니다.
-  args(resume, relayed = false, fork = false) {
+  args(resume, relayed = false, fork = false, at = null) {
     const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"];
     if (relayed) args.push("--append-system-prompt", hcGuide("claude"));
@@ -60,6 +61,8 @@ export class Claude {
     if (resume) args.push("--resume", resume);
     // HERDR 한국어 판: 복제는 같은 기록으로 새 세션 id 를 만듭니다(claude --fork-session). 새 id 는 첫 질문 때 init 이 알립니다.
     if (resume && fork) args.push("--fork-session");
+    // 답에서 갈래 칠 때는 그 답(기록 줄 uuid)까지만 이어 갑니다(Claude 숨은 옵션, Orca 와 같은 방식).
+    if (resume && fork && at) args.push("--resume-session-at", at);
     return args;
   }
 
@@ -68,14 +71,18 @@ export class Claude {
     this.end();
     // 복제로 띄울 때는 원래 세션 id 를 내 것으로 두지 않습니다(새 id 는 init 이 알림). 복제는 이번 한 번만입니다.
     const fork = Boolean(this.forkNext);
+    const at = this.forkAt ?? null;
     this.forkNext = false;
+    this.forkAt = null;
     this.session = fork ? null : resume;
     // 새 프로세스는 금액 누계를 0 부터 셉니다.
     this.costTotal = 0;
     const token = this.token = {};
     let relay = null;
     try {
-      relay = await launch("claude", ["claude", ...this.args(resume, true, fork)], this.folder);
+      // HERDR 한국어 판: 지금 계정(accounts.js)의 설정 폴더로 띄웁니다. 한도 때 다음 계정으로 옮기는 데 씁니다.
+      this.account = activeAccount("claude");
+      relay = await launch("claude", withAccount("claude", ["claude", ...this.args(resume, true, fork, at)], this.account), this.folder);
     } catch (e) {
       this.ui.notice(`No terminal address: ${e?.message ?? e}`, "dim");
     }
@@ -85,7 +92,8 @@ export class Claude {
     }
     if (!relay) {
       // 중계를 못 띄우면 claude 를 바로 띄웁니다(다른 에이전트가 이 대화에 보낼 수 없습니다).
-      this.pid = startProcess("claude", this.args(resume, false, fork), { cwd: this.folder });
+      const [cmd, ...rest] = withAccount("claude", ["claude", ...this.args(resume, false, fork, at)], this.account);
+      this.pid = startProcess(cmd, rest, { cwd: this.folder });
       cx.spawn(async cx => this.pump(this.pid, cx));
       return this.initialize(null);
     }
@@ -124,6 +132,8 @@ export class Claude {
       // 기본 모델 이름은 번역표에 맞게 "Default model" 로 씁니다(설명 칸에 실제 모델이 나옵니다).
       const models = (r.models ?? []).map(m => ({ value: m.value, label: m.value === "default" ? "Default model" : m.displayName ?? m.value, description: m.description ?? "", efforts: m.supportedEffortLevels ?? [], resolved: m.resolvedModel ?? null }));
       if (models.length) this.models = models;
+      // HERDR 한국어 판: 입력 칸의 / 목록에 쓸 명령 · 스킬입니다(이름 · 설명 · 인자 힌트).
+      this.commands = (r.commands ?? []).map(c => ({ name: c.name, description: c.description ?? "", hint: c.argumentHint ?? "", prefix: "/" }));
       if (r.current_permission_mode && !cached) this.mode = r.current_permission_mode;
     } catch (e) {
       this.ui.notice(`initialize: ${e?.message ?? e}`, "error");
@@ -371,9 +381,16 @@ export class Claude {
       case "stream_event": return this.stream(m.event ?? {});
       case "assistant":
         if (m.message?.model) this.activeModel = m.message.model;
-        return this.assistant(m.message ?? {});
+        return this.assistant(m.message ?? {}, m.uuid);
       case "user": return this.results(m.message ?? {}, m.tool_use_result);
       case "result": return this.finish(m);
+      // HERDR 한국어 판: 한도 상태입니다. 막혔으면(rejected) 초기화 시각(초)을 기억했다가 실패한 턴 끝에 화면에 알립니다.
+      case "rate_limit_event": {
+        const info = m.rate_limit_info ?? {};
+        if (info.status === "rejected") this.limitReset = typeof info.resetsAt === "number" ? info.resetsAt * 1000 : this.limitReset ?? null;
+        else if (info.status === "allowed") this.limitReset = undefined;
+        return;
+      }
     }
   }
 
@@ -414,13 +431,15 @@ export class Claude {
   }
 
   // 완성된 메시지입니다. 스트리밍으로 이미 받은 글은 건너뛰고, 도구 입력만 확정합니다.
-  assistant(message) {
+  // uuid 는 이 줄의 기록 줄 id 입니다. 그 답에서 갈래 칠 때 --resume-session-at 으로 넘깁니다.
+  assistant(message, uuid = null) {
     for (const b of message.content ?? []) {
       if (b.type === "tool_use") this.tool(b.id, b.name, b.input ?? {});
       else if (b.type === "text" && b.text && !this.ui.entries.some(x => x.kind === "assistant" && x.message === message.id)) {
         this.ui.add({ kind: "assistant", text: b.text, message: message.id });
       }
     }
+    if (uuid) for (const x of this.ui.entries) if (x.kind === "assistant" && x.message === message.id) x.at = uuid;
   }
 
   // detail 은 그 줄의 도구 결과 정보(stream-json 의 tool_use_result, 기록 파일의 toolUseResult)입니다.
@@ -445,8 +464,12 @@ export class Claude {
     this.interrupting = false;
     if (stopped) this.ui.notice("Stopped", "dim");
     else if (m.is_error || (m.subtype && m.subtype !== "success")) {
-      this.ui.notice(String(m.result || (m.errors ?? []).join("\n") || m.subtype), "error");
+      const text = String(m.result || (m.errors ?? []).join("\n") || m.subtype);
+      this.ui.notice(text, "error");
+      // HERDR 한국어 판: 한도에 걸려 멈춘 턴이면 초기화 시각을 화면에 넘깁니다(그 뒤 자동으로 이어 함).
+      if (this.limitReset !== undefined || looksLimited(text)) this.ui.limited?.(this.limitReset ?? limitResetFromText(text));
     }
+    if (!stopped && !(m.is_error || (m.subtype && m.subtype !== "success"))) this.limitReset = undefined;
     // usage 는 이 턴만의 토큰이고, total_cost_usd 는 프로세스가 시작된 뒤의 누계(API 가격으로 셈)라 지난 누계와의 차이를 씁니다.
     const total = typeof m.total_cost_usd === "number" ? m.total_cost_usd : null;
     const cost = total === null ? undefined : total >= this.costTotal ? total - this.costTotal : total;
@@ -488,11 +511,33 @@ export class Claude {
   tool(id, name, input) {
     let t = this.tools.get(id);
     if (!t) {
-      t = this.ui.add({ kind: "tool", name, verb: "Tool", target: name, detail: "", output: "", status: "running" });
+      t = this.ui.add({ kind: "tool", name, verb: "Tool", target: name, detail: "", output: "", status: "running", useId: id });
       this.tools.set(id, t);
     }
     if (input && Object.keys(input).length) this.describe(t, input);
     return t;
+  }
+
+  // HERDR 한국어 판: 하위 에이전트(Agent 도구) 기록의 단계입니다: [{ kind: "tool" | "text", text }].
+  // 세션 폴더의 subagents/agent-*.meta.json 가운데 toolUseId 가 이 도구 사용 id 인 것의 짝 기록(.jsonl)을 읽습니다.
+  async subagentLog(t) {
+    if (!t.useId || !this.session) return null;
+    const real = await exec("pwd", ["-P"], { cwd: this.folder }).then(r => r.stdout.trim(), () => this.folder);
+    const dir = `${home()}/.claude/projects/${(real || this.folder).replace(/[^A-Za-z0-9]/g, "-")}/${this.session}/subagents`;
+    const script = 'for m in "$1"/agent-*.meta.json; do grep -q "\\"toolUseId\\":\\"$2\\"" "$m" 2>/dev/null && { tail -n 400 "${m%.meta.json}.jsonl"; exit 0; }; done';
+    const out = await exec("sh", ["-c", script, "sh", dir, t.useId], { timeout: 10000 }).catch(() => null);
+    const steps = [];
+    for (const line of (out?.stdout ?? "").split("\n")) {
+      let o;
+      try { o = JSON.parse(line); } catch { continue; }
+      if (o.type !== "assistant") continue;
+      for (const b of o.message?.content ?? []) {
+        const i = b.input ?? {};
+        if (b.type === "tool_use") steps.push({ kind: "tool", text: `${b.name} ${firstLine(String(i.command ?? i.file_path ?? i.pattern ?? i.path ?? i.url ?? i.query ?? i.description ?? ""))}`.trim() });
+        else if (b.type === "text" && b.text?.trim()) steps.push({ kind: "text", text: b.text.trim() });
+      }
+    }
+    return steps.slice(-80);
   }
 
   // 도구 이름과 입력으로 한 줄 제목과 펼친 내용(diff · 명령)을 만듭니다.
@@ -570,6 +615,8 @@ export class Claude {
         t.target = `${(input.todos ?? []).filter(x => x.status === "completed").length}/${(input.todos ?? []).length}`;
         t.detail = (input.todos ?? []).map(x => `- [${x.status === "completed" ? "x" : " "}] ${x.status === "in_progress" ? `**${x.content}**` : x.content}`).join("\n");
         t.open = true;
+        // HERDR 한국어 판: 최신 계획을 입력 칸 위에 고정해 보입니다(main.js 의 plan).
+        this.ui.plan?.((input.todos ?? []).map(x => ({ text: x.content ?? "", status: x.status ?? "pending" })));
         return;
       case "ExitPlanMode":
         t.verb = "Plan";
@@ -628,9 +675,13 @@ export class Claude {
 
   // 지난 대화의 글을 항목으로 되살리고, 그 세션을 이어서 띄웁니다.
   // fork 면 같은 기록을 가진 새 세션으로 갈라 냅니다(대화 목록의 복제).
-  async resume(id, cx, fork = false) {
+  // at 은 갈래 칠 답의 기록 줄 uuid 입니다(그 답까지의 기록으로 새 세션).
+  async resume(id, cx, fork = false, at = null) {
+    this.loadUntil = fork ? at : null;
     await this.load(id);
+    this.loadUntil = null;
     this.forkNext = fork;
+    this.forkAt = fork ? at : null;
     await this.start(cx, id);
   }
 
@@ -663,6 +714,7 @@ export class Claude {
         if (b.type === "text" && b.text) {
           if (last && last.message === o.message.id) last.text += b.text;
           else last = this.ui.add({ kind: "assistant", text: b.text, message: o.message.id });
+          if (o.uuid) last.at = o.uuid;
         } else if (b.type === "thinking" && b.thinking) {
           this.ui.add({ kind: "thinking", text: b.thinking });
         } else if (b.type === "tool_use") {
@@ -670,6 +722,8 @@ export class Claude {
           last = null;
         }
       }
+      // HERDR 한국어 판: 답에서 갈래 친 대화는 그 답(기록 줄 uuid)까지만 그립니다.
+      if (this.loadUntil && o.uuid === this.loadUntil) break;
     }
     for (const t of this.tools.values()) {
       if (t.status === "running" && !live) t.status = "done";

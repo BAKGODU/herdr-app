@@ -1,5 +1,6 @@
 // Worktree dialog: { space, action: "new" | "open" | "remove" } or
 // { folder, machine } for a repo without a space; optional { branch, tab, argv }.
+// HERDR 한국어 판: optional { chat: "claude" | "codex" } 은 만든 worktree 스페이스에 그 에이전트의 대화 탭을 엽니다.
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
@@ -220,6 +221,8 @@ export default class Worktree extends View {
     const p = props();
     // Leave spaces unnamed so they follow the checkout folder and nest under the repo.
     run("space.new", { folder: path, machine: this.on ?? "", tab: p.tab, argv: p.argv });
+    // HERDR 한국어 판: 대화 목록의 "새 worktree 에서" 로 열었으면(props.chat) 새 스페이스에 그 에이전트의 대화 탭을 엽니다.
+    if (p.chat) run("tab.new", { mod: "chat", name: p.chat === "codex" ? "Codex" : "Claude", folder: path, props: { agent: p.chat, folder: path } });
     return "";
   }
 

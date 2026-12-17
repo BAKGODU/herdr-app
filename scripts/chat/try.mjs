@@ -8,6 +8,7 @@
 //   HC_SESSION=hct node scripts/chat/try.mjs claude midturn,picture,question   (일하는 중에 보내기 · 그림 보내기 · 질문 도구)
 //   HC_SESSION=hct node scripts/chat/try.mjs codex subagent   (하위 에이전트의 모델 표시 · 메인 턴 끝, claude 도 됨)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude fork   (대화 목록의 복제: 같은 기록 · 다른 세션 id, codex 도 됨)
+//   HC_SESSION=hct node scripts/chat/try.mjs claude forkat   (답에서 갈래 치기: 그 답까지의 기록만, codex 도 됨)
 //   HC_SESSION=hct node scripts/chat/try.mjs codex delegate   (hc 로 다른 회사 검토 템플릿에 맡기기, claude 도 됨. 두 회사 사용량이 듭니다)
 // 에이전트는 중계(target/debug/herdr-app chat-host)로 HC_SESSION 코어의 터미널에서 돕니다. 사용자가 쓰는 코어와 섞이지 않게 따로 둡니다.
 // 오간 줄은 모두 시험 폴더(마지막 줄에 경로가 나옴)의 talk.log 에 남습니다.
@@ -199,6 +200,9 @@ const SCENARIOS = {
     dump(c);
     const a = c.ui.entries.find(e => e.kind === "tool" && e.verb === "Agent");
     out(`agent row: model=${a?.model ?? "(없음)"} status=${a?.status} output=${JSON.stringify(String(a?.output ?? "").slice(0, 40))} | dones ${c.ui.dones} | relay ${relayState(c.chat.relay.name)}`);
+    // 하위 에이전트 기록(대화 화면 Agent 카드의 "기록")의 단계를 읽습니다.
+    const log = a ? await c.chat.subagentLog(a).catch(e => `실패 ${e?.message ?? e}`) : null;
+    out(`agent log: ${Array.isArray(log) ? `${log.length} steps ${JSON.stringify(log.slice(-2)).slice(0, 160)}` : log}`);
     c.chat.end();
   },
   async basic() {
@@ -385,6 +389,23 @@ const SCENARIOS = {
     const copy = c.chat.session ?? c.chat.thread;
     dump(c, c.ui.entries.length - 2);
     out(`original ${id} | copy ${copy} | different ${Boolean(copy) && copy !== id}`);
+    c.chat.end();
+  },
+  // 답에서 갈래 치기입니다. 둘째 턴에서 이름을 바꾼 뒤 첫 답에서 갈라 내면, 갈래 대화는 첫 이름만 알아야 합니다.
+  async forkat() {
+    const a = await open("forkat");
+    await turn(a, "내 이름은 웅입니다. 알겠다고만 답하세요.");
+    const first = a.ui.entries.filter(e => e.kind === "assistant").at(-1);
+    await turn(a, "내 이름은 이제 철수입니다. 알겠다고만 답하세요.");
+    const id = a.chat.session ?? a.chat.thread;
+    out(`first answer at ${first?.at ?? "(없음)"}`);
+    a.chat.end();
+    const c = make("forkat");
+    await c.chat.resume(id, cx, true, first?.at ?? null);
+    await until(() => c.ui.isReady);
+    out(`restored ${c.ui.entries.length} entries`);
+    await turn(c, "내 이름이 뭐라고 했죠? 이름만 답하세요.");
+    dump(c, c.ui.entries.length - 2);
     c.chat.end();
   },
   // 대화 목록의 옆으로 옮기기입니다. 옛 창이 붙은 채로 새 창이 같은 중계에 먼저 붙어도, 옛 창은 중계를 끝내지 않고 물러납니다.

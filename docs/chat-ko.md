@@ -98,16 +98,33 @@
 <br>
 
 왼쪽 메뉴의 `대화` 탭이 지금 스페이스 폴더의 대화를 위 묶음으로 보입니다.<br>
-사용량은 에이전트 목록 아래 칸에 늘 보이고, 카드 수에 맞춰 높이를 맞춥니다.
+에이전트마다 머리줄에 계정 · 계정 바꾸기를, 그 바로 아래에 사용량 한도 막대를 둡니다.
 
 <br>
 
 - **누르면 그 대화의 탭으로 갑니다.**
   - Herdr 탭에서 열려 있으면 그 창으로 가고, 아니면 새 탭에서 이어 엽니다.
   - 머리의 `+ Claude` · `+ Codex` 는 그 폴더에 새 대화 탭을 엽니다.
+  - 머리의 `⑂` 는 새 git worktree(브랜치)를 만들어 그 스페이스에 Claude · Codex 대화를 엽니다(worktree mod 의 대화 상자).
+- **묶음은 Herdr 에서도 만들고 바꿉니다.**
+  - VS Code(Claude) · Codex 앱의 묶음은 읽기만 하고, Herdr 에서 만든 묶음과 옮긴 소속을 합쳐 보입니다.
+  - 줄 오른쪽 클릭의 `묶음으로 옮기기…` 에서 있는 묶음 · 새 묶음 · 묶음에서 빼기를 고릅니다.
+  - Herdr 에서 만든 묶음은 머리를 오른쪽 클릭해 이름 바꾸기 · 지우기를 합니다.
+  - 복제 · 갈래 친 대화는 원래 대화의 묶음에 들어갑니다.
+  - 저장 위치는 `shared.json` 의 `chat.groups` 이고, VS Code 화면에는 Herdr 에서 옮긴 소속이 보이지 않습니다.
+- **계정은 여러 개 둡니다.**
+  - 머리줄의 `계정 바꾸기` 메뉴에서 기본 계정 · 추가한 계정 가운데 지금 계정을 고르고, 새로 여는 대화부터 씁니다.
+  - `계정 추가…` 는 새 계정 폴더로 브라우저 로그인을 하고, 성공하면 그 계정으로 바꿉니다.
+  - 추가한 계정 줄의 `✕` 는 그 계정 폴더(로그인 정보 포함)를 지우고, 지금 계정이었으면 기본 계정으로 돌아갑니다.
+  - Claude 계정은 `<앱 폴더>/accounts/claude/<id>` 를 `CLAUDE_CONFIG_DIR` 로 쓰고, 대화 기록 폴더들은 `~/.claude` 의 것을 링크합니다.
+  - Codex 는 `~/.codex` 하나를 그대로 쓰고 로그인 파일(`auth.json`)만 바꿔 끼웁니다.
+  - Codex 는 상태 DB(SQLite)를 계정끼리 나누면 기록이 어긋나서 이렇게 합니다.
+  - `한도에 닿으면 다음 계정으로` 가 켜져 있으면, 한도에 걸린 대화를 다음 계정으로 바꿔 같은 대화로 다시 열고 이어 보냅니다.
+  - 이미 떠 있는 다른 Codex(터미널 · hc)는 다시 띄울 때까지 예전 계정 로그인을 씁니다(`defaults/mods/chat/accounts.js`).
 - **Gemini 대화는 목록에 나오지 않습니다.**
   - 새 Gemini 대화는 새 메뉴 · 명령 팔레트로 엽니다.
-- **줄을 오른쪽 클릭하면 이름 바꾸기 · 대화 열기 · 복제 · 다른 에이전트로 이어 하기 메뉴가 열립니다.**
+- **줄을 오른쪽 클릭하면 이름 바꾸기 · 대화 열기 · 복제 · 터미널에서 이어 하기 · 묶음으로 옮기기 · 다른 에이전트로 이어 하기 메뉴가 열립니다.**
+  - 터미널에서 이어 하기는 같은 기록의 사본을 터미널 CLI 로 엽니다(Claude `--resume <id> --fork-session`, Codex `codex fork <id>`).
   - 대화 열기는 줄을 누를 때와 같이, 열려 있으면 그 탭으로 가고 아니면 새 탭으로 엽니다.
   - 복제는 같은 기록을 가진 새 대화를 새 탭(이름 끝에 `(복제)`)으로 엽니다.
     - Claude 는 `--resume <세션> --fork-session` 으로, Codex 는 `thread/fork` 로 새 세션 · 스레드를 만듭니다.
@@ -150,19 +167,20 @@
   - Codex 는 `codex app-server` 를 잠깐 띄워 `account/read` 로 묻고, 모델을 부르지 않아 사용량이 들지 않습니다.
   - 패널을 처음 볼 때, `↻` 를 누를 때, 패널이 보이는 동안 5분마다 읽습니다(`defaults/mods/chat/sessions.js` 의 `claudeAccount` · `codexAccount`).
   - 대화 탭은 이 컴퓨터에 설치된 `claude` · `codex` 를 띄우므로, 그 CLI 에 로그인한 계정을 그대로 씁니다.
-- **머리줄 오른쪽 `계정 바꾸기` 단추로 다른 계정에 로그인합니다.**
-  - 로그인하지 않았으면 단추 이름이 `로그인` 입니다.
+- **계정 메뉴의 `다시 로그인` 은 지금 계정을 브라우저 로그인으로 덮어씁니다.**
+  - 로그인하지 않았으면 머리줄 단추 이름이 `로그인` 입니다.
   - Claude 는 `claude auth login` 을 띄우고, 그 명령이 브라우저를 엽니다(`claudeLogin`).
   - Codex 는 `codex app-server` 에 `account/login/start` 를 보내 받은 주소를 브라우저로 엽니다(`codexLogin`).
   - 브라우저에서 로그인을 마치면 계정 · 사용량을 다시 읽습니다.
   - 로그아웃하지 않고 새 로그인으로 덮어쓰므로, `취소` 를 누르면 지금 계정이 그대로 남습니다.
   - 이미 열린 대화는 시작할 때의 로그인으로 돌 수 있어, 새 계정은 새 대화부터 확실합니다.
-- **맨 아래에 Claude · Codex 의 사용량 한도를 막대로 보입니다.**
+- **머리줄 바로 아래에 Claude · Codex 의 사용량 한도를 막대로 보입니다.**
   - Claude 는 `claude -p` 를 잠깐 띄워 `get_usage` 제어 요청으로 묻습니다(주간 · 모델별 주간, `claudeUsage`).
   - Codex 는 계정을 묻는 앱 서버에 `account/rateLimits/read` 도 묻습니다(5시간 · 주간).
   - 둘 다 모델을 부르지 않아 사용량이 들지 않습니다.
-  - 에이전트 이름 오른쪽에 그 한도를 쓰는 계정 · 요금제를 적습니다.
-  - 쓴 비율과 초기화 시각을 적고, 75% 부터 노랑, 90% 부터 빨강으로 그립니다.
+  - 지금 계정의 한도이고, 계정을 바꾸면 다시 읽습니다.
+  - 쓴 비율과 초기화 시각을 적고, 80% 부터 노랑, 90% 부터 빨강으로 그립니다.
+  - 막대의 80% 자리에 눈금을 그어 넘기 전에 알아보게 합니다.
 - **레이아웃**
   - 기본 레이아웃(`defaults/layouts/main.json`)의 `panel-body` 에 `sessions` 칸이 있습니다.
   - 직접 만든 레이아웃은 `panel-body` 에 같은 칸을 넣으면 `대화` 단추가 생깁니다.
@@ -241,9 +259,13 @@
   | codex-work | `codex --no-daemon -s workspace-write -a never` | 범위 안 수정 |
   | gemini-review | `gemini --approval-mode plan` | 읽기 전용 검토 |
   | gemini-work | `gemini --approval-mode auto_edit` | 범위 안 수정 |
+  | `<에이전트>-work-wt` | worktree 를 만든 뒤 work 명령 | 나눠 맡긴 수정 |
   - 설치된 에이전트의 템플릿만 씁니다.
+  - work-wt 는 레포 옆 `.worktrees/<레포>-<터미널 주소>` 에 브랜치 `herdr/<터미널 주소>` 로 worktree 를 만들고, git 레포가 아니면 그 폴더에서 뜹니다.
+  - 안내 글은 여럿에게 나눠 맡기거나 지금 고치는 파일과 겹칠 때 work-wt 를 쓰고, 끝나면 그 브랜치를 확인해 합친 뒤 `git worktree remove` 로 정리하게 합니다.
   - 템플릿은 그 CLI 의 기본 모델로 뜹니다.
   - 다른 모델은 `hc run --bg --name <이름> --cwd <폴더> codex --no-daemon -m <모델> -s read-only -a never "<할 일>"` 처럼 명령을 바로 적습니다.
+  - 추론 수준은 Claude `--effort <수준>`, Codex `-c model_reasoning_effort=<수준>` 으로 넘기고, 안내 글의 모델 줄에 모델마다 고를 수 있는 수준 · 기본 수준을 적습니다.
   - `managed: herdr` 줄이 있는 파일만 덮어쓰므로, 그 줄을 지우면 고친 내용이 남습니다.
   - Gemini 의 승인 방식 값은 실제 CLI 로 확인하지 못했습니다.
   - 검토 역할은 `hc send` 로 보고하지 못해, 띄운 쪽이 `hc wait` 뒤 `hc read` 로 읽습니다.
@@ -305,6 +327,12 @@
 | 에이전트 고르기 | `agent.select` · `agent.next` 순서에 들어감 |
 
 <br>
+
+- **하위 에이전트는 그 대화 줄 아래에 들여 씁니다.**
+  - 다른 회사 모델이면 그 회사 아이콘을 붙입니다(Claude 아래 GPT Luna 등).
+  - 모델 뒤에 추론 수준을 같이 적습니다.
+  - 간략히 보기(아이콘 칸)에서는 대화 아이콘에 `+N` 을 붙이고, 툴팁에 하위 에이전트를 적습니다.
+- **머리의 접기 단추로 대화마다 한 줄인 간략히 보기로 바꿉니다(`shared.json` 의 `sheet-side.agents-compact`).**
 
 - **상태는 중계가 OSC 7501 로 알린 것입니다.**
   - 앱은 대화 탭이 공유 값 `chat.relays` 에 적은 중계 이름으로 코어의 터미널 주소를 찾습니다(`src/window.rs` 의 `chat_relays`).
@@ -455,6 +483,22 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
 - **Gemini 는 턴 중간에 글을 넣지 못합니다.**
   - 일하는 중에 보낸 글은 그 턴이 끝난 뒤 차례로 새 턴으로 보냅니다.
   - 그림은 `image` 블록(base64), 파일 · 폴더는 `resource_link`(`file://경로`)로 보냅니다.
+- **일하는 중에 Enter 로 보낸 글은 대기열에 쌓입니다.**
+  - ⌘Enter(윈도우 Ctrl+Enter)는 지금처럼 지금 턴에 보탭니다.
+  - 대기열 카드마다 지금 보태기 · 고치기(입력 칸으로 되돌림) · 위로 · 빼기 단추가 있고, 둘 이상이면 모두 합쳐 보내기가 있습니다.
+  - 턴이 끝나면 맨 앞 것부터 하나씩 보내고, 턴이 오류로 끝나면 멈춰 `이어 보내기` 를 기다립니다.
+- **입력 칸에서 `@` 는 파일 · 폴더, 맨 앞 `/` 는 명령 · 스킬 목록을 엽니다.**
+  - 파일은 git 이 추적하는 파일과 무시되지 않은 새 파일이고, git 이 아니면 `find` 로 찾습니다.
+  - 명령은 Claude 의 `initialize` 답의 `commands`, Codex 의 `skills/list`(`$스킬` 꼴), Gemini 의 `available_commands_update` 입니다.
+  - ↑↓ 로 고르고 Enter · Tab 으로 넣고 Esc 로 닫습니다.
+- **입력 칸이 비었을 때 ↑ 는 전에 보낸 질문을, ↓ 는 더 나중 질문을 불러옵니다.**
+- **답에 마우스를 올리면 `여기서 갈래 치기` 가 나옵니다.**
+  - 그 답까지의 기록으로 새 대화 탭을 엽니다(Claude `--resume-session-at <기록 줄 uuid> --fork-session`, Codex `thread/fork` 의 `lastTurnId`).
+- **쉬는 동안 질문에 마우스를 올리면 `여기로 되감기` 가 나옵니다.**
+  - 그 질문 바로 앞 답까지의 기록으로 이 탭의 대화를 다시 열고, 질문 글은 입력 칸으로 돌아옵니다.
+  - 질문을 보낼 때마다 작업 폴더를 git 으로 찍어 두어(`refs/herdr/checkpoints/...`), `대화와 파일 N개` 를 고르면 그 뒤 바뀐 파일도 되돌립니다.
+  - 찍기는 따로 둔 임시 인덱스로 하므로 실제 인덱스 · 브랜치는 건드리지 않습니다(`defaults/mods/chat/checkpoints.js`).
+  - Claude · Codex 에서만 됩니다.
 
 <br>
 <br>
@@ -474,10 +518,20 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
 - **금액은 API 가격으로 셈한 값이라 구독 로그인에서는 청구되지 않습니다.**
   - `total_cost_usd` 는 claude 프로세스가 시작된 뒤의 누계라, 지난 누계를 창마다 기억해 차이를 씁니다.
   - 앱을 꺼 둔 사이 다른 에이전트가 보낸 턴은 다시 붙은 뒤 첫 턴의 금액에 더해집니다.
-  - 실제 한도는 왼쪽 메뉴 아래의 사용량에서 봅니다.
+  - 실제 한도는 왼쪽 메뉴 `대화` 탭의 에이전트 머리줄 아래에서 봅니다.
 - **Gemini 는 `session/prompt` 답의 `usage` 를 씁니다.**
   - 출력 토큰에는 생각에 쓴 토큰(`thoughtTokens`)을 더합니다.
   - 걸린 시간은 대화 탭이 잰 값이고, 금액은 없습니다.
+- **파일을 바꾼 턴은 바뀐 파일 수와 더하고 뺀 줄 수를 붙입니다.**
+  - 그 턴의 쓰기 · 고치기 도구 항목의 diff 로 셉니다(`turnChanges`).
+  - 끝의 `검토` 를 누르면 그 폴더의 변경 사항 검토 탭을 엽니다.
+  - 검토 탭에서 diff 줄을 눌러 메모를 달고, 모은 메모를 대화 · 에이전트에 보내거나 새 대화로 맡깁니다(`defaults/mods/changes/main.js`).
+- **한도에 걸리면 풀린 뒤 이어서 보냅니다.**
+  - Claude 는 `rate_limit_event` 의 `status: "rejected"` · `resetsAt`, Codex 는 오류 글의 `try again at` 시각으로 압니다.
+  - 풀리는 시각 1분 뒤에 멈춘 곳에서 이어 하라는 글(`main.js` 의 `CONTINUE_TEXT`)을 보냅니다.
+  - 기다리는 동안 입력 아래에 `<시각>에 이어 하기` 칩을 두고, 누르면 취소합니다.
+  - 다른 계정이 있고 자동 전환이 켜져 있으면 기다리지 않고 다음 계정으로 바꿔 이어 보냅니다.
+  - 풀리는 시각을 모르면 알림만 남깁니다(`limitResetFromText` · `looksLimited`, `defaults/mods/chat/common.js`).
 
 <br>
 <br>
@@ -493,6 +547,9 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
 
 <br>
 
+- **에이전트가 세운 계획은 입력 칸 위에 고정해 둡니다.**
+  - Claude 의 TodoWrite, Codex 의 `turn/plan/updated`, Gemini 의 `plan` 을 받아 단계마다 ☐ · ◐ · ☑ 로 그립니다.
+  - 머리를 누르면 접고, 모든 단계가 끝나면 숨깁니다.
 - **작업이 있으면 입력 칸 위에 작업 목록이 펼쳐집니다.**
   - 작업 수 칩을 누르면 접고, 다시 누르면 폅니다.
   - 작업이 모두 끝나면 접은 것을 잊어, 다음 작업은 다시 펼쳐 보입니다.
@@ -504,7 +561,10 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
   - Claude 의 Agent 도구 · Codex 의 `spawn_agent` 가 띄운 것이고, 설명과 모델(고른 모델, 끝나면 실제 모델)을 보입니다.
   - 백그라운드로 띄운 Claude 하위 에이전트는 작업 목록(`local_agent`)으로 찾습니다.
   - 대화 탭이 공유 값 `chat.subagents` 에 대화 터미널 주소별로 두고, `defaults/mods/sheet-side/agents.js` 가 그립니다.
-  - 줄을 누르면 그 대화 창으로 갑니다.
+  - 줄을 누르면 그 대화 창으로 가서 그 하위 에이전트의 기록을 펼칩니다(`chat.show-subagent`).
+- **하위 에이전트 도구 항목의 `기록` 을 누르면 그 하위 에이전트가 한 일을 단계마다 보입니다.**
+  - Claude 는 `<기록 폴더>/subagents/` 의 기록 파일, Codex 는 하위 스레드의 `thread/read` 를 읽습니다.
+  - 일하는 동안에는 1초 반복에서 다시 읽습니다.
 - **대화 탭에 따로 머리줄을 두지 않고 입력 아래 두 줄에 모읍니다.**
   - 윗줄은 모델 · 추론 수준 · 모드 · `다른 에이전트로 이어 하기` 단추입니다.
   - 단추를 누르면 그 메뉴가 입력 칸 바로 위에 열리고, 다시 누르거나 Esc 로 닫습니다.
@@ -677,12 +737,16 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
 | `defaults/mods/chat/codex.js` | Codex 어댑터 |
 | `defaults/mods/chat/gemini.js` | Gemini 어댑터(ACP) |
 | `defaults/mods/chat/relay.js` | 중계 띄우기 · 붙기 · 끝내기 · 옮기는 창 표시 |
-| `defaults/mods/chat/panel.js` | 대화 목록 · 사용량 칸 |
+| `defaults/mods/chat/panel.js` | 대화 목록 · 사용량 · 계정 메뉴 · 묶음 |
+| `defaults/mods/chat/accounts.js` | 계정 여러 개 · 바꾸기 |
+| `defaults/mods/chat/checkpoints.js` | 되감기용 작업 폴더 체크포인트 |
+| `defaults/mods/changes/main.js` | 변경 사항 검토 · diff 줄 메모 |
 | `defaults/mods/chat/sessions.js` | 세션 · 스레드 · 열린 곳 읽기, 이어 하기 |
 | `defaults/mods/chat/history.py` | 이어 하기의 기록 뽑기 |
-| `defaults/mods/sheet-side/main.js` | 왼쪽 메뉴의 탭 줄 |
+| `defaults/mods/sheet-side/main.js` | 왼쪽 메뉴의 탭 줄 · 활동 · 잠자기 막기 |
+| `defaults/mods/sheet-side/agents.js` | 에이전트 목록 · 하위 에이전트 줄 |
 | `defaults/mods/sheet-tabs/main.js` | 패널이 왼쪽에 있으면 오른쪽 단추를 뺌 |
-| `defaults/layouts/main.json` | 기본 레이아웃의 왼쪽 탭 칸 · 사용량 칸 |
+| `defaults/layouts/main.json` | 기본 레이아웃의 왼쪽 탭 칸 |
 | `defaults/mods/chat/common.js` | 줄 단위 diff · 글 다듬기 |
 | `defaults/mods/chat/mod.json` | 명령 팔레트 항목 |
 | `defaults/mods/new-menu/main.js` | 새 메뉴 항목 |

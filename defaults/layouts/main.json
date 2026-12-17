@@ -264,14 +264,24 @@
                         "mod": "chat",
                         "props": {
                           "panel": "sessions",
-                          "bare": true,
-                          "usage": false
+                          "bare": true
+                        }
+                      }
+                    },
+                    {
+                      "id": "activity",
+                      "type": "block",
+                      "content": {
+                        "mod": "sheet-side",
+                        "props": {
+                          "part": "activity"
                         }
                       }
                     }
                   ]
                 }
-              ]
+              ],
+              "resizable": false
             },
             {
               "id": "agents",
@@ -279,25 +289,11 @@
               "size": {
                 "weight": 1
               },
-              "min": 90,
+              "min": 40,
               "content": {
                 "mod": "sheet-side",
                 "props": {
                   "part": "agents"
-                }
-              }
-            },
-            {
-              "id": "usage",
-              "type": "block",
-              "size": {
-                "px": 0
-              },
-              "resizable": false,
-              "content": {
-                "mod": "chat",
-                "props": {
-                  "panel": "usage"
                 }
               }
             }
@@ -316,7 +312,8 @@
             }
           }
         }
-      ]
+      ],
+      "resizable": false
     },
     {
       "id": "work",

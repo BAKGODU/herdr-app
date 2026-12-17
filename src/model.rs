@@ -527,6 +527,30 @@ impl Model {
         true
     }
 
+    /// HERDR 한국어 판: 창 하나를 떼어 같은 스페이스의 새 탭으로 옮기고 그 탭을 보입니다(지금 탭 바로 뒤).
+    /// 창 id · 터미널 주소 · mod 속성은 그대로라 다시 띄우지 않습니다. 창이 하나뿐인 탭이면 옮길 것이 없어 None 입니다.
+    /// 새 탭 이름은 창 이름, 없으면 원래 탭 이름입니다. 돌려주는 값은 새 탭 id 입니다.
+    pub fn pane_to_tab(&mut self, pane: &str) -> Option<String> {
+        let tab = self.tab_of(pane)?;
+        if !tab.root.find(pane).is_some_and(Node::is_pane) || tab.root.panes().len() < 2 {
+            return None;
+        }
+        let (tab_id, tab_name) = (tab.id.clone(), tab.name.clone());
+        let mut node = tab.root.find(pane)?.clone();
+        node.size = None;
+        let space = self.space_of(&tab_id)?;
+        let (space_id, machine) = (space.id.clone(), space.machine.clone());
+        let fresh = self.fresh_id_on("tb", machine.as_deref());
+        // 원래 탭에서 빼는 것은 창 닫기와 같게 합니다(초점은 그 전 창으로, 확대는 풀림). 창이 남으므로 탭은 닫히지 않습니다.
+        self.remove_pane(pane);
+        let name = node.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or(tab_name);
+        if !self.add_tab(&space_id, Tab::with_pane(&fresh, &name, node)) {
+            return None;
+        }
+        self.active = Some(space_id);
+        Some(fresh)
+    }
+
     /// HERDR 한국어 판: 같은 스페이스의 다른 탭(`source`)의 창을 모두 `target` 창의 그룹에 탭으로 옮기고, 그 탭은 목록에서 뺍니다.
     /// 나눠 둔 창도 한 줄로 늘어서 그룹 탭이 됩니다. 자리는 `target` 의 뒤(after) 또는 앞이고, 옮긴 창 중 초점이던 창을 보입니다.
     pub fn join_tab(&mut self, source: &str, target: &str, after: bool) -> bool {
@@ -1248,6 +1272,23 @@ mod tests {
         let root = &m.active_tab().unwrap().root;
         assert_eq!(root.find("x6").unwrap().title.as_deref(), Some("notes"));
         assert_eq!(group_ids(&m, "x1"), ["x6", "x1", "x4", "x5", "x2", "x3"]);
+    }
+
+    // HERDR 한국어 판: 창 하나를 떼어 새 탭으로 옮깁니다(넓게 보기). 창 id · 터미널은 그대로이고, 창 하나뿐인 탭은 옮기지 않습니다.
+    #[test]
+    fn a_pane_moves_out_into_a_new_tab_right_after_its_own() {
+        let mut m = model_with_one();
+        assert_eq!(m.pane_to_tab("x1"), None, "a tab's only pane stays");
+        m.split("x1", Axis::Row, "x2", "t2");
+        let first = m.active_tab().unwrap().id.clone();
+        let new = m.pane_to_tab("x2").expect("moved");
+        let space = m.active_space().unwrap();
+        let ids: Vec<&str> = space.tabs.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, [first.as_str(), new.as_str()]);
+        assert_eq!(space.active.as_deref(), Some(new.as_str()));
+        assert_eq!(m.tab(&new).unwrap().root.panes().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["x2"]);
+        assert_eq!(m.address_of("x2").as_deref(), Some("t2"));
+        assert_eq!(m.tab(&first).unwrap().root.panes().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["x1"]);
     }
 
     // HERDR 한국어 판: 스페이스에 탭이 하나이고 창 하나나 그룹 하나만 보이면 alone 입니다(맨 위 탭 줄이 그룹 탭을 그림).

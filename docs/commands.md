@@ -106,6 +106,14 @@ Start dragging a tab, as a tab bar does on a press: released on a pane of the sh
 |---|---|
 | `id` | yes |
 
+## `pane.to_tab`
+
+Move a pane (default: the focused pane) out of its tab into a new tab of the same space, right after it, and show it. Terminals keep running and mod panes keep their props. Fails when it is the tab's only pane.
+
+| Argument | Required |
+|---|---|
+| `pane` | no |
+
 ## `tab.join`
 
 Move every pane of another tab (id) of the same space into a pane's group (default: the focused pane) as group tabs, after that pane, and drop that tab; split panes line up as tabs. all: true moves every other tab of that space. Terminals keep running.

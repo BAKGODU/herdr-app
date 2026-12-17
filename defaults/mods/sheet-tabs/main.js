@@ -422,6 +422,11 @@ export default class Tabs extends View {
           if (!on || !o.focused) run("pane.focus", { pane: o.pane });
           run("pane.drag", { pane: o.pane });
         })
+        // HERDR 한국어 판: 오른쪽 클릭은 그 창의 메뉴(확대 · 새 탭으로 열기 등)입니다.
+        .on_mouse_down("right", (_e, cx) => {
+          cx.stop_propagation();
+          openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "pane", target: { pane: o.pane, terminal: o.terminal } } });
+        })
         .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(on ? 1 : 0.6)
           .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
         .child(div().min_w(0).max_w(170).truncate().child(name))

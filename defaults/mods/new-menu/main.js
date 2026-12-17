@@ -115,6 +115,11 @@ export default class NewMenu extends View {
       .child(this.row("space", div().w(14).child("+"), "New space", () => run("space.new"), shortcut("space.new")))
       .child(this.row("space-open", svg("mods/workspace-chrome/folder.svg").size(14), "Open folder\u2026", () => run("space.open"), shortcut("space.open")))
       .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), "New worktree…", () => openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "new" } }), "", Boolean(space)))
-      .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), "Open worktree\u2026", () => openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "open" } }), "", Boolean(space)));
+      .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), "Open worktree\u2026", () => openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "open" } }), "", Boolean(space)))
+      // HERDR 한국어 판: 변경 사항(git diff)을 넓은 탭으로 열어 줄마다 메모를 달고 에이전트에게 보냅니다(changes mod).
+      .child(this.row("review", svg("mods/workspace-chrome/git-compare.svg").size(14), "Review changes", () => {
+        const folder = panes().find(p => p.focused)?.cwd ?? space?.folder;
+        run("tab.new", { mod: "changes", name: "Review", group: true, ...(folder ? { props: { folder } } : {}) });
+      }, "", Boolean(space)));
   }
 }

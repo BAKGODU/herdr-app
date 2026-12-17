@@ -35,6 +35,8 @@ function items(p, git) {
       // A terminal shown outside a tab (a layout terminal block, a window) has
       // no pane to split, zoom or close: its pane is the block's id.
       const inTab = panes().some((pane) => pane.pane === tg.pane);
+      const tabOf = panes().find((pane) => pane.pane === tg.pane)?.tab;
+      const multi = Boolean(tabOf) && panes().filter((pane) => pane.tab === tabOf).length > 1;
       return [
         ...(inTab
           ? [
@@ -42,6 +44,8 @@ function items(p, git) {
               ["Split right", "pane.split", { direction: "right", pane: tg.pane }],
               ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
               ["Zoom", "pane.zoom", { pane: tg.pane }],
+              // HERDR 한국어 판: 그 탭에 창이 둘 이상이면 이 창을 떼어 새 탭으로 엽니다(넓게 보기, pane.to_tab).
+              ...(multi ? [["Open in new tab", "pane.to_tab", { pane: tg.pane }]] : []),
             ]
           : []),
         ...(term

@@ -1,6 +1,6 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { agents, terminals, panes, focused, spaces, hc, run, shared, setShared, setAgentOrder, window, layoutOptions } from "herdr";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;
@@ -9,7 +9,7 @@ export const groupedBySpace = () => shared("agents.sort") === "grouped";
 // HERDR 한국어 판: 글자는 모두 번역표를 거칩니다. 하위 에이전트의 설명 · 모델 이름은 보이지 않는 글자(U+2060)를 앞에 붙여 그대로 둡니다.
 const raw = text => `\u2060${text ?? ""}`;
 
-// HERDR 한국어 판: hc 로 띄운 에이전트의 모델입니다. 실행 명령의 -m · --model 값을 읽고, 없으면 그 CLI 의 기본 모델로 봅니다.
+// HERDR 한국어 판: hc 로 띄운 에이전트의 모델과 추론 수준입니다. 실행 명령의 -m · --model 값을 읽고, 없으면 그 CLI 의 기본 모델로 봅니다.
 // 이름은 대화 mod 가 모은 계정 정보(chat.roster, 각 CLI 가 알려 준 모델 목록)의 이름을 씁니다.
 function launchedModel(k) {
   const words = [k.foreground?.argv, k.argv].flatMap(a => (Array.isArray(a) ? a : [])).join(" ");
@@ -18,8 +18,10 @@ function launchedModel(k) {
   const roster = (shared("chat.roster")?.agents ?? []).find(a => a.kind === kind);
   const value = /(?:^|\s)(?:-m|--model)(?:\s+|=)["']?([\w.:\/\[\]-]+)/.exec(words)?.[1] ?? null;
   const known = roster?.models?.find(m => (value ? m.value === value : m.isDefault));
-  if (value) return known?.label ?? value;
-  return known ? `${known.value === "default" ? "Default" : known.label}` : null;
+  // 추론 수준입니다: Claude 는 --effort, Codex 는 -c model_reasoning_effort=.
+  const effort = /(?:^|\s)--effort(?:\s+|=)["']?([\w-]+)/.exec(words)?.[1] ?? /model_reasoning_effort=["']?([\w-]+)/.exec(words)?.[1] ?? null;
+  const name = value ? known?.label ?? value : known ? (known.value === "default" ? "Default" : known.label) : null;
+  return name && effort ? `${name} · ${effort}` : name;
 }
 
 // Keep the same title rules as the shipped Agents list.
@@ -251,7 +253,12 @@ export class AgentList {
     const pic = appIcon(k.program, 14, t);
     return h_flex().id(`helper-${parent}-${k.address}`).h(26).pl(28).pr(8).rounded(7).flex_none().items_center()
       .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
-      .on_click(() => k.inner ? run("pane.focus", { pane: k.pane }) : run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
+      .on_click(() => {
+        if (!k.inner) return run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address });
+        // 대화 안 하위 에이전트는 그 대화 창으로 가서 기록을 펼칩니다(chat mod 가 chat.show-subagent 를 읽음).
+        run("pane.focus", { pane: k.pane });
+        setShared("chat.show-subagent", { address: k.parent, key: k.subKey, name: String(k.name ?? "").replace(/^\u2060/, ""), at: Date.now() });
+      })
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
         .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
@@ -294,7 +301,7 @@ export class AgentList {
     const inner = a => {
       const kids = tree(a.address), subs = subagents[a.address] ?? [];
       return [...subs.map((sub, i) => ({
-        terminal: { address: `sub-${a.address}-${sub.key}`, name: raw(sub.name), model: sub.model, pane: a.pane, program: a.program, inner: true },
+        terminal: { address: `sub-${a.address}-${sub.key}`, name: raw(sub.name), model: sub.model, pane: a.pane, program: a.program, inner: true, parent: a.address, subKey: sub.key },
         status: "working", lines: [i === subs.length - 1 && !kids.length ? "└" : "├"],
       })), ...kids];
     };
@@ -315,11 +322,18 @@ export class AgentList {
     const ordered = [...pinned, ...rest];
     setAgentOrder(ordered.map(({ agent }) => agent.address));
     // A fixed cell centered in the rail: the rail is wider where window buttons sit above it.
-    if (rail) return ordered.map(({ agent: a }, i) => h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).w(36).h(26).px(1).gap(3)
-      .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-      .tooltip(`${a.space_name} · ${a.tab_name}`).on_click(() => run("pane.focus", { pane: a.pane }))
-      .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
-      .child(mark(t, a.status, true))));
+    // HERDR 한국어 판: 아이콘 칸(접힌 사이드바 · 간략히 보기)에도 하위 에이전트(hc 자식 · 대화 안 하위 에이전트)를 수(+N)로 붙이고,
+    // 마우스를 올리면 하나씩 이름 · 모델을 보입니다. 상태 점은 하위 에이전트까지 합친 상태입니다.
+    if (rail) return ordered.map(({ agent: a, state }, i) => {
+      const kids = helpers.get(a.address) ?? [];
+      const tip = [`${a.space_name} · ${a.tab_name}`, ...kids.map(k => `└ ${String(k.terminal.name || k.terminal.template || k.terminal.address).replace(/^\u2060/, "")}${k.terminal.model ? ` · ${k.terminal.model}` : ""}`)].join("\n");
+      return h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).when(!kids.length, el => el.w(36)).when(kids.length > 0, el => el.min_w(36).pr(3)).h(26).px(1).gap(3)
+        .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+        .tooltip(kids.length ? raw(tip) : tip).on_click(() => run("pane.focus", { pane: a.pane }))
+        .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
+        .when(kids.length > 0, el => el.child(div().flex_none().text_size(10).text_color(t.dim).child(`+${kids.length}`)))
+        .child(mark(t, state ?? a.status, true)));
+    });
 
     const titles = labelsFor(ordered.map(({ agent }) => agent));
     const shown = focused()?.agent;

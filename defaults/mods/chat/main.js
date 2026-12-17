@@ -4,15 +4,17 @@
 // 이 파일은 항목을 그립니다. 탭을 닫으면 중계를 끝내고, 앱을 끄면 중계를 두었다가 다시 켤 때 다시 붙습니다.
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle, InputState, Input, NumberInput } from "gpui-base";
-import { theme, props, panes, spaces, run, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, droppedFiles } from "herdr";
+import { theme, props, panes, spaces, run, exec, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, droppedFiles } from "herdr";
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { Gemini } from "./gemini.js";
 import { fence, tail, raw, diffLines, tint } from "./common.js";
 import { saved, remember, alive, moving, moved } from "./relay.js";
 import { SessionPanel } from "./panel.js";
-import { chatTargets, checkTargets, handOff, CONTINUE_IN } from "./sessions.js";
+import { chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv } from "./sessions.js";
 import { refreshRoster, coreReady } from "./roster.js";
+import { capture, changedSince, restore } from "./checkpoints.js";
+import { autoSwitch, nextAccount, activate } from "./accounts.js";
 
 // 화면에 그리는 마지막 항목 수입니다. 앞 항목은 숨긴 수만 알립니다.
 const SHOWN = 300;
@@ -24,6 +26,8 @@ const DIFF_LINES = 400;
 const MARK = { running: "…", done: "✓", error: "✗", denied: "⊘", stopped: "■" };
 const CHOICE = { allow: "Allow", deny: "Deny" };
 const PICKED = { allow: "Allowed", session: "Allowed", deny: "Denied", expired: "Not answered" };
+// 한도가 풀린 뒤 에이전트에게 보내는 글입니다.
+const CONTINUE_TEXT = "한도가 풀렸습니다. 멈춘 곳에서 이어서 하세요.";
 // 대화마다 돌고 있는 하위 에이전트입니다(publishSubagents). 왼쪽 에이전트 목록이 읽습니다.
 const SUBAGENTS = "chat.subagents";
 
@@ -45,6 +49,65 @@ export default class Chat extends View {
       for (;;) {
         await cx.sleep(1000);
         if (!this.tasksFolded && this.tasks.length) cx.notify();
+        // HERDR 한국어 판: 펼친 하위 에이전트 기록을 읽습니다(처음 한 번, 도는 동안 3초마다).
+        for (const e of this.entries) {
+          if (e.logOpen && !e.logLoading && (!e.log || (e.status === "running" && Date.now() - (e.logAt ?? 0) > 3000))) {
+            e.logLoading = true;
+            this.chat.subagentLog?.(e).then(steps => { e.log = steps ?? []; }, () => { e.log = []; })
+              .then(() => { e.logLoading = false; e.logAt = Date.now(); cx.notify(); });
+          }
+        }
+        // 왼쪽 에이전트 목록에서 이 대화의 하위 에이전트 줄을 눌렀으면 그 기록을 펼칩니다(sheet-side 의 chat.show-subagent).
+        const want = shared("chat.show-subagent");
+        if (want && want.at !== this.showAt && want.address === this.chat.terminal) {
+          this.showAt = want.at;
+          const hit = this.entries.find(x => x.kind === "tool" && x.verb === "Agent" && (`e${x.key}` === want.key || x.target === want.name));
+          if (hit) { hit.logOpen = true; hit.logAt = 0; this.follow = false; cx.notify(); }
+        }
+        // HERDR 한국어 판: 복제 · 갈래 친 대화는 새 id 를 받으면 원래 대화의 묶음(props.group)에 넣습니다(panel.js 의 chat.groups).
+        if (p.group && !this.grouped) {
+          const id = this.chat.session ?? this.chat.thread;
+          if (id && id !== p.resume) {
+            const store = JSON.parse(JSON.stringify(shared("chat.groups") ?? {}));
+            store.assign = { ...(store.assign ?? {}), [`${this.chat.kind}:${id}`]: p.group };
+            setShared("chat.groups", store);
+            this.grouped = true;
+          }
+        }
+        // 한도에 걸려 다음 계정으로 옮길 차례면, 그 계정으로 바꾸고 같은 대화를 다시 열어 이어 보냅니다.
+        if (this.switchTo && !this.busy && !this.switching) {
+          const to = this.switchTo.id;
+          this.switchTo = null;
+          this.switching = true;
+          this.launch(cx, async cx => {
+            try {
+              await activate(this.chat.kind, to);
+              const id = this.chat.session ?? this.chat.thread;
+              this.chat.end();
+              this.entries = [];
+              this.tasks = [];
+              this.planSteps = [];
+              if (id) await this.chat.resume(String(id), cx);
+              else await this.chat.start(cx);
+              this.save();
+              this.notice("Usage limit reached, so this chat moved to the next account and continues.", "dim");
+              this.submit(cx, CONTINUE_TEXT);
+            } finally {
+              this.switching = false;
+            }
+          });
+          continue;
+        }
+        // 턴이 끝났고 승인 · 질문을 기다리지 않으면 대기열의 맨 앞 글을 보냅니다.
+        if (this.queue.length && !this.busy && !this.queuePaused && this.started && !this.waiting()) {
+          this.submit(cx, this.queue.shift());
+          continue;
+        }
+        // 한도가 풀릴 시각이 지났고 일하는 중이 아니면 멈춘 곳에서 이어 하라고 보냅니다.
+        if (this.continueAt && Date.now() >= this.continueAt && !this.busy) {
+          this.continueAt = null;
+          this.submit(cx, CONTINUE_TEXT);
+        }
       }
     });
     // 이 창의 id 입니다. 앱을 다시 켜도 같아서, 이것으로 돌고 있던 중계를 찾습니다.
@@ -65,7 +128,16 @@ export default class Chat extends View {
     this.lastY = 0;
     this.input = TextareaState.new({ placeholder: `Ask ${this.chat.name}`, submit_on_enter: true });
     this.input.set_auto_grow(1, 12);
-    this.input.on("submit", (e, cx) => { if (!e.shift) this.submit(cx); });
+    // ⌘Enter(secondary)는 일하는 중에도 지금 턴에 보태고, Enter 는 일하는 중이면 대기열에 넣습니다.
+    this.input.on("submit", (e, cx) => {
+      if (e.shift) return;
+      // @ · / 목록이 열려 있으면 Enter 는 고른 항목을 넣습니다.
+      if (this.suggest?.items?.length && this.acceptSuggest(cx)) return;
+      this.submit(cx, null, Boolean(e.secondary));
+    });
+    // HERDR 한국어 판: 입력 칸의 @(파일 · 폴더) · /(명령 · 스킬) 목록입니다: { mode, start, end, items, at }.
+    this.suggest = null;
+    this.input.on("change", (_e, cx) => this.updateSuggest(cx));
     // 글이 아닌 붙여 넣기는 첨부로 붙입니다. 스크린샷 · 그림 파일은 그림으로, 그 밖의 복사한 파일 · 폴더는 경로로 보냅니다.
     this.images = [];
     this.files = [];
@@ -75,6 +147,16 @@ export default class Chat extends View {
     this.tasks = [];
     // HERDR 한국어 판: 작업 목록은 작업이 있으면 펼쳐 보이고, 입력 아래 칩으로 접습니다. 작업이 모두 끝나면 다시 펼침으로 돌아갑니다.
     this.tasksFolded = false;
+    // HERDR 한국어 판: 최신 계획(Claude TodoWrite · Codex turn/plan/updated · Gemini plan)입니다: [{ text, status }]. 끝나지 않은 단계가 있으면 입력 칸 위에 고정합니다.
+    this.planSteps = [];
+    this.planFolded = false;
+    // HERDR 한국어 판: 한도에 걸려 멈춘 턴을 이어 할 시각(ms)입니다. 입력 아래 칩을 누르면 취소합니다.
+    this.continueAt = null;
+    // HERDR 한국어 판: 보내기 대기열입니다: [{ id, text, images, files }]. 턴이 끝나면 맨 앞 것부터 하나씩 보냅니다.
+    // 턴이 오류로 끝나면 멈추고(queuePaused), 이어 보내기를 눌러야 다시 보냅니다.
+    this.queue = [];
+    this.queueSeq = 0;
+    this.queuePaused = false;
     this.input.on("paste_other", (_e, cx) => this.paste(cx));
     this.inputFocused = true;
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
@@ -143,7 +225,7 @@ export default class Chat extends View {
       const copy = fork ? (settings().language === "ko" ? " (복제)" : " (copy)") : "";
       if (!mine?.title) this.title = `${this.chat.name}: ${short(p.title || resume)}${copy}`;
       this.retitle();
-      await this.chat.resume(String(resume), cx, fork);
+      await this.chat.resume(String(resume), cx, fork, fork ? p.at ?? null : null);
       this.save();
       await this.pin(cx);
       return;
@@ -332,7 +414,17 @@ export default class Chat extends View {
     // 턴 안에서 돈 작업(하위 에이전트 등)은 턴과 함께 끝납니다. 백그라운드 작업만 남깁니다.
     this.tasks = this.tasks.filter(x => x.background);
     const parts = typeof stats === "string" ? [stats].filter(Boolean) : turnParts(stats);
-    if (parts.length) this.add({ kind: "notice", tone: "meta", parts });
+    // HERDR 한국어 판: 턴이 오류로 끝났으면 대기열을 멈춥니다(이어 보내기를 눌러야 다시 보냄).
+    if (this.queue.length) {
+      for (let i = this.entries.length - 1; i >= 0 && this.entries[i].kind !== "user"; i--) {
+        if (this.entries[i].kind === "notice" && this.entries[i].tone === "error") { this.queuePaused = true; break; }
+      }
+    }
+    // HERDR 한국어 판: 이 턴에 바뀐 파일 수와 더하고 뺀 줄 수를 붙입니다.
+    const changed = turnChanges(this.entries);
+    if (changed) parts.push(changed);
+    // 파일을 바꾼 턴이면 요약 끝에 "검토"(변경 사항 검토 탭, diff 줄 메모)를 붙입니다.
+    if (parts.length) this.add({ kind: "notice", tone: "meta", parts, review: Boolean(changed) });
     this.attention("done");
   }
 
@@ -361,15 +453,28 @@ export default class Chat extends View {
   // ---- 사람이 하는 것 ----
 
   // 일하는 중에도 보냅니다. Claude 는 그 턴에 넣거나 끝난 뒤 새 턴으로, Codex 는 turn/steer 로 그 턴에 넣습니다.
-  submit(cx) {
-    const text = this.input.value().trim();
-    const images = this.images;
-    const files = this.files;
+  submit(cx, given = null, steer = false) {
+    this.recallAt = null;
+    // given 은 입력 칸 대신 보낼 글(한도 풀린 뒤 이어 하기) 또는 대기열 항목입니다. 그때는 쓰던 글 · 첨부를 건드리지 않습니다.
+    const item = given && typeof given === "object" ? given : null;
+    const text = item ? item.text : given ?? this.input.value().trim();
+    const images = item ? item.images ?? [] : given ? [] : this.images;
+    const files = item ? item.files ?? [] : given ? [] : this.files;
     if ((!text && !images.length && !files.length) || !this.started || this.remote) return;
-    this.input.set_value("");
-    this.images = [];
-    this.files = [];
-    this.add({ kind: "user", text, images: images.map(i => i.path), files });
+    if (!given) {
+      this.input.set_value("");
+      this.images = [];
+      this.files = [];
+    }
+    // 일하는 중에 Enter 로 보낸 글은 대기열에 넣습니다(⌘Enter 는 지금 턴에 보탬).
+    if (this.busy && !given && !steer) {
+      this.queue.push({ id: ++this.queueSeq, text, images, files });
+      cx.notify();
+      return;
+    }
+    const asked = this.add({ kind: "user", text, images: images.map(i => i.path), files });
+    // HERDR 한국어 판: 새 턴을 열 때 작업 폴더 체크포인트를 찍어 이 질문에 붙입니다(되감기의 파일 되돌리기). 일하는 턴에 보태는 글은 찍지 않습니다.
+    const checkpoint = !this.busy && this.canRewind();
     this.busy = true;
     this.follow = true;
     this.menu = null;
@@ -378,7 +483,10 @@ export default class Chat extends View {
       this.title = `${this.chat.name}: ${short(text)}`;
       this.save();
     }
-    this.launch(cx, cx => this.chat.send(text, cx, images, files));
+    this.launch(cx, async cx => {
+      if (checkpoint) asked.checkpoint = await capture(this.folder, this.chat.session ?? this.chat.thread ?? this.pane ?? "chat").catch(() => null);
+      await this.chat.send(text, cx, images, files);
+    });
     this.retitle();
     cx.notify();
   }
@@ -474,6 +582,239 @@ export default class Chat extends View {
     cx.notify();
   }
 
+  // 어댑터가 한도에 걸린 턴을 알립니다. 초기화 시각을 알면 1분 뒤에 이어 하고, 모르면 알림만 둡니다.
+  limited(resetsAt) {
+    // 다른 계정이 있고 자동 전환이 켜져 있으면(accounts.js) 다음 계정으로 바꿔 같은 대화를 다시 열고 이어 보냅니다(1초 반복이 처리).
+    if (autoSwitch() && (this.chat.kind === "claude" || this.chat.kind === "codex")) {
+      const next = nextAccount(this.chat.kind, this.chat.account ?? null);
+      if (next !== undefined) {
+        this.switchTo = { id: next };
+        return;
+      }
+    }
+    if (typeof resetsAt === "number" && resetsAt > Date.now()) this.continueAt = resetsAt + 60000;
+    else this.notice("Usage limit reached. The reset time is unknown, so it won't continue by itself.", "dim");
+  }
+
+  plan(steps) {
+    this.planSteps = Array.isArray(steps) ? steps : [];
+  }
+
+  // HERDR 한국어 판: 되감기는 대화를 갈래 칠 수 있는 Claude · Codex 에서만 됩니다.
+  canRewind() {
+    return this.chat.kind === "claude" || this.chat.kind === "codex";
+  }
+
+  // "여기로 되감기" 를 누르면 입력 칸 위에 고르는 줄을 띄우고, 체크포인트가 있으면 그 뒤 바뀐 파일을 셉니다.
+  askRewind(e, cx) {
+    this.rewinding = { entry: e, files: null };
+    if (e.checkpoint) {
+      changedSince(e.checkpoint).then(files => {
+        if (this.rewinding?.entry === e) this.rewinding.files = files;
+        cx.notify();
+      }, () => {});
+    }
+    cx.notify();
+  }
+
+  // 이 질문 바로 앞 답까지의 기록으로 이 탭의 대화를 다시 엽니다(새 세션 · 스레드, 원래 기록은 남음). 질문 글은 입력 칸으로 돌아옵니다.
+  // withFiles 면 질문을 보낼 때 찍은 체크포인트로 그 뒤 바뀐 파일을 되돌립니다.
+  async rewindTo(e, withFiles, cx) {
+    const files = this.rewinding?.files ?? [];
+    this.rewinding = null;
+    const at = this.entries.indexOf(e);
+    const prev = this.entries.slice(0, at).reverse().find(x => x.kind === "assistant" && x.at);
+    const id = this.chat.session ?? this.chat.thread;
+    try {
+      if (withFiles && e.checkpoint && files.length) {
+        const n = await restore(e.checkpoint, files);
+        this.notice(`Restored ${n} files`, "dim");
+      }
+      this.chat.end();
+      this.entries = [];
+      this.tasks = [];
+      this.planSteps = [];
+      this.queue = [];
+      this.busy = false;
+      if (prev && id) await this.chat.resume(id, cx, true, prev.at);
+      else await this.chat.start(cx);
+      this.input.set_value(e.text ?? "");
+      this.input.focus();
+      this.save();
+    } catch (err) {
+      this.notice(`Rewind: ${err?.message ?? err}`, "error");
+    }
+    cx.notify();
+  }
+
+  rewindView(t) {
+    const r = this.rewinding;
+    const files = r.files;
+    const btn = (id, label, action, strong = false) => h_flex().id(id).h(22).px(8).flex_none().items_center().rounded(5).cursor_pointer().text_size(11.5)
+      .border_1().border_color(strong ? t.accent : t.input).text_color(strong ? t.accent : t.foreground).hover(s => s.bg(t.hover))
+      .on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(label);
+    return v_flex().id("chat-rewind").w_full().flex_none().px(10).py(7).gap(6).rounded(8).border_1().border_color(t.accent).bg(t.background)
+      .child(div().text_size(12).child("Rewind to this question: the question and everything after it leave this chat, and the question goes back to the input."))
+      .child(h_flex().gap(6).items_center().flex_wrap()
+        .child(btn("rewind-chat", "Chat only", cx => this.launch(cx, cx => this.rewindTo(r.entry, false, cx)), true))
+        .when(Boolean(r.entry.checkpoint) && files === null, el => el.child(div().text_size(11).text_color(t.dim).child("Counting changed files…")))
+        .when(Boolean(files?.length), el => el.child(btn("rewind-files", files.length === 1 ? "Chat and 1 file" : `Chat and ${files.length} files`, cx => this.launch(cx, cx => this.rewindTo(r.entry, true, cx)))))
+        .when(!r.entry.checkpoint, el => el.child(div().text_size(11).text_color(t.dim).child("No file checkpoint for this question")))
+        .child(div().flex_1())
+        .child(btn("rewind-cancel", "Cancel", cx => { this.rewinding = null; cx.notify(); })));
+  }
+
+  // 이 답까지의 기록으로 새 대화 탭을 엽니다(Claude --resume-session-at · Codex thread/fork lastTurnId). 원래 대화는 그대로입니다.
+  forkFrom(e) {
+    const id = this.chat.session ?? this.chat.thread;
+    if (!id || !e.at) return;
+    const title = this.title.replace(/^[^:]+: /, "");
+    // 원래 대화를 Herdr 묶음에 넣어 뒀으면 갈래도 그 묶음에 넣습니다.
+    const group = (shared("chat.groups")?.assign ?? {})[`${this.chat.kind}:${id}`] ?? null;
+    run("tab.new", { mod: "chat", name: this.title, group: true, props: { agent: this.chat.kind, folder: this.folder, resume: id, fork: true, at: e.at, title, ...(group ? { group } : {}) } });
+  }
+
+  // 커서 앞 낱말이 @ 로 시작하면 파일 · 폴더, 맨 앞 낱말이 / (Codex 는 $ 도)로 시작하면 명령 · 스킬 목록을 엽니다.
+  updateSuggest(cx) {
+    const value = this.input.value();
+    const cursor = this.input.selected_range()?.end ?? value.length;
+    let start = cursor;
+    while (start > 0 && !/\s/.test(value[start - 1])) start--;
+    const token = value.slice(start, cursor);
+    const mode = token.startsWith("@") ? "@" : start === 0 && (token.startsWith("/") || token.startsWith("$")) ? "/" : null;
+    if (!mode) {
+      if (this.suggest) { this.suggest = null; cx.notify(); }
+      return;
+    }
+    const query = token.slice(1).toLowerCase();
+    const items = mode === "@" ? this.fileItems(query, cx) : this.commandItems(token[0], query);
+    this.suggest = { mode, start, end: cursor, items, at: 0 };
+    cx.notify();
+  }
+
+  // 그 에이전트가 알려 준 명령 · 스킬(Claude · Gemini 는 /, Codex 스킬은 $). / 를 치면 둘 다 보입니다.
+  commandItems(lead, query) {
+    const starts = c => (c.name.toLowerCase().startsWith(query) ? 0 : 1);
+    return (this.chat.commands ?? []).filter(c => (lead === "/" || c.prefix === lead) && c.name.toLowerCase().includes(query))
+      .sort((a, b) => starts(a) - starts(b) || a.name.localeCompare(b.name)).slice(0, 8)
+      .map(c => ({ label: `${c.prefix}${c.name}${c.hint ? ` ${c.hint}` : ""}`, detail: c.description, insert: `${c.prefix}${c.name}` }));
+  }
+
+  // 대화 폴더의 파일 · 폴더입니다(git 이 추적하는 파일과 무시되지 않은 새 파일, git 이 아니면 find). 1분 동안 기억합니다.
+  fileItems(query, cx) {
+    const cache = this.fileIndex;
+    if ((!cache || cache.folder !== this.folder || Date.now() - cache.at > 60000) && !this.fileIndexing) {
+      this.fileIndexing = true;
+      cx.spawn(async cx => {
+        const git = await exec("sh", ["-c", "git ls-files -co --exclude-standard 2>/dev/null | head -20000"], { cwd: this.folder }).catch(() => null);
+        let list = (git?.stdout ?? "").split("\n").filter(Boolean);
+        if (!list.length) {
+          const found = await exec("sh", ["-c", "find . -type f -not -path '*/.git/*' -not -path '*/node_modules/*' 2>/dev/null | sed 's|^\\./||' | head -20000"], { cwd: this.folder }).catch(() => null);
+          list = (found?.stdout ?? "").split("\n").filter(Boolean);
+        }
+        const dirs = new Set();
+        for (const p of list) {
+          const parts = p.split("/");
+          for (let i = 1; i < parts.length; i++) dirs.add(`${parts.slice(0, i).join("/")}/`);
+        }
+        this.fileIndex = { folder: this.folder, at: Date.now(), paths: [...dirs, ...list] };
+        this.fileIndexing = false;
+        if (this.suggest?.mode === "@") this.updateSuggest(cx);
+      });
+    }
+    if (!cache || cache.folder !== this.folder) return [];
+    const scored = [];
+    for (const p of cache.paths) {
+      const low = p.toLowerCase();
+      if (query && !low.includes(query)) continue;
+      const base = low.replace(/\/$/, "").split("/").pop();
+      scored.push([(base.startsWith(query) ? 0 : base.includes(query) ? 1 : 2) * 10000 + p.length, p]);
+      if (scored.length > 5000) break;
+    }
+    scored.sort((a, b) => a[0] - b[0]);
+    return scored.slice(0, 8).map(([, p]) => ({ label: p, detail: "", insert: `@${p}` }));
+  }
+
+  // 고른 항목으로 커서 앞 낱말을 바꾸고 뒤에 빈칸을 붙입니다.
+  acceptSuggest(cx, index = null) {
+    const s = this.suggest;
+    const item = s?.items?.[index ?? s.at];
+    if (!item) return false;
+    const value = this.input.value();
+    const next = `${value.slice(0, s.start)}${item.insert} ${value.slice(s.end)}`;
+    const pos = s.start + item.insert.length + 1;
+    this.suggest = null;
+    this.input.set_value(next);
+    this.input.set_selected_range({ start: pos, end: pos });
+    this.input.focus();
+    cx.notify();
+    return true;
+  }
+
+  suggestView(t) {
+    const s = this.suggest;
+    return v_flex().id("chat-suggest").w_full().flex_none().py(4).rounded(8).border_1().border_color(t.border).bg(t.popover ?? t.background)
+      .children(s.items.map((it, i) => h_flex().id(`suggest-${i}`).h(24).px(9).gap(8).items_center().rounded(6).cursor_pointer().text_size(12)
+        .when(i === s.at, el => el.bg(t.selected)).hover(st => st.bg(t.hover))
+        .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.acceptSuggest(cx, i); })
+        .child(div().flex_none().max_w(260).truncate().text_color(t.foreground).child(raw(it.label)))
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(raw(it.detail || "")))));
+  }
+
+  // 입력 칸 위의 대기열 카드입니다. 카드마다 지금 보태기 · 고치기 · 위로 · 빼기, 둘 이상이면 모두 합쳐 보내기를 둡니다.
+  queueView(t) {
+    const act = (id, label, action) => h_flex().id(id).h(20).px(6).flex_none().items_center().rounded(5).cursor_pointer()
+      .text_size(11).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => { cx.stop_propagation(); action(cx); cx.notify(); }).child(label);
+    const drop = id => { this.queue = this.queue.filter(q => q.id !== id); if (!this.queue.length) this.queuePaused = false; };
+    return v_flex().id("chat-queue").w_full().flex_none().max_h(220).py(4).gap(2).rounded(8).border_1().border_color(t.border).bg(t.background)
+      .child(h_flex().h(22).px(9).gap(6).items_center().text_size(11.5).text_color(t.dim)
+        .child(div().flex_none().font_medium().child("Queued"))
+        .child(div().flex_none().child(String(this.queue.length)))
+        .child(div().flex_1())
+        .when(this.queuePaused, el => el.child(act("queue-resume", "Resume", () => { this.queuePaused = false; })))
+        .when(this.queue.length > 1, el => el.child(act("queue-all", "Send all as one", () => {
+          const all = this.queue;
+          this.queue = [];
+          this.queuePaused = false;
+          this.queue.push({ id: ++this.queueSeq, text: all.map(q => q.text).filter(Boolean).join("\n\n"), images: all.flatMap(q => q.images ?? []), files: all.flatMap(q => q.files ?? []) });
+        }))))
+      .child(v_flex().id("chat-queue-items").overflow_y_scroll().px(5).children(this.queue.map((q, i) =>
+        h_flex().id(`queue-${q.id}`).px(4).py(3).gap(4).items_start().rounded(6).hover(s => s.bg(t.hover))
+          .child(div().flex_1().min_w(0).text_size(12).truncate().child(raw(q.text || "")))
+          .when(this.busy, el => el.child(act(`queue-steer-${q.id}`, "Steer now", cx => { drop(q.id); this.submit(cx, q, true); })))
+          .child(act(`queue-edit-${q.id}`, "Edit", () => {
+            drop(q.id);
+            this.input.set_value(q.text);
+            this.images = [...this.images, ...(q.images ?? [])];
+            this.files = [...this.files, ...(q.files ?? [])];
+            this.input.focus();
+          }))
+          .when(i > 0, el => el.child(act(`queue-up-${q.id}`, "↑", () => {
+            const at = this.queue.findIndex(x => x.id === q.id);
+            if (at > 0) [this.queue[at - 1], this.queue[at]] = [this.queue[at], this.queue[at - 1]];
+          })))
+          .child(act(`queue-drop-${q.id}`, "✕", () => drop(q.id))))));
+  }
+
+  // 입력 칸 위의 계획 칸입니다. 머리를 누르면 접고 펴고, 하는 중인 단계는 굵게 씁니다.
+  planView(t) {
+    const steps = this.planSteps;
+    const done = steps.filter(s => s.status === "completed").length;
+    const mark = s => (s.status === "completed" ? "☑" : s.status === "in_progress" ? "◐" : "☐");
+    return v_flex().id("chat-plan").w_full().flex_none().max_h(220).py(4).rounded(8).border_1().border_color(t.border).bg(t.background)
+      .child(h_flex().id("chat-plan-head").h(22).px(9).gap(6).items_center().cursor_pointer().text_size(11.5).text_color(t.dim)
+        .hover(s => s.text_color(t.foreground)).on_click((_e, cx) => { this.planFolded = !this.planFolded; cx.notify(); })
+        .child(div().w(10).flex_none().child(this.planFolded ? "▸" : "▾"))
+        .child(div().flex_none().font_medium().child("Plan"))
+        .child(div().flex_none().child(`${done}/${steps.length}`)))
+      .when(!this.planFolded, el => el.child(v_flex().id("chat-plan-steps").overflow_y_scroll().px(9).pb(2).children(steps.map((s, i) =>
+        h_flex().id(`plan-${i}`).gap(7).items_start().py(1).text_size(12)
+          .text_color(s.status === "completed" ? t.dim : t.foreground)
+          .child(div().w(12).flex_none().child(mark(s)))
+          .child(div().flex_1().min_w(0).when(s.status === "in_progress", el => el.font_semibold()).child(raw(s.text)))))));
+  }
+
   toggleTasks(cx) {
     this.tasksFolded = !this.tasksFolded;
     cx.notify();
@@ -514,7 +855,42 @@ export default class Chat extends View {
     cx.notify();
   }
 
+  // HERDR 한국어 판: 입력 칸이 비었을 때 ↑ 는 전에 보낸 질문을, ↓ 는 더 나중 질문을 불러옵니다(셸 기록처럼).
+  // 불러온 글을 고치면 거기서 멈춥니다. 수식 키를 같이 누르면 쓰지 않습니다.
+  recall(e, cx) {
+    const m = e.modifiers ?? {};
+    if (this.menu || m.shift || m.control || m.alt || m.platform || (e.key !== "up" && e.key !== "down")) return false;
+    const now = this.input.value();
+    const sent = this.entries.filter(x => x.kind === "user" && typeof x.text === "string" && x.text.trim()).map(x => x.text);
+    if (this.recallAt != null && now !== sent[this.recallAt]) this.recallAt = null;
+    if (this.recallAt == null && (now !== "" || e.key === "down")) return false;
+    if (e.key === "up") {
+      const at = this.recallAt == null ? sent.length - 1 : this.recallAt - 1;
+      if (at < 0) return true;
+      this.recallAt = at;
+      this.input.set_value(sent[at]);
+    } else {
+      const at = this.recallAt + 1;
+      this.recallAt = at < sent.length ? at : null;
+      this.input.set_value(at < sent.length ? sent[at] : "");
+    }
+    cx.notify();
+    return true;
+  }
+
   key(e, cx) {
+    // @ · / 목록이 열려 있으면 ↑↓ 로 고르고 Tab 으로 넣고 Esc 로 닫습니다(Enter 는 입력 칸의 submit 이 넣음).
+    const s = this.suggest;
+    if (s?.items?.length && ["up", "down", "tab", "escape"].includes(e.key)) {
+      if (e.key === "up") s.at = (s.at + s.items.length - 1) % s.items.length;
+      else if (e.key === "down") s.at = (s.at + 1) % s.items.length;
+      else if (e.key === "tab") this.acceptSuggest(cx);
+      else this.suggest = null;
+      cx.stop_propagation();
+      cx.notify();
+      return;
+    }
+    if (this.recall(e, cx)) { cx.stop_propagation(); return; }
     if (e.key !== "escape") return;
     if (this.menu) this.menu = null;
     else if (this.busy) this.chat.interrupt();
@@ -551,8 +927,22 @@ export default class Chat extends View {
   // 중계 없이 띄운 대화(윈도우)는 앱이 상태를 모르므로, 이 탭을 보고 있지 않으면 띄웁니다.
   attention(kind) {
     const mine = this.pane ? panes().find(x => x.pane === this.pane) : panes().find(x => x.tab === this.tab && x.mod === "chat");
+    this.logActivity(kind, Boolean(window()?.active && mine?.focused));
     if (window()?.active && (mine?.focused || this.chat.relay)) return;
     systemNotify({ tag: `chat-${this.tab ?? this.keys}`, title: this.title, body: kind === "ask" ? "Needs your approval" : "Finished" });
+  }
+
+  // HERDR 한국어 판: 활동 피드(왼쪽 메뉴 활동 탭 · Dock 배지)에 한 건 적습니다: 끝남(done) · 오류(error) · 승인 기다림(ask).
+  // 보고 있던 대화의 일은 읽음으로 적습니다. 최근 60건까지 둡니다.
+  logActivity(kind, read) {
+    let k = kind === "ask" ? "ask" : "done";
+    for (let i = this.entries.length - 1; k === "done" && i >= 0 && this.entries[i].kind !== "user"; i--) {
+      if (this.entries[i].kind === "notice" && this.entries[i].tone === "error") k = "error";
+    }
+    const last = [...this.entries].reverse().find(e => (k === "ask" ? e.ask && !e.ask.picked : e.kind === "assistant" && e.text));
+    const preview = k === "ask" ? `${last?.verb ?? ""} ${last?.target ?? ""}`.trim() : String(last?.text ?? "").replace(/\s+/g, " ").slice(0, 160);
+    const item = { id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`, at: Date.now(), kind: k, title: this.title, preview, pane: this.pane, read };
+    setShared("chat.activity", [item, ...(shared("chat.activity") ?? [])].slice(0, 60));
   }
 
   // ---- 그리기 ----
@@ -678,9 +1068,17 @@ export default class Chat extends View {
 
   // 다른 에이전트로 이어 하기 메뉴입니다. 이 대화의 기록 파일 경로를 첫 질문에 넣은 다른 에이전트의 대화 탭을 이 창의 묶음에 엽니다(sessions.js).
   handoffView(t) {
+    // HERDR 한국어 판: 맨 끝은 같은 대화의 사본을 터미널 CLI 로 여는 항목입니다(Claude · Codex).
+    const argv = terminalArgv(this.chat.kind, this.chat.session ?? this.chat.thread);
     return v_flex().id("chat-handoff").w_full().flex_none().px(6).py(5).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(12.5)
       .children(chatTargets(this.chat.kind).map(k => h_flex().id(`handoff-${k}`).h(28).px(8).items_center().rounded(6).flex_none().cursor_pointer()
-        .hover(s => s.bg(t.selected)).on_click((_e, cx) => this.handOff(k, cx)).child(CONTINUE_IN[k])));
+        .hover(s => s.bg(t.selected)).on_click((_e, cx) => this.handOff(k, cx)).child(CONTINUE_IN[k])))
+      .when(Boolean(argv), el => el.child(h_flex().id("handoff-terminal").h(28).px(8).items_center().rounded(6).flex_none().cursor_pointer()
+        .hover(s => s.bg(t.selected)).on_click((_e, cx) => {
+          this.menu = null;
+          run("tab.new", { name: this.title, folder: this.folder, argv });
+          cx.notify();
+        }).child("Continue in terminal")));
   }
 
   handOff(target, cx) {
@@ -752,10 +1150,28 @@ export default class Chat extends View {
             .size(96).rounded(6).overflow_hidden().border_1().border_color(t.border).bg(t.background).child(image(path).size_full())))))
           .when(!pics.length && e.pictures > 0, el => el.child(div().text_size(11).text_color(t.dim).child(`${e.pictures} images attached`)))
           .when(files.length > 0, el => el.child(h_flex().gap(6).flex_wrap().children(files.map((f, i) => fileChip(t, `ufile-${e.key}-${i}`, f)))))
-          .when(Boolean(e.text), el => el.child(md("u", (env?.text ?? e.text).replace(/\n/g, "  \n"))));
+          .when(Boolean(e.text), el => el.child(md("u", (env?.text ?? e.text).replace(/\n/g, "  \n"))))
+          // HERDR 한국어 판: 쉬는 동안 질문에 마우스를 올리면 "여기로 되감기" 를 보입니다.
+          .id(`ask-${e.key}`).on_hover((hovered, cx) => { this.hoverAsk = hovered ? e.key : this.hoverAsk === e.key ? null : this.hoverAsk; cx.notify(); })
+          .when(this.hoverAsk === e.key && !this.busy && this.canRewind() && this.started, el => el.child(h_flex().justify_end()
+            .child(h_flex().id(`rewind-${e.key}`).h(18).px(6).items_center().rounded(5).cursor_pointer().text_size(10.5).text_color(t.dim)
+              .border_1().border_color(t.border).hover(st => st.bg(t.hover).text_color(t.foreground))
+              .on_click((_e, cx) => { cx.stop_propagation(); this.askRewind(e, cx); }).child("Rewind to here"))));
       }
-      case "assistant":
-        return e.text ? div().w_full().child(md("a", e.text)) : null;
+      case "assistant": {
+        if (!e.text) return null;
+        // HERDR 한국어 판: 답에 마우스를 올리면 "여기서 갈래 치기" 를 보입니다(그 답까지의 기록으로 새 대화 탭).
+        const forkable = Boolean(e.at) && Boolean(this.chat.session ?? this.chat.thread) && (this.chat.kind === "claude" || this.chat.kind === "codex");
+        return v_flex().id(`answer-${e.key}`).w_full().gap(2)
+          .on_hover((hovered, cx) => { this.hoverAnswer = hovered ? e.key : this.hoverAnswer === e.key ? null : this.hoverAnswer; cx.notify(); })
+          .child(div().w_full().child(md("a", e.text)))
+          .when(forkable, el => el.child(h_flex().h(18).gap(6).items_center()
+            .when(this.hoverAnswer !== e.key, row => row.opacity(0))
+            .child(h_flex().id(`fork-${e.key}`).h(18).px(6).items_center().rounded(5).cursor_pointer().text_size(10.5).text_color(t.dim)
+              .border_1().border_color(t.border).hover(st => st.bg(t.hover).text_color(t.foreground))
+              .on_click((_e, cx) => { cx.stop_propagation(); this.forkFrom(e); })
+              .child("Fork from here"))));
+      }
       case "thinking":
         if (!e.text.trim()) return null;
         return v_flex().w_full().gap(4)
@@ -768,7 +1184,11 @@ export default class Chat extends View {
         if (e.raw) return div().w_full().text_color(t.ansi1).child(md("n", fence(e.text)));
         // 턴 끝 줄은 조각마다 따로 그려 조각마다 번역표를 거칩니다.
         if (e.parts) return h_flex().gap(5).items_center().text_size(11).text_color(t.dim)
-          .children(e.parts.flatMap((p, i) => (i ? [div().child(raw("·")), div().child(p)] : [div().child(p)])));
+          .children(e.parts.flatMap((p, i) => (i ? [div().child(raw("·")), div().child(p)] : [div().child(p)])))
+          .when(Boolean(e.review), el => el.child(div().id(`review-${e.key}`).ml(4).px(5).rounded(4).border_1().border_color(t.border).cursor_pointer()
+            .hover(s => s.bg(t.hover).text_color(t.foreground))
+            .on_click(() => run("tab.new", { mod: "changes", name: "Review", folder: this.folder, group: true, props: { folder: this.folder } }))
+            .child("Review")));
         return div().text_size(e.tone === "meta" ? 11 : 12).text_color(e.tone === "error" ? t.ansi1 : t.dim).child(e.text);
     }
     return null;
@@ -802,10 +1222,27 @@ export default class Chat extends View {
         .child(div().flex_1().min_w(0).truncate().font_family(mono).text_size(12).text_color(t.dim).child(raw(e.target)))
         // 하위 에이전트가 실제로 쓴 모델입니다(claude.js 의 results).
         .when(Boolean(e.model), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(raw(e.model))))
+        // HERDR 한국어 판: 하위 에이전트의 기록(쓴 도구 · 답)을 카드 안에 펼칩니다. 도는 동안 3초마다 새로 읽습니다.
+        .when(e.verb === "Agent" && typeof this.chat.subagentLog === "function", el => el.child(h_flex().id(`log-${e.key}`).h(20).px(6).flex_none()
+          .items_center().rounded(5).text_size(11).text_color(e.logOpen ? t.foreground : t.dim).border_1().border_color(t.border)
+          .hover(st => st.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); e.logOpen = !e.logOpen; e.logAt = 0; cx.notify(); })
+          .child("Log")))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(open ? "▾" : "▸"))))
       .when(open && !e.form && Boolean(e.detail || out.text || e.diffs?.length), el => el.child(body))
+      .when(Boolean(e.logOpen), el => el.child(this.logView(e, t, mono)))
       .when(Boolean(e.form), el => el.child(this.form(e, t)))
       .when(Boolean(e.ask), el => el.child(this.approval(e, t, md)));
+  }
+
+  // 하위 에이전트 기록의 단계 목록입니다. 도구는 한 줄, 답은 글로 보입니다.
+  logView(e, t, mono) {
+    const steps = e.log ?? [];
+    return v_flex().id(`logv-${e.key}`).max_h(320).overflow_y_scroll().px(10).pb(9).gap(3).border_t_1().border_color(t.border).pt(6)
+      .when(!e.log, el => el.child(div().text_size(11.5).text_color(t.dim).child("Loading…")))
+      .when(Boolean(e.log) && !steps.length, el => el.child(div().text_size(11.5).text_color(t.dim).child("No steps yet")))
+      .children(steps.map((st, i) => st.kind === "tool"
+        ? div().id(`step-${e.key}-${i}`).truncate().font_family(mono).text_size(11.5).text_color(t.dim).child(raw(`› ${st.text}`))
+        : div().id(`step-${e.key}-${i}`).text_size(12).child(raw(st.text.length > 600 ? `${st.text.slice(0, 600)}…` : st.text))));
   }
 
   // 질문 양식입니다. 답한 뒤에는 질문마다 고른 답을 한 줄씩 남깁니다.
@@ -881,7 +1318,7 @@ export default class Chat extends View {
     const hint = !this.started ? "Starting…"
       : this.entries.some(e => e.form && !e.form.done) ? "Answer the questions above"
       : this.waiting() ? "Waiting for your approval"
-      : this.busy ? "Working… Enter adds to this turn, Esc stops"
+      : this.busy ? (window()?.platform === "macos" ? "Working… Enter queues, ⌘Enter adds to this turn, Esc stops" : "Working… Enter queues, Ctrl+Enter adds to this turn, Esc stops")
       : "Enter to send, Shift+Enter for a new line";
     const status = this.status(t);
     const stop = h_flex().id("chat-stop").h(24).px(10).items_center().rounded(6).cursor_pointer().border_1().border_color(t.input).bg(t.raised)
@@ -896,9 +1333,13 @@ export default class Chat extends View {
     const files = h_flex().gap(6).flex_wrap().children(this.files.map((f, i) => fileChip(t, `file-${i}`, f, cx => { this.files.splice(i, 1); cx.notify(); })));
     return v_flex().flex_none().px(12).pt(8).pb(10).gap(6).border_t_1().border_color(t.border).bg(t.chrome)
       .when(this.menu === "model" || this.menu === "mode", el => el.child(this.menuView(t)))
+      .when(this.planSteps.some(s => s.status !== "completed"), el => el.child(this.planView(t)))
+      .when(this.queue.length > 0, el => el.child(this.queueView(t)))
       .when(!this.tasksFolded && this.tasks.length > 0, el => el.child(this.tasksView(t)))
       .when(this.menu === "handoff", el => el.child(this.handoffView(t)))
       .when(this.menu === "effort" && (this.chat.efforts ?? []).length > 0, el => el.child(this.effortRow(t, "composer-effort").px(2).pb(2)))
+      .when(Boolean(this.rewinding), el => el.child(this.rewindView(t)))
+      .when(Boolean(this.suggest?.items?.length), el => el.child(this.suggestView(t)))
       .when(this.images.length > 0, el => el.child(pics))
       .when(this.files.length > 0, el => el.child(files))
       .child(Textarea.new(this.input).w_full().px(10).py(7).rounded(9).border_1()
@@ -947,6 +1388,13 @@ export default class Chat extends View {
         .child(div().w(28).h(4).rounded(2).bg(t.border).overflow_hidden().child(div().h_full().w(Math.max(1, pct * 28 / 100)).bg(color)))
         .child(`Context ${pct}%`));
     }
+    if (this.continueAt) {
+      const d = new Date(this.continueAt), hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      out.push(h_flex().id("chat-continue").h(20).px(6).flex_none().items_center().rounded(5).cursor_pointer()
+        .text_size(11).text_color(t.accent).hover(s => s.bg(t.hover)).tooltip("Click to cancel")
+        .on_click((_e, cx) => { this.continueAt = null; cx.notify(); })
+        .child(`Continues at ${hm}`));
+    }
     if (this.tasks.length) {
       const open = !this.tasksFolded;
       out.push(h_flex().id("chat-tasks").h(20).px(6).flex_none().items_center().rounded(5).cursor_pointer()
@@ -980,6 +1428,25 @@ function turnParts(s = {}) {
   if (typeof s.input === "number" && typeof s.output === "number") parts.push(`In ${tokens(s.input)} · Out ${tokens(s.output)} tokens`);
   if (typeof s.cost === "number") parts.push(`$${s.cost.toFixed(s.cost < 1 ? 3 : 2)}`);
   return parts;
+}
+
+// HERDR 한국어 판: 마지막 질문 뒤로 파일을 바꾼 도구 항목(diffs)을 모아 "2 files changed (+10 −3)" 로 씁니다. 거부 · 오류는 뺍니다.
+function turnChanges(entries) {
+  const files = new Set();
+  let added = 0, removed = 0;
+  for (let i = entries.length - 1; i >= 0 && entries[i].kind !== "user"; i--) {
+    const e = entries[i];
+    if (e.kind !== "tool" || !Array.isArray(e.diffs) || e.status === "denied" || e.status === "error") continue;
+    for (const d of e.diffs) {
+      if (d.path) files.add(d.path);
+      for (const line of String(d.text ?? "").split("\n")) {
+        if (line.startsWith("+") && !line.startsWith("+++")) added++;
+        else if (line.startsWith("-") && !line.startsWith("---")) removed++;
+      }
+    }
+  }
+  if (!files.size) return null;
+  return files.size === 1 ? `${files.size} file changed (+${added} −${removed})` : `${files.size} files changed (+${added} −${removed})`;
 }
 
 // 걸린 시간을 분:초로 씁니다(1:05).

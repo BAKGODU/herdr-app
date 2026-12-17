@@ -3977,6 +3977,14 @@ impl AppWindow {
                 }
                 self.model.focus_pane(&target);
             }
+            // HERDR 한국어 판: 창 하나를 떼어 새 탭으로 옮깁니다(넓게 보기). 창 · 터미널은 그대로입니다.
+            "pane.to_tab" => {
+                let Some(pane) = Self::owned(a, "pane").or_else(|| self.model.focused_pane()) else { return self.fail("no pane to move") };
+                if self.model.pane_to_tab(&pane).is_none() {
+                    return self.fail(format!("pane {pane:?} is the only pane of its tab, or not a pane"));
+                }
+                self.model.focus_pane(&pane);
+            }
             "tab.move" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab") };
                 let moved = match (a.get("index").and_then(Value::as_u64), a.get("by").and_then(Value::as_i64)) {

@@ -1,21 +1,51 @@
-import { View, div, image } from "gpui-kit";
+import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, hc, keys, layout, openOverlay, props, run, setShared, settings, shared, spaces, theme, updates, window } from "herdr";
+import { agents, checking, hc, keys, layout, openOverlay, props, run, setBadge, setShared, settings, shared, spaces, startProcess, stopProcess, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
 // HERDR 한국어 판: 왼쪽 메뉴 탭 줄(props {part: "switch"})이 바꿔 보는 레이아웃 panel-body 의 칸과 이름입니다. 이 순서로 놓습니다.
-const TABS = { spaces: "Spaces", files: "Files", changes: "Changes", sessions: "Chats" };
+const TABS = { spaces: "Spaces", files: "Files", changes: "Changes", sessions: "Chats", activity: "Activity" };
+// 활동 피드(chat mod 의 logActivity 가 적음)와 마지막으로 본 시각입니다. 안 읽은 수를 활동 탭 이름 옆과 Dock 배지에 보입니다.
+const ACTIVITY = "chat.activity";
+const ACTIVITY_SEEN = "chat.activity-seen";
+const unreadCount = () => {
+  const seen = shared(ACTIVITY_SEEN) ?? 0;
+  return (shared(ACTIVITY) ?? []).filter(x => !x.read && x.at > seen).length;
+};
 // 사이드바를 접을 때 보던 탭입니다. 접힌 동안은 스페이스 아이콘만 보이고, 펼치면 이 탭으로 돌아갑니다.
 const BEFORE_RAIL = "sheet-side.tab-before-rail";
+// 에이전트 목록의 간략히 보기(아이콘 · 상태 점을 가로로 줄지음)와, 간략히로 바꾸기 전 칸 크기입니다. 앱을 다시 켜도 남습니다.
+const AGENTS_COMPACT = "sheet-side.agents-compact";
+const AGENTS_SIZE = "sheet-side.agents-size";
+// 잠자기 막기입니다: "agents"(에이전트가 일하는 동안, 기본) · "on"(늘) · "off". 맥에서 caffeinate -i 를 띄워 막습니다.
+const KEEP_AWAKE = "sheet-side.keep-awake";
+const AWAKE_MODES = ["agents", "on", "off"];
+const AWAKE_LABELS = { agents: "Keep awake: while agents work", on: "Keep awake: always", off: "Keep awake: off" };
 
 export default class SheetSide extends View {
   init(_props, cx) {
     const options = props();
     if (options?.menu) { this.menu = new SidebarMenu(options, cx); return; }
     this.part = options?.part ?? "spaces";
+    // HERDR 한국어 판: 맨 아래 줄이 잠자기 막기를 맡습니다. 5초마다 에이전트 상태를 보고 caffeinate 를 띄우거나 끕니다.
+    if (this.part === "foot" && !checking() && window()?.platform === "macos") {
+      this.keepAwake(cx);
+      cx.timer.every(5000, cx => this.keepAwake(cx));
+    }
+    // HERDR 한국어 판: 활동 피드의 안 읽은 수를 Dock 배지로 보입니다(바뀔 때만). 다른 운영체제는 앱이 무시합니다.
+    if (this.part === "foot" && !checking()) {
+      const badge = () => {
+        const n = unreadCount();
+        if (n === this.badge) return;
+        this.badge = n;
+        setBadge(n ? String(n) : null);
+      };
+      badge();
+      cx.timer.every(2000, badge);
+    }
     // 스페이스 목록이 탭 줄 아래 칸에 들어가면 검색 줄 · "스페이스" 머리를 탭 줄이 대신 그립니다.
     this.bare = Boolean(options?.bare);
     const persist = !checking();
@@ -100,6 +130,34 @@ export default class SheetSide extends View {
       .text_size(11.5).font_medium().text_color(t.dim).child(title);
   }
 
+  // 일하는 에이전트(대화 탭 안 하위 에이전트 포함)가 있으면 caffeinate -i 로 시스템 잠자기를 막습니다. 이 mod 가 사라지면 함께 끝납니다.
+  keepAwake(cx) {
+    const mode = shared(KEEP_AWAKE) ?? "agents";
+    const busy = agents().some(a => a.status === "working") || Object.keys(shared("chat.subagents") ?? {}).length > 0;
+    const need = mode === "on" || (mode === "agents" && busy);
+    if (need && this.caffeine == null) {
+      try { this.caffeine = startProcess("caffeinate", ["-i"]); } catch { this.caffeine = null; }
+      cx.notify();
+    } else if (!need && this.caffeine != null) {
+      stopProcess(this.caffeine);
+      this.caffeine = null;
+      cx.notify();
+    }
+  }
+
+  awakeButton(t) {
+    const mode = shared(KEEP_AWAKE) ?? "agents";
+    const on = this.caffeine != null;
+    return h_flex().id("sheet-keep-awake").size(26).flex_none().items_center().justify_center().rounded(7)
+      .text_color(on ? t.accent : mode === "off" ? t.dim : t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
+      .tooltip(AWAKE_LABELS[mode]).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        setShared(KEEP_AWAKE, AWAKE_MODES[(AWAKE_MODES.indexOf(mode) + 1) % AWAKE_MODES.length]);
+        this.keepAwake(cx);
+      })
+      .child(svg("mods/sheet-side/coffee.svg").size(15).when(mode === "off", el => el.opacity(0.5)));
+  }
+
   footer(t, narrow) {
     const machine = spaces().find(s => s.active)?.machine ?? null;
     const label = machine ?? "This computer";
@@ -118,7 +176,7 @@ export default class SheetSide extends View {
         .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(openMachines)
         .child(icon(machine ? "server" : "monitor", 15))
         .child(div().min_w(0).truncate().child(label)).child(icon("chevron-down", 13)))
-      .child(settings);
+      .child(h_flex().flex_none().gap(2).items_center().when(window()?.platform === "macos", el => el.child(this.awakeButton(t))).child(settings));
   }
 
   revealSpace() {
@@ -143,7 +201,7 @@ export default class SheetSide extends View {
         setShared(BEFORE_RAIL, body.active);
         select("spaces");
       }
-      return this.fit(div().w_full().h(0));
+      return this.fit(div().w_full().h(0), root);
     }
     const before = shared(BEFORE_RAIL);
     if (before) {
@@ -156,17 +214,61 @@ export default class SheetSide extends View {
       return h_flex().id(`sheet-switch-${id}`).h(24).px(7).flex_none().items_center().rounded(6)
         .text_size(12).text_color(on ? t.foreground : t.muted).when(on, el => el.bg(t.selected).font_medium())
         .hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => select(id)).child(TABS[id]);
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => select(id)).child(TABS[id])
+        .when(id === "activity" && unreadCount() > 0, el => el.child(div().ml(4).px(4).rounded(6).bg(t.accent).text_color(t.solid_foreground ?? t.background).text_size(10).child(String(unreadCount()))));
     };
-    return this.fit(v_flex().w_full().pb(2)
+    return this.fit(v_flex().w_full().flex_none().pb(2)
       .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
       .child(h_flex().h(30).mt(searchRow ? 4 : 0).px(8).gap(2).items_center()
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden().children(ids.map(tab)))
-        .when(body?.active === "spaces", el => el.child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new")).size(24)))));
+        .when(body?.active === "spaces", el => el.child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new")).size(24)))), root);
+  }
+
+  // HERDR 한국어 판: 활동 탭입니다(props {part: "activity"}). 끝난 턴 · 오류 · 승인 기다림을 새 것부터 보이고, 누르면 그 대화로 갑니다.
+  // 이 탭이 보이면 모두 읽음으로 합니다.
+  activityList(t, root) {
+    const items = shared(ACTIVITY) ?? [];
+    const seen = shared(ACTIVITY_SEEN) ?? 0;
+    const shown = findNode(root, "panel-body")?.active === "activity" && !findNode(root, SIDEBAR.id)?.hidden;
+    if (shown && unreadCount() > 0) setShared(ACTIVITY_SEEN, Date.now());
+    const mark = { done: ["✓", t.done ?? t.dim], error: ["✗", t.ansi1], ask: ["●", t.blocked] };
+    // 대화 목록(chat mod 의 when)과 같은 글입니다: just now · 5m ago · 3h ago · 12-17.
+    const ago = at => {
+      const sec = Math.max(0, Math.floor((Date.now() - at) / 1000));
+      if (sec < 60) return "just now";
+      if (sec < 3600) return `${Math.floor(sec / 60)}m ago`;
+      if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
+      const d = new Date(at);
+      return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    };
+    const raw = text => `\u2060${text ?? ""}`;
+    return v_flex().size_full().min_h(0).text_size(12.5)
+      .child(h_flex().h(28).flex_none().px(12).items_center().justify_between().text_size(11.5).text_color(t.dim)
+        .child(div().child("Activity"))
+        .when(items.length > 0, el => el.child(div().id("activity-clear").px(6).rounded(5).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+          .on_click(() => setShared(ACTIVITY, [])).child("Clear"))))
+      .when(!items.length, el => el.child(div().px(14).py(4).text_size(12).text_color(t.dim).child("Finished turns and approvals show up here.")))
+      .child(v_flex().id("sheet-activity").flex_1().min_h(0).px(6).overflow_y_scrollbar().mode("hover").children(items.map(x => {
+        const [m, color] = mark[x.kind] ?? mark.done;
+        const unread = !x.read && x.at > seen;
+        return h_flex().id(`act-${x.id}`).px(6).py(4).gap(8).items_start().rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
+          .on_click(() => {
+            if (x.pane) run("pane.focus", { pane: x.pane });
+            setShared(ACTIVITY, (shared(ACTIVITY) ?? []).map(y => (y.id === x.id ? { ...y, read: true } : y)));
+          })
+          .child(div().w(12).flex_none().text_color(color).child(m))
+          .child(v_flex().flex_1().min_w(0)
+            .child(div().truncate().when(unread, el => el.font_medium()).text_color(unread ? t.foreground : t.muted).child(raw(x.title)))
+            .when(Boolean(x.preview), el => el.child(div().truncate().text_size(11.5).text_color(t.dim).child(raw(x.preview)))))
+          .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(x.at)));
+      })));
   }
 
   // 내용 높이에 맞춰 이 mod 가 든 칸의 높이를 바꿉니다(layout.resize). 크기는 창 px 라 줌으로 나눕니다.
-  fit(el) {
+  // 칸 높이가 맞춘 값과 다르면(저장된 예전 크기 · 경계 끌기) 그릴 때 다시 맞춥니다.
+  fit(el, root) {
+    const node = this.node ? findNode(root, this.node) : null;
+    if (node && this.fitted != null && node.size?.px !== this.fitted) run("layout.resize", { id: this.node, px: this.fitted });
     return el.on_size_change(({ height }) => {
       const px = Math.ceil(height / (Number(settings().zoom) || 1));
       if (!this.node || px === this.fitted) return;
@@ -217,13 +319,33 @@ export default class SheetSide extends View {
         .on_click(() => run("mod.open", { name: "machine-add" })).child("Set up"));
   }
 
-  agentList(t, narrow) {
+  // HERDR 한국어 판: 간략히로 갈 때는 지금 칸 크기를 기억했다가, 자세히로 돌아올 때 되돌립니다.
+  toggleCompact(compact, root) {
+    if (!compact) setShared(AGENTS_SIZE, findNode(root, this.node)?.size ?? null);
+    else {
+      const size = shared(AGENTS_SIZE);
+      this.fitted = null;
+      if (this.node) run("layout.resize", { id: this.node, ...(size?.px ? { px: size.px } : { weight: size?.weight ?? 1 }) });
+    }
+    setShared(AGENTS_COMPACT, !compact);
+  }
+
+  agentList(t, narrow, root) {
     const grouped = groupedBySpace();
     const sort = this.button(t, "sheet-agent-sort", grouped ? "layers" : "clock",
       `Sort agents: ${grouped ? "Grouped by space" : "Priority"}`,
       () => openOverlay({ mod: "agents", kind: "popup", width: 200, height: 140, props: { sortMenu: true } }));
+    // HERDR 한국어 판: 간략히 보기는 에이전트를 아이콘 · 상태 점 칸(접힌 사이드바의 칸)으로 가로로 줄지어, 칸 높이를 그만큼 줄입니다.
+    const compact = Boolean(shared(AGENTS_COMPACT));
+    const fold = this.button(t, "sheet-agent-compact", compact ? "chevron-right" : "chevron-down", compact ? "Full view" : "Compact view",
+      () => this.toggleCompact(compact, root));
+    const tools = h_flex().flex_none().gap(1).items_center().child(sort).child(fold);
+    if (compact) return this.fit(v_flex().w_full().flex_none().text_size(13)
+      .when(!narrow, el => el.child(this.heading(t, this.agentsTitle(t)).mx(8).mt(6).child(tools)))
+      .child(h_flex().flex_none().flex_wrap().px(narrow ? 0 : 8).pb(6).gap(2).children(this.agents.rows(t, true))), root);
+    if (this.fitted != null) this.fitted = null;
     return v_flex().size_full().min_h(0).text_size(13)
-      .when(!narrow, el => el.child(this.heading(t, this.agentsTitle(t)).mx(8).mt(6).child(sort)))
+      .when(!narrow, el => el.child(this.heading(t, this.agentsTitle(t)).mx(8).mt(6).child(tools)))
       .when(!narrow && agents().length === 0, el => el.child(div().px(16).text_size(12).line_height("18px").text_color(t.dim)
         .tooltip("Older versions and agents inside tmux may not report it.")
         .child("Agents show up here once they report their status.")))
@@ -243,13 +365,24 @@ export default class SheetSide extends View {
     const width = node?.size?.px ?? DEFAULT_SIDEBAR_WIDTH;
     const narrow = !expanded(width);
     if (this.part === "top") rememberWidth(root, node);
+    // HERDR 한국어 판: 맨 위 줄(신호등 · 검색)과 맨 아래 줄(이 컴퓨터 · 설정)은 높이가 정해진 칸입니다.
+    // 끌어서 바뀐 높이가 저장돼 있으면(사이드바 경계를 끌 수 있던 레이아웃) 제 높이로 되돌립니다.
+    const fixed = { top: 46, foot: 32 }[this.part];
+    if (fixed) {
+      const id = partNode(root, this.part);
+      const now = id ? findNode(root, id)?.size?.px : undefined;
+      if (id && typeof now === "number" && now !== fixed) run("layout.resize", { id, px: fixed });
+    }
     switch (this.part) {
       case "top": return this.top(t, narrow, window()?.platform === "macos", width);
       case "switch":
         this.node = partNode(root, "switch");
         return this.switcher(t, narrow, window()?.platform === "macos", width, root);
       case "foot": return this.footer(t, narrow);
-      case "agents": return this.agents ? this.agentList(t, narrow) : div().size_full();
+      case "activity": return this.activityList(t, root);
+      case "agents":
+        this.node = partNode(root, "agents");
+        return this.agents ? this.agentList(t, narrow, root) : div().size_full();
       default: return this.spaces ? this.spaceList(t, narrow, window()?.platform === "macos", width) : div().size_full();
     }
   }

@@ -1767,6 +1767,18 @@ pub fn apply_theme(cx: &mut App) {
         }
         Err(e) => tracing::error!("theme did not map onto mod tokens: {e}"),
     }
+    // HERDR 한국어 판: gpui-kit 의 글자 크기 값(마크다운 코드 블록의 mono_md, 기본 글자 단계)은 고정 px 라 앱 확대 비율을 따르지 않았습니다.
+    // 그래서 확대를 줄이면 mod 가 px 로 정한 본문만 작아지고 코드 블록은 그대로라 차이가 커졌습니다. mod 의 px 처럼 확대 비율을 곱합니다.
+    let zoom = crate::settings::zoom();
+    let theme = gpui_base::Theme::global_mut(cx);
+    let mut typography = gpui_base::TypographyTokens::default();
+    for token in [&mut typography.xs, &mut typography.sm, &mut typography.md, &mut typography.lg, &mut typography.xl, &mut typography.mono_md] {
+        token.size = token.size * zoom;
+        token.line_height = token.line_height * zoom;
+    }
+    typography.sans = theme.tokens.typography.sans.clone();
+    typography.mono = theme.tokens.typography.mono.clone();
+    theme.tokens.typography = typography;
 }
 
 fn capabilities() -> Capabilities {

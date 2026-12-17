@@ -2,13 +2,14 @@
 // 지금 스페이스 폴더의 Claude 세션 · Codex 스레드를 묶음별로 보이고, 누르면 그 대화의 탭으로 갑니다.
 // Claude 묶음 · 보관은 VS Code Claude 확장이 둔 것을 그대로 읽기만 합니다.
 // 같은 클래스가 왼쪽 메뉴의 사용량 칸(props {panel: "usage"})도 그립니다. 사용량 칸이 따로 있는 레이아웃은 목록에 {usage: false} 를 줍니다.
-import { div, image } from "gpui-kit";
+import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Popup, InputState, Input } from "gpui-base";
 import { spaces, run, openOverlay, layout, home, focused, panes, setShared, shared, settings } from "herdr";
 import { when, raw } from "./common.js";
 import { saved, markMoving } from "./relay.js";
 import { coreReady } from "./roster.js";
-import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeUsage, claudeLogin, codexLogin, renameClaude, renameCodex, chatTargets, checkTargets, handOff, CONTINUE_IN } from "./sessions.js";
+import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAccount, activate, autoSwitch, setAutoSwitch } from "./accounts.js";
+import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeUsage, claudeLogin, codexLogin, renameClaude, renameCodex, chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv } from "./sessions.js";
 
 // 목록은 30초, 상태(점)는 4초마다 다시 읽습니다. 패널이 보일 때만 읽습니다.
 const LIST_MS = 30000;
@@ -17,6 +18,11 @@ const STATUS_MS = 4000;
 const ACCOUNT_MS = 300000;
 // 목록 · 사용량 칸이 같이 보일 때 계정을 두 번 읽지 않게, 읽은 값을 여기 둡니다: { at, accounts, usage }.
 const ACCOUNTS = "chat.accounts";
+// HERDR 한국어 판: Herdr 쪽 묶음입니다. VS Code(Claude) · Codex 앱의 묶음은 읽기만 하고, 여기 적은 것을 합쳐 보입니다.
+// { folders: { <폴더>: { claude: [이름], codex: [이름] } }, assign: { "<에이전트>:<id>": 묶음 이름 | null(묶음에서 뺌) } }
+const GROUPS = "chat.groups";
+// 왼쪽 메뉴 사용량 칸의 간략히 보기(에이전트마다 한 줄)입니다. 앱을 다시 켜도 남습니다.
+const USAGE_COMPACT = "chat.usage-compact";
 const DOT = { working: "⋯", blocked: "●", done: "✓", idle: "", error: "✗" };
 // 에이전트마다 이름 · 아이콘 · 색입니다. 색은 아이콘의 색(Claude 주황, Codex 파랑)이고, 두 에이전트를 한눈에 가르려고 씁니다.
 const AGENTS = {
@@ -114,16 +120,23 @@ export class SessionPanel {
 
   // 계정을 바꿉니다. 로그아웃하지 않고 브라우저에서 새로 로그인해 덮어쓰므로, 취소하면 지금 계정이 남습니다.
   // 이미 열린 대화는 시작할 때의 로그인으로 돌 수 있어, 새 계정은 새 대화부터 확실합니다.
-  switchAccount(kind, cx) {
+  // fresh 는 새로 추가하는 계정의 id 입니다(그 계정 폴더로 로그인하고, 성공하면 저장한 뒤 그 계정으로 바꿈).
+  switchAccount(kind, cx, fresh = null) {
     if (this.login[kind]?.cancel) return;
     cx.spawn(async cx => {
-      const flow = kind === "claude" ? claudeLogin() : codexLogin(url => cx.open_url(url));
+      const flow = kind === "claude" ? claudeLogin(fresh ?? undefined) : codexLogin(url => cx.open_url(url), fresh ?? undefined);
       const mine = { cancel: flow.cancel };
       this.login[kind] = mine;
       cx.notify();
       const r = await flow.done.catch(e => ({ ok: false, error: e?.message ?? String(e) }));
       if (this.login[kind] !== mine) return;
       this.login[kind] = r.error ? { error: r.error } : null;
+      if (fresh && r.ok) {
+        rememberAccount(kind, fresh);
+        await activate(kind, fresh).catch(e => { this.login[kind] = { error: String(e?.message ?? e) }; });
+      } else if (fresh) {
+        await removeAccount(kind, fresh).catch(() => {});
+      }
       if (r.ok) this.accountsLater(cx, true);
       cx.notify();
       if (r.error) {
@@ -271,14 +284,54 @@ export class SessionPanel {
       .child(entry(`menu-rename-${key}`, "Rename", cx => this.startRename(item, key, title, cx)))
       .child(entry(`menu-open-${key}`, "Open chat", cx => { this.menu = null; this.open(item, false); cx.notify(); }))
       .child(entry(`menu-duplicate-${key}`, "Duplicate", cx => this.duplicate(item, cx)))
+      .child(entry(`menu-terminal-${key}`, "Continue in terminal", cx => this.toTerminal(item, cx)))
+      .child(entry(`menu-group-${key}`, "Move to group…", cx => { this.groupPick = this.groupPick === key ? null : key; cx.notify(); }))
+      .when(this.groupPick === key, el => el.child(this.groupPicker(t, item, key)))
       .children(chatTargets(item.kind).map(k => entry(`menu-handoff-${k}-${key}`, CONTINUE_IN[k], cx => this.handOff(item, k, cx))));
+  }
+
+  // 묶음으로 옮기기의 고르는 칸입니다: 다른 묶음들 · 새 묶음 · 묶음에서 빼기.
+  groupPicker(t, item, key) {
+    const base = item.kind === "claude" ? this.claudeBase() : this.codexBase();
+    const { names, of } = this.groupsOf(item.kind, this.baseGroupNames(item.kind), base);
+    const now = of(item.id);
+    const pick = (id, label, action) => h_flex().id(id).h(26).pl(18).pr(10).items_center().rounded(6).cursor_pointer().text_size(12)
+      .hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(label);
+    return v_flex().id(`group-pick-${key}`).pt(2).border_t_1().border_color(t.border)
+      .children(names.filter(n => n !== now).map((n, i) => pick(`group-to-${key}-${i}`, raw(n), cx => this.moveToGroup(item, n, cx))))
+      .child(this.naming?.key === `new:${key}`
+        ? h_flex().h(28).pl(14).pr(4).items_center().on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.naming = null; cx.notify(); } })
+          .child(Input.new(this.naming.state).flex_1().h(24).text_size(12))
+        : pick(`group-new-${key}`, "New group…", cx => this.askName(`new:${key}`, "", (name, cx) => this.moveToGroup(item, name, cx), cx)))
+      .when(Boolean(now), el => el.child(pick(`group-out-${key}`, "Remove from group", cx => this.moveToGroup(item, null, cx))));
+  }
+
+  claudeBase() {
+    const m = new Map();
+    for (const g of this.claude?.vs?.groups ?? []) for (const id of g.sessionIds ?? []) m.set(id, g.name);
+    return m;
+  }
+
+  codexBase() {
+    const names = new Map((this.codex?.sections ?? []).map(sec => [sec.id, sec.name]));
+    return new Map((this.codex?.threads ?? []).filter(x => x.section && names.has(x.section)).map(x => [x.id, names.get(x.section)]));
   }
 
   // HERDR 한국어 판: 오른쪽 클릭 메뉴의 복제입니다. 같은 기록을 가진 새 대화(Claude --fork-session · Codex thread/fork)를
   // 지금 묶음의 새 탭으로 엽니다. 원래 대화는 그대로 두고, 이어 쓰면 두 대화가 따로 갈라집니다.
   duplicate(item, cx) {
     this.menu = null;
-    run("tab.new", { mod: "chat", name: item.title, props: { ...this.props(item), fork: true } });
+    const base = item.kind === "claude" ? this.claudeBase() : this.codexBase();
+    const group = this.groupsOf(item.kind, this.baseGroupNames(item.kind), base).of(item.id);
+    run("tab.new", { mod: "chat", name: item.title, props: { ...this.props(item), fork: true, ...(group ? { group } : {}) } });
+    cx.notify();
+  }
+
+  // 오른쪽 클릭 메뉴의 터미널에서 이어 하기입니다(sessions.js 의 terminalArgv).
+  toTerminal(item, cx) {
+    this.menu = null;
+    const argv = terminalArgv(item.kind, item.id);
+    if (argv) run("tab.new", { name: item.title, folder: this.folder, argv });
     cx.notify();
   }
 
@@ -299,6 +352,75 @@ export class SessionPanel {
         cx.notify();
       }
     });
+  }
+
+  // ---- 묶음(Herdr 쪽) ----
+
+  // 이 폴더 · 에이전트의 묶음 이름과 대화마다 소속을 돌려줍니다. base 는 VS Code · Codex 앱 쪽 소속(id → 이름)입니다.
+  groupsOf(kind, baseNames, base) {
+    const store = shared(GROUPS) ?? {};
+    const mine = store.folders?.[this.folder]?.[kind] ?? [];
+    const assign = store.assign ?? {};
+    const names = [...baseNames, ...mine.filter(n => !baseNames.includes(n))];
+    const of = id => (`${kind}:${id}` in assign ? assign[`${kind}:${id}`] : base.get(id) ?? null);
+    return { names, mine, of };
+  }
+
+  saveGroups(change) {
+    const store = JSON.parse(JSON.stringify(shared(GROUPS) ?? {}));
+    store.folders ??= {};
+    store.assign ??= {};
+    change(store);
+    setShared(GROUPS, store);
+  }
+
+  // 대화를 묶음으로 옮깁니다(name null 은 묶음에서 뺌). 새 이름이면 이 폴더의 Herdr 묶음으로 만듭니다.
+  moveToGroup(item, name, cx) {
+    this.saveGroups(store => {
+      store.assign[`${item.kind}:${item.id}`] = name;
+      if (name) {
+        const f = (store.folders[this.folder] ??= {});
+        const list = (f[item.kind] ??= []);
+        if (!list.includes(name) && !this.baseGroupNames(item.kind).includes(name)) list.push(name);
+      }
+    });
+    this.menu = null;
+    this.groupPick = null;
+    cx.notify();
+  }
+
+  baseGroupNames(kind) {
+    return kind === "claude" ? (this.claude?.vs?.groups ?? []).map(g => g.name) : (this.codex?.sections ?? []).map(sec => sec.name);
+  }
+
+  // Herdr 묶음의 이름을 바꾸거나(to) 지웁니다(to null, 그 묶음의 대화는 원래 소속으로 돌아감).
+  renameGroup(kind, from, to, cx) {
+    this.saveGroups(store => {
+      const f = (store.folders[this.folder] ??= {});
+      f[kind] = (f[kind] ?? []).flatMap(n => (n === from ? (to ? [to] : []) : [n]));
+      for (const [k, v] of Object.entries(store.assign)) if (k.startsWith(`${kind}:`) && v === from) {
+        if (to) store.assign[k] = to;
+        else delete store.assign[k];
+      }
+    });
+    this.menu = null;
+    cx.notify();
+  }
+
+  // 새 묶음 이름 · 묶음 이름 바꾸기 입력 칸입니다. done 은 입력한 이름을 받습니다.
+  askName(key, value, done, cx) {
+    const state = InputState.new({ value });
+    state.set_selected_range({ start: 0, end: value.length });
+    state.on("submit", (_e, cx) => {
+      const name = state.value().trim();
+      this.naming = null;
+      if (name) done(name, cx);
+      cx.notify();
+    });
+    state.on("blur", (_e, cx) => { if (this.naming?.state === state) { this.naming = null; cx.notify(); } });
+    this.naming = { key, state };
+    state.focus();
+    cx.notify();
   }
 
   toggle(key, cx) {
@@ -323,10 +445,18 @@ export class SessionPanel {
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(raw((this.folder ?? "").replace(home(), "~"))))
         .child(button("new-claude", "+ Claude", () => this.fresh("claude")))
         .child(button("new-codex", "+ Codex", () => this.fresh("codex")))
+        // HERDR 한국어 판: 새 git worktree(브랜치)를 만들어 그 스페이스에서 대화를 엽니다(worktree mod 의 대화 상자).
+        .child(button("new-worktree", "⑂", cx => { this.menu = this.menu === "worktree" ? null : "worktree"; cx.notify(); }))
         .child(button("reload", "↻", cx => this.refresh(cx, true))))
+      .when(this.menu === "worktree", el => el.child(v_flex().px(6).py(4).flex_none().border_b_1().border_color(t.border)
+        .children(["claude", "codex"].map(kind => h_flex().id(`wt-${kind}`).h(26).px(8).items_center().rounded(6).cursor_pointer().text_size(12)
+          .hover(s => s.bg(t.hover)).on_click((_e, cx) => {
+            this.menu = null;
+            openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: this.space()?.id, folder: this.folder, action: "new", chat: kind } });
+            cx.notify();
+          }).child(kind === "claude" ? "Claude in a new worktree" : "Codex in a new worktree")))))
       .when(Boolean(this.notice), el => el.child(div().px(12).py(6).flex_none().text_size(11.5).text_color(t.ansi1).child(this.notice)))
-      .child(v_flex().id("chat-sessions-list").flex_1().min_h(0).overflow_y_scrollbar().py(4).children(rows))
-      .when(this.showUsage && this.usage.claude.length + this.usage.codex.length > 0, el => el.child(this.usageView(t)));
+      .child(v_flex().id("chat-sessions-list").flex_1().min_h(0).overflow_y_scrollbar().py(4).children(rows));
   }
 
   // 왼쪽 메뉴의 사용량 칸입니다. 카드 높이에 맞춰 이 칸의 높이를 바꾸고(layout.resize), 읽은 값이 없으면 높이 0 으로 둡니다.
@@ -335,10 +465,12 @@ export class SessionPanel {
     const L = layout();
     const width = sidebarNode(L)?.size?.px;
     const folded = typeof width === "number" && width < 160;
-    const has = !folded && this.usage.claude.length + this.usage.codex.length > 0;
-    return (has ? this.usageView(t).w_full() : div().w_full().h(0)).on_size_change(({ height }) => {
+    const has = !folded && ["claude", "codex"].some(k => this.usage[k].length || this.accounts[k]?.none || this.login[k]);
+    const id = usageNode(L);
+    // 칸 높이가 카드 높이와 다르면(저장된 예전 크기 등) 다시 맞춥니다.
+    if (id && this.fitted != null && findId(L, id)?.size?.px !== this.fitted) run("layout.resize", { id, px: this.fitted });
+    return (has ? this.usageView(t, true).w_full() : div().w_full().h(0)).on_size_change(({ height }) => {
       const px = Math.ceil(height / (Number(settings().zoom) || 1));
-      const id = usageNode(L);
       if (!id || px === this.fitted) return;
       this.fitted = px;
       run("layout.resize", { id, px });
@@ -346,66 +478,191 @@ export class SessionPanel {
   }
 
   // 맨 아래에 에이전트마다 사용량 한도를 막대로 보입니다(쓴 비율과 초기화 시각).
-  usageView(t) {
+  // box 는 왼쪽 메뉴의 사용량 칸입니다. 머리 오른쪽 단추로 간략히 보기(에이전트마다 가장 많이 쓴 한도 한 줄)와 자세히 보기를 바꿉니다.
+  usageView(t, box = false, only = null) {
     const pad = n => String(n).padStart(2, "0");
     const stamp = ms => {
       const d = new Date(ms);
       return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
     };
+    // 80% 를 넘으면 노랑, 90% 를 넘으면 빨강입니다. 80% 는 안내 글의 "주간 80% 넘으면 다른 회사에 맡김" 기준과 같습니다.
+    const tone = (pct, base) => (pct >= 90 ? t.ansi1 : pct >= 80 ? t.ansi3 : base);
+    // 막대에 80% 눈금을 둡니다.
+    const bar = (pct, color, h) => div().w_full().h(h).rounded(2).bg(t.border).overflow_hidden().relative()
+      .child(div().h_full().w(`${Math.max(1, pct)}%`).bg(color))
+      .child(div().absolute().top(0).h_full().w(1).left("80%").bg(t.dim).opacity(0.6));
     const limit = (key, l, base) => {
       const pct = Math.max(0, Math.min(100, Math.round(l.percent)));
-      const color = pct >= 90 ? t.ansi1 : pct >= 75 ? t.ansi3 : base;
+      const color = tone(pct, base);
       return v_flex().id(`usage-${key}`).gap(3)
         .child(h_flex().gap(6).items_center().text_size(11)
           .child(div().flex_none().text_color(t.dim).child(l.label))
           .child(div().flex_1())
           .when(Boolean(l.resets), el => el.child(div().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(`Resets ${stamp(l.resets)}`)))
-          .child(div().flex_none().font_medium().child(`${pct}%`)))
-        .child(div().w_full().h(4).rounded(2).bg(t.border).overflow_hidden().child(div().h_full().w(`${Math.max(1, pct)}%`).bg(color)));
+          .child(div().flex_none().font_medium().when(pct >= 80, el => el.text_color(color)).child(`${pct}%`)))
+        .child(bar(pct, color, 4));
     };
     // 에이전트마다 칸을 나누고, 머리에 이름(에이전트 색)과 그 한도를 쓰는 계정 · 요금제를 적습니다.
+    // 왼쪽 메뉴의 사용량 칸(box)은 대화 목록이 안 보일 때도 계정을 바꿀 수 있게 머리에 계정 바꾸기 단추를 둡니다.
     const card = kind => {
-      const a = AGENTS[kind], who = whoText(this.accounts[kind]);
+      const a = AGENTS[kind], account = this.accounts[kind];
+      const who = box ? this.loginText(kind, account) : whoText(account);
       return v_flex().id(`usage-${kind}`).px(10).py(8).gap(6).rounded(8).border_1().border_color(t.border).bg(t.background)
         .child(h_flex().gap(6).items_center()
           .child(image(a.icon).size(14).flex_none())
           .child(div().flex_none().text_size(12).font_semibold().text_color(a.color).child(a.name))
-          .when(Boolean(who), el => el.child(div().flex_1()).child(div().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(who))))
+          .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(this.login[kind]?.error ? t.ansi1 : t.dim).when(Boolean(who), el => el.child(who)))
+          .when(box, el => el.child(this.loginLink(t, kind, account, "usage-"))))
         .children(this.usage[kind].map((l, i) => limit(`${kind}-${i}`, l, a.color)));
     };
-    return v_flex().id("chat-usage").flex_none().px(10).pt(8).pb(10).gap(8).border_t_1().border_color(t.border).bg(t.chrome)
-      .child(div().px(2).text_size(11).text_color(t.dim).child("Usage"))
-      .children(["claude", "codex"].filter(kind => this.usage[kind].length).map(card));
+    // 간략히 보기: 에이전트마다 아이콘 · 이름 · 가장 많이 쓴 한도의 막대 · 비율 · 한도 이름 한 줄입니다.
+    const line = kind => {
+      const a = AGENTS[kind];
+      const top = this.usage[kind].reduce((m, l) => (l.percent > (m?.percent ?? -1) ? l : m), null);
+      const pct = Math.max(0, Math.min(100, Math.round(top?.percent ?? 0)));
+      const color = tone(pct, a.color);
+      return h_flex().id(`usage-line-${kind}`).h(20).gap(6).items_center().text_size(11)
+        .tooltip(this.usage[kind].map(l => `${l.label} ${Math.round(l.percent)}%`).join(" · "))
+        .child(image(a.icon).size(13).flex_none())
+        .child(div().w(44).flex_none().truncate().text_color(a.color).font_semibold().child(a.name))
+        .child(div().flex_1().child(bar(pct, color, 4)))
+        .child(div().flex_none().font_medium().when(pct >= 80, el => el.text_color(color)).child(`${pct}%`))
+        .child(div().flex_none().text_size(10.5).text_color(t.dim).child(top?.label ?? ""));
+    };
+    // only 는 대화 목록 머리줄 아래에 그 에이전트 한도만 머리 없이 보일 때입니다.
+    if (only) {
+      return v_flex().id(`usage-inline-${only}`).px(12).pb(6).gap(5)
+        .children(this.usage[only].map((l, i) => limit(`${only}-${i}`, l, AGENTS[only].color)));
+    }
+    const compact = box && Boolean(shared(USAGE_COMPACT));
+    // 왼쪽 메뉴 칸은 로그인하지 않았거나 로그인 중인 에이전트도 카드로 보여 로그인 단추를 둡니다.
+    const kinds = ["claude", "codex"].filter(kind => this.usage[kind].length || (box && (this.accounts[kind]?.none || this.login[kind])));
+    const toggle = h_flex().id("usage-compact").size(20).flex_none().items_center().justify_center().rounded(5).cursor_pointer()
+      .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip(compact ? "Full view" : "Compact view")
+      .on_click((_e, cx) => { setShared(USAGE_COMPACT, !compact); cx.notify(); })
+      .child(svg(`mods/workspace-chrome/chevron-${compact ? "right" : "down"}.svg`).size(13));
+    return v_flex().id("chat-usage").flex_none().px(10).pt(compact ? 4 : 8).pb(compact ? 6 : 10).gap(compact ? 2 : 8).border_t_1().border_color(t.border).bg(t.chrome)
+      .child(h_flex().h(20).px(2).items_center().text_size(11).text_color(t.dim).child(div().flex_1().child("Usage")).when(box, el => el.child(toggle)))
+      .children(kinds.map(kind => (compact && this.usage[kind].length ? line(kind) : card(kind))));
   }
 
   // 에이전트 묶음의 머리줄입니다. 이름은 에이전트 색으로 적고, 오른쪽에 쓰는 계정과 요금제를 적습니다.
   // 둘째 묶음(Codex)은 위에 선을 그어 앞 묶음과 나눕니다.
   // 오른쪽 끝에는 계정 바꾸기(로그인 안 됐으면 로그인) 단추를 두고, 브라우저 로그인을 기다리는 동안은 취소 단추를 둡니다.
-  heading(t, kind, account, divided = false) {
-    const a = AGENTS[kind], who = whoText(account), login = this.login[kind];
-    const text = login?.cancel ? "Waiting for browser sign-in…" : login?.error ? raw(login.error) : who;
-    const tone = login?.error || (!login && account?.none) ? t.ansi1 : t.dim;
+  // 계정 바꾸기(로그인 안 됐으면 로그인) 단추입니다. 브라우저 로그인을 기다리는 동안은 취소 단추입니다.
+  // 대화 목록의 머리줄과 왼쪽 메뉴의 사용량 카드가 같이 씁니다. where 는 단추 id 를 가르는 글자입니다.
+  loginLink(t, kind, account, where = "") {
+    const login = this.login[kind];
     const link = (id, label, action) => h_flex().id(id).h(20).px(6).flex_none().items_center().rounded(5).cursor_pointer()
       .text_size(10.5).text_color(t.dim).border_1().border_color(t.border).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => action(cx)).child(label);
+    if (login?.cancel) return link(`login-cancel-${where}${kind}`, "Cancel", cx => this.cancelLogin(kind, cx));
+    if (account?.none && !savedAccounts(kind).length) return link(`login-${where}${kind}`, "Log in", cx => this.switchAccount(kind, cx));
+    const key = `acct:${kind}`;
+    const button = link(`login-${where}${kind}`, "Switch account", cx => {
+      this.menu = this.menu === key ? null : key;
+      if (this.menu) this.readAccounts(kind, cx);
+      cx.notify();
+    });
+    return Popup.new(`acct-pop-${where}${kind}`, button).anchor("top_right").when(this.menu === key, el => el.content(this.accountMenu(t, kind)));
+  }
+
+  // HERDR 한국어 판: 계정 메뉴입니다(계정 바꾸기 단추). 기본 계정 · 추가한 계정 가운데 지금 계정을 고르고(새 대화부터 씀),
+  // 계정 추가(새 계정 폴더로 브라우저 로그인) · 지우기 · 지금 계정 다시 로그인 · 한도 때 자동 전환을 둡니다.
+  accountMenu(t, kind) {
+    const info = this.acctInfo?.[kind] ?? {};
+    const now = activeAccount(kind);
+    const ids = [null, ...savedAccounts(kind).map(a => a.id)];
+    // 이메일 · 요금제를 아직 못 읽었으면 순서 이름입니다(짧은 틀 번역이 다른 글을 바꾸지 않게 언어별로 씀).
+    const name = (id, i) => whoText(info[id ?? "default"]) ?? (id ? raw(settings().language === "ko" ? `계정 ${i}` : `Account ${i}`) : "Default account");
+    const item = (id, label, action, extra = null) => h_flex().id(id).h(28).px(10).gap(8).items_center().rounded(6).cursor_pointer().text_size(12.5)
+      .hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(div().flex_1().min_w(0).truncate().child(label))
+      .when(Boolean(extra), el => el.child(extra));
+    return v_flex().id(`acct-menu-${kind}`).w(240).p(4).rounded(8).border_1().border_color(t.border).bg(t.popover).text_color(t.foreground)
+      .on_mouse_down_out((_e, cx) => { if (this.menu === `acct:${kind}`) { this.menu = null; cx.notify(); } })
+      .children(ids.map((id, i) => item(`acct-${kind}-${id ?? "default"}`, h_flex().gap(6).child(div().w(10).flex_none().child(raw((id ?? null) === now ? "✓" : ""))).child(div().min_w(0).truncate().child(name(id, i))), cx => {
+        this.menu = null;
+        cx.spawn(async cx => {
+          try { await activate(kind, id); } catch (e) { this.login[kind] = { error: String(e?.message ?? e) }; }
+          this.accountsLater(cx, true);
+          cx.notify();
+        });
+        cx.notify();
+      }, id ? h_flex().id(`acct-x-${kind}-${id}`).px(4).rounded(4).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground))
+        .tooltip("Remove account").on_click((_e, cx) => {
+          cx.stop_propagation();
+          this.menu = null;
+          cx.spawn(async cx => { await removeAccount(kind, id).catch(() => {}); this.accountsLater(cx, true); cx.notify(); });
+        }).child("✕") : null)))
+      .child(div().h(1).my(3).bg(t.border))
+      .child(item(`acct-add-${kind}`, "Add account…", cx => {
+        this.menu = null;
+        cx.spawn(async cx => {
+          try { this.switchAccount(kind, cx, await createAccount(kind)); } catch (e) { this.login[kind] = { error: String(e?.message ?? e) }; cx.notify(); }
+        });
+      }))
+      .child(item(`acct-relogin-${kind}`, "Log in again", cx => { this.menu = null; this.switchAccount(kind, cx); }))
+      .child(item(`acct-auto-${kind}`, "Switch accounts at limits", cx => { setAutoSwitch(!autoSwitch()); cx.notify(); }, div().flex_none().child(raw(autoSwitch() ? "☑" : "☐"))));
+  }
+
+  // 계정 메뉴를 열 때 계정마다 이메일 · 요금제를 읽습니다(모델을 부르지 않음).
+  readAccounts(kind, cx) {
+    this.acctInfo ??= {};
+    this.acctInfo[kind] ??= {};
+    for (const id of [null, ...savedAccounts(kind).map(a => a.id)]) {
+      (kind === "claude" ? claudeAccount(id) : codexAccount(id))
+        .then(a => { this.acctInfo[kind][id ?? "default"] = a; cx.notify(); }, () => {});
+    }
+  }
+
+  // 계정 칸의 글입니다: 로그인 기다리는 중 · 오류 · 계정과 요금제.
+  loginText(kind, account) {
+    const login = this.login[kind];
+    return login?.cancel ? "Waiting for browser sign-in…" : login?.error ? raw(login.error) : whoText(account);
+  }
+
+  heading(t, kind, account, divided = false) {
+    const a = AGENTS[kind], login = this.login[kind];
+    const text = this.loginText(kind, account);
+    const tone = login?.error || (!login && account?.none) ? t.ansi1 : t.dim;
     return h_flex().px(12).pt(10).pb(5).gap(6).items_center()
       .when(divided, el => el.mt(8).border_t_1().border_color(t.border).pt(12))
       .child(image(a.icon).size(15).flex_none())
       .child(div().flex_none().text_size(12.5).font_semibold().text_color(a.color).child(a.name))
       .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(tone).when(Boolean(text), el => el.child(text)))
-      .child(login?.cancel ? link(`login-cancel-${kind}`, "Cancel", cx => this.cancelLogin(kind, cx))
-        : link(`login-${kind}`, account?.none ? "Log in" : "Switch account", cx => this.switchAccount(kind, cx)));
+      .child(this.loginLink(t, kind, account));
   }
 
-  group(t, key, label, items, collapsed, raw_label = false) {
-    if (!items.length) return [];
+  // HERDR 한국어 판: 대화 목록의 에이전트 머리줄 바로 아래에 그 에이전트의 사용량 한도를 막대로 보입니다(계정 · 사용량 · 계정 바꾸기를 한 자리에).
+  // 레이아웃이 사용량 칸을 따로 두면(목록에 usage: false) 보이지 않습니다.
+  usageRows(t, kind) {
+    if (!this.showUsage || !this.usage[kind].length) return [];
+    return [this.usageView(t, false, kind)];
+  }
+
+  // herdr 는 Herdr 에서 만든 묶음의 에이전트(claude · codex)입니다. 그 묶음은 비어도 보이고, 머리를 오른쪽 클릭해 이름 바꾸기 · 지우기를 합니다.
+  group(t, key, label, items, collapsed, raw_label = false, herdr = null) {
+    if (!items.length && !herdr) return [];
     const closed = this.collapsed.get(key) ?? collapsed;
+    if (this.naming?.key === `group:${key}`) {
+      return [h_flex().id(`group-${key}`).h(26).px(8).items_center()
+        .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.naming = null; cx.notify(); } })
+        .child(Input.new(this.naming.state).flex_1().h(22).text_size(11.5))];
+    }
     const head = h_flex().id(`group-${key}`).h(24).px(12).gap(6).items_center().cursor_pointer().text_size(11.5).text_color(t.dim)
       .hover(s => s.text_color(t.foreground)).on_click((_e, cx) => this.toggle(key, cx))
+      .when(Boolean(herdr), el => el.on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu = `group:${key}`; cx.notify(); }))
       .child(div().w(10).flex_none().child(closed ? "▸" : "▾"))
       .child(div().flex_1().min_w(0).truncate().child(raw_label ? raw(label) : label))
       .child(div().flex_none().child(String(items.length)));
-    return [head, ...(closed ? [] : items.map(item => this.row(t, item)))];
+    const entry = (id, text, action) => h_flex().id(id).h(28).px(10).items_center().rounded(6).cursor_pointer().text_size(12.5)
+      .hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(text);
+    const menu = () => v_flex().id(`gmenu-${key}`).w(170).p(4).rounded(8).border_1().border_color(t.border).bg(t.popover).text_color(t.foreground)
+      .on_mouse_down_out((_e, cx) => { if (this.menu === `group:${key}`) { this.menu = null; cx.notify(); } })
+      .child(entry(`grename-${key}`, "Rename group", cx => { this.menu = null; this.askName(`group:${key}`, label, (name, cx) => this.renameGroup(herdr, label, name, cx), cx); }))
+      .child(entry(`gdelete-${key}`, "Delete group", cx => this.renameGroup(herdr, label, null, cx)));
+    const top = herdr ? Popup.new(`gpop-${key}`, head).anchor("top_right").when(this.menu === `group:${key}`, el => el.content(menu())) : head;
+    return [top, ...(closed ? [] : items.map(item => this.row(t, item)))];
   }
 
   row(t, item) {
@@ -456,11 +713,15 @@ export class SessionPanel {
     const byId = new Map(list.map(x => [x.id, { ...x, unread: vs.unread.includes(x.id) }]));
     const hidden = new Set(vs.hidden);
     const grouped = new Set();
-    const rows = [this.heading(t, "claude", this.accounts.claude)];
-    for (const g of vs.groups) {
-      const items = (g.sessionIds ?? []).map(id => byId.get(id)).filter(x => x && !hidden.has(x.id));
+    const rows = [this.heading(t, "claude", this.accounts.claude), ...this.usageRows(t, "claude")];
+    // VS Code 묶음 뒤에 Herdr 묶음을 둡니다. Herdr 에서 옮긴 대화는 그 묶음에 보입니다(VS Code 화면에는 그대로).
+    const { names, mine, of } = this.groupsOf("claude", vs.groups.map(g => g.name), this.claudeBase());
+    for (const name of names) {
+      const g = vs.groups.find(x => x.name === name);
+      const ordered = [...(g?.sessionIds ?? []), ...list.map(x => x.id)];
+      const items = [...new Set(ordered)].filter(id => of(id) === name).map(id => byId.get(id)).filter(x => x && !hidden.has(x.id));
       for (const x of items) grouped.add(x.id);
-      rows.push(...this.group(t, `claude-${g.id}`, g.name, items, Boolean(g.collapsed), true));
+      rows.push(...this.group(t, g ? `claude-${g.id}` : `claude-h-${name}`, name, items, Boolean(g?.collapsed), true, !g && mine.includes(name) ? "claude" : null));
     }
     const rest = list.filter(x => !grouped.has(x.id) && !hidden.has(x.id)).map(x => byId.get(x.id));
     rows.push(...this.group(t, "claude-ungrouped", "Ungrouped", rest, false));
@@ -471,11 +732,16 @@ export class SessionPanel {
 
   codexRows(t) {
     const { threads, sections } = this.codex ?? { threads: [], sections: [] };
-    const rows = [this.heading(t, "codex", this.accounts.codex, true)];
+    const rows = [this.heading(t, "codex", this.accounts.codex, true), ...this.usageRows(t, "codex")];
     const live = threads.filter(x => !x.archived);
     rows.push(...this.group(t, "codex-pinned", "Pinned", live.filter(x => x.pinned), false));
-    for (const s of sections) rows.push(...this.group(t, `codex-${s.id}`, s.name, live.filter(x => !x.pinned && x.section === s.id), false, true));
-    rows.push(...this.group(t, "codex-ungrouped", "Ungrouped", live.filter(x => !x.pinned && !sections.some(s => s.id === x.section)), false));
+    // Codex 앱 묶음 뒤에 Herdr 묶음을 둡니다.
+    const { names, mine, of } = this.groupsOf("codex", sections.map(sec => sec.name), this.codexBase());
+    for (const name of names) {
+      const sec = sections.find(x => x.name === name);
+      rows.push(...this.group(t, sec ? `codex-${sec.id}` : `codex-h-${name}`, name, live.filter(x => !x.pinned && of(x.id) === name), false, true, !sec && mine.includes(name) ? "codex" : null));
+    }
+    rows.push(...this.group(t, "codex-ungrouped", "Ungrouped", live.filter(x => !x.pinned && !of(x.id)), false));
     rows.push(...this.group(t, "codex-archived", "Archived", threads.filter(x => x.archived), true));
     if (rows.length === 1) rows.push(div().px(12).py(4).text_size(11.5).text_color(t.dim).child("No previous conversations in this folder"));
     return rows;
@@ -523,6 +789,17 @@ function sidebarNode(n) {
   if (n.id === "sidebar") return n;
   for (const child of n.children ?? []) {
     const found = sidebarNode(child);
+    if (found) return found;
+  }
+  return null;
+}
+
+// 레이아웃에서 id 로 칸을 찾습니다.
+function findId(n, id) {
+  if (!n || typeof n !== "object") return null;
+  if (n.id === id) return n;
+  for (const child of n.children ?? []) {
+    const found = findId(child, id);
     if (found) return found;
   }
   return null;

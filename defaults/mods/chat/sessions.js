@@ -9,6 +9,7 @@
 // 계정 바꾸기(claudeLogin · codexLogin)만 로그인을 씁니다. 로그아웃하지 않고 새 로그인으로 덮어써서, 취소하면 지금 계정이 남습니다.
 import { exec, hc, home, appHome, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors } from "herdr";
 import { firstLine } from "./common.js";
+import { withAccount } from "./accounts.js";
 
 const VSCODE_DB = () => `${home()}/Library/Application Support/Code/User/globalStorage/state.vscdb`;
 
@@ -163,8 +164,10 @@ function plan(word) {
 }
 
 // Claude 가 쓰는 로그인입니다. { email, plan } 또는 { none: true }(로그인 안 됨)입니다.
-export async function claudeAccount() {
-  const r = await exec("claude", ["auth", "status", "--json"], { timeout: 20000 });
+// HERDR 한국어 판: id 는 계정(accounts.js)입니다. 안 주면 지금 계정입니다.
+export async function claudeAccount(id) {
+  const [cmd, ...args] = withAccount("claude", ["claude", "auth", "status", "--json"], id);
+  const r = await exec(cmd, args, { timeout: 20000 });
   const d = JSON.parse(r.stdout || "{}");
   if (!d.loggedIn) return { none: true };
   if (d.authMethod && !d.email) return { email: null, plan: d.apiKeySource ? "API key" : d.authMethod };
@@ -173,21 +176,22 @@ export async function claudeAccount() {
 
 // Claude 계정의 사용량 한도(주간 · 모델별 주간 · 5시간)입니다. claude 를 잠깐 띄워 get_usage 로 묻습니다.
 // 돌려주는 것: [{label, percent, resets(ms)}]. API 키 로그인처럼 한도가 없으면 [] 입니다.
-export async function claudeUsage() {
-  return (await claudeFacts()).usage;
+export async function claudeUsage(id) {
+  return (await claudeFacts(id)).usage;
 }
 
 // HERDR 한국어 판: Claude 의 사용량 한도와 모델 목록입니다. initialize 의 답에 모델 목록(이름 · 설명)이 옵니다(모델을 부르지 않음).
-// 돌려주는 것: { usage: [{ label, percent, resets }], models: [{ value, label, description, isDefault }] }
-export async function claudeFacts() {
+// 돌려주는 것: { usage: [{ label, percent, resets }], models: [{ value, label, description, isDefault, efforts }] }
+export async function claudeFacts(id) {
   let models = [];
-  const usage = await claudeLimits(list => { models = list; });
+  const usage = await claudeLimits(list => { models = list; }, id);
   return { usage, models };
 }
 
-async function claudeLimits(onModels) {
+async function claudeLimits(onModels, id) {
   const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"];
-  const pid = startProcess("claude", args, { cwd: home() });
+  const [cmd, ...rest] = withAccount("claude", ["claude", ...args], id);
+  const pid = startProcess(cmd, rest, { cwd: home() });
   try {
     writeProcess(pid, JSON.stringify({ type: "control_request", request_id: "init", request: { subtype: "initialize" } }));
     writeProcess(pid, JSON.stringify({ type: "control_request", request_id: "usage", request: { subtype: "get_usage" } }));
@@ -199,6 +203,8 @@ async function claudeLimits(onModels) {
       if (m.type === "control_response" && m.response?.request_id === "init") {
         onModels((m.response.response?.models ?? []).map(x => ({
           value: x.value, label: x.displayName ?? x.value, description: x.description ?? "", isDefault: x.value === "default",
+          // 그 모델이 받는 추론 수준입니다(--effort 값). 비어 있으면 수준을 고를 수 없는 모델입니다.
+          efforts: x.supportedEffortLevels ?? [],
         })));
         continue;
       }
@@ -226,8 +232,9 @@ async function claudeLimits(onModels) {
 }
 
 // Codex 가 쓰는 로그인과 사용량 한도입니다. 앱 서버를 잠깐 띄워 account/read · account/rateLimits/read 로 묻습니다(모델을 부르지 않아 사용량이 들지 않습니다).
-export async function codexAccount() {
-  const pid = startProcess("codex", ["app-server"], { cwd: home() });
+export async function codexAccount(id) {
+  const [cmd, ...rest] = withAccount("codex", ["codex", "app-server"], id);
+  const pid = startProcess(cmd, rest, { cwd: home() });
   try {
     writeProcess(pid, JSON.stringify({ id: 1, method: "initialize", params: { clientInfo: { name: "herdr", title: "Herdr", version: "1" }, capabilities: null } }));
     writeProcess(pid, JSON.stringify({ method: "initialized" }));
@@ -250,6 +257,8 @@ export async function codexAccount() {
       } else if (m.id === 4) {
         models = (m.result?.data ?? []).filter(x => !x.hidden).map(x => ({
           value: x.model, label: x.displayName ?? x.model, description: x.description ?? "", isDefault: Boolean(x.isDefault),
+          // 그 모델이 받는 추론 수준(-c model_reasoning_effort 값)과 기본 수준입니다.
+          efforts: (x.supportedReasoningEfforts ?? []).map(e => e.reasoningEffort).filter(Boolean), defaultEffort: x.defaultReasoningEffort ?? null,
         }));
       }
     }
@@ -371,8 +380,9 @@ export async function renameCodex(id, name) {
 
 // Claude 계정 바꾸기입니다. claude auth login 이 브라우저를 열고, 브라우저에서 로그인을 마치면 끝납니다.
 // 돌려주는 것: { done: Promise<{ ok, error }>, cancel() }. 취소하면 { ok: false, error: null } 입니다.
-export function claudeLogin() {
-  const pid = startProcess("claude", ["auth", "login"], { cwd: home() });
+export function claudeLogin(id) {
+  const [cmd, ...rest] = withAccount("claude", ["claude", "auth", "login"], id);
+  const pid = startProcess(cmd, rest, { cwd: home() });
   let canceled = false;
   const done = (async () => {
     let said = "";
@@ -394,8 +404,9 @@ export function claudeLogin() {
 
 // Codex 계정 바꾸기입니다. 앱 서버에 account/login/start 를 보내 받은 주소를 open(url) 으로 브라우저에 열고,
 // account/login/completed 를 기다립니다. 돌려주는 것은 claudeLogin 과 같습니다.
-export function codexLogin(open) {
-  const pid = startProcess("codex", ["app-server"], { cwd: home() });
+export function codexLogin(open, id) {
+  const [cmd, ...rest] = withAccount("codex", ["codex", "app-server"], id);
+  const pid = startProcess(cmd, rest, { cwd: home() });
   let canceled = false, loginId = null;
   const done = (async () => {
     try {
@@ -441,4 +452,13 @@ function codexLimits(rl) {
     percent: w.usedPercent,
     resets: w.resetsAt ? w.resetsAt * 1000 : null,
   }));
+}
+
+// HERDR 한국어 판: 대화를 터미널에서 이어 갑니다. 같은 기록의 사본을 대화형 CLI 로 새 터미널 탭에 엽니다(원래 대화는 그대로).
+// Claude 는 claude --resume <id> --fork-session, Codex 는 codex fork <id> 입니다. Gemini 는 사본을 여는 명령이 없어 null 입니다.
+export function terminalArgv(kind, id) {
+  if (!id) return null;
+  if (kind === "claude") return ["claude", "--resume", id, "--fork-session"];
+  if (kind === "codex") return ["codex", "fork", id];
+  return null;
 }

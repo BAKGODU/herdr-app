@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, shared, setShared, hc, run } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -48,6 +48,8 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
 
 function location() {
   const space = spaces().find((s) => s.active), f = focused();
+  // HERDR 한국어 판: 대화 탭 · 명령 팔레트가 폴더를 정해 새 탭으로 연 검토 화면은 그 폴더를 봅니다(props.folder).
+  if (props()?.folder) return { cwd: props().folder, on: space?.machine ?? null };
   const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
   const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
   return { cwd: pane?.cwd || f?.cwd || space?.folder, on };
@@ -86,6 +88,24 @@ function diffRows(lines) {
     if (kind === " ") { old++; return { kind, number: next++, text: untab(line.slice(1)) || " " }; }
     return { kind: "", text: line };
   });
+}
+
+// HERDR 한국어 판: diff 줄 메모입니다. 레포 맨 위 폴더별로 shared.json 의 review.notes 에 둡니다:
+// { <레포>: [{ id, path, number, kind("+" 추가 · "-" 지움 · " " 그대로), text(그 줄), note, sent(보낸 적 있음) }] }.
+// "에이전트에게 보내기" 는 해결하지 않은 메모를 줄 위치째 한 질문으로 묶어 열린 대화(hc send)나 새 대화로 보냅니다.
+const NOTES = "review.notes";
+const KIND_KO = { "+": "추가된 줄", "-": "지운 줄", " ": "그대로인 줄" };
+
+function reviewPrompt(notes) {
+  return [
+    "아래는 변경 사항(git diff)에 단 검토 메모입니다. 메모마다 확인하고 고쳐 주세요. 다 고치면 메모 번호마다 무엇을 바꿨는지 알려 주세요.",
+    "",
+    ...notes.flatMap((n, i) => [
+      `${i + 1}. ${n.path}:${n.number} (${KIND_KO[n.kind] ?? "줄"})`,
+      `   \`${String(n.text).trim().slice(0, 300)}\``,
+      `   메모: ${n.note}`,
+    ]),
+  ].join("\n");
 }
 
 export default class Changes extends View {
@@ -285,11 +305,96 @@ export default class Changes extends View {
 
   gutter(size) { return Math.ceil(this.gutterChars * charWidth(size)) + 2; }
 
-  diffRow({ kind, number, text }, t, size) {
+  notes() {
+    return this.root ? (shared(NOTES) ?? {})[this.root] ?? [] : [];
+  }
+
+  setNotes(list) {
+    if (!this.root) return;
+    setShared(NOTES, { ...(shared(NOTES) ?? {}), [this.root]: list });
+  }
+
+  // diff 줄을 누르면 그 줄에 다는 메모 입력 줄을 엽니다(diff 아래). 이미 메모가 있으면 그 글로 엽니다.
+  startNote(row, cx) {
+    if (!this.open || row.number === undefined || row.kind === "@") return;
+    const old = this.notes().find(n => n.path === this.open && n.number === row.number && n.kind === row.kind);
+    const state = InputState.new({ placeholder: "Note for this line", value: old?.note ?? "" });
+    state.on("submit", (_e, cx) => this.saveNote(cx));
+    this.noting = { path: this.open, number: row.number, kind: row.kind, text: row.text, state, id: old?.id ?? null };
+    state.focus();
+    cx.notify();
+  }
+
+  saveNote(cx) {
+    const n = this.noting;
+    if (!n) return;
+    const note = n.state.value().trim();
+    const rest = this.notes().filter(x => x.id !== n.id);
+    this.setNotes(note ? [...rest, { id: n.id ?? `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`, path: n.path, number: n.number, kind: n.kind, text: n.text, note, sent: false }] : rest);
+    this.noting = null;
+    cx.notify();
+  }
+
+  // 받을 곳: 열린 대화 탭(중계 이름이 있는 것)과 새 Claude · Codex 대화입니다.
+  targets() {
+    const relays = shared("chat.relays") ?? {};
+    const open = panes().filter(p => p.mod === "chat" && relays[p.pane]?.name)
+      .map(p => ({ id: p.pane, label: p.title || p.name || relays[p.pane].name, relay: relays[p.pane].name }));
+    return [...open, { id: "new-claude", label: "New Claude chat", agent: "claude" }, { id: "new-codex", label: "New Codex chat", agent: "codex" }];
+  }
+
+  sendNotes(target, cx) {
+    const list = this.notes();
+    if (!list.length) return;
+    const prompt = reviewPrompt(list);
+    this.sendPick = false;
+    if (target.relay) {
+      hc(["send", target.relay, prompt]).then(r => { if (r.code !== 0) this.note = `Send failed: ${(r.stderr || r.stdout).trim()}`; cx.notify(); }, e => { this.note = `Send failed: ${e}`; cx.notify(); });
+      run("pane.focus", { pane: target.id });
+    } else {
+      run("tab.new", { mod: "chat", name: target.agent === "codex" ? "Codex" : "Claude", folder: this.root, group: true, props: { agent: target.agent, folder: this.root, task: prompt } });
+    }
+    this.setNotes(list.map(n => ({ ...n, sent: true })));
+    cx.notify();
+  }
+
+  // 메모 입력 줄과 메모 목록 · 보내기입니다(커밋 칸 위).
+  notesView(t) {
+    const list = this.notes();
+    const btn = (id, label, action, strong = false) => div().id(id).h(22).px(8).flex().flex_none().items_center().rounded(6).cursor_pointer().text_size(11.5)
+      .border_1().border_color(strong ? t.accent : t.border).text_color(strong ? t.accent : t.foreground).hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(label);
+    const n = this.noting;
+    return v_flex().flex_none().border_t(1).border_color(t.border)
+      .when(Boolean(n), el => el.child(h_flex().p(8).gap(8).items_center()
+        .child(div().flex_none().max_w(220).truncate().text_size(11.5).text_color(t.dim).child(`${n.path}:${n.number}`))
+        .child(div().flex_1().min_w(0).h(28).px(8).flex().items_center().rounded(7).border_1().border_color(t.accent)
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(n.state).h_full().text_size(12)))
+        .child(btn("note-save", "Save", cx => this.saveNote(cx), true))
+        .child(btn("note-cancel", "Cancel", cx => { this.noting = null; cx.notify(); }))))
+      .when(list.length > 0, el => el.child(v_flex().px(10).py(6).gap(4)
+        .child(h_flex().gap(8).items_center().text_size(11.5).text_color(t.dim)
+          .child(div().font_medium().child("Notes")).child(div().child(String(list.length))).child(div().flex_1())
+          .child(btn("notes-send", "Send to agent", cx => { this.sendPick = !this.sendPick; cx.notify(); }, true)))
+        .when(Boolean(this.sendPick), el => el.child(v_flex().p(4).rounded(7).border_1().border_color(t.border).bg(t.popover ?? t.background)
+          .children(this.targets().map(tg => div().id(`send-${tg.id}`).h(26).px(8).flex().items_center().rounded(6).cursor_pointer().text_size(12)
+            .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.sendNotes(tg, cx)).child(tg.label)))))
+        .child(v_flex().id("notes-list").max_h(160).overflow_y_scroll().gap(2).children(list.map(x => h_flex().id(`note-${x.id}`).gap(8).items_start().py(2)
+          .child(div().flex_none().max_w(200).truncate().text_size(11).text_color(t.dim).cursor_pointer()
+            .on_click((_e, cx) => { if (this.open !== x.path) this.pick(x.path, cx); }).child(`${x.path}:${x.number}`))
+          .child(div().flex_1().min_w(0).text_size(12).child(x.note))
+          .when(Boolean(x.sent), el => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child("Sent")))
+          .child(btn(`note-done-${x.id}`, "Resolve", cx => { this.setNotes(this.notes().filter(y => y.id !== x.id)); cx.notify(); })))))));
+  }
+
+  diffRow(row, t, size, marked) {
+    const { kind, number, text } = row;
     const height = rowHeight(size);
     if (kind === "@") return div().w_full().px(12).h(height).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text);
-    return h_flex().w_full().h(height).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
-      .child(div().w(this.gutter(size)).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
+    // HERDR 한국어 판: 줄을 누르면 그 줄에 메모를 답니다. 메모가 있는 줄은 번호 앞에 ● 를 둡니다.
+    return h_flex().id(`row-${kind}${number}`).w_full().h(height).flex_none().gap(10).cursor_pointer().when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
+      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.startNote(row, cx))
+      .child(div().w(this.gutter(size) + 10).flex_none().text_right().text_color(marked ? t.accent : t.dim).child(number === undefined ? "" : `${marked ? "● " : ""}${number}`))
       .child(div().flex_1().min_w(0).truncate().child(text));
   }
 
@@ -299,6 +404,7 @@ export default class Changes extends View {
     const t = theme(), size = settings().font_size, add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
     const enabled = Boolean(this.message.trim() && this.root && !this.busy && !this.loading);
     const bare = props()?.bare === true;
+    const marks = new Set(this.notes().filter(n => n.path === this.open).map(n => `${n.kind}${n.number}`));
     return v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .track_focus(this.handle)
@@ -325,10 +431,11 @@ export default class Changes extends View {
       .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
         .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
           .child(div().w_full().min_w(Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 20)).h_full().child(v_virtual_list("changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
-            (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full())))
+            (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size, marks.has(`${row.kind}${row.number}`)))).size_full())))
         .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0())
         .when(!this.open && this.files.length > 0, (e) => e.child(div().absolute().top(6).px(12).text_size(11).text_color(t.dim).child("Select a file to view its changes"))))
       .when(Boolean(this.note), (e) => e.child(div().px(10).pb(8).text_size(11).text_color(t.ansi1).child(this.note)))
+      .child(this.notesView(t))
       .child(h_flex().flex_none().p(10).gap(8).border_t(1).border_color(t.border)
         .child(div().id("commit-message").flex_1().min_w(0).h(32).px(10).flex().items_center().rounded(8).border_1().border_color(this.typing ? t.accent : t.border).cursor_text().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.input).h_full().text_size(12).text_color(t.foreground)))
         .child(div().id("commit").h(32).px(14).flex().items_center().rounded(8).bg(enabled ? t.solid : t.raised).text_color(enabled ? t.solid_foreground : t.dim).text_size(12).when(enabled, (e) => e.cursor_pointer()).on_click((_e, cx) => this.commit(cx)).child(this.busy ? "Committing…" : "Commit")));

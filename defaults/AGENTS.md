@@ -820,7 +820,8 @@ The main ones:
 - Panes: `pane.split {direction: "right" | "down", pane?, argv? | mod?, props?, even?}` (a new
   terminal, or a mod pane; with a mod, `even: true` gives every pane in that row or column the same share), `pane.close {pane?}`,
   `pane.zoom {pane?}`, `pane.focus {pane | terminal}`, `pane.go {direction}`,
-  `pane.drag {pane?}` (a pane header's group tab press: dropped on another pane's header
+  `pane.to_tab {pane?}` (moves the pane out of its tab into a new tab right after it, and
+  shows it; fails for a tab's only pane), `pane.drag {pane?}` (a pane header's group tab press: dropped on another pane's header
   or middle, it joins that pane's group; on an edge, it moves beside that pane's group;
   on an edge of its own pane, it leaves its group there), `pane.drop_at {pane?, after?}`
   (while dragging, the group tab the pointer is over and its side; released on a

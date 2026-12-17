@@ -2,9 +2,10 @@
 // 한 줄에 JSON-RPC 한 건("jsonrpc" 필드 없음)을 주고받습니다. 승인은 서버가 보내는 요청(item/*/requestApproval)에 답합니다.
 // codex 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess } from "herdr";
-import { fence, relative, firstLine } from "./common.js";
+import { fence, relative, firstLine, limitResetFromText, looksLimited } from "./common.js";
 import { launch, connect, end, moving } from "./relay.js";
 import { hcGuide } from "./roster.js";
+import { activeAccount } from "./accounts.js";
 
 // 권한 모드입니다. 모드마다 샌드박스와 승인 정책을 정하고, 다음 턴부터 적용합니다.
 // 이름 · 설명은 codex 의 권한 메뉴(Read Only · Default · Full Access)를 따릅니다.
@@ -62,6 +63,8 @@ export class Codex {
     const token = this.token = {};
     let relay = null;
     try {
+      // HERDR 한국어 판: Codex 는 ~/.codex 의 로그인 파일을 쓰므로 계정은 띄울 때의 지금 계정입니다(accounts.js).
+      this.account = activeAccount("codex");
       relay = await launch("codex", ["codex", "app-server"], this.folder);
     } catch (e) {
       this.ui.notice(`No terminal address: ${e?.message ?? e}`, "dim");
@@ -120,6 +123,11 @@ export class Codex {
         await this.call("initialize", { clientInfo: { name: "herdr", title: "Herdr", version: "1" }, capabilities: null });
         this.notify("initialized");
       }
+      // HERDR 한국어 판: 입력 칸의 / 목록에 쓸 스킬입니다. Codex 는 $스킬 꼴로 넣습니다. 못 읽어도 대화는 그대로 엽니다.
+      this.call("skills/list", { cwds: [this.folder] }).then(s => {
+        this.commands = (s.data ?? []).flatMap(e => e.skills ?? []).filter(k => k.enabled !== false)
+          .map(k => ({ name: k.name, description: k.description ?? "", hint: "", prefix: "$" }));
+      }, () => {});
       const r = await this.call("model/list", {});
       const models = (r.data ?? []).filter(m => !m.hidden).map(m => ({
         value: m.model, label: m.displayName ?? m.model, description: m.description ?? "", isDefault: m.isDefault,
@@ -147,10 +155,11 @@ export class Codex {
 
   async openThread(thread) {
     const rules = { cwd: this.folder, approvalPolicy: this.rules.policy, sandbox: this.rules.sandbox, ...(this.model ? { model: this.model } : {}), ...this.guide() };
-    const from = this.forkFrom;
+    const from = this.forkFrom, upTo = this.forkAt;
     this.forkFrom = null;
+    this.forkAt = null;
     const r = from
-      ? await this.call("thread/fork", { threadId: from, ...rules, excludeTurns: true })
+      ? await this.call("thread/fork", { threadId: from, ...rules, excludeTurns: true, ...(upTo ? { lastTurnId: upTo } : {}) })
       : thread
         ? await this.call("thread/resume", { threadId: thread, ...rules, excludeTurns: true })
         : await this.call("thread/start", rules);
@@ -370,7 +379,7 @@ export class Codex {
         return;
       case "item/started":
       case "item/completed":
-        return this.item(p.item ?? {}, m.method === "item/completed");
+        return this.item(p.item ?? {}, m.method === "item/completed", p.turnId ?? this.turn);
       case "item/agentMessage/delta": {
         const t = this.entry(p.itemId, () => ({ kind: "assistant", text: "" }));
         t.text += p.delta ?? "";
@@ -393,7 +402,24 @@ export class Codex {
         return this.completeTurn(p.turn ?? {});
       }
       case "error":
-        if (!p.willRetry) this.ui.notice(p.error?.message ?? "error", "error");
+        if (!p.willRetry) {
+          const text = p.error?.message ?? "error";
+          this.ui.notice(text, "error");
+          // HERDR 한국어 판: 한도에 걸려 멈췄으면 초기화 시각(오류 글 · 마지막 한도 알림)을 화면에 넘깁니다(그 뒤 자동으로 이어 함).
+          const info = JSON.stringify(p.error?.codexErrorInfo ?? "");
+          if (/usageLimit|rateLimit/i.test(info) || looksLimited(text)) this.ui.limited?.(limitResetFromText(text) ?? this.limitReset ?? null);
+        }
+        return;
+      // 한도 알림입니다. 다 쓴 한도의 초기화 시각(초)을 기억합니다.
+      case "account/rateLimits/updated": {
+        const r = p.rateLimits ?? {};
+        const full = [r.primary, r.secondary].filter(x => x && x.usedPercent >= 100 && typeof x.resetsAt === "number");
+        this.limitReset = full.length ? Math.max(...full.map(x => x.resetsAt)) * 1000 : null;
+        return;
+      }
+      // HERDR 한국어 판: 계획이 바뀌었습니다. 단계마다 글 · 상태(pending · inProgress · completed)를 입력 칸 위 계획 칸에 넘깁니다.
+      case "turn/plan/updated":
+        this.ui.plan?.((p.plan ?? []).map(s => ({ text: s.step ?? "", status: s.status === "inProgress" ? "in_progress" : s.status ?? "pending" })));
         return;
       case "thread/tokenUsage/updated": {
         // 마지막 요청이 쓴 토큰(입력 + 출력)을 모델의 문맥 창에 견줍니다.
@@ -432,7 +458,7 @@ export class Codex {
   }
 
   // 항목 하나(명령 · 파일 변경 · 메시지 …)를 대화 항목으로 옮깁니다. 시작과 끝에 한 번씩 옵니다.
-  item(item, completed) {
+  item(item, completed, turn = null) {
     const rel = p => relative(p, this.folder);
     switch (item.type) {
       // 하위 에이전트를 띄우거나(started) 끝낸(completed) 기록입니다. 에이전트마다 한 줄을 두고, 띄울 때 고른 모델을 붙입니다.
@@ -440,7 +466,7 @@ export class Codex {
         const id = item.agentThreadId ?? item.id;
         let t = this.agents.get(id);
         if (!t) {
-          t = this.ui.add({ ...tool("Agent", (item.agentPath ?? "").split("/").pop() || "", ""), name: "agent" });
+          t = this.ui.add({ ...tool("Agent", (item.agentPath ?? "").split("/").pop() || "", ""), name: "agent", thread: id });
           this.agents.set(id, t);
         }
         this.spawned = true;
@@ -452,6 +478,8 @@ export class Codex {
       case "agentMessage": {
         const t = this.entry(item.id, () => ({ kind: "assistant", text: "" }));
         if (completed && item.text) t.text = item.text;
+        // HERDR 한국어 판: 이 답이 든 턴 id 입니다. 그 답에서 갈래 칠 때 thread/fork 의 lastTurnId 로 넘깁니다.
+        if (turn) t.at = turn;
         return;
       }
       case "plan": {
@@ -541,9 +569,10 @@ export class Codex {
   }
 
   // fork 면 이어 가지 않고 같은 기록의 새 스레드(thread/fork)를 엽니다(대화 목록의 복제).
-  async resume(id, cx, fork = false) {
+  async resume(id, cx, fork = false, at = null) {
     if (fork) {
       this.forkFrom = id;
+      this.forkAt = at;
       if (this.pid === null) await this.start(cx, null);
       else {
         await this.ready;
@@ -559,6 +588,23 @@ export class Codex {
     this.load(r.thread?.turns ?? []);
     this.defaults();
     this.ui.relayed(this.saved());
+  }
+
+  // HERDR 한국어 판: 하위 에이전트 기록의 단계입니다: [{ kind: "tool" | "text", text }]. 하위 스레드를 thread/read 로 읽습니다.
+  async subagentLog(t) {
+    if (!t.thread) return null;
+    const r = await this.call("thread/read", { threadId: t.thread, includeTurns: true }).catch(() => null);
+    const steps = [];
+    for (const turn of r?.thread?.turns ?? []) {
+      for (const it of turn.items ?? []) {
+        if (it.type === "agentMessage" && it.text) steps.push({ kind: "text", text: it.text });
+        else if (it.type === "commandExecution") steps.push({ kind: "tool", text: `Run ${firstLine(unwrap(it.command ?? ""))}` });
+        else if (it.type === "fileChange") steps.push({ kind: "tool", text: `Edit ${(it.changes ?? []).map(c => c.path).join(", ")}` });
+        else if (it.type === "mcpToolCall") steps.push({ kind: "tool", text: `${it.server ?? ""}.${it.tool ?? ""}` });
+        else if (it.type === "webSearch") steps.push({ kind: "tool", text: `Search ${it.query ?? ""}` });
+      }
+    }
+    return steps.slice(-80);
   }
 
   async read(id) {
@@ -578,7 +624,7 @@ export class Codex {
           const pictures = (item.content ?? []).filter(c => c.type === "image").length;
           if (text || images.length || pictures) this.ui.add({ kind: "user", text, images, pictures });
         } else {
-          this.item(item, true);
+          this.item(item, true, turn.id);
         }
       }
     }

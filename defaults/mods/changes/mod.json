@@ -1,1 +1,6 @@
-{ "place": "none" }
+{
+  "place": "none",
+  "palette": [
+    { "title": "Review changes", "command": "tab.new", "args": { "mod": "changes", "name": "Review", "group": true }, "group": "Git", "words": "diff review notes changes git commit" }
+  ]
+}

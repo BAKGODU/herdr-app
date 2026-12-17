@@ -412,6 +412,10 @@ export class Gemini {
 
   update(u) {
     switch (u.sessionUpdate) {
+      // HERDR 한국어 판: 입력 칸의 / 목록에 쓸 명령입니다.
+      case "available_commands_update":
+        this.commands = (u.availableCommands ?? []).map(c => ({ name: c.name, description: c.description ?? "", hint: c.input?.hint ?? "", prefix: "/" }));
+        return;
       // 이어 열 때 gemini 가 다시 보내는 사용자 글입니다.
       // 붙인 파일 · hc 안내의 내용은 빼고 사용자가 쓴 글만 둡니다.
       case "user_message_chunk": {
@@ -440,6 +444,7 @@ export class Gemini {
         const text = (u.entries ?? []).map(e => `${e.status === "completed" ? "☑" : "☐"} ${e.content ?? ""}`).join("\n");
         if (this.plan) this.plan.text = text;
         else this.plan = this.ui.add({ kind: "assistant", text });
+        this.ui.plan?.((u.entries ?? []).map(e => ({ text: e.content ?? "", status: e.status ?? "pending" })));
         this.stream = null;
         return;
       }
