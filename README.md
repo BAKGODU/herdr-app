@@ -116,6 +116,8 @@
 | 대화 탭(Claude · Codex · Gemini), 대화 목록 · 사용량 | [docs/chat-ko.md](docs/chat-ko.md) |
 | 언어 서버(정의 이동 · 오류 표시), 코드 색 | [docs/lsp-ko.md](docs/lsp-ko.md) |
 | 화면 번역(사전 · 점검 · 본가 따라잡기) | [docs/i18n-ko.md](docs/i18n-ko.md) |
+| 본가에서 바꾼 것 · 커밋 기록 | [docs/herdr/README.md](docs/herdr/README.md) |
+| Orca 에서 참고한 것 | [docs/orca/README.md](docs/orca/README.md) |
 
 <br>
 

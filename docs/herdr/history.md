@@ -1,0 +1,429 @@
+# 한국어 판 커밋 기록
+
+본가 `herdrdev/herdr-app` 의 `master` 와 갈라진 `3b155aa`(2026-12-12) 뒤의 커밋입니다(합치기 커밋 제외).<br>
+`python3 -I scripts/herdr-history.py > docs/herdr/history.md` 로 다시 만듭니다.
+
+<br>
+<br>
+
+## 2026-12-17
+
+- **`f68e505` fix(tabs): 한 줄 탭 레이아웃에서 탭 줄이 두 줄이 되던 것 고침, 창 밖으로 끌 때 새 창 자리 미리보기**
+  - src/window/detached.rs: 한 줄 탭 레이아웃이면 떼어 낸 창에서 되돌린 탭을 메인 창의 초점 그룹에 넣음(전에는 따로 탭이 되어 탭 줄이 두 줄)
+  - src/window/detached.rs: 켤 때 한 줄 탭 레이아웃이면 스페이스의 나누지 않은 탭을 첫 탭의 그룹에 합침
+  - src/window/pane_drag.rs: 떼어 낸 창의 탭을 메인 창의 붙을 자리 없는 곳에 놓으면 한 줄 탭이면 초점 창 그룹에 넣고 그 창을 강조색 상자로 보임
+  - src/window/pane_drag.rs: 떼어 낸 창의 탭을 어느 창에도 안 놓으면 그 창을 놓은 자리로 옮김(전에는 메인 창으로 되돌림)
+  - src/window/pane_drag.rs · defaults/mods/sheet-tabs/main.js: 보이는 탭도 끌어 창 밖으로 뗄 수 있게 함(전에는 보이지 않는 탭만 끌림), 스페이스의 하나뿐인 탭은 끌지 않음
+  - src/window/drag_ghost.rs: 창 밖으로 끄는 동안 새 창이 열릴 자리에 반투명 창을 띄워 포인터를 따라가게 함(macOS)
+  - src/window/pane_drag.rs: 끌기 안내 글 삭제, 창 밖으로 충분히 나가면 끄는 창 테두리만 강조
+  - defaults/mods/sheet-tabs/main.js · defaults/mods/menu/main.js: 한 줄 탭 레이아웃에서 새 탭으로 칸 · 새 탭으로 열기 메뉴를 두지 않음
+  - src/window.rs: panes() 에 one_row 추가, 한 줄 탭 시험 추가
+  - defaults/i18n/ko.json · scripts/i18n/ko.samples.txt: 지운 안내 글 번역 삭제
+  - api/herdr.d.ts · defaults/herdr.d.ts · defaults/AGENTS.md · README.md: 바뀐 동작 설명
+- **`5771e62` fix(vendor): move a window and pass the pointer through on macOS**
+  - vendor/gpui-pre-macos/src/window.rs: G14 를 setFrameTopLeftPoint · setIgnoresMouseEvents 로 구현(M12, 자리는 창을 열 때와 같은 주 화면 기준)
+  - vendor/PATCHES.md: M12 기록
+- **`76ab0e0` fix(vendor): let a window move and pass the pointer through**
+  - vendor/gpui-pre/src/platform.rs · vendor/gpui-pre/src/window.rs: macOS 의 창 옮기기(set_origin) · 포인터 통과(set_ignores_mouse_events) 추가(G14, 다른 플랫폼은 아무 일 안 함)
+  - vendor/PATCHES.md: G14 기록
+- **`67ae6d8` fix(chat): 승인 카드가 안 보이던 것, 대화 목록에서 다시 연 대화가 권한 모드를 잃던 것 고침**
+  - defaults/mods/chat/main.js: 승인 카드의 거부 사유 칸을 그리는 중이 아니라 승인 요청을 받을 때 만듦(그리는 중 InputState.new 가 거절돼 승인 단추 · 작업 시계가 안 그려짐)
+  - defaults/mods/sheet-side/main.js: 스페이스 거르기 칸을 init 에서 만들어 둠(같은 이유로 거르기를 열면 왼쪽 메뉴가 굳음)
+  - defaults/mods/chat/relay.js · defaults/mods/chat/main.js: 대화(세션)마다 마지막 모델 · 권한 모드 · 추론 수준을 chat.session-prefs 에 두고 대화 목록에서 연 대화에 되살림(전에는 창 id 로만 기억해 Manual 로 열림)
+  - src/mods/render_tests.rs: 승인 카드 · 스페이스 거르기 칸을 그리는 시험 추가, 시험 감싸기에서 herdr 모듈을 쓸 수 있게 함
+  - scripts/chat-prefs.test.ts · package.json: 대화별 설정 기억 시험 추가
+  - docs/chat-ko.md: 대화별 설정 기억 설명
+- **`a33d15c` feat(detached): 떼어 낸 창의 탭을 끌어 메인 창에 다시 넣기, 떼어 낸 창 맨 위 줄 삭제**
+  - src/window/pane_drag.rs: 떼어 낸 탭의 창은 창이 하나여도 끌기 시작(전에는 메인 창의 고른 탭 · 창 둘 이상만 끌려 떼어 낸 창에서 끌 수 없었음)
+  - src/window.rs: 떼어 낸 창 머리의 pane.drag 는 그 창에서 누른 자리를 씀
+  - src/window/pane_drag.rs · src/window/detached.rs: 떼어 낸 창에서 끄는 탭이 메인 창 위면 메인 창이 들어갈 자리(창 가장자리 · 창 머리)를 보이고, 붙을 자리가 없으면 탭으로 들어간다고 안내
+  - src/window/pane_drag.rs: 놓으면 창 가장자리는 나눠 붙이고(merge_tab), 창 머리는 그 그룹에 넣고(join_tab), 그 밖은 메인 창의 탭으로 되돌림
+  - src/window.rs · src/window/detached.rs: 메인 창 내용의 화면 위치 · 크기를 그릴 때마다 기억(main_origin · main_size, content_origin)
+  - src/window/detached.rs: 떼어 낸 창 맨 위의 탭 이름 · 되돌리기 줄 삭제
+  - src/window.rs: 메인 창으로 끌어 넣기 시험 추가
+  - defaults/i18n/ko.json · scripts/i18n/ko.samples.txt: 새 안내 글 번역, 지운 줄의 번역 삭제
+  - defaults/AGENTS.md · README.md: 끌어서 다시 넣는 방법 설명
+- **`53aaf33` fix(detached): 떼어 낸 창을 누르면 메인 창도 같은 탭을 그려 입력이 사라지고 화면이 흔들리던 문제 해결, 끌기 안내 · 되돌리기 추가**
+  - src/window.rs: 메인 창 그리기 첫머리에서 떼어 낸 탭을 메인 창 밖으로 되돌림(그 창의 mod 를 누르면 focus_pane 이 그 탭을 고른 탭으로 만들어, 두 창이 한 대화 화면을 번갈아 끝없이 다시 그렸음)
+  - src/window.rs · src/window/detached.rs: 떼어 낸 창에서 온 sync 는 메인 창에서 하고, 그 창에서는 메인 창 틀에 초점을 주지 않음(on_main · on_main_later · detached_tab_of)
+  - src/window/pane_drag.rs · src/window/detached.rs: 끄는 포인터가 창 밖으로 나가면 창 테두리와 놓았을 때 일(새 창으로 열기 · 메인 창으로 되돌리기 · 더 끌기) 안내, 떼어 낸 창도 끌기 움직임 추적
+  - src/window/detached.rs: 떼어 낸 창 맨 위에 탭 이름과 메인 창으로 되돌리기 단추
+  - defaults/mods/sheet-tabs/main.js: 메인 탭 줄에 떼어 낸 탭 칩(↗, 누르면 그 창을 앞으로, ⤶ · 오른쪽 클릭으로 되돌리기)
+  - defaults/mods/menu/main.js: 떼어 낸 탭의 창 메뉴에 메인 창으로 되돌리기
+  - src/window.rs · src/window/pane_drag.rs: 떼어 낸 창 입력 · 창 밖 끌기 안내 시험 추가
+  - defaults/i18n/ko.json · scripts/i18n/ko.samples.txt: 새 글 번역
+  - defaults/AGENTS.md · README.md: 되돌리는 방법 · 끌기 안내 설명
+- **`2c349b5` feat: 탭을 새 윈도우로 떼기 · 닫은 탭 다시 열기 · 예약 자동화 · PR/CI 연동 등 작업 보호와 편의 기능 추가**
+  - src/window.rs · src/window/detached.rs · src/model.rs · src/mirror.rs · src/window/pane_drag.rs · src/window/pane_size.rs: 탭 · 창을 윈도우 밖으로 끌거나 tab.detach · pane.detach 로 새 OS 윈도우에 열고, 닫으면 메인으로 되돌리며 다시 켤 때 자리 복원
+  - src/window.rs: 사람이 닫을 때 도는 프로그램 · 일하는 대화가 있으면 확인, 닫은 탭 · 창 최근 20개를 tab.reopen(⌘⇧T)으로 다시 열기
+  - src/window.rs · src/terminal.rs: 0 아닌 코드로 끝난 프로그램 알림과 다시 시작, 빈 스페이스 안내 카드, terminal.clear · terminal.reset
+  - src/window.rs · src/settings.rs: 알림 종류별 끄기(alerts), 스페이스 알림 끄기(space.mute), 같은 알림 5초 몰림 억제
+  - src/notify_access.rs · Cargo.toml · Cargo.lock · THIRD-PARTY-NOTICES: macOS 가 알림을 막았으면 앱 안 토스트로 대신 보이고 한 번 안내, app.notification_settings 추가
+  - src/terminal.rs · src/window.rs · src/settings.rs: 30분 넘게 안 보인 터미널의 화면 기록을 내려놓고 다시 보일 때 코어에서 다시 받기(rest_terminals_after)
+  - src/persist.rs · src/mods.rs: 파일 · 폴더 fsync, shared.json · view.json 등을 1시간마다 data/backups 에 5벌 백업
+  - src/diag.rs · src/main.rs: logs/herdr-app.log 회전 로그, panic 기록과 다음 실행 안내, 5초 넘는 UI 멈춤 기록
+  - src/window.rs: 코어 재연결 간격을 1초부터 30초까지 늘리고 세 번 실패하면 알림
+  - src/links.rs · src/terminal.rs · src/window.rs: 웹 · 메일 밖 링크와 실행 파일은 열기 전에 확인, app.open_link 추가
+  - src/mods.rs: 직접 넣은 mod 의 mod.json permissions(exec · network · files · clipboard) 적용, 모르는 이름은 check 에서 거부
+  - src/mods.rs · src/keys.rs · defaults/herdr.d.ts · api/herdr.d.ts: mod API translate() · defaultKeys() 추가
+  - src/window.rs · defaults/keys.json · defaults/keys.macos.json · src/keys/shipped: 빠른 터미널 terminal.quick(⌘⌥A), ⌘⇧T · Ctrl+Tab 기본 키
+  - src/update.rs · scripts/install-macos · defaults/frame/settings/pages/updates.js: 소스 빌드 판의 소스 폴더 · 커밋 기록, 새 커밋 확인 · 받아서 다시 빌드
+  - defaults/frame/settings: 설정 검색, 단축키 화면(녹화 · 겹침 확인 · 기본값으로), 알림 권한 안내, 직접 넣은 mod 권한 목록
+  - defaults/mods/tab-switcher: Ctrl+Tab 최근 창 목록
+  - defaults/mods/automations · defaults/mods/sheet-side/automations.js: 예약 자동화(매일 · 평일 · 매주 · N시간, 놓친 실행은 12시간 안이면 따라잡기)
+  - defaults/mods/changes/review.js: 브랜치의 PR(gh) · MR(glab)과 CI 상태, 만들기, 실패 로그를 대화 탭에 넘기기
+  - defaults/mods/chat: 쓰던 글 · 대기열 저장, 끊긴 턴 이어 하기, 복사 · 코드 복사 · 출력 전체 보기, 파일 경로 열기, ⌘F 찾기, 앞 기록 더 불러오기, 거부 이유 보내기
+  - defaults/mods/chat: 새 대화 기본 권한 모드와 적용 시점 안내, 맡긴 일(hc 하위 터미널) 알림 · 결과 읽기, 날짜 · 모델별 사용량 통계
+  - defaults/mods/sheet-side: 활동 탭 거르기 · 오른쪽 클릭 · 지우기 되돌리기, 스페이스 정렬 · 고정 · 거르기, 알림 끈 스페이스 표시
+  - defaults/mods/menu · defaults/mods/sheet-tabs · defaults/frame/palette: 터미널 오른쪽 클릭 메뉴, 새 창으로 옮기기 · 되돌리기, 스페이스 알림 끄기, 팔레트 항목
+  - defaults/mods/worktree: 지울 때 무시 파일 · 분리된 HEAD 커밋 경고, 만들 때 시작 기준 · .worktreeinclude 복사 · 믿을 때만 도는 설정 스크립트
+  - defaults/mods/changes/main.js: diff 줄 누르기를 가상 목록의 on_item_click 으로 옮겨 그릴 때마다 나던 오류 해결
+  - defaults/i18n/ko.json · scripts/i18n: 새 화면 글 번역, 조립 예시 · 무시 목록 보완
+  - defaults/AGENTS.md · src/commands.rs · src/SKILL.md · src/control.rs · docs/commands.md: 새 명령 · 설정 · 동작 안내, herdr-app shot 의 떼어 낸 윈도우 찍기
+  - README.md · docs/chat-ko.md: 새 기능 설명
+  - scripts/*.test.ts · tests · src 시험 · package.json: 새 기능 시험 추가
+- **`c290353` feat(tabs): 창의 탭을 끌어 맨 위 줄의 새 탭으로 칸에 놓으면 새 탭으로 엶**
+  - defaults/mods/sheet-tabs/main.js: 창을 끄는 동안 맨 위 줄 오른쪽에 새 탭으로 칸(그 탭에 창이 둘 이상일 때만)
+  - src/window.rs · src/window/pane_drag.rs: pane.drop_at 의 new_tab, 탭 줄에서 놓으면 그 창을 떼어 새 탭으로 열고 보임
+  - src/commands.rs · defaults/AGENTS.md · docs/commands.md: pane.drop_at 의 new_tab 인자 설명
+  - src/window.rs: 새 탭으로 칸에 놓는 창 시험 추가
+  - defaults/i18n/ko.json: 새 탭으로 번역
+  - README.md 반영
+- **`17c3806` fix(test): 스크립트 시험 2건을 한국어 판 동작에 맞춤**
+  - defaults/mods/new-menu/main.js: 에이전트 설치 확인에 실패해 아는 것이 없으면 대화 줄을 두지 않음
+  - scripts/tabs.test.ts: 탭이 하나면 탭 줄에 그리지 않으므로 넘침 측정 시험을 탭 둘로
+- **`ce7f614` feat(chat): 계정 여러 개 · 되감기 · 보내기 대기열 · 변경 사항 검토 메모, 사용량을 대화 탭으로 합침**
+  - defaults/layouts/main.json: 사용량 칸을 빼고 대화 탭으로 합침, 활동 탭 추가, 사이드바 · 탭 칸 경계 고정, 에이전트 칸 최소 높이 40
+  - defaults/mods/chat/panel.js: 에이전트 머리줄 아래 사용량 막대(80% 눈금), 계정 메뉴(고르기 · 추가 · 지우기 · 다시 로그인 · 자동 전환), Herdr 묶음 만들기 · 옮기기 · 이름 바꾸기 · 지우기, 터미널에서 이어 하기, ⑂ worktree 대화
+  - defaults/mods/chat/accounts.js: 새 파일, Claude 는 계정마다 CLAUDE_CONFIG_DIR, Codex 는 ~/.codex/auth.json 바꿔 끼우기
+  - defaults/mods/chat/checkpoints.js: 새 파일, 질문마다 임시 인덱스로 작업 폴더를 refs/herdr/checkpoints 에 찍고 되돌림
+  - defaults/mods/chat/main.js: 보내기 대기열(Enter 대기, ⌘Enter 지금 턴), @ 파일 · / 명령 목록, ↑↓ 지난 질문, 답에서 갈래 치기, 되감기(파일 포함), 계획 판, 턴별 바뀐 파일 · 검토 링크, 한도 풀리면 이어 하기 · 다음 계정으로 바꾸기, 하위 에이전트 기록, 활동 기록
+  - defaults/mods/chat/claude.js: 기록 줄 uuid 로 갈래 치기 · 되감기(--resume-session-at), rate_limit_event 한도, initialize 명령 목록, TodoWrite 계획, 하위 에이전트 기록 읽기, 계정 폴더로 띄우기
+  - defaults/mods/chat/codex.js: thread/fork 의 lastTurnId 로 갈래 치기, skills/list 명령 목록, turn/plan/updated 계획, 한도 오류 · rateLimits, 하위 스레드 기록 읽기
+  - defaults/mods/chat/gemini.js: available_commands_update 명령 목록, plan 계획
+  - defaults/mods/chat/common.js: 한도 오류 글에서 풀리는 시각 읽기
+  - defaults/mods/chat/sessions.js: 계정마다 계정 · 사용량 · 로그인 읽기, 모델별 추론 수준 목록, 터미널 이어 하기 명령
+  - defaults/mods/chat/roster.js: 안내 글에 모델별 추론 수준 · 넘기는 꼴, 새 worktree 에서 일하는 <에이전트>-work-wt 템플릿
+  - defaults/mods/sheet-side/main.js · coffee.svg: 활동 탭 · 안 읽음 수 · Dock 배지, 일하는 동안 잠자기 막기 단추, 에이전트 간략히 보기, 맨 위 · 맨 아래 줄 높이 고정
+  - defaults/mods/sheet-side/agents.js: 하위 에이전트 줄에 부모 아이콘 · 추론 수준, 누르면 그 기록을 펼침, 간략히 보기의 +N
+  - defaults/mods/changes/main.js · mod.json · new-menu/main.js: 변경 사항 검토 탭, diff 줄 메모를 모아 에이전트에 보내기
+  - defaults/mods/worktree/main.js: worktree 를 만든 뒤 대화 탭으로 열기
+  - src/model.rs · window.rs · commands.rs · defaults/AGENTS.md · docs/commands.md: 창을 새 탭으로 옮기는 pane.to_tab 명령
+  - defaults/mods/menu/main.js · sheet-pane/main.js · sheet-tabs/main.js: 창 메뉴에 새 탭으로 열기, 묶은 탭 오른쪽 클릭에 창 메뉴
+  - src/mods.rs: 확대 비율에 gpui-kit 글자 크기를 맞춤(코드 블록이 따라 커지지 않던 것)
+  - defaults/i18n/ko.json · scripts/i18n/ko.ignore.txt: 새 화면 글자 번역
+  - scripts/chat/try.mjs: 답에서 갈래 치기 시험(forkat) 추가, 하위 에이전트 기록 읽기 출력
+  - scripts/changes.test.ts: 시험의 가짜 herdr 모듈에 검토 메모가 쓰는 props · shared · setShared · hc · run 추가
+  - README.md · docs/chat-ko.md 반영
+- **`7180d66` feat(chat): 대화 목록에 복제 추가, 옆에 열기 메뉴를 대화 열기로**
+  - defaults/mods/chat/panel.js: 오른쪽 클릭 메뉴의 옆에 열기를 대화 열기(줄 누르기와 같은 열기)로 바꾸고 복제 추가
+  - defaults/mods/chat/claude.js: 복제는 --resume 에 --fork-session 을 붙여 새 세션으로 엶
+  - defaults/mods/chat/codex.js: 복제는 thread/fork 로 새 스레드를 열고 기록을 그림
+  - defaults/mods/chat/main.js: 복제 탭은 처음 열 때만 갈라 내고 이름 끝에 (복제)
+  - defaults/i18n/ko.json · scripts/i18n/ko.ignore.txt: 대화 열기 번역, 복제 이름 끝 글자
+  - scripts/chat/try.mjs: 복제 시험(fork) 추가
+  - docs/chat-ko.md: 대화 열기 · 복제 설명
+
+<br>
+<br>
+
+## 2026-12-16
+
+- **`47dc7b0` feat(side): 왼쪽 메뉴 탭(스페이스 · 파일 · 대화) · 사용량 칸, 하위 에이전트 표시, Codex hc 승인 대화 단위 허용**
+  - defaults/layouts/main.json: 오른쪽 패널을 왼쪽 메뉴의 탭 칸으로 옮기고(변경 사항 뺌) 에이전트 아래 사용량 칸 추가, 사이드바 폭 끌기 허용
+  - defaults/mods/sheet-side/main.js: 탭 줄(part switch) 추가, 맥 검색 줄을 탭 줄 위로, 접으면 스페이스만 보이고 펴면 보던 탭으로
+  - defaults/mods/chat/panel.js: 사용량만 그리는 칸(panel usage, 카드 높이에 맞춤 · 접으면 숨김), 목록 · 사용량 칸이 계정 값을 나눠 씀
+  - defaults/mods/sheet-tabs/main.js: 패널이 왼쪽에 있으면 탭 줄의 패널 단추를 뺌
+  - defaults/mods/sheet-side/agents.js: 대화 탭의 하위 에이전트(Claude Agent · Codex spawn_agent)와 hc 로 띄운 에이전트에 모델 · 아이콘 표시
+  - defaults/mods/chat/main.js: 돌고 있는 하위 에이전트를 chat.subagents 로 알림, 작업 목록을 기본으로 펼침
+  - defaults/mods/chat/codex.js: hc 만으로 된 명령에 "이번 대화 동안 hc 허용" 단추, 스레드 열기 경합으로 스레드가 둘 생기던 것 고침
+  - defaults/mods/chat/roster.js: 안내 글에 hc 만 따로 돌리기 · Claude 믿음 확인 넘기기 추가, 코어가 준비된 뒤에만 계정 읽기
+  - defaults/mods/chat/claude.js: 하위 에이전트에 띄울 때 고른 모델을 먼저 붙임
+  - defaults/i18n/ko.json: 이어 하기 단추를 "다른 에이전트로 이어 하기" 로, hc 허용 단추 번역 추가
+  - scripts/chat/try.mjs · herdr-mock.mjs: 맡기기 시험(delegate) 추가, 가짜 herdr 에 knownAgents · run · machines 추가
+  - src/mods/render_tests.rs: 오른쪽 패널 레이아웃으로 탭 줄 단추 시험 유지, 왼쪽 탭 레이아웃 시험 추가
+  - README.md · docs/chat-ko.md · scripts/i18n/ko.ignore.txt 반영
+- **`35a1724` feat(chat): 대화 탭 에이전트가 설치 · 로그인된 다른 회사 모델을 하위 에이전트로 부르기**
+  - defaults/mods/chat/roster.js 추가: 설치된 에이전트의 요금제 · 남은 사용량 · 모델 목록을 모아 shared("chat.roster")에 두고 10분마다 다시 모음
+  - roster.js 의 hcGuide() 가 에이전트마다 hc 쓰는 법과 다른 모델에 맡기는 기준을 만듦
+  - roster.js 가 설치된 에이전트마다 역할 템플릿(<에이전트>-review · -work)을 ~/.config/herdr-core/templates/ 에 씀(managed: herdr 줄이 있는 파일만 덮어씀)
+  - defaults/mods/chat/sessions.js 의 claudeFacts() · codexAccount() 가 각 CLI 의 모델 목록(설명 · 기본 표시)도 읽음
+  - claude.js · codex.js · gemini.js 가 relay.js 의 고정 안내 HC_GUIDE 대신 hcGuide() 를 붙임
+  - main.js 가 앱을 켤 때 계정 정보를 모음
+  - scripts/chat/templates/ 의 reviewer · worker 삭제(Herdr 가 자동으로 씀)
+  - scripts/i18n/ko.ignore.txt 에 화면에 안 나오는 안내 글 추가
+  - docs/chat-ko.md · README.md 에 맡기는 기준과 자동 템플릿 반영
+- **`57169bd` fix(tabs): 맨 위 줄의 나누기 단추 빼기, 한 줄 모양에서 보이는 탭 강조 되살리기**
+  - defaults/mods/sheet-tabs/main.js: 맨 위 줄 오른쪽 나누기 단추 둘과 나눈 탭 칸 구간의 나누기 단추 삭제
+  - defaults/mods/sheet-tabs/main.js: 한 줄 모양의 그룹 탭을 members.map(groupItem) 으로 그려 배열이 셋째 인자로 넘어가 보이는 탭 강조 · × 가 사라지던 것 고침
+- **`303775b` feat(tabs): 나눈 탭도 맨 위에 닿은 칸의 탭을 맨 위 줄로**
+  - src/layout.rs: 창 머리 설정 lift_to(맨 위 탭 줄 블록 id), 맨 위에 닿는 칸 판정(touches_top) 추가
+  - src/window/pane_size.rs · src/window.rs: 하나뿐인 탭에서 맨 위에 닿은 칸은 머리를 그리지 않고(창마다 header_for) 그만큼 터미널을 키움
+  - src/window.rs: panes() 에 lift(그 칸의 맨 위 탭 줄 기준 x · 폭) 추가, 칸 자리가 바뀌면(칸 경계 끌기 · 창 크기) 다시 알림
+  - defaults/mods/sheet-tabs/main.js: lift 칸마다 맨 위 줄 그 자리에 그룹 탭 · + · 나누기 단추를 그림, 왼쪽 창 단추 · 오른쪽 패널 단추와 겹치는 만큼 자름
+  - defaults/layouts/main.json: 기본 레이아웃 창 머리에 lift_to 켬
+  - README.md · defaults/AGENTS.md · herdr.d.ts 두 곳: lift_to · lift 설명
+  - 시험 추가: 맨 위에 닿은 칸만 머리가 빠지는지
+- **`1acd0c6` feat(i18n): Power Tools 모드(탐색기 · Git 패널 · 편집기 · 검색) 화면 번역**
+  - defaults/i18n/ko.json: Power Tools 7개 모드의 화면 글자 번역 추가(정확 일치 557 · 틀 167), git 패널 상대 시간(35m → 35분 등) 포함
+  - 커밋 제목 · 파일 이름 · 코드 줄과 겹치는 짧은 틀(Switch to {} · {} in {} 등)은 넣지 않고 숫자 자리({#}) · 완성 글자로 대신함
+  - scripts/i18n/check.py · extract.py: --mods <모드 폴더> 로 따로 설치한 모드도 점검, --save 로 그 글자 목록(scripts/i18n/ko.mods.txt)을 씀
+  - scripts/i18n/ko.ignore.txt · ko.samples.txt: Power Tools 의 화면 밖 글자와 조립 글자 예시 추가
+  - docs/i18n-ko.md · docs/lsp-ko.md: 따로 설치한 모드 번역 점검 절차 추가
+- **`db05006` feat(chat): 대화를 다른 에이전트(Claude · Codex · Gemini)로 이어 하기, 입력 아래 두 줄**
+  - defaults/mods/chat/history.py 추가: 세 에이전트 기록에서 질문 · 답 · 도구 호출 한 줄만 뽑음(--tail · --skip)
+  - defaults/mods/chat/sessions.js 에 기록 파일 찾기 · 첫 질문 만들기 · 지금 묶음에 새 대화 탭 열기 · 설치된 에이전트 고르기 추가
+  - defaults/mods/chat/panel.js 대화 목록 줄 오른쪽 클릭 메뉴에 "…로 이어 하기" 추가
+  - defaults/mods/chat/main.js 입력 아래 "다른 에이전트로…" 칩 · 메뉴 추가(질문이 오간 대화에만)
+  - defaults/mods/chat/main.js 입력 아래를 두 줄로: 윗줄 모델 · 추론 수준 · 모드, 아랫줄 컨텍스트 · 작업 · 안내 · 주소 · 중지 · 보내기
+  - 대화 목록 알림이 번역표를 거치게 변경(이름 바꾸기 오류도 한국어로 보임)
+  - defaults/i18n/ko.json 번역 5개, scripts/i18n/ko.ignore.txt 셸 인자 · 첫 질문 4줄 추가
+  - docs/chat-ko.md 「다른 에이전트로 이어 하기」 절 · 입력 아래 두 줄 설명, README.md 대화 탭 항목 추가
+  - 기록을 md 로 내보내지 않고 받는 에이전트가 원래 기록 파일을 읽어, 보내는 쪽 사용량을 쓰지 않음
+- **`cd622f7` feat(tabs): 탭 하나 · 안 나눈 화면은 탭 줄을 맨 위 한 줄로**
+  - src/layout.rs · src/model.rs: 창 머리 설정 hide_alone, 안 나눈 탭 판정(single_unit), 스페이스의 하나뿐인 탭 판정(alone) 추가
+  - src/window/pane_size.rs · src/window.rs: alone 이면 hide_alone 머리를 그리지 않고 그만큼 터미널을 키움, panes() 에 alone 추가
+  - src/window/pane_drag.rs: 창 밖(맨 위 탭 줄)에서는 끌기 층이 덮지 않고, 탭 줄이 알린 자리(pane.drop_at)로 그룹 안 순서 바꾸기
+  - src/window.rs: tab.new 는 group 없이도 그 스페이스의 고른 탭 그룹에 넣음(따로 탭은 group: false), 다른 스페이스 그룹이어도 focus 면 그 탭을 보임
+  - defaults/mods/sheet-tabs/main.js: alone 이면 맨 위 줄에 그룹 탭 · + · 나누기 단추 · 폴더 · 브랜치를 그림
+  - defaults/layouts/main.json: 기본 레이아웃 창 머리에 hide_alone 켬
+  - src/commands.rs · docs/commands.md · defaults/AGENTS.md · herdr.d.ts 두 곳 · README.md: tab.new 기본값 · pane.drop_at · hide_alone · alone 설명
+  - 시험 추가: alone 판정, 머리 숨김 크기, tab.new 기본 묶음
+- **`afd7058` feat(tabs): 그룹 탭 순서 바꾸기 · Herdr 탭을 그룹으로 옮기기**
+  - src/window/pane_drag.rs · src/window.rs: 끄는 중 창 머리 위에서는 가리지 않고 머리가 놓을 자리(pane.drop_at)를 알림, 그 자리에 넣기, panes() 에 dragging 추가
+  - src/model.rs: 그룹 안 앞 · 뒤 자리로 넣기, 다른 탭의 창을 그룹 탭으로 옮기기(tab.join), 창 하나짜리 탭은 탭 이름을 넘김
+  - defaults/mods/sheet-pane/main.js: 끄는 동안 탭 위 포인터로 놓을 자리를 알리고 세로줄로 보임
+  - defaults/mods/menu/main.js: 탭 오른쪽 클릭에 지금 그룹으로 옮기기 · 모든 탭을 지금 그룹으로 모으기
+  - defaults/mods/chat/main.js: 좁은 대화 탭에서 입력 아래 칩이 주소 칸 위로 넘치지 않게 말줄임
+  - src/commands.rs · docs/commands.md · defaults/AGENTS.md · herdr.d.ts 두 곳 · defaults/i18n/ko.json · README.md: 새 명령 · 문구 · 설명
+- **`ce4e45a` feat(chat): 대화 목록 오른쪽 클릭 메뉴에서 이름 바꾸기**
+  - defaults/mods/chat/panel.js: 줄 오른쪽 클릭 메뉴(이름 바꾸기 · 옆에 열기), 그 줄을 입력 칸으로 바꿔 Enter 로 저장
+  - defaults/mods/chat/sessions.js: Claude 는 기록 끝에 custom-title 줄과 custom-title.json, Codex 는 app-server thread/name/set
+  - defaults/mods/chat/main.js: 열린 대화 탭은 바뀐 이름(chat.renamed)으로 탭 · 창 이름을 바꿈
+  - defaults/i18n/ko.json: 이름 바꾸기 문구 번역
+  - docs/chat-ko.md: 이름 바꾸기 설명 추가
+- **`098c8c1` feat(tabs): VS Code 처럼 칸마다 그룹 탭 줄을 두고 탭을 끌어 합치고 나눔**
+  - src/layout.rs · src/model.rs: 탭 안 배치에 그룹(겹친 칸) 추가, 그룹에 넣기 · 그룹으로 옮기기, 그룹 창 나누기 · 가장자리 놓기는 그룹 옆에, 빈 그룹 정리, 초점을 옮기면 가려진 창을 보임
+  - src/window.rs · src/window/pane_drag.rs: tab.new 의 group(사람이 연 새 탭은 기본), pane.drag 명령, 그룹 탭을 다른 그룹 머리 · 가운데에 놓으면 들어가고 자기 창 가장자리에 놓으면 빠짐, ⌘W 는 지금 그룹 탭만 닫음, panes() 에 group · order · shown 추가
+  - defaults/mods/sheet-pane/main.js: 창 머리를 그룹 탭 줄로(탭 · 상태 · 닫기 · 끝의 +)
+  - defaults/mods/sheet-tabs/main.js: Herdr 탭이 하나면 맨 위 줄에 탭 칸 · + 를 두지 않음
+  - defaults/mods/new-menu/main.js · defaults/mods/chat/mod.json: 새 메뉴 · 대화 팔레트는 초점 그룹에 탭으로 엶
+  - defaults/mods/chat/main.js: 그룹 안에 가려진 대화 창은 보이지 않는 창으로 셈
+  - src/commands.rs · docs/commands.md · defaults/AGENTS.md · herdr.d.ts 두 곳: 새 명령 · 인자 설명
+  - src/model.rs · src/mods/render_tests.rs: 그룹 시험 4개 추가, 탭 줄 시험을 맞춤
+  - README.md: 창 그룹 설명 추가
+- **`f996c07` feat(files): 파일 패널에서 PDF 미리보기(macOS PDFKit · Windows Windows.Data.Pdf)**
+  - defaults/mods/files/main.js: PDF 를 누르면 운영체제의 PDF 엔진으로 앞 30쪽을 그림으로 그려 패널 폭에 맞춰 보이고, 바깥 앱으로 열기 단추 추가
+  - 그린 그림은 앱 폴더의 data/pdf-preview/ 에 파일 · 수정 시각별로 두고, 만든 지 일주일이 지나면 지움
+  - defaults/i18n/ko.json · scripts/i18n/ko.ignore.txt: PDF 미리보기 문구 번역, 그리는 스크립트 줄은 번역 점검에서 뺌
+  - README.md: 파일 패널의 PDF 미리보기 설명 추가
+- **`8a4bfc5` feat(window): 창을 나눈 줄을 두 번 누르면 5:5 로 맞춤**
+  - src/window.rs: 탭 안에서 창을 나눈 줄을 두 번 누르면 양쪽 무게를 같게 맞춤(사이드바 · 패널 줄은 제외), 시험 추가
+  - README.md · docs/chat-ko.md: 설명 추가
+- **`c041e6a` feat(chat): Codex 하위 에이전트를 에이전트 줄로 표시, 다른 스레드 알림 거르기**
+  - defaults/mods/chat/codex.js: subAgentActivity 로 하위 에이전트 줄을 만들고, 띄울 때 고른 모델과 마지막 답을 붙임
+  - defaults/mods/chat/codex.js · src/chat_host.rs: 하위 에이전트 스레드의 알림은 메인 대화 · 중계 상태에 쓰지 않고 메인 스레드 것만 처리
+  - 하위 에이전트를 띄운 턴은 turn/completed 가 오지 않는 경우가 있어, 메인 스레드가 쉬는 상태가 되면 턴을 끝냄
+  - scripts/chat/try.mjs: 하위 에이전트 시나리오(subagent) 추가
+  - docs/chat-ko.md: Codex 하위 에이전트 설명 추가
+- **`a2aec74` feat(chat): 하위 에이전트 줄에 실제로 쓴 모델 표시**
+  - defaults/mods/chat/claude.js: Agent 도구 결과의 resolvedModel(stream-json 의 tool_use_result, 기록 파일의 toolUseResult)을 그 도구 항목에 붙임
+  - defaults/mods/chat/main.js: 도구 줄 오른쪽에 하위 에이전트의 모델(Sonnet 5.5) 표시
+  - docs/chat-ko.md: 하위 에이전트 모델 표시 설명 추가
+- **`433e0c7` feat(chat): Gemini CLI 대화 탭 추가, 실제 모델 · 작업 중 지난 시간 표시**
+  - defaults/mods/chat/gemini.js: Gemini CLI 를 ACP(gemini --acp)로 띄우는 어댑터 추가(승인 · 중지 · 모드 · 모델 · 이어 열기 · 그림 · 파일)
+  - src/chat_host.rs: 중계에 Gemini 추가(session/prompt 답으로 턴 끝, hc send · hc interrupt 처리)
+  - Gemini 새 세션의 첫 질문에 hc 안내를 내장 자료로 붙이고, 이어 열 때 되살린 글에서는 뺌
+  - gemini 가 PATH 에 없으면 중계를 띄우지 않고 설치 안내
+  - 새 메뉴 · 명령 팔레트에 Gemini 대화 추가
+  - 새 메뉴에서 설치되지 않은 에이전트(시작 목록 · 대화 줄)를 빼고, 목록 머리 높이를 실제 값으로 맞춰 목록 끝이 잘리지 않게 함
+  - defaults/mods/chat/claude.js: 모델 단추에 지금 쓰는 모델 표시(기본 모델(Default) · Opus 5.5)
+  - defaults/mods/chat/main.js: 작업 중 줄에 턴 시작 뒤 지난 시간(분:초) 표시
+  - scripts/chat/fake-gemini.mjs: 계정 없이 시험하는 가짜 gemini 추가, scripts/chat/try.mjs 에 gemini 추가
+  - defaults/i18n/ko.json · scripts/i18n: Gemini 문구 번역, 쓰지 않게 된 "not installed" 삭제
+  - docs/chat-ko.md · README.md 갱신
+- **`a97ce54` feat(window): 초점 창 테두리를 초점이 옮겨 온 뒤 잠깐만 보입니다**
+  - 창이 둘 이상인 탭에서 초점 창 테두리가 늘 강조색으로 남던 것 → 초점이 바뀐 뒤 1.2초만 강조색, 그 뒤 같은 굵기의 보통 선
+  - 초점 선과 보통 선의 굵기가 다른 레이아웃은 창 크기가 흔들리지 않게 지금처럼 계속 보임
+  - README 꾸미기 절에 한 줄 추가
+- **`8913804` fix(chat): 재부팅 뒤에도 대화 설정 · 세션을 되살리고 탭 끌기에 들어갈 자리를 보입니다**
+  - 중계가 사라지면 모델 · 권한 모드 · 추론 수준을 버리고 기본값으로 새로 띄우던 것 → 저장값을 되살리고 저장한 세션을 이어 띄움
+  - 탭 끌기 중 들어갈 자리를 강조색 세로줄로 보이고, 탭 왼쪽 · 오른쪽 반과 탭 뒤 빈자리에 놓아도 순서를 바꿈
+  - 보이지 않는 탭을 끌어도 놓기는 탭 줄이 받는지 보는 창 시험 추가
+  - docs/chat-ko.md 갱신
+- **`a68b51b` docs: README 에 공식 배포판 내용을 옮기고 한국어 판 변경을 사용법 절에 잇습니다**
+  - 영어 원문에만 있던 공식 배포판 설치(macOS · Homebrew · Windows 설치 · 제거) · 업데이트 설정 · 사용 통계 · 개발 세부를 옮김
+  - 작업 찾기 · 꾸미기 · 에이전트용 안내 절에 이어지는 한국어 판 변경(폴더 열기 · 빈 스페이스 · 탭 끌어 붙이기 · 대화 탭 · 언어 · 오른쪽 패널 · 편집기 · hc 안내)을 (한국어 판)으로 표시해 넣음
+  - 이 판은 macOS · Windows 만 다루므로 Linux 안내는 뺌(영어 원문 README.en.md 에는 그대로)
+- **`c06976f` feat(chat): 대화 탭 에이전트에게 hc 쓰는 법을 붙이고 역할 템플릿을 추가합니다**
+  - 중계로 띄운 Claude 는 --append-system-prompt, Codex 는 developerInstructions 로 hc 안내(HC_GUIDE) 전달
+  - 역할 템플릿 scripts/chat/templates/ 추가(reviewer: Codex 읽기 전용 검토, worker: Claude 범위 작업)
+  - 읽기 전용 검토자가 hc send 로 보고하다 실패하던 것 → 띄운 쪽이 hc read 로 마지막 답을 읽고 다 쓰면 hc kill
+  - README · docs/chat-ko.md 에 안내 · 템플릿 복사 방법 추가, 안내 글은 번역 점검에서 제외
+- **`f67c449` docs: README 에 본가 사용법 번역을 합치고 README.ko.md 를 지웁니다**
+  - README.md 에 작업 찾기 · 다른 머신 · 꾸미기 · 업데이트 · 에이전트 안내 · 개발 절을 화면 용어로 옮김
+  - 업데이트 확인 · 사용 통계는 HERDR_APP_RELEASE 공식 빌드에서만 켜져 이 판은 하지 않는다고 적음
+  - README.ko.md 삭제(내용이 README.md 로 옮겨짐), docs/i18n-ko.md 의 README 다루는 법 갱신
+- **`5abb0b6` feat(chat): 추론 수준에 원래 이름을 붙이고 입력 아래 줄 · 구분선을 다듬습니다**
+  - 추론 수준 단추 · 표시를 모델 · 모드처럼 낮음(Low) · 아주 높음(Extra high) 꼴로, Codex 의 none 은 추론 없음(None)
+  - 계정 줄의 요금제(Max · Team)가 번역표에 걸려 "최대" 로 바뀌던 것 → 조각마다 번역 제외
+  - 대화 탭 맨 위에 선을 그어 창 제목과 대화를 나눔
+  - 좁은 창에서 입력 아래 줄이 넘쳐 보내기가 잘리던 것 → 왼쪽 묶음은 다음 줄로, 주소 · 중지 · 보내기는 늘 보이게
+- **`60cd78f` docs: README 를 한국어 판 소개로 바꾸고 본가 README 는 README.en.md 로 옮깁니다**
+  - README.md 를 한국어 판 소개(맥 설치 · 한국어 화면 · 추가한 기능 문서 · 윈도우 빌드)로 새로 씀
+  - 본가 영어 README 를 README.en.md 로 옮김, README.ko.md · CONTRIBUTING.md 의 링크를 맞춤
+  - docs/i18n-ko.md 의 본가 따라잡기에 README 다루는 법 추가
+- **`bcfc000` fix(chat): 글 높이가 늘 때마다 맨 아래에 다시 맞추고 긴 기록을 빨리 불러옵니다**
+  - 다시 보인 뒤 1.5초가 지나서도 마크다운 · 표 높이가 늘면 가운데에 멈추던 것 → 대화 줄 상자의 높이가 바뀔 때마다(on_size_change) 맨 아래에 맞춤
+  - 지난 글을 기록 파일 전체에서 찾던 것(715MB 에 약 10초) → 끝 64MB 에서 끝 500줄(약 2초)
+  - docs/chat-ko.md 갱신
+- **`dab4ab8` feat(chat): 머리줄을 입력 아래 줄로 합치고 턴마다 토큰 · 금액을 적습니다**
+  - 머리줄의 모델 · 권한 모드 · 터미널 주소를 입력 아래 한 줄로 옮김(폴더는 주소에 올리면 보임)
+  - 모델 · 모드 메뉴와 추론 수준 줄이 입력 칸 바로 위에 열림
+  - 긴 대화가 다시 보일 때 글 높이를 새로 재며 바뀐 위치를 위로 올린 것으로 보던 것 → 휠 · 끌기 직후에만 따라가기를 끔
+  - 턴 끝 줄의 금액이 대화 누계(total_cost_usd)라 턴마다 같게 보이던 것 → 그 턴의 시간 · 입력 · 출력 토큰 · 금액(누계 차이)
+  - Codex 는 턴 동안 받은 tokenUsage.last 를 더해 토큰을 적음
+  - docs/chat-ko.md 갱신, try.mjs 가 턴 끝 값을 객체로 찍음
+- **`4424e79` feat(chat): 모델 메뉴에서 추론 수준을 고르고 메뉴 빈 공간 · 탭 전환 스크롤을 고칩니다**
+  - 모델 메뉴 맨 위에 지금 모델이 고를 수 있는 추론 수준 단추 추가(입력 아래 추론 수준을 눌러도 열림)
+  - Claude 는 apply_flag_settings 의 effortLevel 로 바꾸고 get_settings 의 applied.effort 를 표시, 다시 띄울 때 --effort
+  - Codex 는 turn/start 의 effort 로 보내고, 설정에 없으면 모델 기본 수준을 표시
+  - 메뉴 · 작업 목록이 최대 높이까지 채우던 것 → 항목 수만큼의 높이(overflow_y_scroll)
+  - 다른 탭을 보는 동안 그린 화면이 맨 아래 따라가기를 끄던 것 → 보일 때만 판단하고 다시 보이면 1.5초 맨 아래에 맞춤
+  - docs/chat-ko.md 갱신
+- **`840a2f4` feat(chat): 대화 탭을 에이전트 목록에 넣고 계정 바꾸기 · 파일 첨부 · 상태 줄 · 사용량을 추가합니다**
+  - 대화 탭을 왼쪽 에이전트 목록 · 탭 · 스페이스 상태 · 토스트 · 에이전트 고르기에 넣음(창과 중계 주소를 짝지음)
+  - 보고 있는 대화 탭은 끝나도 끝남으로 남지 않음, 대화 탭 시스템 알림은 다른 앱을 볼 때만
+  - 대화 패널 머리줄에 계정 바꾸기 단추 추가(claude auth login, codex account/login/start, 로그아웃 없이 덮어씀)
+  - 입력 아래에 컨텍스트 사용량 · 돌고 있는 작업 수(누르면 목록 · 중지) · 추론 수준 표시
+  - 대화 패널 맨 아래에 Claude · Codex 사용량 한도(계정 · 초기화 시각) 표시
+  - Claude 주황 · Codex 파랑으로 목록 머리줄 · 사용량 칸 구분
+  - Finder 에서 복사하거나 끌어다 놓은 파일 · 폴더를 이름 대신 첨부로 붙임(Claude @경로, Codex 경로 목록)
+  - 입력 칸 패치 B32: paste_other 를 듣는 칸만 복사한 파일을 넘김, mod API clipboardFiles · droppedFiles 추가
+  - 그림 요소가 절대 경로를 파일로 읽음 → 붙인 그림 미리보기가 빈칸이던 것 해결
+  - 대화를 불러오거나 다시 붙으면 맨 아래부터 보임
+  - try.mjs 에 attach · tasks 시나리오, docs/chat-ko.md 갱신
+- **`4804769` fix(chat): 윈도우에서는 대화 중계 없이 에이전트를 바로 띄웁니다**
+  - defaults/mods/chat/relay.js 의 launch 가 윈도우에서 null 을 줌(chat-host 는 유닉스 소켓이라 윈도우 빌드에 없음)
+  - scripts/chat/herdr-mock.mjs 에 window() 추가
+  - docs/chat-ko.md 의 중계 띄우기에 윈도우 동작 한 줄 추가
+- **`349b983` feat(chat): 일하는 중 보내기 · 그림 붙여 넣기 · 질문 양식 · 계정 표기를 추가합니다**
+  - 일하는 중에도 보내기 → Claude 는 그 턴 또는 다음 턴, Codex 는 turn/steer 로 넣음, 새 턴(system init)에서 대화 탭 · 중계를 다시 작업 중으로(src/chat_host.rs)
+  - ⌘V 로 스크린샷 · 그림 파일 붙이기 → mod API clipboardImages 추가(src/mods.rs, src/terminal.rs clipboard_images, 긴 변 2000px 초과 PNG 는 줄임), Claude 는 image 블록 · Codex 는 localImage 로 보냄
+  - Claude 질문 도구(AskUserQuestion)를 JSON 대신 선택지 양식으로 → 답을 updatedInput.answers 로 돌려줌
+  - 대화 목록 머리줄에 Claude · Codex 로그인 계정과 요금제 표기(claude auth status, codex account/read)
+  - 대화 탭 머리의 이전 대화 · 새 대화 단추 삭제(대화 목록이 대신함)
+  - 번역, docs/chat-ko.md, scripts/chat/try.mjs 시험(midturn · picture · question), 렌더 · kitchen-sink 시험 보완
+- **`1661162` feat(chat): 대화를 hc 터미널에서 돌리고 오른쪽 패널에 대화 목록을 추가합니다**
+  - src/chat_host.rs: herdr-app chat-host 중계 추가, claude · codex 를 hc 터미널에서 돌리고 대화 탭과 소켓으로 주고받음
+  - hc send · hc interrupt 로 다른 에이전트가 대화에 글을 넣고 멈춤, 받은 글은 "…에서 보냄" 으로 표시
+  - 앱을 다시 켜면 돌던 중계에 다시 붙고(이어 연 Claude 는 --resume 값 · 저장한 id 로 지난 글을 다시 그림), 탭을 닫으면 중계를 끝냄
+  - herdr API 에 connectProcess · appExecutable · paneId · quitting 추가(src/mods.rs · src/mods/line_process.rs · src/window.rs, d.ts)
+  - defaults/mods/chat/panel.js · sessions.js: 오른쪽 패널 대화 목록 추가(VS Code Claude 묶음 · 보관, Codex 고정 · 묶음을 읽기만 함)
+  - 목록을 누르면 열린 탭으로 이동 · 새 탭에서 이어 열기 · 옆에 열기, VS Code · 터미널에서 열린 Claude 세션은 확인 창을 거치고 두 곳에 열리면 둘 다 표시
+  - 한 탭에 대화 창이 둘이면 창 이름을 이어 탭 이름으로 씀
+  - 권한 모드 · 모델 이름을 한글(원래 이름)으로, 메뉴에 설명 줄 추가, Claude 자동(Auto) 추가 · 대화 중 바꿀 수 없는 bypassPermissions 제거
+  - 마지막 탭을 닫아도 스페이스를 빈 채로 남기고, 사람이 여는 새 스페이스는 셸 없이 엶(src/model.rs · src/window.rs)
+  - 탭 줄의 탭을 끌어 보이는 창에 놓기 → 가장 가까운 가장자리에 그 탭의 창을 붙임(tab.drag, src/window/pane_drag.rs, src/model.rs merge_tab, sheet-tabs · tabs)
+  - pane.split 에 even 추가 → 그 행 · 열의 칸을 같은 비율로 맞춤(src/layout.rs)
+  - defaults/layouts/main.json 에 sessions 칸, defaults/mods/sheet-tabs/main.js 에 대화 단추 추가(좁으면 먼저 뺌)
+  - defaults/AGENTS.md · docs/commands.md 명령 안내 갱신(tab.drag · pane.split even · 빈 스페이스 · 마지막 탭 닫기)
+  - 번역 · 번역 제외, docs/chat-ko.md, scripts/chat 시험 도구(resumeattach 추가), 렌더 · kitchen-sink · mirror 시험 보완
+- **`ff9d5d5` feat(chat): Claude · Codex 를 VS Code 확장처럼 대화 탭으로 씁니다**
+  - src/mods/line_process.rs 추가: mod 가 프로그램과 한 줄씩 주고받는 startProcess · writeProcess · readProcess · processErrors · stopProcess
+  - src/mods.rs · src/main.rs: 프로세스 API 등록, 앱이 끝날 때 남은 프로세스 그룹 종료, 시스템 알림 제목 · 본문 번역
+  - defaults/herdr.d.ts · api/herdr.d.ts 에 프로세스 API 선언 추가
+  - crates/herdr-shell 입력 칸에 submit_on_enter 옵션 추가(Enter 보내기 · Shift+Enter 줄 바꿈), api/gpui-kit.d.ts 선언
+  - defaults/mods/chat 추가: 탭 하나에 대화 하나, 마크다운 스트리밍 · 접힌 생각 · 도구 줄 · 줄 단위 diff · 승인 카드 · 모델 · 권한 모드 · 이전 대화
+  - defaults/mods/new-menu/main.js 에 Claude 대화 · Codex 대화 항목 추가
+  - defaults/i18n/ko.json · scripts/i18n/ko.ignore.txt · ko.samples.txt 에 대화 탭 글자 추가
+  - defaults/AGENTS.md 에 startProcess 안내 추가
+  - tests/kitchen_sink.rs · tests/fixtures/kitchen-sink/main.js · src/mods/render_tests.rs 에 프로세스 API 대역 · 호출 추가
+  - scripts/chat 추가: 화면 없이 실제 claude · codex 로 어댑터를 돌리는 시험 도구
+  - docs/chat-ko.md 추가
+
+<br>
+<br>
+
+## 2026-12-15
+
+- **`0656245` feat(lsp): 언어 서버를 Dockerfile · Helm · Java · GitLab CI 등 22개 언어로 넓히고 md 를 미리보기로 엽니다**
+  - src/lsp_servers.rs 에 Helm · Dockerfile · Java · HTML · CSS · Go · Rust · C 계열 · Swift · Kotlin · Ruby · Lua · TOML · Markdown · PHP · Zig 서버 추가
+  - 파일 이름(names)으로 서버 고르기, Chart.yaml 옆 templates 는 helm-ls, jdtls 는 프로젝트마다 작업 폴더
+  - yaml-language-server 에 GitLab CI 스키마 · schemastore 목록 · !reference 태그 설정 추가
+  - crates/herdr-shell/src/lsp.rs 가 문서를 링크를 푼 실제 경로로 엶(jdtls 가 실제 경로로 답해 오류가 버려짐)
+  - crates/herdr-shell/src/lsp.rs 가 없는 설정 칸을 빈 객체로 답함(CSS 서버가 null 에서 검사를 못 함)
+  - 실제 서버 시험에 새 언어 12개와 설치 안 된 서버 건너뛰기 추가
+  - scripts/powertools/file-editor-lsp.patch 를 file-editor.patch 로 이름 변경, md 기본 미리보기 · 코드 파일 줄바꿈 끔 · 언어 별칭 정리 추가
+  - defaults/AGENTS.md 의 lsp 설명에 새 언어 · names 키 추가
+  - docs/lsp-ko.md 에 언어 표 · 설치 · 편집기 표시 · 패치 2개 · 시험 갱신
+- **`c4442ab` feat(files): 파일 패널 머리와 빈 패널에 폴더 열기 단추를 추가합니다**
+  - defaults/mods/files/main.js 머리에 폴더 단추, 폴더가 없을 때 폴더 열기 단추(space.open) 추가
+  - scripts/powertools/file-explorer.patch 추가: Power Tools 탐색기에 같은 단추
+- **`5840b04` feat(syntax): two-face 언어 묶음으로 Dockerfile · Terraform · TypeScript 등 약 200개 언어에 색을 칠합니다**
+  - crates/herdr-shell/Cargo.toml 에 two-face 0.5.3(syntect-fancy) 추가, Cargo.lock 갱신
+  - crates/herdr-shell/src/syntax.rs 가 two-face 언어 묶음을 쓰고 파일 이름(Dockerfile · Makefile · Jenkinsfile) · 별칭(mjs · mts · Containerfile)으로도 언어를 고름
+  - licenses/two-face-syntaxes.txt 추가(언어 정의 라이선스 70개), licenses/inventory.json 에 항목 추가
+  - THIRD-PARTY-NOTICES 에 two-face 와 언어 정의 라이선스 추가
+  - licenses/README.md 의 cargo-about 설치 명령에 --features cli 추가(없으면 실행 파일이 설치되지 않음)
+- **`fe1e44e` feat(space): 폴더 선택 창에서 고른 폴더로 새 스페이스를 여는 폴더 열기를 추가합니다**
+  - src/commands.rs 에 space.open 명령 추가: 사람이 부르면 폴더 선택 창을 열고, 스크립트는 space.new {folder} 를 쓰도록 거절
+  - src/window.rs 에 고른 폴더로 space.new {folder, machine: ""} 실행 · 스크립트 거절 시험 추가
+  - 맥 메뉴 파일 → 폴더 열기…(src/macos.rs) · 새로 만들기 메뉴(defaults/mods/new-menu) · 명령 팔레트(defaults/frame/palette)에 항목 추가
+  - defaults/keys.macos.json 에 Cmd-Shift-O 추가(Cmd-O 는 Power Tools 파일 찾기가 씀)
+  - defaults/i18n/ko.json 에 번역 4개, scripts/i18n/ko.ignore.txt 에 팔레트 검색 낱말 추가
+  - docs/commands.md · defaults/AGENTS.md · defaults/herdr.d.ts · api/herdr.d.ts 의 명령 목록에 space.open 추가
+- **`977dc27` fix(notices): 언어 서버 커밋에서 빠진 herdr-shell Cargo.toml 고지 해시를 갱신합니다**
+  - THIRD-PARTY-NOTICES 의 crates/herdr-shell/Cargo.toml Input-SHA256 을 지금 파일 값으로 변경(tests/notices.rs 통과)
+  - lsp-types 는 전부터 Cargo.lock · 고지 본문에 있어 라이선스 본문은 그대로 둠
+- **`407f4ca` feat(lsp): 편집기에 언어 서버를 붙여 오류 밑줄 · 정의 이동 · 호버 · 자동 완성을 켭니다**
+  - crates/herdr-shell/src/lsp.rs 추가: 서버 실행 · 주고받기 · 글 동기화 · UTF-16 위치 변환 · 오류(보내기 · 묻기 방식) · 정의 · 호버 · 자동 완성
+  - EditorState.new 에 path 옵션, on("show_document") 이벤트 추가(entities.rs · entity_api.rs · quickjs/mod.rs · typings.rs · api/gpui-kit.d.ts)
+  - vendor/gpui-kit EditorState 에 document_revision() 추가(set_value 로 바뀐 글도 서버에 보내려고)
+  - src/lsp_servers.rs 추가: 확장자별 기본 서버 6개(Python · Terraform · YAML · TypeScript · Bash · JSON), settings.json lsp 로 바꾸기 · 끄기 · 추가
+  - crates/herdr-shell/Cargo.toml 에 lsp-types 0.97 추가
+  - scripts/powertools/file-editor-lsp.patch 추가: Power Tools 편집기가 path 를 넘기고 다른 파일의 정의를 엶
+  - defaults/AGENTS.md 에 lsp 설정 · path 옵션 설명, docs/lsp-ko.md 추가
+- **`4bf234b` fix(i18n): Rust 가 직접 그리는 빈 화면 · 터미널 알림 글자를 사전에 통과시킵니다**
+  - src/window.rs · src/terminal.rs · src/window/floats.rs 의 화면 글자(빈 스페이스 안내 · 다른 클라이언트 제어 · 크기 맞추기 · 종료 이유 · 불러오기 실패)를 herdr_shell::translate_text 로 감쌈
+  - defaults/i18n/ko.json 에 정확 일치 18개 · 틀 1개 추가
+  - scripts/i18n/extract.py 가 translate_text 로 감싼 글자를 Rust 파일 전체에서 뽑고, 감싸지 않은 .child 글자를 찾음
+  - scripts/i18n/check.py 에 사전을 거치지 않는 Rust 글자 절 추가
+  - scripts/i18n/ko.samples.txt 에 종료 이유 4개 추가
+  - docs/i18n-ko.md 의 Rust 글자 처리 · 맥 테스트 명령(-p herdr-app) 갱신
+- **`c576732` docs: 한국어 README 를 지금 본가 README 에 맞춥니다**
+  - README.ko.md 에 Windows 제거 방법 추가, 업데이트 절을 자동 · 알림만 · 끔 방식으로 갱신
+- **`ca91033` feat(icon): 한국어 판 설치에 색을 반전한 아이콘을 씁니다**
+  - assets/icons/Herdr-ko.icns 추가(scripts/i18n/invert-icon.swift 로 공식 아이콘 색 반전)
+  - scripts/install-macos 가 Herdr-ko.icns 를 넣고, 설치 자리를 공식 앱이 있던 /Applications/Herdr.app 으로 바꿈
+- **`2cea543` feat(i18n): 한국어 사전 점검 도구와 갱신 절차 문서를 추가합니다**
+  - scripts/i18n/extract.py: 모드 · 프레임 JS, 레이아웃 옵션, 단축키 도움말, 메뉴 막대, Rust 알림에서 화면 글자 후보 추출
+  - scripts/i18n/check.py: 빠진 글자 · 조립 글자 · 안 쓰는 항목 · 번역 점검, --seen 으로 실행 중 수집분 대조
+  - scripts/i18n/ko.ignore.txt · ko.samples.txt: 번역하지 않는 글자와 조립 글자 예시
+  - docs/i18n-ko.md: 본가를 따라잡을 때의 점검 · 빌드 · 실행 중 수집 · 설치 절차
+- **`121a4a8` feat(i18n): 한국어 사전을 전체 검토하고 빠진 글자를 채웁니다**
+  - defaults/i18n/ko.json 에서 본가 화면에 없는 문구 · 다른 틀로 옮긴 문구 38개 삭제, 표현 · 띄어쓰기 · 조사 50개 수정
+  - 용어 통일(pane=창 · window=윈도우 · herd=기기 그룹 · helpers=보조 에이전트)
+  - 단축키 도움말 · 레이아웃 옵션 · 메뉴 막대 · Rust 알림 · 확인 창 번역 315개 추가
+  - 개수 틀을 숫자 전용 {#} 자리로 바꿈
+- **`80d6967` feat(settings): 설정 › 화면에 언어 고르기를 추가합니다**
+  - defaults/frame/settings/pages/look.js 모양 묶음에 언어 줄(English · 한국어) 추가 → settings.json 의 language 를 바꿈
+- **`786276d` feat(i18n): 숫자 전용 틀 자리와 메뉴 막대 · 업데이트 알약 번역을 추가합니다**
+  - src/i18n.rs 에 숫자에만 맞는 {#} 자리 추가, 나누기만 하고 바뀌지 않은 결과는 번역 없음으로 처리
+  - src/macos.rs 메뉴 막대 글자를 사전에 통과(Window 제목은 macOS 윈도우 메뉴 연결 때문에 그대로)
+  - src/window.rs 업데이트 알약 · 코어 업데이트 실패 막대 글자를 사전에 통과
+  - src/window.rs 언어가 바뀌면 메뉴 막대를 다시 만듦
+- **`c059043` chore(i18n): 중국어 번역을 지우고 README 를 본가 판으로 되돌립니다**
+  - defaults/i18n/zh-CN.json · README.zh-CN.md 삭제
+  - src/i18n.rs 의 언어 목록 · 사전 읽기에서 zh-CN 제거, 중국어 사전 시험을 한국어 사전으로 바꿈
+  - defaults/AGENTS.md · src/settings.rs 의 language 설명을 en · ko 로
+  - README.md 를 본가 판으로 되돌림, README.ko.md 의 중국어 링크 제거
+
+<br>
+<br>
+
+## 2026-11-27
+
+- **`91b4d3c` feat(i18n): add korean ui localization**
+- **`5568132` fix(i18n): translate textarea placeholders and frames text, document the language setting**
+- **`aa47ce7` feat(i18n): add text translation hook and zh-cn localization**
