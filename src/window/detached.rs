@@ -50,8 +50,29 @@ impl Render for DetachedView {
 }
 
 impl AppWindow {
+    /// 이 창이 메인 OS 창인지입니다(떼어 낸 창이 아니면 true).
+    pub(super) fn on_main(&self, window: &Window) -> bool {
+        window.window_handle() == self.main_window
+    }
+
+    /// 이 창이 떼어 낸 탭의 창이면 그 탭입니다.
+    pub(super) fn detached_tab_of(&self, window: &Window) -> Option<String> {
+        let handle = window.window_handle();
+        self.detached.iter().find(|(_, h)| **h == handle).map(|(tab, _)| tab.clone())
+    }
+
+    /// 지금 일이 끝난 뒤 메인 창에서 `f` 를 돌립니다(떼어 낸 창의 이벤트에서 메인 창의 일을 할 때).
+    pub(super) fn on_main_later(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) {
+        let (main, app) = (self.main_window, cx.entity().downgrade());
+        cx.defer(move |cx| {
+            let _ = main.update(cx, |_, window, cx| {
+                let _ = app.update(cx, |this, cx| f(this, window, cx));
+            });
+        });
+    }
+
     /// 떼어 낸 탭에서 키보드를 받을 터미널(그 탭의 초점 창)입니다.
-    fn detached_focus(&self, tab: &str) -> Option<FocusHandle> {
+    pub(super) fn detached_focus(&self, tab: &str) -> Option<FocusHandle> {
         let t = self.model.tab(tab)?;
         let pane = t.focused_pane().or_else(|| t.root.panes().first().map(|n| n.id.clone()))?;
         self.terms.get(&pane).map(|t| t.focus.clone())
@@ -262,10 +283,24 @@ impl AppWindow {
         let overlays = self.render_overlays(Some(tab), window.viewport_size(), &mut rendered_dividers, cx);
         let (on_shell, on_command, on_press, release_tab) = (tab.to_owned(), tab.to_owned(), tab.to_owned(), tab.to_owned());
         let app = cx.entity().downgrade();
+        let hint = self.drag_outside_hint(true);
+        // 맨 위 줄: 이 탭의 이름과 메인 창으로 되돌리는 단추입니다(창을 닫아도 되돌아감).
+        let title = self.model.space_of(tab).zip(self.model.tab(tab)).map(|(s, t)| Model::tab_name(s, t)).unwrap_or_default();
+        let back_tab = tab.to_owned();
+        let bar = div().flex().flex_row().id("detached-bar").flex_none().h(settings::z(30.)).px(settings::z(10.)).gap(settings::z(8.)).items_center()
+            .border_b_1().border_color(c("border")).bg(c("chrome")).text_size(settings::z(12.))
+            .child(div().flex_1().min_w_0().truncate().text_color(c("muted")).child(title))
+            .child(div().id("detached-back").flex_none().px(settings::z(8.)).py(settings::z(3.)).rounded(px(6.)).cursor_pointer()
+                .border_1().border_color(c("border")).text_color(c("foreground")).hover(|s| s.bg(c("hover")))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, _, cx| this.attach_tab(&back_tab, cx)))
+                .child(herdr_shell::translate_text("⤶ Back to main window")));
         div()
             .id("herdr-detached")
             .key_context(key_context("Herdr", "layout", &self.layout_name))
             .size_full()
+            .flex()
+            .flex_col()
             .relative()
             .bg(background)
             .text_color(c("foreground"))
@@ -289,10 +324,20 @@ impl AppWindow {
                 this.detached_pointer = ev.position;
                 this.active_detached = Some(on_press.clone());
             }))
-            .child(tree)
+            .child(bar)
+            .child(div().flex_1().min_h_0().relative().child(tree))
             .children(overlays)
-            // 이 창에서 시작한 끌기를 놓으면 받습니다(창 밖에 놓으면 메인 창으로 돌려보냄).
+            // 끄는 포인터가 이 창 밖으로 나가면 놓았을 때 메인 창으로 되돌린다고 보입니다.
+            .children(hint)
+            // 이 창에서 시작한 끌기를 따라가고, 놓으면 받습니다(창 밖에 놓으면 메인 창으로 돌려보냄).
             .child(canvas(|_, _, _| {}, move |_, _, window, _| {
+                let size = window.viewport_size();
+                let (moving, tab) = (app.clone(), release_tab.clone());
+                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let _ = moving.update(cx, |this, cx| this.drag_in_detached(&tab, ev.position, size, ev.pressed_button == Some(MouseButton::Left), cx));
+                    }
+                });
                 let (app, tab) = (app.clone(), release_tab.clone());
                 window.on_mouse_event(move |ev: &MouseUpEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture && ev.button == MouseButton::Left {

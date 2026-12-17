@@ -297,6 +297,7 @@ export default class Tabs extends View {
     const space = spaces().find(p => p.active);
     // HERDR 한국어 판: 다른 OS 창에 떼어 낸 탭은 그 창에 있으므로 메인 창 탭 줄에 두지 않습니다.
     const shown = (space?.tabs ?? []).filter(tab => !tab.detached);
+    const away = (space?.tabs ?? []).filter(tab => tab.detached);
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
     const allPanes = panes();
@@ -550,6 +551,17 @@ export default class Tabs extends View {
         .when(hiddenLeft.length > 0, el => el.child(fade("left")))
         .when(hiddenRight.length > 0, el => el.child(fade("right"))))
       .when(hiddenRight.length > 0, el => el.child(more("right", hiddenRight)))
+      // HERDR 한국어 판: 다른 OS 창으로 떼어 낸 탭입니다. 누르면 그 창을 앞으로 가져오고, ⤶ 나 오른쪽 클릭 메뉴로 메인 창에 되돌립니다.
+      .children(away.map(c => h_flex().id(`tab-away-${c.id}`).h(TAB_HEIGHT - 8).self_end().mb(4).ml(4).pl(8).pr(4).gap(6).rounded(7).flex_none().items_center()
+        .text_size(12).text_color(t.muted).border_1().border_color(t.border).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+        .tooltip("In another window. Click to bring it forward.")
+        .on_mouse_down("left", stop).on_click(() => run("tab.select", { id: c.id }))
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .child(div().flex_none().child("↗"))
+        .child(div().min_w(0).max_w(140).truncate().child(label(c, allPanes.find(p => p.tab === c.id && p.program?.agent) ?? allPanes.find(p => p.tab === c.id))))
+        .child(div().id(`tab-away-back-${c.id}`).flex_none().px(4).rounded(4).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground))
+          .tooltip("Move back to the main window").on_mouse_down("left", stop)
+          .on_click((_e, cx) => { cx.stop_propagation(); run("tab.attach", { id: c.id }); }).child("⤶"))))
       // HERDR 한국어 판: 나눈 탭 하나면 + 는 창 머리의 그룹 탭 줄 끝에 있습니다. 여기에는 그룹 탭을 그릴 때, 탭이 없거나(빈 스페이스) 여럿일 때 둡니다.
       .when(shown.length !== 1 || alone, el => el.child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))))

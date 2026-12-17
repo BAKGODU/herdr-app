@@ -570,6 +570,8 @@ pub struct AppWindow {
     reopen_rest: HashMap<String, Vec<ClosedPane>>,
     /// HERDR 한국어 판: 다른 OS 창에 떼어 낸 탭과 그 창입니다(src/window/detached.rs).
     detached: HashMap<String, AnyWindowHandle>,
+    /// HERDR 한국어 판: 이 AppWindow 의 메인 OS 창입니다. 떼어 낸 창에서 온 일을 메인 창에서 하려고 둡니다(`on_main`).
+    main_window: AnyWindowHandle,
     /// HERDR 한국어 판: 스페이스마다 메인 창이 마지막으로 보인(떼어 내지 않은) 탭입니다. 떼어 낸 탭이 골라지면 메인 창은 이것으로 돌아갑니다.
     main_tabs: HashMap<String, String>,
     /// HERDR 한국어 판: 지금 쓰는(앞에 있는) 떼어 낸 창의 탭입니다. 그동안 여는 메뉴 · 확인 창은 그 창에 뜹니다.
@@ -743,6 +745,7 @@ impl AppWindow {
             closed: Vec::new(),
             reopen_rest: HashMap::new(),
             detached: HashMap::new(),
+            main_window: window.window_handle(),
             main_tabs: HashMap::new(),
             active_detached: None,
             detached_pointer: Point::default(),
@@ -1961,6 +1964,11 @@ impl AppWindow {
 
     /// Creates what's visible, drops what isn't, publishes state, saves, focuses.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // HERDR 한국어 판: 떼어 낸 창에서 온 일이면 메인 창에서 맞춥니다. 메인 창의 초점 · 크기 · mod 사본을
+        // 그 창에 맞추면 초점이 그 창에 없는 틀로 가 입력이 사라지고 화면이 흔들립니다.
+        if !self.on_main(window) {
+            return self.on_main_later(cx, |this, window, cx| this.sync(window, cx));
+        }
         // HERDR 한국어 판: 떼어 낸 탭이 골라졌으면 메인 창은 보이던 탭으로 두고 그 창을 앞으로 가져옵니다.
         self.keep_detached_out_of_main(true, cx);
         // 다시 켠 뒤 첫 배치를 읽었으면 지난번에 떼어 내 둔 탭의 창을 다시 엽니다.
@@ -2186,6 +2194,15 @@ impl AppWindow {
     /// reload), it goes to the top dialog, else the shown agent or focused pane,
     /// else the window, where the app's keys work.
     fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // HERDR 한국어 판: 떼어 낸 창에서는 그 탭의 초점 터미널만 되돌립니다(mod 는 스스로 초점을 잡음).
+        if !self.on_main(window) {
+            if let Some(tab) = self.detached_tab_of(window)
+                && let Some(f) = self.detached_focus(&tab)
+            {
+                f.focus(window, cx);
+            }
+            return;
+        }
         let dialog = self.overlays.iter().rev().find(|o| o.kind.modal_keys()).map(|o| o.focus.clone());
         // A dialog whose mod already focused something inside it (its input) keeps that:
         // handing the keyboard to the frame would leave typing with nowhere to go.
@@ -5137,6 +5154,11 @@ impl AppWindow {
             self.focused_pane = None;
         }
         self.focused_block = Some(id.to_owned());
+        // HERDR 한국어 판: 떼어 낸 창의 mod 는 누른 자리(입력 칸 등)가 키보드를 받게 둡니다. 메인 창의 틀은 그 창에 없습니다.
+        if !self.on_main(window) {
+            self.hand_keyboard();
+            return self.sync(window, cx);
+        }
         self.sync(window, cx);
         if !self.overlays.iter().any(|o| o.kind.modal_keys()) {
             self.focus.focus(window, cx);
@@ -7382,6 +7404,11 @@ impl Render for AppWindow {
         crate::bench::count(&crate::bench::WINDOW);
         let _timed = crate::bench::timed(&crate::bench::WINDOW_US);
         crate::bench::frame_start();
+        // HERDR 한국어 판: 떼어 낸 탭은 메인 창에 그리지 않습니다. 그 창에서 창을 누르면(focus_pane) 그 탭이 고른 탭이 되므로 여기서 되돌립니다.
+        // 한 mod 화면을 두 창이 함께 그리면 입력 칸 자리 · 스크롤이 서로를 덮어 입력이 사라지고 화면이 흔들리며, 두 창이 번갈아 끝없이 다시 그립니다.
+        if self.model.tabs().any(|t| t.detached) {
+            self.keep_detached_out_of_main(false, cx);
+        }
         crate::terminal::next_frame();
         window.set_rem_size(px(settings::ui_font_size()));
         // A terminal the person clicked into becomes the focused pane.
@@ -8499,6 +8526,61 @@ export default class Bar extends View {
     }
 
     // HERDR 한국어 판: 탭을 새 OS 창으로 떼어 내면 메인 창은 다른 탭을 보이고, 그 창을 닫으면(되돌리기) 탭이 메인으로 돌아옵니다.
+    // HERDR 한국어 판: 떼어 낸 창의 mod(입력 칸)를 누르면 그 입력 칸이 키보드를 받아, 친 글이 들어갑니다.
+    // 누를 때 메인 창의 틀에 초점을 주면 그 창에는 그 틀이 없어 입력이 사라졌습니다.
+    #[test]
+    fn typing_works_in_a_detached_window() {
+        in_own_process("detached_typing");
+    }
+
+    #[gpui::test]
+    fn detached_typing(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("detached_typing") { return; }
+        let typer = r#"
+import { View } from "gpui-kit";
+import { v_flex, InputState, Input } from "gpui-base";
+import { setShared } from "herdr";
+export default class extends View {
+  init() {
+    this.input = InputState.new({ placeholder: "type" });
+    this.input.on("change", () => setShared("typed", this.input.value()));
+  }
+  render() { return v_flex().size_full().child(Input.new(this.input).size_full()); }
+}
+"#;
+        let layout = json!({"id":"test","type":"column","children":[
+            {"id":"tabs","type":"block","content":{"tab":"active"}}
+        ]});
+        let (view, cx) = open_window(cx, "typer", typer, layout);
+        cx.simulate_resize(gpui::size(gpui::px(400.), gpui::px(300.)));
+        view.update_in(cx, |this, window, cx| {
+            let one = crate::model::Tab::new("c1", "one", "x1", "");
+            let mut one = one;
+            one.root = crate::layout::Node::block("x1", crate::layout::Content::Mod { name: "typer".into(), props: json!({}) });
+            this.model.add_space("s", "s", "/", one);
+            let mut two = crate::model::Tab::new("c2", "two", "y1", "");
+            two.root = crate::layout::Node::block("y1", crate::layout::Content::Mod { name: "typer".into(), props: json!({"other": true}) });
+            this.model.add_tab_unselected("s", two);
+            this.documents.entry(String::new()).or_default().available = true;
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+        view.update_in(cx, |this, window, cx| this.dispatch("tab.detach", &json!({ "id": "c1" }), true, window, cx));
+        cx.run_until_parked();
+        let handle = view.update(cx, |this, _| this.detached.get("c1").copied()).expect("a window for c1");
+        let mut detached = gpui::VisualTestContext::from_window(handle, cx);
+        detached.update(|window, cx| { window.draw(cx).clear(cx); });
+        detached.run_until_parked();
+        detached.simulate_click(gpui::point(gpui::px(200.), gpui::px(150.)), gpui::Modifiers::default());
+        detached.run_until_parked();
+        detached.update(|window, cx| { window.draw(cx).clear(cx); });
+        detached.simulate_input("hi");
+        detached.run_until_parked();
+        assert_eq!(crate::mods::shared("typed"), Some(json!("hi")), "the clicked input in the detached window takes the typing");
+        assert_eq!(view.update(cx, |this, _| this.model.active_tab().map(|t| t.id.clone())).as_deref(), Some("c2"), "the main window never shows the detached tab");
+    }
+
     // 창 머리의 그룹 탭을 창 밖으로 끌어 놓아도 그 창만 새 OS 창으로 떼어 냅니다.
     #[test]
     fn a_tab_detaches_into_its_own_window_and_comes_back() {
@@ -8553,6 +8635,9 @@ export default class Bar extends View {
         for x in [320., 380., 420., 470., 520.] {
             cx.simulate_mouse_move(gpui::point(gpui::px(x), gpui::px(150.)), gpui::MouseButton::Left, gpui::Modifiers::default());
             cx.run_until_parked();
+            // HERDR 한국어 판: 창 밖으로 나가면 놓았을 때 일어날 일을 보이고(덜 나갔으면 더 끌라고), 안에서는 보이지 않습니다.
+            let hint = view.update(cx, |this, _| this.drag_outside_hint(false).is_some());
+            assert_eq!(hint, x > 400., "the outside hint shows past the window edge (x={x})");
         }
         cx.simulate_mouse_up(gpui::point(gpui::px(520.), gpui::px(150.)), gpui::MouseButton::Left, gpui::Modifiers::default());
         cx.run_until_parked();

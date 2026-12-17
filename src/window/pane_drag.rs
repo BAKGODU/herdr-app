@@ -14,6 +14,27 @@ pub(super) struct PaneDrag {
     over_header: bool,
     /// HERDR 한국어 판: 포인터가 탭의 창 위인지. 창 밖(맨 위 탭 줄 등)에서는 가리지 않아, 탭 줄의 그룹 탭이 놓을 자리를 알립니다.
     in_panes: bool,
+    /// HERDR 한국어 판: 포인터가 끄는 창(OS 창) 밖으로 나갔으면 어느 쪽으로, 놓으면 떼어 낼 만큼(DETACH_MARGIN) 나갔는지입니다.
+    outside: Option<Outside>,
+}
+
+/// HERDR 한국어 판: 끄는 포인터가 OS 창 밖으로 나간 쪽과, 놓으면 떼어 내거나(메인 창) 되돌릴(떼어 낸 창) 만큼 나갔는지입니다.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Outside {
+    edge: Edge,
+    beyond: bool,
+}
+
+/// 창 안 좌표 `at` 이 크기 `size` 인 창 밖이면 가장 많이 나간 쪽입니다.
+pub(super) fn outside_of(at: Point<Pixels>, size: Size<Pixels>) -> Option<Outside> {
+    let over = [
+        (Edge::Left, -at.x),
+        (Edge::Right, at.x - size.width),
+        (Edge::Top, -at.y),
+        (Edge::Bottom, at.y - size.height),
+    ];
+    let (edge, by) = over.into_iter().max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))?;
+    (by > px(0.)).then_some(Outside { edge, beyond: by > px(super::detached::DETACH_MARGIN) })
 }
 
 /// The outer quarter of a pane chooses its nearest edge; the middle swaps.
@@ -134,7 +155,7 @@ impl AppWindow {
         if self.pane_movable(pane) {
             self.pane_drag = Some(PaneDrag {
                 pane: pane.to_owned(), tab: self.model.active_tab().unwrap().id.clone(), from_tab: None,
-                down: at, moving: false, target: None, over_header: false, in_panes: false,
+                down: at, moving: false, target: None, over_header: false, in_panes: false, outside: None,
             });
             cx.notify();
         }
@@ -150,7 +171,7 @@ impl AppWindow {
         }
         self.pane_drag = Some(PaneDrag {
             pane: String::new(), tab: shown.id.clone(), from_tab: Some(tab.to_owned()),
-            down: at, moving: false, target: None, over_header: false, in_panes: false,
+            down: at, moving: false, target: None, over_header: false, in_panes: false, outside: None,
         });
         cx.notify();
     }
@@ -190,7 +211,7 @@ impl AppWindow {
             })
     }
 
-    fn pane_move(&mut self, at: Point<Pixels>, pressed: bool, cx: &mut Context<Self>) {
+    fn pane_move(&mut self, at: Point<Pixels>, size: Size<Pixels>, pressed: bool, cx: &mut Context<Self>) {
         let Some(d) = self.pane_drag.as_mut() else { return };
         if !pressed {
             self.cancel_pane_drag(cx);
@@ -208,6 +229,7 @@ impl AppWindow {
         d.target = target;
         d.over_header = over_header;
         d.in_panes = in_panes;
+        d.outside = outside_of(at, size);
         // 창 밖에서는 맨 위 탭 줄이 알린 자리를 둡니다(탭 줄이 포인터가 나갈 때 지움).
         if !over_header && in_panes {
             self.pane_drop_at = None;
@@ -365,6 +387,57 @@ impl AppWindow {
         true
     }
 
+    /// HERDR 한국어 판: 끄는 포인터가 OS 창 밖으로 나가면, 놓았을 때 무슨 일이 생기는지 창 테두리와 글로 보입니다.
+    /// 메인 창은 새 창으로 떼어 내기, 떼어 낸 창(`detached`)은 메인 창으로 되돌리기이고, 덜 나갔으면 조금 더 끌라고 보입니다.
+    pub(super) fn drag_outside_hint(&self, detached: bool) -> Option<AnyElement> {
+        let d = self.pane_drag.as_ref().filter(|d| d.moving)?;
+        let out = d.outside?;
+        let text = match (out.beyond, detached) {
+            (false, _) => "Drag a little further out",
+            (true, false) => "Release to open in a new window",
+            (true, true) => "Release to move back to the main window",
+        };
+        let accent = c("accent");
+        let pill = div().px(settings::z(12.)).py(settings::z(6.)).rounded(px(8.)).bg(if out.beyond { accent } else { c("popover") })
+            .border_1().border_color(accent).text_size(settings::z(12.5))
+            .text_color(if out.beyond { c("accent_foreground") } else { c("foreground") }).child(herdr_shell::translate_text(text));
+        let place = div().absolute().inset_0().flex().p(settings::z(14.));
+        let place = match out.edge {
+            Edge::Left => place.items_center().justify_start(),
+            Edge::Right => place.items_center().justify_end(),
+            Edge::Top => place.flex_col().items_center().justify_start(),
+            Edge::Bottom => place.flex_col().items_center().justify_end(),
+        };
+        Some(div().absolute().inset_0()
+            .border_2().border_color(if out.beyond { accent } else { accent.opacity(0.4) })
+            .child(place.child(pill)).into_any_element())
+    }
+
+    /// HERDR 한국어 판: 떼어 낸 창(`tab`)에서 그 탭의 창 · 탭을 끄는 동안의 움직임입니다. 그 창 밖으로 나갔는지만 봅니다(자리 바꾸기는 없음).
+    pub(super) fn drag_in_detached(&mut self, tab: &str, at: Point<Pixels>, size: Size<Pixels>, pressed: bool, cx: &mut Context<Self>) {
+        let mine = self.pane_drag.as_ref().is_some_and(|d| d.from_tab.as_deref() == Some(tab) || self.model.tab_of(&d.pane).is_some_and(|t| t.id == tab));
+        if !mine {
+            return;
+        }
+        if !pressed {
+            return self.cancel_pane_drag(cx);
+        }
+        let d = self.pane_drag.as_mut().expect("checked above");
+        if !d.moving && (at.x - d.down.x).abs().max((at.y - d.down.y).abs()) < settings::z(4.) {
+            return;
+        }
+        let started = !d.moving;
+        d.moving = true;
+        let outside = outside_of(at, size);
+        if started || d.outside != outside {
+            d.outside = outside;
+            if started {
+                self.publish(cx);
+            }
+            cx.notify();
+        }
+    }
+
     pub(super) fn pane_drag_layer(&self, cx: &mut Context<Self>) -> AnyElement {
         // HERDR 한국어 판: 창 머리 위에서는 머리가 들어갈 자리를 세로줄로 보여, 큰 상자를 그리지 않습니다.
         let preview = self.pane_drag.as_ref().filter(|d| !d.over_header).and_then(|d| d.target.as_ref()).and_then(|(id, edge)| {
@@ -386,15 +459,16 @@ impl AppWindow {
         let covering = self.pane_drag.as_ref().is_some_and(|d| !d.over_header && (if d.from_tab.is_none() { d.in_panes } else { d.target.is_some() }));
         div().id("pane-drag-layer").absolute().inset_0()
             .when(covering, |d| d.occlude().cursor(CursorStyle::ClosedHand))
-            .children(preview).child(canvas(
+            .children(preview).children(self.drag_outside_hint(false)).child(canvas(
             |_, _, _| {},
             move |_, _, window, _| {
                 let t = this.clone();
+                let size = window.viewport_size();
                 window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
                         let _ = t.update(cx, |this, cx| {
                             this.pane_hover(ev.position, cx);
-                            this.pane_move(ev.position, ev.pressed_button == Some(MouseButton::Left), cx);
+                            this.pane_move(ev.position, size, ev.pressed_button == Some(MouseButton::Left), cx);
                         });
                     }
                 });
@@ -411,7 +485,19 @@ impl AppWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::{STRIP, drop_zone, inherited_movable, nearest_edge, top_strip};
+    use super::{Outside, STRIP, drop_zone, inherited_movable, nearest_edge, outside_of, top_strip};
+
+    /// HERDR 한국어 판: 끄는 포인터가 창 밖으로 나간 쪽과, 떼어 낼 만큼(36px 넘게) 나갔는지입니다.
+    #[test]
+    fn the_pointer_outside_the_window_says_which_side_and_how_far() {
+        use gpui::{point, px, size};
+        let s = size(px(400.), px(300.));
+        assert_eq!(outside_of(point(px(200.), px(150.)), s), None);
+        assert_eq!(outside_of(point(px(420.), px(150.)), s), Some(Outside { edge: Edge::Right, beyond: false }));
+        assert_eq!(outside_of(point(px(470.), px(150.)), s), Some(Outside { edge: Edge::Right, beyond: true }));
+        assert_eq!(outside_of(point(px(100.), px(-50.)), s), Some(Outside { edge: Edge::Top, beyond: true }));
+        assert_eq!(outside_of(point(px(-10.), px(310.)), s), Some(Outside { edge: Edge::Bottom, beyond: false }));
+    }
     use crate::layout::{Axis, Content, Edge, Node};
     use gpui::{Bounds, point, px, size};
     #[test]

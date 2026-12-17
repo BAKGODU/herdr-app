@@ -37,6 +37,7 @@ function items(p, git) {
       const inTab = panes().some((pane) => pane.pane === tg.pane);
       const tabOf = panes().find((pane) => pane.pane === tg.pane)?.tab;
       const multi = Boolean(tabOf) && panes().filter((pane) => pane.tab === tabOf).length > 1;
+      const detachedTab = Boolean(tabOf) && spaces().some((s) => (s.tabs ?? []).some((c) => c.id === tabOf && c.detached));
       return [
         // HERDR 한국어 판: 터미널이면 그 터미널의 복사 · 붙여넣기 · 전체 선택을 맨 위에 둡니다.
         ...(term
@@ -55,7 +56,10 @@ function items(p, git) {
               // HERDR 한국어 판: 그 탭에 창이 둘 이상이면 이 창을 떼어 새 탭으로 엽니다(넓게 보기, pane.to_tab).
               ...(multi ? [["Open in new tab", "pane.to_tab", { pane: tg.pane }]] : []),
               // HERDR 한국어 판: 이 창을 새 OS 창으로 떼어 냅니다(창 밖으로 끌어 놓기와 같음, pane.detach).
-              ["Open in new window", "pane.detach", { pane: tg.pane }],
+              // 이미 떼어 낸 탭의 창이면 그 탭을 메인 창으로 되돌립니다(tab.attach).
+              ...(detachedTab
+                ? [["Move back to the main window", "tab.attach", { id: tabOf }]]
+                : [["Open in new window", "pane.detach", { pane: tg.pane }]]),
             ]
           : []),
         ...(term
