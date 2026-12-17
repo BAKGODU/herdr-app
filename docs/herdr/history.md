@@ -8,6 +8,31 @@
 
 ## 2026-12-17
 
+- **`757fcf8` fix(alert): 에이전트 알림 제목을 탭 제목으로, 본문을 무슨 일인지로**
+  - src/window.rs: 알림 제목은 그 창의 탭 제목(대화 이름 · 바꾼 창 이름 · 하위 에이전트는 자기 이름), 본문은 작업 완료 · 입력 필요(전에는 제목 `Claude: herdr 작업 완료`, 본문 스페이스 이름 `Git`)
+  - docs/chat-ko.md: 알림 모양 설명
+- **`447b140` fix(ui): 마우스를 올리면 나오는 단추 때문에 화면 글이 움직이던 것 고침**
+  - defaults/mods/chat/main.js: 질문 카드의 복사 · 여기로 되감기 단추를 카드 오른쪽 위에 겹쳐 띄움(전에는 줄을 더해 카드가 커지면서 대화 전체가 위아래로 움직임)
+  - defaults/mods/sheet-pane/main.js: 창 머리의 나누기 · 확대 단추를 머리 오른쪽 끝 위에 겹쳐 띄움(전에는 폴더 · 브랜치 글이 밀림)
+  - defaults/mods/sheet-side/agents.js: 에이전트 줄의 고정 단추를 지난 시간 자리에 겹쳐 띄움(전에는 이름 폭이 바뀜)
+  - defaults/mods/chat/panel.js: 대화 목록 줄의 옆에 열기 단추를 위치 표시 · 시각 자리에 겹쳐 띄움(전에는 제목 폭이 바뀜)
+  - src/mods/render_tests.rs: 마우스를 올렸을 때만 그리는 단추의 그리기 시험 추가
+- **`f6595c0` fix(alert): 대화 끝남 알림이 두 번 오고 제목이 영어로 오던 것 고침**
+  - defaults/mods/chat/main.js: 중계로 도는 대화는 시스템 알림을 따로 보내지 않음(앱의 에이전트 알림과 같은 일이 두 번 옴)
+  - src/window.rs: 토스트를 시스템 알림으로 보낼 때 제목 · 본문을 번역표에 거침(전에는 "Claude: herdr finished" 로 옴)
+  - src/window.rs: 대화 탭 알림 본문은 스페이스 이름만 둠(전에는 그룹의 대화 이름을 | 로 이은 탭 이름이 붙음)
+  - defaults/i18n/ko.json: 알림 글을 "작업 완료" · "입력 필요" 꼴로 바꿈(전에는 "끝났습니다" · "{}: 작업 끝남")
+  - docs/chat-ko.md: 대화 알림 설명
+- **`469cd6e` fix(detached): 떼어 낸 창의 탭을 메인 창 가운데에 놓으면 그 그룹에 탭으로 넣기**
+  - src/window/pane_drag.rs: 떼어 낸 창에서 끌어 온 탭은 창 가운데면 그 그룹에 들어가고 바깥 4분의 1 이면 나눠 붙음(전에는 어디에 놓아도 가장 가까운 가장자리로 나눠 붙어, 머리가 없는 한 줄 탭 레이아웃에서는 그룹에 넣을 수 없었음)
+  - src/window.rs: 가운데에 놓아 그룹에 들어가는 시험 추가
+  - README.md · defaults/AGENTS.md: 놓는 자리별 동작 설명
+- **`d633d87` docs: 한국어 판이 본가에서 바꾼 것 · 커밋 기록 · Orca 에서 참고한 것 정리**
+  - docs/herdr/README.md: 본가 기준 커밋 · 영역별 변경 · 기록 남기는 법
+  - docs/herdr/history.md: 본가와 갈라진 뒤 커밋을 날짜별로 모은 기록
+  - scripts/herdr-history.py: history.md 를 다시 만드는 스크립트
+  - docs/orca/README.md: Orca(555b2d19) 기능마다 동작 · 소스 경로와 한국어 판의 대응 · 다른 점
+  - README.md: 두 문서 링크 추가
 - **`f68e505` fix(tabs): 한 줄 탭 레이아웃에서 탭 줄이 두 줄이 되던 것 고침, 창 밖으로 끌 때 새 창 자리 미리보기**
   - src/window/detached.rs: 한 줄 탭 레이아웃이면 떼어 낸 창에서 되돌린 탭을 메인 창의 초점 그룹에 넣음(전에는 따로 탭이 되어 탭 줄이 두 줄)
   - src/window/detached.rs: 켤 때 한 줄 탭 레이아웃이면 스페이스의 나누지 않은 탭을 첫 탭의 그룹에 합침
