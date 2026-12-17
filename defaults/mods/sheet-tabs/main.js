@@ -256,7 +256,12 @@ export default class Tabs extends View {
     if (!dragging || !from || at === null) return;
     const src = shown.findIndex(tab => tab.id === from);
     if (src < 0) return;
-    run("tab.move", { id: from, index: at <= src ? at + 1 : at });
+    // HERDR 한국어 판: 탭 줄에는 떼어 낸 탭이 빠져 있어, 놓은 자리를 스페이스의 전체 탭 순서로 바꿉니다.
+    const all = (spaces().find(p => p.active)?.tabs ?? []).map(tab => tab.id);
+    const anchor = shown[Math.min(at, shown.length - 1)]?.id;
+    const target = anchor === undefined ? all.length : all.indexOf(anchor) + (at >= shown.length ? 1 : 0);
+    const fromAll = all.indexOf(from);
+    run("tab.move", { id: from, index: target <= fromAll ? target + 1 : target });
     cx?.notify();
   }
 
@@ -290,7 +295,8 @@ export default class Tabs extends View {
     const t = theme();
     if (this.menu) return this.renderMenu(t);
     const space = spaces().find(p => p.active);
-    const shown = space?.tabs ?? [];
+    // HERDR 한국어 판: 다른 OS 창에 떼어 낸 탭은 그 창에 있으므로 메인 창 탭 줄에 두지 않습니다.
+    const shown = (space?.tabs ?? []).filter(tab => !tab.detached);
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
     const allPanes = panes();

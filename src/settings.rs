@@ -375,6 +375,9 @@ pub struct Person {
     pub sounds: Sounds,
     #[serde(skip_serializing_if = "NotificationDelivery::is_in_app")]
     pub notifications: NotificationDelivery,
+    /// HERDR 한국어 판: 에이전트 알림(소리 · 알림)을 종류마다 켜고 끕니다. 끄면 그 종류는 울리지 않습니다.
+    #[serde(skip_serializing_if = "Alerts::is_default")]
+    pub alerts: Alerts,
     /// The herdr-core to use, when it isn't where Herdr looks (core_bin.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub core: Option<String>,
@@ -417,6 +420,9 @@ pub struct Person {
     /// A draggable scroll position thumb at a terminal pane's right edge.
     #[serde(skip_serializing_if = "is_true")]
     pub pane_scrollbars: bool,
+    /// HERDR 한국어 판: 이만큼(분) 안 보인 터미널은 앱이 쥔 화면 기록을 내려놓습니다(0 이면 끔). 다시 보이면 코어가 다시 보내 줍니다.
+    #[serde(skip_serializing_if = "is_default_rest")]
+    pub rest_terminals_after: u32,
     /// Minimum terminal text contrast ratio; 1 leaves program colors unchanged.
     pub minimum_contrast: f32,
     /// macOS Option sends Alt shortcuts, or follows the keyboard layout.
@@ -486,6 +492,13 @@ fn is_true(b: &bool) -> bool {
     *b
 }
 
+/// HERDR 한국어 판: 안 보인 터미널의 화면 기록을 내려놓기까지의 기본 시간(분)입니다.
+pub const DEFAULT_REST_MINUTES: u32 = 30;
+
+fn is_default_rest(m: &u32) -> bool {
+    *m == DEFAULT_REST_MINUTES
+}
+
 impl Default for Person {
     fn default() -> Self {
         Person {
@@ -493,6 +506,7 @@ impl Default for Person {
             language: None,
             sounds: Sounds::default(),
             notifications: NotificationDelivery::default(),
+            alerts: Alerts::default(),
             core: None,
             wsl: None,
             font: None,
@@ -509,6 +523,7 @@ impl Default for Person {
             clipboard_write: true,
             copy_on_select: true,
             pane_scrollbars: true,
+            rest_terminals_after: DEFAULT_REST_MINUTES,
             minimum_contrast: 1.0,
             option_as_alt: OptionAsAlt::Auto,
             appearance: Appearance::System,
@@ -594,6 +609,27 @@ pub struct Sounds {
     pub done: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
+}
+
+/// HERDR 한국어 판: 에이전트 알림의 종류입니다. `blocked`: 에이전트가 입력 · 승인을 기다림, `done`: 보지 않는 사이 일을 끝냄.
+/// 안 넣으면 둘 다 켬.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Alerts {
+    pub blocked: bool,
+    pub done: bool,
+}
+
+impl Default for Alerts {
+    fn default() -> Self {
+        Alerts { blocked: true, done: true }
+    }
+}
+
+impl Alerts {
+    fn is_default(&self) -> bool {
+        *self == Alerts::default()
+    }
 }
 
 impl Default for Sounds {

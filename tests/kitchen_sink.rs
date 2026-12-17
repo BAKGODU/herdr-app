@@ -289,6 +289,8 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ),
         ("settings", json!({ "dark": true, "zoom": 1.0 })),
         ("keys", json!([{ "section": "spaces", "keys": "ctrl-tab", "action": "space.next" }])),
+        ("defaultKeys", json!([{ "section": "spaces", "keys": "ctrl-tab", "action": "space.next" }])),
+        ("translate", json!("Settings")),
         ("props", json!({ "overlay": "ks-overlay" })),
         ("feedbackPasteImage", Value::Null),
         ("feedbackAttachImages", json!([])),

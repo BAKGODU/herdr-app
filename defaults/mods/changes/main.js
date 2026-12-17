@@ -1,6 +1,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, shared, setShared, hc, run } from "herdr";
+import { reviewStatus, collectFailures, fixTask, createCommand } from "./review.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -124,7 +125,75 @@ export default class Changes extends View {
     cx.timer.every(500, cx => this.refreshIfDue(cx));
   }
 
+  // HERDR 한국어 판: 지금 브랜치의 PR · MR 과 CI 상태를 읽습니다(review.js). 저장소가 바뀌면 바로, 아니면 2분마다 읽습니다.
+  loadReview(cx, force = false) {
+    const root = this.root, on = this.on ?? null;
+    if (!root || this.reviewLoading) return;
+    if (!force && this.reviewRoot === root && Date.now() - (this.reviewAt ?? 0) < 120_000) return;
+    this.reviewLoading = true;
+    if (this.reviewRoot !== root) this.review = null;
+    this.reviewRoot = root;
+    this.reviewAt = Date.now();
+    cx.spawn(async cx => {
+      try {
+        const status = await reviewStatus(root, on);
+        if (this.reviewRoot === root) this.review = status;
+      } catch {
+        if (this.reviewRoot === root) this.review = null;
+      }
+      this.reviewLoading = false;
+      cx.notify();
+    });
+  }
+
+  // CI 실패 로그를 모아 그 에이전트의 대화 탭에 넘깁니다.
+  fixCi(agent, cx) {
+    const status = this.review, root = this.root, on = this.on ?? null;
+    if (!status || this.reviewBusy) return;
+    this.reviewBusy = true;
+    this.reviewNote = null;
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        const path = await collectFailures(status, root, on);
+        run("tab.new", { mod: "chat", name: agent === "codex" ? "Codex" : "Claude", folder: root, group: true, props: { agent, folder: root, task: fixTask(status, path) } });
+      } catch (error) {
+        this.reviewNote = String(error?.message ?? error);
+      }
+      this.reviewBusy = false;
+      cx.notify();
+    });
+  }
+
+  reviewBar(t) {
+    const r = this.review;
+    if (!r) return null;
+    const word = r.cli === "gh" ? "PR" : "MR";
+    const ci = { passed: ["✓", t.ansi2, "Checks passed"], failed: ["✗", t.ansi1, "Checks failed"], running: ["●", t.blocked, "Checks running"] }[r.ci];
+    const button = (id, label, act) => div().id(id).px(7).py(2).rounded(5).flex_none().border_1().border_color(t.border).cursor_pointer()
+      .text_size(11).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => act(cx)).child(label);
+    return v_flex().flex_none().px(14).py(6).gap(4).border_b(1).border_color(t.border).text_size(12)
+      .child(h_flex().gap(8).items_center()
+        .when(Boolean(r.pr), el => el
+          .child(div().flex_none().font_medium().child(`\u2060${word} ${r.cli === "gh" ? "#" : "!"}${r.pr.number}`))
+          .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`\u2060${r.pr.title}`))
+          .when(r.pr.state !== "open", el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(`\u2060${r.pr.state}`))))
+        .when(!r.pr, el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`No ${word} for \u2060${r.branch}`)))
+        .when(Boolean(ci), el => el.child(h_flex().flex_none().gap(4).items_center().child(div().text_color(ci[1]).child(ci[0])).child(div().text_size(11).text_color(t.muted).child(ci[2]))))
+        .when(Boolean(r.pr), el => el.child(button("review-open", "Open", () => run("app.open_link", { link: r.pr.url }))))
+        .when(!r.pr, el => el.child(button("review-create", `Create ${word}`, () => run("tab.new", { name: `Create ${word}`, folder: this.root, argv: ["sh", "-c", `${createCommand(r.cli)}; exec "\${SHELL:-sh}" -l`] }))))
+        .child(button("review-refresh", this.reviewLoading ? "…" : "Refresh", cx => this.loadReview(cx, true))))
+      .when(r.ci === "failed", el => el.child(h_flex().gap(6).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(this.reviewBusy ? "Collecting the failed logs…" : r.failed?.length ? `Failed: \u2060${r.failed.map(j => j.name).join(", ")}` : "Hand the failed logs to an agent"))
+        .child(button("review-fix-claude", "Fix with Claude", cx => this.fixCi("claude", cx)))
+        .child(button("review-fix-codex", "Fix with Codex", cx => this.fixCi("codex", cx)))))
+      .when(Boolean(this.reviewNote), el => el.child(div().text_size(11).text_color(t.ansi1).child(this.reviewNote)))
+      .when(Boolean(r.error), el => el.child(div().text_size(11).text_color(t.dim).truncate().child(`\u2060${r.error}`)));
+  }
+
   refreshIfDue(cx) {
+    // HERDR 한국어 판: 보이는 동안 PR · CI 상태도 따라 읽습니다.
+    if (this.root && window()?.active !== false) this.loadReview(cx);
     const active = window()?.active !== false, context = this.context;
     const refocused = active && this.windowActive === false;
     this.windowActive = active;
@@ -391,9 +460,9 @@ export default class Changes extends View {
     const { kind, number, text } = row;
     const height = rowHeight(size);
     if (kind === "@") return div().w_full().px(12).h(height).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text);
-    // HERDR 한국어 판: 줄을 누르면 그 줄에 메모를 답니다. 메모가 있는 줄은 번호 앞에 ● 를 둡니다.
+    // HERDR 한국어 판: 줄을 누르면 그 줄에 메모를 답니다(가상 목록의 on_item_click 이 받음). 메모가 있는 줄은 번호 앞에 ● 를 둡니다.
     return h_flex().id(`row-${kind}${number}`).w_full().h(height).flex_none().gap(10).cursor_pointer().when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
-      .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.startNote(row, cx))
+      .hover((s) => s.bg(t.hover))
       .child(div().w(this.gutter(size) + 10).flex_none().text_right().text_color(marked ? t.accent : t.dim).child(number === undefined ? "" : `${marked ? "● " : ""}${number}`))
       .child(div().flex_1().min_w(0).truncate().child(text));
   }
@@ -417,6 +486,8 @@ export default class Changes extends View {
         .child((bare ? div().font_medium() : div().font_semibold()).child("Changes"))
         .child(div().px(5).py(1).rounded(4).border_1().border_color(t.border).text_size(10).text_color(t.muted).child(`${this.files.length} files`))
         .child(div().flex_1()).child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`)))
+      // HERDR 한국어 판: 지금 브랜치의 PR · MR 과 CI 상태 줄입니다(gh · glab 이 없으면 숨김).
+      .when(Boolean(this.review), el => el.child(this.reviewBar(t)))
       // overflow_y_scrollbar() wraps the list, so its flex sizing never reached the panel's layout.
       .child(div().flex_1().min_h(44).max_h(this.files.length * 28 + 12).relative().border_b(1).border_color(t.border)
         .child(v_flex().id("changes-list").absolute().inset_0().overflow_y_scroll().p(6).children(this.files.map((f) => {
@@ -431,7 +502,10 @@ export default class Changes extends View {
       .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
         .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
           .child(div().w_full().min_w(Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 20)).h_full().child(v_virtual_list("changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
-            (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size, marks.has(`${row.kind}${row.number}`)))).size_full())))
+            (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size, marks.has(`${row.kind}${row.number}`))))
+            // 가상 목록의 줄은 그리기마다 다시 만들어져 줄마다 on_click 을 달 수 없어, 목록이 누른 줄의 키(줄 번호)를 받습니다.
+            .on_item_click((key, cx) => { const row = this.rows[Number(key)]; if (row && row.kind !== "@") this.startNote(row, cx); })
+            .size_full())))
         .child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0())
         .when(!this.open && this.files.length > 0, (e) => e.child(div().absolute().top(6).px(12).text_size(11).text_color(t.dim).child("Select a file to view its changes"))))
       .when(Boolean(this.note), (e) => e.child(div().px(10).pb(8).text_size(11).text_color(t.ansi1).child(this.note)))

@@ -18,10 +18,22 @@ export function relative(path, folder) {
 }
 
 // 출력은 끝 OUTPUT_LINES 줄만 보이고, 숨긴 줄 수를 같이 돌려줍니다.
-export function tail(text) {
+export function tail(text, keep = OUTPUT_LINES) {
   const lines = String(text ?? "").replace(/\s+$/, "").split("\n");
-  if (lines.length <= OUTPUT_LINES) return { text: lines.join("\n"), hidden: 0 };
-  return { text: lines.slice(-OUTPUT_LINES).join("\n"), hidden: lines.length - OUTPUT_LINES };
+  if (lines.length <= keep) return { text: lines.join("\n"), hidden: 0 };
+  return { text: lines.slice(-keep).join("\n"), hidden: lines.length - keep };
+}
+
+// HERDR 한국어 판: 도구 출력의 "전체 보기" 에서 보이는 줄 수입니다(더 많으면 앞을 숨김).
+export const FULL_OUTPUT_LINES = 5000;
+
+// HERDR 한국어 판: 답의 코드 블록(``` 로 감싼 것)들의 내용입니다. "코드 복사" 가 이어 붙여 복사합니다.
+export function codeBlocks(text) {
+  const out = [];
+  const re = /```[^\n]*\n([\s\S]*?)```/g;
+  let m;
+  while ((m = re.exec(String(text ?? "")))) out.push(m[1].replace(/\n$/, ""));
+  return out;
 }
 
 export function firstLine(text, max = 120) {

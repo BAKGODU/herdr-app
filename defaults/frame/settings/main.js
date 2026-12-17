@@ -1,5 +1,5 @@
 import { View, div, image, svg } from "gpui-kit";
-import { v_flex, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
+import { v_flex, h_flex, Scrollbar, ScrollHandle, InputState, Input } from "gpui-base";
 import { theme, settings, updates, props, run, closeOverlay, nextCommand, window } from "herdr";
 import { MONO, palette, ui } from "./ui.js";
 import { store } from "./store.js";
@@ -9,10 +9,13 @@ import { herdEnabled, herdPage } from "./pages/herd.js";
 import { alertsPage } from "./pages/alerts.js";
 import { updatesPage } from "./pages/updates.js";
 import { privacyPage } from "./pages/privacy.js";
+import { shortcutsPage } from "./pages/shortcuts.js";
 
 const sections = () => [
   { id: "look", title: "Look", icon: "palette" },
   ...(window()?.platform === "macos" ? [{ id: "keyboard", title: "Keyboard", icon: "keyboard" }] : []),
+  // HERDR 한국어 판: 단축키 보기 · 바꾸기(pages/shortcuts.js)입니다.
+  { id: "shortcuts", title: "Shortcuts", icon: "keyboard" },
   { id: "machines", title: herdEnabled() ? "Your herd" : "Machines", icon: "server" },
   { id: "alerts", title: "Alerts", icon: "bell" },
   { id: "updates", title: "Updates", icon: "refresh" },
@@ -28,6 +31,11 @@ export default class Settings extends View {
     this.picking = null;
     this.initLook();
     this.initHerd();
+    this.initShortcuts();
+    // HERDR 한국어 판: 왼쪽 위 검색 칸입니다. 글이 있으면 모든 화면에서 제목 · 설명에 그 글이 든 줄만 모아 보입니다.
+    this.query = "";
+    this.search = InputState.new({ placeholder: "Search settings" });
+    this.search.on("change", (_e, cx) => { this.query = this.search.value(); this.rootScroll?.release(); this.rootScroll = ScrollHandle.new(); cx.notify(); });
     this.selectSection(props()?.section ?? "look", cx);
     cx.spawn(async (cx) => {
       for (;;) {
@@ -63,6 +71,8 @@ export default class Settings extends View {
       this.rootScroll?.release();
       this.rootScroll = ScrollHandle.new();
       if (section === "machines") this.enterHerd(cx);
+      // HERDR 한국어 판: 개인정보 화면은 직접 넣은 mod 와 그 권한을 함께 보입니다.
+      if (section === "privacy") this.loadUserMods(cx);
     }
     this.focus(cx);
     cx.notify();
@@ -93,6 +103,19 @@ export default class Settings extends View {
     }
     this.handle.focus();
     cx.notify();
+  }
+
+  // HERDR 한국어 판: 검색 결과입니다. 기기 그룹(머신) 화면을 뺀 모든 화면을 검색 걸러내기로 그려, 맞는 묶음이 있는 화면만 제목과 함께 모읍니다.
+  searchPage(t, cx) {
+    this.searchHits = new Set();
+    const found = [];
+    for (const s of sections()) {
+      if (s.id === "machines") continue;
+      this.searchCount = 0;
+      const page = this[s.id](t, cx);
+      if (this.searchCount > 0) found.push(v_flex().w_full().gap(10).child(div().text_size(14).font_semibold().text_color(t.foreground).child(s.title)).child(page));
+    }
+    return found.length ? v_flex().w_full().gap(26).children(found) : div().text_size(13).text_color(t.dim).child("No settings match.");
   }
 
   closeWindow() {
@@ -134,6 +157,10 @@ export default class Settings extends View {
           .child(image("frame/welcome/herdr.png").size(16).rounded(4).flex_none())
           .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Settings")))
         .when(Boolean(u.app.version), el => el.child(div().text_size(10.5).font_family(MONO).text_color(t.dim).child(u.app.version))))
+      // HERDR 한국어 판: 설정 검색 칸입니다.
+      .child(div().px(8).pb(6).flex_none()
+        .child(Input.new(this.search).h(28).px(8).rounded(6).border_1().border_color(this.query ? t.accent : t.subtleBorder)
+          .bg(t.card).text_size(12.5).text_color(t.foreground)))
       .child(div().id("st-nav-scroll").flex_1().min_h(0).overflow_y_scrollbar()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .child(v_flex().min_h_full().px(8).pb(8).gap(2).children(sections().map(({ id, title, icon }) => {
@@ -144,7 +171,11 @@ export default class Settings extends View {
               .child(div().absolute().left(0).top(6).w(2).h(16).rounded(1).bg(t.accent)))
             .when(!selected, el => el.hover(s => s.bg(t.navHover).text_color(t.foreground)))
             .text_color(selected ? t.foreground : t.muted)
-            .on_click((_e, cx) => this.selectSection(id, cx))
+            .on_click((_e, cx) => {
+              // HERDR 한국어 판: 검색 중에 화면을 고르면 검색을 풉니다.
+              if (this.query) { this.query = ""; this.search.set_value(""); }
+              this.selectSection(id, cx);
+            })
             .child(svg("frame/settings/" + icon + ".svg").size(14).flex_none().text_color(selected ? t.foreground : t.dim))
             .child(div().flex_1().min_w(0).truncate().text_size(13).child(title))
             .when(id === "updates" && waiting, el => el.child(div().w(7).h(7).flex_none().rounded_full().bg(t.accent)));
@@ -171,14 +202,21 @@ export default class Settings extends View {
     const padding = compact ? 14 : 28;
     const detail = this.stack.at(-1);
     const member = detail && this.herd?.members?.find(({ key }) => key === detail.key);
+    const searching = !detail && Boolean(this.query?.trim());
     const page = detail ? (member ? this.deviceDetail(t, member) : this.notice(t, "This device is no longer available."))
-      : this[this.section ?? "look"](t, cx);
-    const title = detail ? member?.name ?? detail.name : sections().find(({ id }) => id === this.section)?.title ?? "Look";
-    const action = !detail && this.section === "machines" ? this.machineHeaderAction(t) : null;
+      : searching ? this.searchPage(t, cx) : this[this.section ?? "look"](t, cx);
+    const title = detail ? member?.name ?? detail.name : searching ? "Search" : sections().find(({ id }) => id === this.section)?.title ?? "Look";
+    const action = !detail && !searching && this.section === "machines" ? this.machineHeaderAction(t) : null;
     const scrollId = detail ? "st-detail-body" : "st-body";
     return h_flex().id("settings").track_focus(this.handle).w_full().bg(t.canvas)
       .h(Math.max(1, Math.min(740, height * 0.86 / zoom) - 2))
       .on_key_down((e, cx) => {
+        // HERDR 한국어 판: 단축키를 녹화하는 동안은 누른 키를 단축키 화면이 받습니다(pages/shortcuts.js).
+        if (this.recording) {
+          this.recordKey(e, cx);
+          cx.stop_propagation();
+          return;
+        }
         if (e.key !== "escape") return;
         this.dismiss(cx);
         cx.stop_propagation();
@@ -202,4 +240,4 @@ export default class Settings extends View {
   }
 }
 
-Object.assign(Settings.prototype, ui, store, lookPage, keyboardPage, herdPage, alertsPage, updatesPage, privacyPage);
+Object.assign(Settings.prototype, ui, store, lookPage, keyboardPage, herdPage, alertsPage, updatesPage, privacyPage, shortcutsPage);

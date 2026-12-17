@@ -180,3 +180,37 @@ now
 2w
 5mo
 1y
+
+# 단축키 안내의 명령 이름(사람이 keys.json 에 묶은 명령만 보입니다)
+tab detach
+pane detach
+tab attach
+terminal clear
+terminal reset
+space mute
+app notification_settings
+
+# 대화 권한 모드를 일하는 도중에 바꿀 때(defaults/mods/chat/main.js)
+Full Access applies from your next message. This turn keeps the access it started with.
+Accept edits applies from its next tool use.
+
+# 대화의 맡긴 일 알림(이름 뒤 글, defaults/mods/chat/main.js)
+is waiting for approval or input
+finished its work
+has ended
+
+# 대화 mod 의 팔레트 항목(defaults/mods/chat/mod.json)
+Chat usage stats
+usage tokens cost statistics
+
+# 설정 > 업데이트의 소스 빌드 판(defaults/frame/settings/pages/updates.js)
+Built from source: ~/src/herdr-app @ 1a2b3c4d.
+3 new commits on gitlab/ko: fix · add
+Up to date with gitlab/ko.
+The source has 2 commits that aren't built yet.
+
+# 예약 자동화(defaults/mods/automations)
+schedule scheduled recurring daily weekly cron prompt
+Every Mon at 07:30
+Every 3 hours
+Next: 12-17 09:00 · Last: 12-16 09:00

@@ -358,7 +358,8 @@ impl AppWindow {
         }
         let scale = window.scale_factor();
         let active = self.model.active_tab().map(|t| t.id.clone());
-        for tab in self.model.tabs().filter(|t| Some(&t.id) != active.as_ref()) {
+        // HERDR 한국어 판: 떼어 낸 탭은 그 창에 그려지며 크기가 맞춰지므로 메인 창 크기로 맞추지 않습니다.
+        for tab in self.model.tabs().filter(|t| Some(&t.id) != active.as_ref() && !t.detached) {
             for pane in tab.shown().panes() {
                 if let Some(t) = self.terms.get(&pane.id)
                     && let Some((cols, rows)) = self.shown_size(tab, &pane.id, window)

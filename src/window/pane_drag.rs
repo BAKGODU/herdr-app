@@ -237,6 +237,27 @@ impl AppWindow {
         if d.moving {
             self.publish(cx);
         }
+        // HERDR 한국어 판: 메인 창 밖으로 DETACH_MARGIN 넘게 나가서 놓으면 그 자리에 새 OS 창으로 떼어 냅니다.
+        // 탭 줄의 탭이면 탭째, 창 머리의 그룹 탭이면 그 창만(탭에 다른 창이 있으면 먼저 새 탭으로) 떼어 냅니다.
+        if d.moving && Self::dropped_outside(at, window) {
+            let screen = Self::screen_point(at, window);
+            let result = match &d.from_tab {
+                Some(tab) => self.detach_tab(tab, Some(screen), window, cx),
+                None => match self.model.tab_of(&d.pane).map(|t| (t.id.clone(), t.root.panes().len())) {
+                    Some((tab, 1)) => self.detach_tab(&tab, Some(screen), window, cx),
+                    Some(_) => match self.model.pane_to_tab(&d.pane) {
+                        Some(tab) => self.detach_tab(&tab, Some(screen), window, cx),
+                        None => Err(format!("cannot move pane {:?} out of its tab", d.pane)),
+                    },
+                    None => Err(format!("no pane {:?}", d.pane)),
+                },
+            };
+            if let Err(error) = result {
+                self.command_error("pane.detach", &error, window, cx);
+            }
+            cx.notify();
+            return true;
+        }
         // HERDR 한국어 판: 창 밖(맨 위 탭 줄의 그룹 탭)에 놓았으면 탭 줄이 알린 자리로 그룹 안 순서를 바꿉니다.
         let in_bar = d.moving && d.from_tab.is_none() && !d.over_header && !self.in_panes(at);
         // HERDR 한국어 판: 탭 줄의 `새 탭으로` 칸에 놓았으면 그 창을 떼어 새 탭으로 열고 그 탭을 보입니다(pane.to_tab 과 같음).
@@ -311,6 +332,35 @@ impl AppWindow {
             self.sync(window, cx);
         }
         cx.defer_in(window, |this, window, cx| this.restore_focus(window, cx));
+        cx.notify();
+        true
+    }
+
+    /// HERDR 한국어 판: 떼어 낸 창(`tab`)에서 끌던 창 · 탭을 놓았습니다. 그 창 밖으로 DETACH_MARGIN 넘게 나가서 놓았으면
+    /// 메인 창으로 돌려보냅니다(탭에 창이 하나면 탭째, 아니면 그 창만 새 탭으로). 그 창 안에서 놓으면 끌기만 끝냅니다.
+    /// 떼어 낸 창 안의 자리 바꾸기 · 그룹 합치기는 아직 하지 않습니다. 돌려보냈으면 true 입니다.
+    pub(super) fn release_in_detached(&mut self, tab: &str, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(d) = self.pane_drag.as_ref() else { return false };
+        let mine = d.from_tab.as_deref() == Some(tab) || self.model.tab_of(&d.pane).is_some_and(|t| t.id == tab);
+        if !mine {
+            return false;
+        }
+        let d = self.pane_drag.take().expect("checked above");
+        self.pane_drop_at = None;
+        self.pane_drop_new = false;
+        self.publish(cx);
+        if !Self::dropped_outside(at, window) {
+            cx.notify();
+            return false;
+        }
+        let panes = self.model.tab(tab).map_or(0, |t| t.root.panes().len());
+        if d.from_tab.is_some() || panes <= 1 {
+            self.attach_tab(tab, cx);
+        } else if let Some(new) = self.model.pane_to_tab(&d.pane) {
+            // 새 탭은 떼어 낸 표시가 없어 메인 창의 탭이 되고, 그 탭을 보입니다.
+            self.model.select_tab(&new);
+            self.publish(cx);
+        }
         cx.notify();
         true
     }

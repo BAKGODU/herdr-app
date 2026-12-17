@@ -471,3 +471,27 @@ set -e
 
 # 계정 메뉴의 순서 이름(defaults/mods/chat/panel.js)입니다. 짧은 틀 번역이 다른 글을 바꾸지 않게 코드가 언어별로 쓰고 번역표를 거치지 않습니다
 Account {}
+# worktree 지우기의 다시 만들 수 있는 폴더 이름(화면 글자 아님)
+Pods
+DerivedData
+.DS_Store
+# 거부 이유를 모델에 넘기는 글(defaults/mods/chat/claude.js, 화면 글자 아님)
+The user declined this tool use and said: {}
+{}^{commit}
+{}..HEAD
+# PR · CI 연동(defaults/mods/changes/review.js)의 명령 · API 값 · 에이전트에 넘기는 글(화면 글자 아님)
+CI failed for {}. The failed job logs are in {}. Read them, find the cause, fix it in this checkout, and tell me what you changed.
+gh pr create --fill
+glab mr create --fill --yes
+FAILURE
+CANCELLED
+ERROR
+COMPLETED
+PENDING
+EXPECTED
+number,title,state,url,isDraft,statusCheckRollup
+status,conclusion
+===== {} (job {}) =====
+PR
+MR
+(no log output)

@@ -502,9 +502,13 @@ export class Claude {
     const choices = rules.length ? ["allow", "session", "deny"] : ["allow", "deny"];
     // 편집 모드 제안은 편집 전체를, 규칙 제안은 그 요청(같은 명령 · 같은 파일)만 다시 묻지 않습니다.
     const label = rules.some(s => s.type === "setMode") ? "Allow edits for this conversation" : "Don't ask again for this in this conversation";
-    this.ui.ask(t, choices, r.decision_reason ?? r.description ?? "", label, choice => {
-      if (choice === "deny") this.reply(m.request_id, { behavior: "deny", message: "The user declined this tool use." });
-      else this.reply(m.request_id, { behavior: "allow", updatedInput: r.input ?? {}, ...(choice === "session" ? { updatedPermissions: rules } : {}) });
+    // HERDR 한국어 판: 거부하며 쓴 말(reason)은 거부 응답에 넣어 모델이 바로 읽습니다. 넣었으면 true 를 돌려줍니다.
+    this.ui.ask(t, choices, r.decision_reason ?? r.description ?? "", label, (choice, reason) => {
+      if (choice === "deny") {
+        this.reply(m.request_id, { behavior: "deny", message: reason ? `The user declined this tool use and said: ${reason}` : "The user declined this tool use." });
+        return Boolean(reason);
+      }
+      this.reply(m.request_id, { behavior: "allow", updatedInput: r.input ?? {}, ...(choice === "session" ? { updatedPermissions: rules } : {}) });
     });
   }
 
@@ -560,28 +564,33 @@ export class Claude {
       case "Read":
         t.verb = "Read";
         t.target = rel(input.file_path);
+        t.path = input.file_path;
         t.detail = "";
         t.quiet = true;
         return;
       case "Write":
         t.verb = "Write";
         t.target = rel(input.file_path);
+        t.path = input.file_path;
         t.diffs = [{ path: t.target, text: diff(t.before ?? "", input.content ?? "") }];
         this.against(t, input.file_path);
         return;
       case "Edit":
         t.verb = "Edit";
         t.target = rel(input.file_path);
+        t.path = input.file_path;
         t.diffs = [{ path: t.target, text: diff(input.old_string, input.new_string) }];
         return;
       case "MultiEdit":
         t.verb = "Edit";
         t.target = rel(input.file_path);
+        t.path = input.file_path;
         t.diffs = [{ path: t.target, text: (input.edits ?? []).map(e => diff(e.old_string, e.new_string)).join("\n") }];
         return;
       case "NotebookEdit":
         t.verb = "Edit";
         t.target = rel(input.notebook_path);
+        t.path = input.notebook_path;
         t.detail = fence(input.new_source ?? "", language(input.notebook_path));
         return;
       case "Glob":
@@ -685,12 +694,25 @@ export class Claude {
     await this.start(cx, id);
   }
 
+  // HERDR 한국어 판: 기록을 1000줄 더 앞에서부터 다시 읽어 그립니다(쉬는 동안만).
+  async loadEarlier() {
+    if (!this.session) return;
+    this.historyLines = (this.historyLines ?? 500) + 1000;
+    this.ui.entries = [];
+    await this.load(this.session, false);
+  }
+
   // 세션 파일(jsonl)의 글을 항목으로 되살립니다. live 면 아직 결과가 없는 도구를 작업 중으로 둡니다.
   async load(id, live = false) {
     const real = await exec("pwd", ["-P"], { cwd: this.folder }).then(r => r.stdout.trim(), () => this.folder);
     const file = `${home()}/.claude/projects/${(real || this.folder).replace(/[^A-Za-z0-9]/g, "-")}/${id}.jsonl`;
     // 긴 대화의 기록 파일은 수백 MB 라, 끝 64MB 만 읽어 끝 500줄을 찾습니다(잘린 첫 줄은 grep 이 거릅니다).
-    const out = await exec("sh", ["-c", "tail -c 67108864 \"$1\" | grep -E '^\\{\"parentUuid' | awk 'length($0) < 300000' | tail -n 500", "sh", file], { timeout: 60000 });
+    // HERDR 한국어 판: 앞 기록 더 불러오기(loadEarlier)는 줄 수(historyLines)와 읽는 크기를 함께 늘립니다.
+    const lines = this.historyLines ?? 500;
+    const bytes = Math.min(512, 64 * Math.ceil(lines / 500)) * 1048576;
+    const out = await exec("sh", ["-c", `tail -c ${bytes} "$1" | grep -E '^\\{"parentUuid' | awk 'length($0) < 300000' | tail -n ${lines}`, "sh", file], { timeout: 120000 });
+    // 읽은 줄이 한도만큼이면 앞에 더 있을 수 있습니다(대화 화면의 앞 기록 더 불러오기).
+    this.ui.historyCut = out.stdout.split("\n").filter(Boolean).length >= lines;
     this.tools = new Map();
     let last = null;
     for (const line of out.stdout.split("\n")) {

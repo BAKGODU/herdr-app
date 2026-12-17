@@ -380,7 +380,23 @@ pub fn status() -> serde_json::Value {
         "check_failed": failed,
         "checks": checks,
         "checking": checking,
+        "source": source_build(),
     })
+}
+
+/// HERDR 한국어 판: 소스에서 빌드한 판이면 그 소스 폴더와 빌드한 커밋입니다(릴리스 판은 null).
+/// scripts/install-macos 가 앱 번들의 Contents/Resources/source.json 에 남긴 값을 읽고,
+/// 없으면(cargo 로 바로 띄운 판) 컴파일한 폴더를 쓰고 커밋은 모릅니다.
+fn source_build() -> serde_json::Value {
+    if checks_app().is_some() {
+        return serde_json::Value::Null;
+    }
+    let recorded = std::env::current_exe().ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("../Resources/source.json")))
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .filter(|v| v["dir"].as_str().is_some_and(|d| !d.is_empty()));
+    recorded.unwrap_or_else(|| serde_json::json!({ "dir": env!("CARGO_MANIFEST_DIR"), "commit": null }))
 }
 
 pub fn check_now() -> Result<(), &'static str> {

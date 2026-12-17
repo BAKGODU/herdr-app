@@ -1,9 +1,72 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, updates } from "herdr";
+import { exec, run, updates, window } from "herdr";
 import { MONO } from "../ui.js";
 
+// HERDR 한국어 판: 다시 빌드하는 스크립트입니다(운영체제별). 윈도우는 손으로 돌립니다.
+const INSTALL = { macos: "scripts/install-macos", linux: "scripts/install-linux" };
+const shortCommit = (c) => (c ? c.slice(0, 8) : null);
+
 export const updatesPage = {
+  // 소스 폴더에서 원격의 새 커밋을 받아 와(git fetch) 빌드한 커밋 뒤로 올라온 커밋을 셉니다.
+  checkSource(source, cx) {
+    if (this.sourceCheck?.busy) return;
+    this.sourceCheck = { busy: true };
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const git = async (args, timeout) => {
+        const r = await exec("git", ["-C", source.dir, ...args], timeout ? { timeout } : {});
+        return { ok: r.code === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? "").trim() };
+      };
+      try {
+        const fetched = await git(["fetch", "--quiet"], 120_000);
+        if (!fetched.ok) throw new Error(fetched.err || "git fetch failed.");
+        const upstream = await git(["rev-parse", "--abbrev-ref", "@{u}"]);
+        if (!upstream.ok) throw new Error("The source folder's branch has no upstream.");
+        const base = source.commit || "HEAD";
+        const log = await git(["log", "--format=%h%x09%s", `${base}..@{u}`]);
+        const unbuilt = source.commit ? await git(["rev-list", "--count", `${source.commit}..HEAD`]) : { ok: true, out: "0" };
+        this.sourceCheck = {
+          upstream: upstream.out,
+          commits: log.out ? log.out.split("\n").map((l) => l.split("\t")) : [],
+          unbuilt: Number(unbuilt.out) || 0,
+          at: Date.now(),
+        };
+      } catch (error) {
+        this.sourceCheck = { error: String(error?.message ?? error) };
+      }
+      cx.notify();
+    });
+  },
+
+  // 새 탭에서 받아서(git pull --ff-only) 서브모듈을 맞추고 설치 스크립트로 다시 빌드 · 설치합니다. 끝나면 셸이 남습니다.
+  rebuildSource(source) {
+    const script = INSTALL[window()?.platform];
+    if (!script) return;
+    run("tab.new", {
+      name: "Herdr update", folder: source.dir, group: false,
+      argv: ["sh", "-c", `git pull --ff-only && git submodule update --init --recursive && ${script}; exec "\${SHELL:-sh}" -l`],
+    });
+  },
+
+  sourceUpdate(t, source) {
+    const s = this.sourceCheck ?? {};
+    const built = shortCommit(source.commit);
+    const where = `\u2060${source.dir}${built ? ` @ ${built}` : ""}`;
+    const lines = [`Built from source: ${where}.`];
+    if (s.busy) lines.push("Checking for new commits…");
+    else if (s.error) lines.push(`Could not check: ${s.error}`);
+    else if (s.commits?.length) lines.push(`${s.commits.length} new commits on ${s.upstream}: ${s.commits.slice(0, 3).map(([, subject]) => `\u2060${subject}`).join(" · ")}${s.commits.length > 3 ? " · …" : ""}`);
+    else if (s.at) lines.push(`Up to date with ${s.upstream}.`);
+    if (s.unbuilt > 0) lines.push(`The source has ${s.unbuilt} commits that aren't built yet.`);
+    const canRebuild = Boolean(INSTALL[window()?.platform]) && (s.commits?.length > 0 || s.unbuilt > 0);
+    const buttons = h_flex().gap(8)
+      .child(this.button(t, "st-source-check", "Check for new commits", (_e, cx) => this.checkSource(source, cx)))
+      .when(canRebuild, (el) => el.child(this.button(t, "st-source-rebuild", "Update and rebuild", () => this.rebuildSource(source), "primary")));
+    // 문장마다 따로 그려 문장마다 번역표를 거칩니다.
+    return [v_flex().gap(2).children(lines.map((l) => div().child(l))), buttons];
+  },
+
   stopUpdateCheck() {
     this.updateCheck?.cancel();
     this.updateCheck = null;
@@ -57,6 +120,9 @@ export const updatesPage = {
     let app;
     if (u.off_because) {
       app = [disabled, null];
+    } else if (!a.updates && u.source) {
+      // HERDR 한국어 판: 소스에서 빌드한 판은 그 소스 폴더의 새 커밋을 확인하고, 받아서 다시 빌드합니다.
+      app = this.sourceUpdate(t, u.source);
     } else if (!a.updates) {
       app = ["This build updates with git.", null];
     } else if (a.downloading) {
@@ -101,7 +167,7 @@ export const updatesPage = {
         this.row(t, "Check for updates", result, check),
       ])))
       .child(this.group(t, "Herdr", [
-        this.row(t, version("Herdr", a.version), [app[0], staged].filter(Boolean).join(" "), h_flex().max_w_full().flex_wrap().gap(8)
+        this.row(t, version("Herdr", a.version), typeof app[0] === "object" && app[0] ? app[0] : [app[0], staged].filter(Boolean).join(" "), h_flex().max_w_full().flex_wrap().gap(8)
           .child(this.button(t, "st-whats-new", "What's new", () => run("app.whats_new")))
           .when(Boolean(app[1]), (el) => el.child(app[1]))
           .when(Boolean(ready), (el) => el.child(action("st-app-update", "Restart to update", () => run("app.update"))))),

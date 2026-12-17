@@ -4,7 +4,7 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
-import { run, props, closeOverlay, theme, spaces, panes, terminals, exec, home, appHome, readTextFile } from "herdr";
+import { run, props, closeOverlay, theme, spaces, panes, terminals, exec, home, appHome, readTextFile, notify } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s, all = panes()) {
@@ -72,6 +72,42 @@ function spaceOf(path, all, on, spaceList, paneList) {
   })());
 }
 
+// HERDR 한국어 판: worktree 를 만들 때 따라오는 것입니다.
+// - .worktreeinclude: 그 패턴에 맞고 git 이 무시하는 파일(.env 같은 것)을 지금 checkout 에서 새 checkout 으로 복사합니다.
+// - .herdr/worktree-setup.sh: 새 스페이스의 첫 터미널에서 돌립니다. 저장소에서 온 스크립트라, 처음이나 내용이 바뀐 뒤에는
+//   사람이 체크해야 돌고, 체크한 내용(git hash-object)을 기억해 같은 내용이면 다음부터 미리 체크합니다.
+const INCLUDE_FILE = ".worktreeinclude";
+const SETUP_SCRIPT = ".herdr/worktree-setup.sh";
+const TRUSTED = "worktree.trusted-setup"; // localStorage: { "<저장소 공용 폴더>": "<스크립트 hash>" }
+const INCLUDE_MAX = 500;
+
+async function includedFiles(top, on) {
+  const listed = async (args) => {
+    const r = await git(top, ["ls-files", "-z", "--others", "--ignored", ...args], on);
+    return r.ok ? r.out.split("\0").filter(Boolean) : [];
+  };
+  const include = await git(top, ["ls-files", "--error-unmatch", "--others", "--", INCLUDE_FILE], on);
+  const tracked = await git(top, ["ls-files", "--error-unmatch", "--", INCLUDE_FILE], on);
+  if (!include.ok && !tracked.ok) return [];
+  const [ignored, matched] = await Promise.all([listed(["--exclude-standard"]), listed([`--exclude-from=${INCLUDE_FILE}`])]);
+  const set = new Set(ignored);
+  return matched.filter((f) => set.has(f));
+}
+
+async function setupScript(top, main, on) {
+  const r = await git(top, ["hash-object", "--", SETUP_SCRIPT], on);
+  if (!r.ok || !r.out) return null;
+  let trusted = {};
+  try { trusted = JSON.parse(localStorage.getItem(TRUSTED) ?? "{}") ?? {}; } catch {}
+  return { hash: r.out, trusted: trusted[main] === r.out };
+}
+
+function trust(main, hash) {
+  let trusted = {};
+  try { trusted = JSON.parse(localStorage.getItem(TRUSTED) ?? "{}") ?? {}; } catch {}
+  localStorage.setItem(TRUSTED, JSON.stringify({ ...trusted, [main]: hash }));
+}
+
 async function git(cwd, args, on, timeout) {
   const r = await exec("git", args, { cwd, on, ...(timeout === undefined ? {} : { timeout }) });
   return { ok: r.code === 0, out: (r.stdout ?? "").trim(), err: (r.stderr ?? r.stdout ?? "").trim() };
@@ -113,6 +149,37 @@ async function submodules(top, on) {
   return { mods, unpushed };
 }
 
+// HERDR 한국어 판: 다시 만들 수 있어 지워도 되는 무시된 폴더 · 파일 이름입니다(의존성 · 빌드 산출물 · 캐시).
+const REGENERABLE = new Set(["node_modules", "target", "dist", "build", "out", ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", ".cache",
+  ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".gradle", "coverage", "Pods", "DerivedData", ".DS_Store"]);
+
+// HERDR 한국어 판: worktree 를 지우면 함께 사라지는 무시된(.gitignore) 파일 중 아까운 것입니다.
+// git 은 무시된 파일이 있어도 깨끗한 worktree 로 보고 말없이 지웁니다(.env 같은 로컬 설정).
+// 다시 만들 수 있는 것(REGENERABLE)과 본 checkout 에 내용까지 같은 파일이 있는 것은 뺍니다. 폴더는 끝에 / 가 붙습니다.
+async function ignoredOnlyHere(repo, on) {
+  const r = await git(repo.top, ["--no-optional-locks", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"], on);
+  if (!r.ok) return [];
+  const entries = r.out.split("\0").filter(Boolean)
+    .filter((p) => !p.split("/").some((part) => REGENERABLE.has(part)) && !p.endsWith(".pyc"));
+  const out = [];
+  for (const p of entries.slice(0, 200)) {
+    if (!p.endsWith("/")) {
+      let same = null;
+      try { same = await exec("cmp", ["-s", `${repo.top}/${p}`, `${repo.main}/${p}`], { on }); } catch {}
+      if (same?.code === 0) continue;
+    }
+    out.push(p);
+  }
+  return out;
+}
+
+// HERDR 한국어 판: HEAD 가 브랜치가 아닐 때(detached) 어느 브랜치 · 원격 · 태그에도 없는 커밋 수입니다. 지우면 reflog 에만 남습니다.
+async function strandedCommits(top, on) {
+  if ((await git(top, ["symbolic-ref", "-q", "HEAD"], on)).ok) return 0;
+  const n = await git(top, ["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes", "--tags"], on);
+  return n.ok ? Number(n.out) || 0 : 0;
+}
+
 // The repo a folder belongs to: its main checkout and name, and whether
 // the folder is itself a linked worktree. null outside git.
 async function repoOf(folder, on) {
@@ -142,6 +209,12 @@ export default class Worktree extends View {
     this.input = InputState.new({ value: this.text, placeholder: this.opening ? "filter worktrees" : "branch name" });
     this.input.on("change", (_e, cx) => { this.text = this.input.value(); this.error = ""; this.at = 0; cx.notify(); });
     this.input.on("submit", (_e, cx) => this.go(cx));
+    // HERDR 한국어 판: 새 브랜치를 어디서 시작할지입니다(비우면 지금 checkout 의 HEAD).
+    this.base = InputState.new({ placeholder: "start from: HEAD (this checkout)" });
+    this.base.on("submit", (_e, cx) => this.go(cx));
+    this.include = [];
+    this.setup = null;
+    this.runSetup = false;
     this.inputFocused = true;
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
@@ -153,6 +226,8 @@ export default class Worktree extends View {
     this.repo = undefined; // undefined: looking, null: not in git
     this.dirty = false;
     this.unpushed = [];
+    this.ignored = [];
+    this.stranded = 0;
     cx.spawn(async (cx) => {
       try {
         if (this.on) {
@@ -169,8 +244,17 @@ export default class Worktree extends View {
         if (repo && props().action === "remove") {
           this.dirty = (await git(repo.top, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"], this.on)).out !== "";
           this.unpushed = (await submodules(repo.top, this.on)).unpushed;
+          if (repo.linked) {
+            this.ignored = await ignoredOnlyHere(repo, this.on);
+            this.stranded = await strandedCommits(repo.top, this.on);
+          }
         }
         if (repo && this.opening) this.list = await checkouts(repo, this.on);
+        if (repo && !this.opening && props().action !== "remove") {
+          this.include = await includedFiles(repo.top, this.on);
+          this.setup = await setupScript(repo.top, repo.main, this.on);
+          this.runSetup = Boolean(this.setup?.trusted);
+        }
         this.repo = repo;
         cx.notify();
         // The list (and with it the filter input) only mounts once loading is
@@ -215,12 +299,32 @@ export default class Worktree extends View {
     if (!branch) return "Type a branch name.";
     const path = `${this.root}/${this.repo.name}/${slug(branch)}`;
     const exists = (await git(this.repo.main, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], this.on)).ok;
-    const add = exists ? ["worktree", "add", path, branch] : ["worktree", "add", "-b", branch, path, "HEAD"];
+    // HERDR 한국어 판: 새 브랜치는 적은 기준(브랜치 · 태그 · 커밋)에서 시작합니다. 이미 있는 브랜치는 그대로 꺼냅니다.
+    const base = this.base?.value().trim() || "HEAD";
+    if (!exists && base !== "HEAD" && !(await git(this.repo.top, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`], this.on)).ok) return `No branch, tag or commit named ${base}.`;
+    const add = exists ? ["worktree", "add", path, branch] : ["worktree", "add", "-b", branch, path, base];
     const r = await git(this.repo.top, add, this.on, 600_000);
     if (!r.ok) return r.err || "git worktree add failed.";
     const p = props();
+    // HERDR 한국어 판: .worktreeinclude 의 파일을 복사합니다. 실패해도 worktree 는 그대로 쓰고 알림만 남깁니다.
+    if (this.include?.length) {
+      const files = this.include.slice(0, INCLUDE_MAX);
+      const copied = await exec("sh", ["-c", 'src="$1"; dst="$2"; shift 2; cd "$src" && tar -cf - -- "$@" | tar -xf - -C "$dst"', "sh", this.repo.top, path, ...files], { on: this.on }).catch((e) => ({ code: 1, stderr: String(e) }));
+      if (copied.code !== 0) notify({ title: "Could not copy the .worktreeinclude files", body: (copied.stderr ?? "").trim().slice(0, 300), level: "warning" });
+    }
+    // HERDR 한국어 판: 설정 스크립트는 체크했고, 새 checkout 의 내용이 체크한 내용과 같을 때만 첫 터미널에서 돌립니다.
+    let argv = p.argv;
+    if (this.runSetup && this.setup) {
+      const now = await git(path, ["hash-object", "--", SETUP_SCRIPT], this.on);
+      if (now.ok && now.out === this.setup.hash) {
+        trust(this.repo.main, this.setup.hash);
+        argv = ["sh", "-c", `sh ${SETUP_SCRIPT}; exec "\${SHELL:-sh}" -l`];
+      } else {
+        notify({ title: "The setup script didn't run", body: `${branch}: ${SETUP_SCRIPT} differs from the one you checked.`, level: "warning" });
+      }
+    }
     // Leave spaces unnamed so they follow the checkout folder and nest under the repo.
-    run("space.new", { folder: path, machine: this.on ?? "", tab: p.tab, argv: p.argv });
+    run("space.new", { folder: path, machine: this.on ?? "", tab: p.tab, argv });
     // HERDR 한국어 판: 대화 목록의 "새 worktree 에서" 로 열었으면(props.chat) 새 스페이스에 그 에이전트의 대화 탭을 엽니다.
     if (p.chat) run("tab.new", { mod: "chat", name: p.chat === "codex" ? "Codex" : "Claude", folder: path, props: { agent: p.chat, folder: path } });
     return "";
@@ -247,9 +351,15 @@ export default class Worktree extends View {
     // history goes with it. The popup already showed what's at risk; only
     // risk that appeared since it opened gets one more warning.
     const { mods, unpushed } = await submodules(this.repo.top, this.on);
-    const changed = (status.out && !this.dirty) || unpushed.some((name) => !this.unpushed.includes(name));
+    // HERDR 한국어 판: 무시된 파일 · 브랜치 밖 커밋도 연 뒤에 새로 생겼으면 한 번 더 알립니다.
+    const ignored = await ignoredOnlyHere(this.repo, this.on);
+    const stranded = await strandedCommits(this.repo.top, this.on);
+    const changed = (status.out && !this.dirty) || unpushed.some((name) => !this.unpushed.includes(name))
+      || ignored.some((p) => !this.ignored.includes(p)) || stranded > this.stranded;
     this.dirty ||= status.out !== "";
     this.unpushed = [...new Set([...this.unpushed, ...unpushed])];
+    this.ignored = [...new Set([...this.ignored, ...ignored])];
+    this.stranded = Math.max(this.stranded, stranded);
     if (changed) return "It changed since this opened. Enter again removes it anyway.";
     const list = await git(this.repo.main, ["-c", "core.quotePath=false", "worktree", "list", "--porcelain"], this.on);
     if (!list.ok) return list.err || "git worktree list failed.";
@@ -386,6 +496,9 @@ export default class Worktree extends View {
       .when(r !== null || !this.error, (el) => el.child(div().text_color(t.muted).child(detail)))
       .when(remove && this.dirty, (el) => el.child(div().text_color(t.blocked).child("It has uncommitted changes: they will be lost.")))
       .when(remove && this.unpushed.length > 0, (el) => el.child(div().text_color(t.blocked).child(`Submodule ${this.unpushed.join(", ")} has commits that aren't pushed anywhere: they will be lost.`)))
+      // HERDR 한국어 판: git 이 말없이 지우는 무시된 파일과 브랜치 밖 커밋입니다.
+      .when(remove && this.ignored.length > 0, (el) => el.child(div().text_color(t.blocked).child(`Ignored files only in this checkout will be lost: ${this.ignored.slice(0, 6).map((p) => "\u2060" + p).join(", ")}${this.ignored.length > 6 ? ` (+${this.ignored.length - 6})` : ""}`)))
+      .when(remove && this.stranded > 0, (el) => el.child(div().text_color(t.blocked).child(`${this.stranded} commits on the detached HEAD are on no branch: they will be lost.`)))
       .when(!remove && !blocked, (el) =>
         el.child(
           Input.new(this.input)
@@ -397,7 +510,18 @@ export default class Worktree extends View {
             .border_color(this.inputFocused ? t.accent : t.input)
             .bg(t.background)
             .text_color(t.foreground),
-        ),
+        )
+          // HERDR 한국어 판: 새 브랜치의 기준, 복사할 파일 수, 설정 스크립트 돌리기입니다.
+          .child(Input.new(this.base).h(28).px(10).items_center().rounded(6).border(1).border_color(t.input).bg(t.background).text_size(12).text_color(t.foreground))
+          .when(this.include?.length > 0, (el) => el.child(div().text_size(12).text_color(t.muted)
+            .child(`Copies ${Math.min(this.include.length, INCLUDE_MAX)} files from .worktreeinclude (${this.include.slice(0, 3).map((f) => "\u2060" + f).join(", ")}${this.include.length > 3 ? ", …" : ""})`)))
+          .when(Boolean(this.setup), (el) => el.child(h_flex().id("worktree-setup").gap(8).items_start().cursor_pointer()
+            .on_click((_e, cx) => { this.runSetup = !this.runSetup; cx.notify(); })
+            .child(div().w(14).h(14).mt(2).flex_none().rounded(3).border_1().border_color(this.runSetup ? t.accent : t.input)
+              .when(this.runSetup, (b) => b.bg(t.accent)))
+            .child(v_flex().flex_1().min_w(0).text_size(12)
+              .child(div().text_color(t.foreground).child("Run .herdr/worktree-setup.sh in the new space"))
+              .when(!this.setup.trusted, (el) => el.child(div().text_color(t.blocked).child("It comes from the repository and is new or changed: run it only if you trust it.")))))),
       )
       .when(Boolean(this.error), (el) => el.child(div().text_color(t.blocked).child(this.error)))
       .child(div().flex_1())

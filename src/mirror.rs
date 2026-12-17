@@ -56,6 +56,9 @@ struct TabView {
     before: Vec<String>,
     zoomed: Option<String>,
     settled: Option<u64>,
+    /// HERDR 한국어 판: 떼어 낸 탭인지입니다. 문서가 바뀌어 모델을 다시 만들 때만 이어 쓰고 view.json 에는 쓰지 않습니다.
+    #[serde(skip)]
+    detached: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -136,7 +139,7 @@ impl Document {
                 .map(|t| {
                     let mut root = t.root.clone();
                     map_node(&mut root, &map);
-                    Tab { id: map(&t.id), name: t.name.clone(), root, focused: None, before: vec![], zoomed: None, settled: None, rest: t.rest.clone() }
+                    Tab { id: map(&t.id), name: t.name.clone(), root, focused: None, before: vec![], zoomed: None, settled: None, detached: false, rest: t.rest.clone() }
                 })
                 .collect(),
             rest: s.rest.clone(),
@@ -153,7 +156,7 @@ impl View {
             active: model.active.clone(),
             recent: model.recent.clone(),
             spaces: model.spaces.iter().map(|s| (s.id.clone(), s.active.clone())).collect(),
-            tabs: model.tabs().map(|t| (t.id.clone(), TabView { focused: t.focused.clone(), before: t.before.clone(), zoomed: t.zoomed.clone(), settled: t.settled })).collect(),
+            tabs: model.tabs().map(|t| (t.id.clone(), TabView { focused: t.focused.clone(), before: t.before.clone(), zoomed: t.zoomed.clone(), settled: t.settled, detached: t.detached })).collect(),
             attention: model.agents.iter().map(|(a, s)| (a.clone(), Seen { word: s.word.clone(), seen: s.seen })).collect(),
         }
     }
@@ -210,6 +213,7 @@ impl View {
                     t.zoomed = v.zoomed.as_ref().filter(|id| t.root.panes().len() >= 2 && t.root.find(id).is_some()).cloned();
                     t.before = v.before.iter().filter(|id| t.root.find(id).is_some()).cloned().collect();
                     t.settled = v.settled;
+                    t.detached = v.detached;
                 }
                 if t.focused.is_none() {
                     t.focused = t.root.panes().first().map(|n| n.id.clone());

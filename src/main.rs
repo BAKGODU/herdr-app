@@ -3,6 +3,7 @@
 
 mod alert;
 mod badge;
+mod diag;
 mod bench;
 // HERDR 한국어 판: 대화 탭의 에이전트를 코어 터미널에서 돌리는 중계.
 #[cfg(unix)]
@@ -31,6 +32,7 @@ mod macos;
 mod macos_check;
 mod mods;
 mod mod_files;
+mod notify_access;
 mod process_cwd;
 mod programs;
 mod remote_shell;
@@ -61,7 +63,7 @@ Usage:
   herdr-app feedback <text>        draft feedback for the person to review and send
   herdr-app commands               every command, its arguments, what it does
   herdr-app status                 what the window shows, and any errors
-  herdr-app shot [file.png]        save the current window frame (default: herdr-shot.png)
+  herdr-app shot [file.png [tab]]  save the current window frame (default: herdr-shot.png); tab: that tab's own window
   herdr-app check <mod folder>     load a mod once and report what's wrong
   herdr-app chat-host --kind claude|codex --sock <path> -- <agent...>
                                    the chat tab relay; chat tabs start it in an hc terminal
@@ -170,13 +172,22 @@ fn main() {
 
     #[cfg(target_os = "macos")]
     core_bin::fill_path();
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("HERDR_APP_LOG")
-                // Keep gpui_shell=info for JS console logs (SCRIPT_TARGET = "gpui_shell::script").
-                .unwrap_or_else(|_| "warn,herdr_app=info,herdr_shell=info,gpui_shell=info".into()),
-        )
-        .init();
+    {
+        use tracing_subscriber::layer::SubscriberExt as _;
+        use tracing_subscriber::util::SubscriberInitExt as _;
+        let filter = tracing_subscriber::EnvFilter::try_from_env("HERDR_APP_LOG")
+            // Keep gpui_shell=info for JS console logs (SCRIPT_TARGET = "gpui_shell::script").
+            .unwrap_or_else(|_| "warn,herdr_app=info,herdr_shell=info,gpui_shell=info".into());
+        // HERDR 한국어 판: 같은 줄을 앱 홈의 logs/herdr-app.log 에도 남깁니다(5MB 에서 밀고 3개까지, diag.rs).
+        tracing_subscriber::registry()
+            .with(filter)
+            .with(tracing_subscriber::fmt::layer())
+            .with(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(diag::RotatingLog::new(diag::log_dir())))
+            .init();
+    }
+    // HERDR 한국어 판: panic 은 logs/crash.txt 에 남기고, UI 가 5초 넘게 멈추면 로그에 적습니다.
+    diag::install_panic_hook();
+    diag::watch_ui();
 
     update::leave_install_folder();
     // A first start sizes the app to the screen and the system's text size.

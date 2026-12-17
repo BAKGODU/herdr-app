@@ -66,7 +66,8 @@ commands. They're rewritten on every start to match this version.
 
 ## Seeing the window
 
-`herdr-app shot [file.png]` saves the current window frame as a PNG
+`herdr-app shot [file.png [tab]]` saves the current window frame (with a tab id: the
+OS window that tab was moved into with `tab.detach`) as a PNG
 and prints its absolute path (default: `herdr-shot.png` in your current
 folder). Use it when debugging mod UIs: inspect spacing, colors, terminal
 images, overlays, popups and floats. It captures the app, not the desktop,
@@ -89,7 +90,10 @@ first frame or during GPU recovery it reports an error instead of a PNG.
 | `frame/` | the app's own screens (welcome, ...) | rewritten by Herdr on every start: don't edit, it won't stick |
 | `view.json` | this screen's selected space/tab/pane, zoom, settled tabs, recent spaces and seen attention | written by Herdr |
 | `shared.json`, `data/`, `seen.json`, `installed.json`, `window.json`, `windows.json` | mod state, bookkeeping, where the window was (size, maximized), mods' windows (spots, kept ones) | written by Herdr |
+| `logs/` | `herdr-app.log` (the window's log, rotated at 5 MB, 3 kept), `crash-<time>.txt` (a crash's report, 5 kept; the next start shows a notice) | written by Herdr |
 
+When the window stops answering for 5 seconds, `logs/herdr-app.log` notes it and how
+long it lasted; read it when the person says Herdr froze.
 Shared state is saved atomically in the background, with the latest change winning.
 If `shared.json` is invalid, Herdr logs a warning and keeps it as
 `shared.json.corrupt-<time>` before starting empty.
@@ -106,7 +110,12 @@ is no `spaces.json`. On simultaneous edits the newest accepted document wins
 Mod pane props are stored as given, never machine-qualified. Space order is local
 machine first, then machines by name; `space.move` stays inside its machine's block.
 In the expanded Spaces sidebar, drag a space to reorder it within its machine;
-the highlighted line shows where it will land.
+the highlighted line shows where it will land. The sort button there shows
+spaces by name, recent use or attention instead (shared `space.sort`, display
+only; dragging is off then), pins come first (`space.pinned`, the space menu's
+Pin to top) and a filter keeps spaces whose name, folder or branch matches.
+`space.mute` turns a space's agent sounds and notifications off or back on
+(`shared("space.muted")` lists them).
 
 - A **space** is a place to work, on one machine: this one, or another
   from `hc machine ls` (`spaces()[i].machine`). Herdr leaves out machines
@@ -157,6 +166,9 @@ the highlighted line shows where it will land.
   Terminals without the labels (another app's) stay out of Herdr's
   screens, and so do other machines' terminals, unless Herdr started them
   for a space on that machine.
+- The **quick terminal** (`terminal.quick`, ⌘⌥A on macOS, Ctrl+Alt+A elsewhere) is
+  one shell floating over the window, outside every space (label `herdr.quick=1`).
+  Toggling hides it without stopping it; its address is in `shared("app.quick-terminal")`.
 - **Agents** are terminals whose program reports a status (OSC 7501):
   `working`, `blocked`, `idle`, or `done` = finished while the user wasn't
   looking (it becomes `idle` once they look). A space's and a tab's
@@ -191,7 +203,17 @@ Changes panel per space. The welcome sets which panels are available in
 shared `"workspace.panels"`. `sheet-pane` draws pane headers. There is no
 status row; the agent count sits in the Agents heading (with how many need
 you when agents are grouped by space), and pane headers
-show their folder's git branch.
+show their folder's git branch. Changes also shows the branch's pull request
+(GitHub, with `gh`) or merge request (GitLab, with `glab`) and its CI state; it
+can create one in a terminal tab, and when CI failed it writes the failed jobs'
+logs under `data/ci-logs/` and opens a Claude or Codex chat asked to fix them.
+The `automations` mod (palette: Automations) schedules prompts: every day,
+weekdays, a weekday or every N hours, it opens a Claude or Codex chat tab in a
+folder and sends the prompt. Definitions are `shared("automations")`; the
+sidebar's bottom row checks them every 30 seconds and writes
+`shared("automations.state")` (next and last run) and `shared("automations.runs")`.
+A run missed while Herdr was closed catches up once within 12 hours, else it is
+logged as skipped.
 
 Under Settings > Look, Pane gaps sets the space between split panes
 (off, 4, 8 or 12), and Sidebar button chooses whether the button folds
@@ -800,8 +822,11 @@ The main ones:
   in beside it like any tab). Either kind joins the focused pane's group in that
   space's selected tab as a group tab by default (panes()[i].group; a group's panes
   share one place and one is shown), so a space keeps one tab; `group: false` makes a
-  separate tab. `tab.close {id?, confirmed?}` (the space stays,
-  even with no tab left),
+  separate tab. `tab.close {id?, confirmed?, reopen?}` (the space stays,
+  even with no tab left; a person's close asks first when an agent, a program
+  other than the shell, or a working chat would stop), `tab.reopen` (a person's
+  last closed tab or pane comes back: terminals as new shells in their folders,
+  mod panes with the same pane id and props),
   `tab.rename {id?, name}` ("": its number again), `tab.move {id?, index | by}` (by: places left (-) or right (+), skipping settled tabs as `tab.next` does, wrapping),
   `tab.select {index | id}`, `tab.next`, `tab.prev`,
   `tab.drag {id}` (a tab bar's press: dropped on a pane of the shown tab, the
@@ -818,10 +843,13 @@ The main ones:
   space shown, the new space is shown), for work the person looks at later;
   such tabs go last in their space, in the order made. `focus` is a boolean.
 - Panes: `pane.split {direction: "right" | "down", pane?, argv? | mod?, props?, even?}` (a new
-  terminal, or a mod pane; with a mod, `even: true` gives every pane in that row or column the same share), `pane.close {pane?}`,
+  terminal, or a mod pane; with a mod, `even: true` gives every pane in that row or column the same share), `pane.close {pane?, confirmed?, reopen?}`,
   `pane.zoom {pane?}`, `pane.focus {pane | terminal}`, `pane.go {direction}`,
   `pane.to_tab {pane?}` (moves the pane out of its tab into a new tab right after it, and
-  shows it; fails for a tab's only pane), `pane.drag {pane?}` (a pane header's group tab press: dropped on another pane's header
+  shows it; fails for a tab's only pane), `pane.detach {pane?, x?, y?}` and
+  `tab.detach {id?, x?, y?}` (into a new OS window of its own, at x, y on the screen;
+  closing that window, or `tab.attach {id}`, brings it back to the main window; the
+  window comes back on the next start), `pane.drag {pane?}` (a pane header's group tab press: dropped on another pane's header
   or middle, it joins that pane's group; on an edge, it moves beside that pane's group;
   on an edge of its own pane, it leaves its group there), `pane.drop_at {pane?, after?, new_tab?}`
   (while dragging, the group tab the pointer is over and its side; released on a
@@ -862,7 +890,10 @@ The main ones:
   `terminal.show {terminal?, pane?}`, `terminal.search` (screen and scrollback;
   find bar state stays with that terminal), `terminal.select_all {terminal?}` (selects the whole
   screen and scrollback for copying; only the alternate screen in vim and similar apps;
-  Cmd+A on macOS, no default on Linux/Windows), `terminal.copy`, `terminal.paste` (copied
+  Cmd+A on macOS, no default on Linux/Windows), `terminal.clear {terminal?}` (clears the
+  screen and scrollback, then Ctrl+L redraws), `terminal.reset {terminal?}` (a full
+  terminal reset: modes a program left on are off; then Ctrl+L), `terminal.copy {terminal?}`,
+  `terminal.paste {terminal?}` (copied
   files, such as Finder's or a clipboard manager's image, as if dropped; an image
   alone as `terminal.paste_image` pastes it), `terminal.paste_image` (Ctrl+V: an
   image, into a terminal on another machine: copied there, its path pasted; on
@@ -914,7 +945,7 @@ The main ones:
   `layout.reset {name?}` (reset a shipped layout and its clicks),
   `layout.clone {name, as?}` (duplicate, then switch; default `<name>-copy`).
 - App: `mod.clone {name, as?}` (duplicate; default `<name>-copy`), `mod.open {name}` (again: closes it), `overlay.close {id?}`, `app.help` (again: closes it), `app.palette` (again: closes it), `app.settings {section?}` (open or raise the movable Settings window and optionally select a section)
-  (sections: `look`, `machines`, `alerts`, `updates`, `privacy`, and `keyboard` on macOS; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
+  (sections: `look`, `shortcuts`, `machines`, `alerts`, `updates`, `privacy`, and `keyboard` on macOS; Machines lists, updates, renames and removes ssh machines; Shortcuts records, removes and resets `keys.json` bindings and warns about clashes; settings edit the same files you do).
   `app.check_updates` (check on demand, including when automatic checks are off), `app.download_update` (stage a release reported by `updates().app.available`), `app.update_core` (a newer herdr-core of this generation, terminals kept;
   never one a package manager owns), `app.welcome`, `app.whats_new`, `app.feedback {message?, from?}` (from `"person"` or `"agent"`; opens a review window, where the person can paste up to 3 screenshots; never sends until the person clicks Send), `app.reset`,
   `app.theme {name}`, `app.zoom_in`, `app.zoom_out`, `app.zoom_reset`,
@@ -1116,6 +1147,12 @@ What's about the user, never a look:
   pastes clipboard text. Middle-click pastes the clipboard on Windows and does
   nothing on macOS. Programs that capture the mouse still receive middle-clicks.
   Hold Shift while dragging in programs that capture the mouse.
+- `rest_terminals_after`: minutes a terminal can stay out of sight before the
+  window lets go of its screen and scrollback copy to save memory (default `30`,
+  `0` keeps every copy). The program keeps running in herdr-core; showing the
+  terminal again repaints its screen and history from the core. The focused
+  terminal, the 8 most recently focused panes and terminals with find open are
+  never let go.
 - `pane_scrollbars`: `false` hides the scroll position thumb at a terminal
   pane's right edge (default `true`). It shows only when the pane has
   scrollback — never on the alternate screen (editors, pagers) — and
@@ -1190,6 +1227,14 @@ has 124 programs (agents, editors, runtimes, tools, databases, infra);
   again after a popup over it closes. Leave with `run("pane.go", {direction})`.
   Without this opt-in, navigation and clicks stay unchanged.
 
+- `"permissions"` in a mod you add (not a shipped one) limits it to what it lists:
+  `"exec"` (`exec`, `hc` and starting processes), `"network"` (`fetch` and sockets),
+  `"files"` (`writeTextFile` anywhere; its own data under the app home always works)
+  and `"clipboard"`. A call it didn't list fails with an error naming the permission.
+  Without `"permissions"` a mod keeps full access, and Settings > Privacy marks it
+  "Not declared: full access". `herdr-app check` rejects unknown names.
+  Declare what a mod you write needs, e.g. `"permissions": ["exec"]` for one that runs git.
+
 - `"palette"` in `mod.json` adds entries each time the command palette opens.
   For example, `"palette": [{ "title": "TUI sessions", "command": "mod.open", "args": { "name": "tui-sessions" }, "words": "agents" }]`.
   Use an app command with its required arguments in `args`, or this mod's own
@@ -1231,7 +1276,12 @@ has 124 programs (agents, editors, runtimes, tools, databases, infra);
   `<worktrees.directory>/<repo>/<branch>` on the space's machine (default
   `~/.herdr/worktrees`; see settings.json above); the
   default sidebar nests worktree spaces under their repo's and shows each
-  space's repo, branch, ahead/behind and uncommitted changes). Shipped mods
+  space's repo, branch, ahead/behind and uncommitted changes). New worktree
+  also takes where a new branch starts (a branch, tag or commit; default `HEAD`),
+  copies ignored files matching the repo's `.worktreeinclude` (gitignore patterns,
+  e.g. `.env`) into the new checkout, and can run `.herdr/worktree-setup.sh` in
+  the new space's first terminal: only when the person checks it, and checked
+  by default only while its content is the same one they ran before. Shipped mods
   are Herdr's; duplicate with `mod.clone` before editing.
 
 ### Terminal link handlers
@@ -1267,7 +1317,11 @@ without opening a view and shares `localStorage` with views of the same mod
 with null props.
 Return `"handled"` when done or `"pass"` to try the next matching mod.
 If all pass, a local terminal uses the usual opener target. A matched file
-from a remote terminal has no opener target. A handler has 30 seconds to
+from a remote terminal has no opener target. The usual opener asks the person
+first when the link isn't web or mail (`file:`, other apps' schemes) or the file
+runs a program (executable, or an app, script or installer extension);
+`app.open_link` opens a link or an absolute path the same way, and
+`confirmed: true` skips the question. A handler has 30 seconds to
 answer. A load or handler error stops the click, shows a toast and appears in
 `herdr-app status`.
 
@@ -1570,14 +1624,18 @@ All of it is in `herdr.d.ts`. In short:
   the click waits until a copy of the mod calls `nextSystemNotificationClick()`.
   Check `window().active` if a mod's notification should only show while the person is away.
   On macOS, run Herdr from an app bundle and use Send a test notification in Settings > Alerts
-  (`app.test_notification`) to request permission the first time.
+  (`app.test_notification`) to request permission the first time. When macOS blocks Herdr's
+  notifications, `window().notifications_blocked` is true, `notify()` toasts show inside Herdr
+  instead (with a one-time notice), and `app.notification_settings` opens System Settings >
+  Notifications.
 - `notify({ ..., action: { name, args } })` runs the command when clicked. System
   notification actions for `notify()` are available in the session that posted them.
 - This copy: `props()`, `shared(key)` / `setShared(key, value)` (every mod
   sees it; setting re-renders the copies that read that key), `nextCommand()` (key commands for this
   mod: `cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); …; cx.notify(); } })`).
 
-Mods are trusted code: commands and network access (including `fetch`) are unrestricted.
+Mods are trusted code: commands and network access (including `fetch`) are unrestricted,
+unless the mod's `mod.json` lists `"permissions"` (see above).
 Other built-ins: `localStorage` (shared by mod and props), `console.log`, `fetch`,
 `import * as fs from "fs/promises"` (read in home, write under `~/.config/herdr-app`).
 

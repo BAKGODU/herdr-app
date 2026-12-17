@@ -700,6 +700,8 @@ fn shared_writer(path: PathBuf) -> (std::sync::mpsc::Sender<String>, std::thread
             }
             if let Err(error) = crate::persist::write_atomic(&path, text) {
                 tracing::warn!("cannot write {}: {error}", path.display());
+            } else {
+                crate::persist::backup_hourly(&path);
             }
         }
     });
@@ -1403,8 +1405,10 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
     let clicks = std::cell::OnceCell::new();
     let click_mod = inst.name.clone();
     let (notify_as, withdraw_as) = (inst.name.clone(), inst.name.clone());
+    let declared = declared_permissions(&inst.name);
     let module = HostModule::new("herdr")
-        .async_function("exec", |a| {
+        .async_function("exec", move |a| {
+            if declared.is_some_and(|d| !d.exec) { return Err(undeclared("exec")); }
             let command = a.string(0)?.to_owned();
             if checking() { tracing::warn!("check: mod exec'd `{command}`; the child runs for real"); }
             Ok(exec_future(command, strings(a.get(1)), opt_str(a.get(2), "cwd"), opt_str(a.get(2), "on"), exec_limit(a.get(2))?))
@@ -1421,13 +1425,15 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
                 Ok(text.map(HostValue::from).unwrap_or(HostValue::Null))
             })
         })
-        .async_function("writeTextFile", |a| {
+        .async_function("writeTextFile", move |a| {
+            if declared.is_some_and(|d| !d.files) { return Err(undeclared("files")); }
             let expected = a.get(2).and_then(|v| match v { HostValue::Str(s) => Some(s.clone()), _ => None });
             let path = a.string(0)?.to_owned();
             if checking() { tracing::warn!("check: mod wrote `{path}`; the write lands for real"); }
             Ok(crate::mod_files::write_text(path, a.string(1)?.to_owned(), expected))
         })
-        .async_function("hc", |a| {
+        .async_function("hc", move |a| {
+            if declared.is_some_and(|d| !d.exec) { return Err(undeclared("exec")); }
             if checking() { tracing::warn!("check: mod called hc; it runs for real"); }
             Ok(exec_future("hc".into(), strings(a.get(0)), None, None, EXEC_LIMIT))
         })
@@ -1618,6 +1624,15 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
             let list: Vec<Value> = crate::keys::listing().into_iter().map(|(s, k, a)| json!({ "section": s, "keys": k, "action": a })).collect();
             Ok(to_host(&Value::Array(list)))
         })
+        // HERDR 한국어 판: 이 판의 기본 단축키(keys() 와 같은 꼴)와, 글을 고른 언어로 보이는 대로 바꾼 것입니다.
+        .function("defaultKeys", |_| {
+            let list: Vec<Value> = crate::keys::default_listing().into_iter().map(|(s, k, a)| json!({ "section": s, "keys": k, "action": a })).collect();
+            Ok(to_host(&Value::Array(list)))
+        })
+        .function("translate", |a| {
+            let text = a.string(0)?;
+            Ok(crate::i18n::translate(text).unwrap_or_else(|| text.to_owned()).into())
+        })
         .function("openOverlay", |a| {
             let mut spec = from_host(a.value(0)?);
             if spec.get("mod").is_none()
@@ -1785,6 +1800,55 @@ fn capabilities() -> Capabilities {
     capabilities_at(home(), app_dir(), false)
 }
 
+/// HERDR 한국어 판: 사용자 mod 가 mod.json 의 `permissions` 로 밝힌 권한입니다.
+/// 기본 mod 이거나 밝히지 않은 mod 는 None 이고, 지금처럼 제한이 없습니다.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Declared {
+    /// exec · hc 로 프로그램을 돌림(셸의 프로세스 실행 포함).
+    pub exec: bool,
+    /// fetch 같은 네트워크 접근.
+    pub network: bool,
+    /// writeTextFile 로 아무 파일이나 씀(앱 홈 안의 자기 데이터는 늘 씀).
+    pub files: bool,
+    /// 클립보드 읽기 · 쓰기.
+    pub clipboard: bool,
+}
+
+pub const PERMISSIONS: &[&str] = &["exec", "network", "files", "clipboard"];
+
+pub fn declared_permissions(name: &str) -> Option<Declared> {
+    declared_in(&mods_dir(), name)
+}
+
+fn declared_in(mods: &Path, name: &str) -> Option<Declared> {
+    if DEFAULT_MODS.iter().any(|(p, _)| p.split('/').next() == Some(name)) {
+        return None;
+    }
+    let text = std::fs::read_to_string(mods.join(name).join("mod.json")).ok()?;
+    let manifest: Value = serde_json::from_str(&text).ok()?;
+    let list = manifest.get("permissions")?.as_array()?;
+    let has = |k: &str| list.iter().any(|p| p.as_str() == Some(k));
+    Some(Declared { exec: has("exec"), network: has("network"), files: has("files"), clipboard: has("clipboard") })
+}
+
+fn check_permissions(manifest: &str) -> Result<(), String> {
+    let Ok(manifest) = serde_json::from_str::<Value>(manifest) else { return Ok(()) };
+    let Some(list) = manifest.get("permissions") else { return Ok(()) };
+    let names = PERMISSIONS.join(", ");
+    let list = list.as_array().ok_or_else(|| format!("mod.json \"permissions\" must be a list of: {names}"))?;
+    for p in list {
+        match p.as_str() {
+            Some(name) if PERMISSIONS.contains(&name) => {}
+            _ => return Err(format!("mod.json \"permissions\" has {p}; known ones are: {names}")),
+        }
+    }
+    Ok(())
+}
+
+fn undeclared(what: &str) -> HostError {
+    HostError::new(format!("this mod's mod.json \"permissions\" doesn't include \"{what}\""))
+}
+
 fn capabilities_at(home: PathBuf, app: PathBuf, read_mods: bool) -> Capabilities {
     let mut read_roots = vec![home];
     if crate::wsl::active().is_some() {
@@ -1843,10 +1907,20 @@ fn mod_policy(inst: &Instance, slot: Option<&str>) -> (u64, herdr_shell::policy:
     });
     let path = mod_store_path(&app_dir(), inst);
     let _ = std::fs::create_dir_all(path.parent().unwrap());
+    // The shipped palette reads manifests even when the app home is outside the login home.
+    // HERDR 한국어 판: 설정 화면도 사용자 mod 의 권한 목록을 읽습니다.
+    let mut capabilities = capabilities_at(home(), app_dir(), matches!(inst.name.as_str(), "frame-palette" | "frame-settings"));
+    // HERDR 한국어 판: 권한을 밝힌 사용자 mod 는 밝힌 것만 씁니다.
+    if let Some(d) = declared_permissions(&inst.name) {
+        capabilities = capabilities
+            .execute(if d.exec { ExecuteGrant::Unrestricted } else { ExecuteGrant::Denied })
+            .network(if d.network { NetworkGrant::Unrestricted } else { NetworkGrant::Denied })
+            .clipboard_read(d.clipboard)
+            .clipboard_write(d.clipboard);
+    }
     let policy = herdr_shell::policy::Policy::new()
         .with_application(inst.key())
-        // The shipped palette reads manifests even when the app home is outside the login home.
-        .with_capabilities(capabilities_at(home(), app_dir(), inst.name == "frame-palette"))
+        .with_capabilities(capabilities)
         .with_shared_storage_path(path)
         .with_host_module(module(inst.clone(), copy, slot))
         .expect("herdr module is valid");
@@ -1892,6 +1966,10 @@ pub fn check_link_mod(dir: &Path) -> anyhow::Result<bool> {
     let has_link = dir.join("link.js").is_file();
     let standalone = has_link && !dir.join("main.js").is_file();
     let source = std::fs::read_to_string(dir.join("mod.json"));
+    // HERDR 한국어 판: mod.json 의 permissions 는 아는 이름의 목록이어야 합니다.
+    if let Ok(text) = &source {
+        check_permissions(text).map_err(anyhow::Error::msg)?;
+    }
     let rules = parse_link_rules(&source, standalone).map_err(anyhow::Error::msg)?;
     anyhow::ensure!(rules.is_empty() || has_link, "mod.json declares link_handlers but link.js is missing");
     let handles_links = standalone || !rules.is_empty();
@@ -1914,6 +1992,27 @@ fn picked_files(paths: Option<Vec<PathBuf>>) -> herdr_shell::HostResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// HERDR 한국어 판: 사용자 mod 만 mod.json 의 permissions 를 따르고, 기본 mod 와 밝히지 않은 mod 는 제한이 없습니다.
+    #[test]
+    fn user_mods_declare_permissions() {
+        let root = std::env::temp_dir().join(format!("herdr-perms-{}", std::process::id()));
+        let write = |name: &str, manifest: &str| {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+            std::fs::write(root.join(name).join("mod.json"), manifest).unwrap();
+        };
+        write("mine", r#"{"permissions": ["exec", "clipboard"]}"#);
+        write("open", r#"{"title": "Open"}"#);
+        write("chat", r#"{"permissions": []}"#);
+        assert_eq!(declared_in(&root, "mine"), Some(Declared { exec: true, clipboard: true, ..Declared::default() }));
+        assert_eq!(declared_in(&root, "open"), None, "not declared: full access");
+        assert_eq!(declared_in(&root, "chat"), None, "a shipped mod is never limited");
+        assert!(check_permissions(r#"{"permissions": ["exec", "network", "files", "clipboard"]}"#).is_ok());
+        assert!(check_permissions(r#"{"permissions": ["shell"]}"#).unwrap_err().contains("\"shell\""));
+        assert!(check_permissions(r#"{"permissions": "exec"}"#).is_err());
+        assert!(check_permissions(r#"{}"#).is_ok());
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn wsl_host_exec_preserves_explicit_cwd_and_guest_output_bytes() {

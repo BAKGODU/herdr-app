@@ -379,3 +379,92 @@ test("remove warns about new changes and waits for the space's terminal before r
     expect(fixtureGit(main, "branch", "--list", "linked")).toBe("linked");
   });
 });
+
+// HERDR 한국어 판: git 은 무시된 파일이 있어도 말없이 지우므로, 이 checkout 에만 있는 무시된 파일과 브랜치 밖 커밋을 먼저 알립니다.
+test("remove warns about ignored files only in this checkout and commits on a detached HEAD", async () => {
+  await withLinkedCheckout(async (main, linked) => {
+    await writeFile(join(main, ".gitignore"), ".env\nnode_modules/\nshared.cfg\n");
+    fixtureGit(main, "add", ".gitignore");
+    fixtureGit(main, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--no-gpg-sign", "-m", "ignore");
+    fixtureGit(linked, "merge", "--ff-only", "main");
+    await writeFile(join(linked, ".env"), "SECRET=1");
+    await writeFile(join(main, "shared.cfg"), "same");
+    await writeFile(join(linked, "shared.cfg"), "same");
+    fixtureGit(linked, "checkout", "--detach");
+    fixtureGit(linked, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--no-gpg-sign", "--allow-empty", "-m", "stranded");
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(join(linked, "node_modules"));
+    await writeFile(join(linked, "node_modules", "x.js"), "1");
+    const dialog = removeDialog(linked);
+    await dialog.ready;
+    const text = textOf(dialog.worktree.render({}).node);
+    expect(text).toContain("Ignored files only in this checkout will be lost");
+    expect(text).toContain(".env");
+    expect(text).not.toContain("node_modules");
+    expect(text).not.toContain("shared.cfg");
+    expect(text).toContain("1 commits on the detached HEAD are on no branch");
+  });
+});
+
+// HERDR 한국어 판: 새 worktree 는 적은 기준에서 시작하고, .worktreeinclude 에 맞는 무시된 파일을 복사하며,
+// 설정 스크립트는 체크했을 때만 첫 터미널에서 돌리고 그 내용을 믿을 것으로 기억합니다.
+test("new worktrees start from a base, copy .worktreeinclude files and run a checked setup script", async () => {
+  await withLinkedCheckout(async (main) => {
+    const { mkdir } = await import("node:fs/promises");
+    const commit = (...args: string[]) => fixtureGit(main, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--no-gpg-sign", ...args);
+    await writeFile(join(main, ".gitignore"), ".env\nnode_modules/\n");
+    await writeFile(join(main, ".worktreeinclude"), ".env\n");
+    await mkdir(join(main, ".herdr"));
+    await writeFile(join(main, ".herdr", "worktree-setup.sh"), "echo setup\n");
+    fixtureGit(main, "add", ".gitignore", ".worktreeinclude", ".herdr/worktree-setup.sh");
+    commit("-m", "setup");
+    fixtureGit(main, "tag", "base-tag");
+    commit("--allow-empty", "-m", "after the tag");
+    await writeFile(join(main, ".env"), "SECRET=1");
+    await mkdir(join(main, "node_modules"));
+    await writeFile(join(main, "node_modules", "x.js"), "1");
+
+    const root = join(main, "..", "trees");
+    const storage = new Map<string, string>();
+    const notices: unknown[] = [];
+    const writes: any[] = [];
+    let baseText = "base-tag";
+    const { worktree } = harness(null, JSON.stringify({ worktrees: { directory: root } }), {
+      home: () => main,
+      props: () => ({ folder: main, action: "new", overlay: "dialog" }),
+      InputState: { new: (o: any) => ({ on() {}, focus() {}, value: () => (o?.placeholder?.startsWith("start from") ? baseText : "") }) },
+      exec: async (command: string, args: string[], options: any) => execute(command, args, options),
+      localStorage: { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => storage.set(k, v) },
+      notify: (n: unknown) => notices.push(n),
+      run: (command: string, args: any) => writes.push([command, args]),
+    });
+    let pending = Promise.resolve();
+    const cx = { notify() {}, timer: { after() {} }, focus_handle: () => ({ focus() {} }), spawn: (task: any) => { pending = task(cx); } };
+    worktree.init({}, cx);
+    await pending;
+    expect(worktree.include).toEqual([".env"]);
+    expect(worktree.setup).toMatchObject({ trusted: false });
+    expect(worktree.runSetup).toBe(false);
+    expect(textOf(worktree.render({}).node)).toContain("run it only if you trust it");
+
+    worktree.text = "feature";
+    worktree.runSetup = true;
+    expect(await worktree.create()).toBe("");
+    const path = join(root, "main", "feature");
+    expect(fixtureGit(path, "rev-parse", "HEAD")).toBe(fixtureGit(main, "rev-parse", "base-tag"));
+    expect(await readFile(join(path, ".env"), "utf8")).toBe("SECRET=1");
+    expect(existsSync(join(path, "node_modules"))).toBe(false);
+    const [, space] = writes.find(([c]) => c === "space.new");
+    expect(space.argv.join(" ")).toContain("sh .herdr/worktree-setup.sh");
+    expect(notices).toEqual([]);
+    // 같은 내용은 다음부터 미리 체크합니다.
+    worktree.init({}, cx);
+    await pending;
+    expect(worktree.setup).toMatchObject({ trusted: true });
+    expect(worktree.runSetup).toBe(true);
+
+    baseText = "no-such-ref";
+    worktree.text = "other";
+    expect(await worktree.create()).toContain("No branch, tag or commit named no-such-ref");
+  });
+});

@@ -1,7 +1,8 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { closeOverlay, exec, hc, keys, machines, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
-import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
+import { coreMachines, DEFAULT_COLOR, PALETTE, SPACE_SORTS, markFill, place } from "./spaces.js";
+import { activityUnread } from "./activity.js";
 
 export function formatShortcut(keys, mac) {
   const labels = mac
@@ -63,6 +64,7 @@ export class SidebarMenu {
     this.colors = false;
     this.focus = cx.focus_handle();
     this.focus.focus();
+    if (options.menu === "activity" || options.menu === "space-sort") return;
     if (options.menu !== "space") {
       this.scroll = ScrollHandle.new();
       cx.spawn(async cx => {
@@ -129,7 +131,7 @@ export class SidebarMenu {
     const worktree = (label, action) => ({ label, icon: "git-branch", action: () => {
       closeOverlay(props().overlay);
       openOverlay({ mod: "worktree", kind: "dialog",
-        ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }),
+        ...(action === "open" ? { width: 560, height: 480 } : { width: 460, height: 360 }),
         props: { space: id, action } });
     } });
     return [
@@ -137,7 +139,48 @@ export class SidebarMenu {
       ...(this.git ? [worktree("New worktree", "new"), worktree("Open worktree", "open")] : []),
       ...(this.git === "linked" ? [worktree("Remove worktree", "remove")] : []),
       { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },
+      // HERDR 한국어 판: 이 스페이스의 에이전트 알림(소리 · 알림)을 끄거나 켭니다(space.mute).
+      (shared("space.muted") ?? []).includes(id)
+        ? command("Unmute notifications", "bell", "space.mute")
+        : command("Mute notifications", "bell-off", "space.mute"),
+      // HERDR 한국어 판: 목록 위에 고정합니다(space.pinned). 정렬을 바꿔도 고정한 스페이스가 먼저입니다.
+      (shared("space.pinned") ?? []).includes(id)
+        ? { label: "Unpin", icon: "pin-off", action: () => { closeOverlay(props().overlay); setShared("space.pinned", (shared("space.pinned") ?? []).filter(x => x !== id)); } }
+        : { label: "Pin to top", icon: "pin", action: () => { closeOverlay(props().overlay); setShared("space.pinned", [...(shared("space.pinned") ?? []), id]); } },
       { ...command("Close", "x", "space.close"), separated: true },
+    ];
+  }
+
+  // HERDR 한국어 판: 스페이스 목록의 정렬(space.sort)과 거르기 칸 열기입니다.
+  spaceSortItems() {
+    const on = shared("space.sort") ?? "manual";
+    const close = () => closeOverlay(props().overlay);
+    return [
+      ...SPACE_SORTS.map(([id, label]) => ({ label, icon: "arrow-up-down", checked: id === on, action: () => {
+        close();
+        setShared("space.sort", id === "manual" ? null : id);
+      } })),
+      { label: "Filter spaces…", icon: "search", separated: true, action: () => { close(); setShared("sheet-side.space-filter", true); } },
+    ];
+  }
+
+  // HERDR 한국어 판: 활동 탭 한 줄의 오른쪽 클릭 메뉴입니다: 그 대화로 가기 · 읽음/안 읽음 · 이 줄 지우기.
+  activityItems() {
+    const list = shared("chat.activity") ?? [];
+    const x = list.find(y => y.id === this.options.item);
+    if (!x) return [];
+    const close = () => closeOverlay(props().overlay);
+    const update = change => setShared("chat.activity", (shared("chat.activity") ?? []).map(y => (y.id === x.id ? { ...y, ...change } : y)));
+    const unread = activityUnread(x, shared("chat.activity-seen") ?? 0);
+    return [
+      ...(x.pane ? [{ label: "Go to chat", icon: "chevron-right", action: () => { close(); run("pane.focus", { pane: x.pane }); update({ read: true, unread: false }); } }] : []),
+      unread
+        ? { label: "Mark as read", icon: "check", action: () => { close(); update({ read: true, unread: false }); } }
+        : { label: "Mark as unread", icon: "circle-check", action: () => { close(); update({ read: false, unread: true }); } },
+      { label: "Remove", icon: "x", separated: true, action: () => {
+        close();
+        setShared("chat.activity", (shared("chat.activity") ?? []).filter(y => y.id !== x.id));
+      } },
     ];
   }
 
@@ -148,7 +191,9 @@ export class SidebarMenu {
   }
 
   render(t) {
-    const menu = this.options.menu === "space" ? this.spaceItems() : this.machines();
+    const menu = this.options.menu === "space" ? this.spaceItems()
+      : this.options.menu === "activity" ? this.activityItems()
+      : this.options.menu === "space-sort" ? this.spaceSortItems() : this.machines();
     const selected = shared("space.colors")?.[this.options.space] ?? DEFAULT_COLOR;
     return v_flex().id("sheet-side-menu").track_focus(this.focus).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
       .when(Boolean(this.scroll) && menu.length > 9, el => el.h(300).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll))

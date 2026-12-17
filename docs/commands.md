@@ -37,6 +37,15 @@ Ask the person for a folder on this computer (the system's folder picker) and ma
 
 No arguments.
 
+## `space.mute`
+
+Mute or unmute a space's agent alerts (sounds and notifications; default: the shown space, toggled). Settled tabs still come back when an agent needs you.
+
+| Argument | Required |
+|---|---|
+| `id` | no |
+| `muted` | no |
+
 ## `space.close`
 
 Close a space and end its terminals (asks first unless confirmed).
@@ -82,12 +91,19 @@ Make a tab in a space (default: the selected one; name default: none, so it's ca
 
 ## `tab.close`
 
-Close a tab and end its terminals. Its space stays, even with no tab left.
+Close a tab and end its terminals. Its space stays, even with no tab left. A person's close asks first when an agent, a program other than the shell, or a working chat would stop (confirmed: true skips it), and is remembered for tab.reopen unless reopen is false.
 
 | Argument | Required |
 |---|---|
 | `id` | no |
 | `confirmed` | no |
+| `reopen` | no |
+
+## `tab.reopen`
+
+Reopen the tab or pane a person closed last (up to 20 are kept): into its tab's group when that tab is still there, else as a new tab of its space. Terminals come back as new shells in their folders; mod panes come back with the same pane id and props, so a chat tab resumes its conversation.
+
+No arguments.
 
 ## `tab.rename`
 
@@ -101,6 +117,34 @@ Rename a tab (asks the person when no name; an empty name: called by its number 
 ## `tab.drag`
 
 Start dragging a tab, as a tab bar does on a press: released on a pane of the shown tab, the tab's panes join it at that pane's nearest edge and the tab goes; released anywhere else, nothing changes.
+
+| Argument | Required |
+|---|---|
+| `id` | yes |
+
+## `pane.detach`
+
+Move a pane (default: the focused pane) into a new OS window of its own (VS Code's drag out of the window): first into a new tab when its tab has other panes. x, y: the new window's position on the screen; default beside the main window. Closing that window brings the tab back to the main window; terminals and chats keep running. Not kept across restarts.
+
+| Argument | Required |
+|---|---|
+| `pane` | no |
+| `x` | no |
+| `y` | no |
+
+## `tab.detach`
+
+Move a tab (default: the shown one) into a new OS window, as pane.detach does; a tab already in another window comes to the front.
+
+| Argument | Required |
+|---|---|
+| `id` | no |
+| `x` | no |
+| `y` | no |
+
+## `tab.attach`
+
+Bring a tab that is in another OS window back into the main window and show it; that window closes.
 
 | Argument | Required |
 |---|---|
@@ -149,11 +193,13 @@ Split a pane (default: the focused one) "right" or "down" with a new terminal, o
 
 ## `pane.close`
 
-Close a pane and end its terminal.
+Close a pane and end its terminal. A person's close asks first when something would stop (confirmed: true skips it) and is remembered for tab.reopen unless reopen is false.
 
 | Argument | Required |
 |---|---|
 | `pane` | no |
+| `confirmed` | no |
+| `reopen` | no |
 
 ## `terminal.open`
 
@@ -394,9 +440,27 @@ Clear a terminal's selection (default: the focused one).
 
 ## `terminal.copy`
 
-Copy the focused terminal's selection. With nothing selected, that key goes to the program.
+Copy the focused terminal's selection (terminal: that one's). With nothing selected, that key goes to the program.
 
-No arguments.
+| Argument | Required |
+|---|---|
+| `terminal` | no |
+
+## `terminal.clear`
+
+Clear a terminal's screen and scrollback (default: the focused one), then send it Ctrl+L so the program draws itself again (a shell: just its prompt).
+
+| Argument | Required |
+|---|---|
+| `terminal` | no |
+
+## `terminal.reset`
+
+Reset a terminal's state (default: the focused one), as a full terminal reset: keyboard, mouse and paste modes a program left on are off again, without restarting the shell; then Ctrl+L redraws.
+
+| Argument | Required |
+|---|---|
+| `terminal` | no |
 
 ## `terminal.scroll`
 
@@ -420,9 +484,11 @@ Send one key in keys.json syntax, such as ctrl-b, to a terminal (default: the fo
 
 ## `terminal.paste`
 
-Paste into the focused terminal (copied files as if dropped; an image alone as terminal.paste_image pastes it).
+Paste into the focused terminal, or the one terminal names (copied files as if dropped; an image alone as terminal.paste_image pastes it).
 
-No arguments.
+| Argument | Required |
+|---|---|
+| `terminal` | no |
 
 ## `terminal.paste_image`
 
@@ -600,7 +666,7 @@ No arguments.
 
 ## `app.settings`
 
-Open Settings. Sections are look, machines, alerts, updates, privacy, and keyboard (macOS only).
+Open Settings. Sections are look, shortcuts, machines, alerts, updates, privacy, and keyboard (macOS only). The search box at the top left filters every section.
 
 | Argument | Required |
 |---|---|
@@ -623,6 +689,27 @@ No arguments.
 Send a test system notification now (macOS asks for permission the first time).
 
 No arguments.
+
+## `app.notification_settings`
+
+Open the system notification settings (macOS), to allow Herdr's notifications.
+
+No arguments.
+
+## `terminal.quick`
+
+Show or hide the quick terminal: one shell floating over the window (⌘⌥A on macOS, Ctrl+Alt+A elsewhere). Hiding keeps it running; showing again brings back the same shell, also after a restart.
+
+No arguments.
+
+## `app.open_link`
+
+Open a link or an absolute file path with the system's default app. A person's link that isn't web or mail, or a file that runs a program, asks first (confirmed: true skips it).
+
+| Argument | Required |
+|---|---|
+| `link` | yes |
+| `confirmed` | no |
 
 ## `app.update_core`
 

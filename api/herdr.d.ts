@@ -489,6 +489,13 @@ export function settings(): Record<string, unknown>;
 /** Every key binding: { section, keys, action }. */
 export function keys(): { section: string; keys: string; action: string }[];
 
+/** The key bindings this build ships with, in the same shape as `keys()`: what "reset to default" goes back to. */
+export function defaultKeys(): { section: string; keys: string; action: string }[];
+
+/** `text` as Herdr shows it in the person's language (the same text when there is no translation).
+ *  Use it to search what the screen says, e.g. a settings filter. */
+export function translate(text: string): string;
+
 export interface OverlaySpec {
   /** One mod, or `layout`. */
   mod?: string;

@@ -1,12 +1,14 @@
 {
   "global": {
+    "cmd-alt-a": "terminal.quick",
     "cmd-q": "app.quit",
     "cmd-h": "app.hide",
     "cmd-alt-h": "app.hide_others",
     "cmd-m": "window.minimize",
     "cmd-t": "tab.new",
     "cmd-w": "tab.close",
-    "ctrl-tab": "tab.next",
+    "cmd-shift-t": "tab.reopen",
+    "ctrl-tab": "mod.open:tab-switcher",
     "ctrl-shift-tab": "tab.prev",
     "cmd-shift-]": "tab.next",
     "cmd-shift-[": "tab.prev",
@@ -72,5 +74,9 @@
     "cmd-left": "send:\u0001",
     "cmd-right": "send:\u0005",
     "cmd-backspace": "send:\u0015"
+  },
+  "mod:tab-switcher": {
+    "ctrl-tab": "tab-switcher.next",
+    "ctrl-shift-tab": "tab-switcher.prev"
   }
 }

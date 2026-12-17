@@ -1,5 +1,6 @@
 {
   "global": {
+    "ctrl-alt-a": "terminal.quick",
     "alt-1": "space.select:1",
     "alt-2": "space.select:2",
     "alt-3": "space.select:3",
@@ -34,7 +35,7 @@
     "ctrl-9": "tab.select:9",
     "ctrl-pagedown": "tab.next",
     "ctrl-pageup": "tab.prev",
-    "ctrl-tab": "tab.next",
+    "ctrl-tab": "mod.open:tab-switcher",
     "ctrl-shift-tab": "tab.prev",
     "alt-]": "tab.next",
     "alt-[": "tab.prev",
@@ -70,5 +71,9 @@
     "ctrl-v": "terminal.paste_image",
     "ctrl-insert": "terminal.copy",
     "shift-insert": "terminal.paste"
+  },
+  "mod:tab-switcher": {
+    "ctrl-tab": "tab-switcher.next",
+    "ctrl-shift-tab": "tab-switcher.prev"
   }
 }

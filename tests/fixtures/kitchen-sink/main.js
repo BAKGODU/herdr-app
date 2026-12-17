@@ -138,6 +138,8 @@ import {
   sendFeedback,
   settings,
   keys,
+  defaultKeys,
+  translate,
   openOverlay,
   closeOverlay,
   notify,
@@ -478,6 +480,8 @@ export default class KitchenSink extends View {
     feedbackClearImages();
     void settings();
     void keys();
+    void defaultKeys();
+    void translate("Settings");
     const overlayId = openOverlay({ mod: "kitchen-sink", kind: "dialog", width: 320, height: 240 });
     closeOverlay(overlayId);
     notify({ title: "Kitchen Sink", body: "Loaded", level: "info" });

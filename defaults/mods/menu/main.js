@@ -5,7 +5,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec } from "herdr";
+import { run, props, closeOverlay, openOverlay, theme, keys, window, terminals, spaces, panes, exec, shared } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -38,6 +38,14 @@ function items(p, git) {
       const tabOf = panes().find((pane) => pane.pane === tg.pane)?.tab;
       const multi = Boolean(tabOf) && panes().filter((pane) => pane.tab === tabOf).length > 1;
       return [
+        // HERDR 한국어 판: 터미널이면 그 터미널의 복사 · 붙여넣기 · 전체 선택을 맨 위에 둡니다.
+        ...(term
+          ? [
+              ["Copy", "terminal.copy", { terminal: term.address }],
+              ["Paste", "terminal.paste", { terminal: term.address }],
+              ["Select all", "terminal.select_all", { terminal: term.address }],
+            ]
+          : []),
         ...(inTab
           ? [
               ["Rename", "pane.rename", { pane: tg.pane }],
@@ -46,6 +54,8 @@ function items(p, git) {
               ["Zoom", "pane.zoom", { pane: tg.pane }],
               // HERDR 한국어 판: 그 탭에 창이 둘 이상이면 이 창을 떼어 새 탭으로 엽니다(넓게 보기, pane.to_tab).
               ...(multi ? [["Open in new tab", "pane.to_tab", { pane: tg.pane }]] : []),
+              // HERDR 한국어 판: 이 창을 새 OS 창으로 떼어 냅니다(창 밖으로 끌어 놓기와 같음, pane.detach).
+              ["Open in new window", "pane.detach", { pane: tg.pane }],
             ]
           : []),
         ...(term
@@ -56,6 +66,13 @@ function items(p, git) {
             ]
           : []),
         ...(parent ? [[`Send back to ${parent.name || parent.address}`, "terminal.park", { terminal: term.address }]] : []),
+        // HERDR 한국어 판: 화면 지우기와, 프로그램이 남긴 키 · 마우스 모드를 푸는 터미널 초기화입니다.
+        ...(term
+          ? [
+              ["Clear screen", "terminal.clear", { terminal: term.address }],
+              ["Reset terminal", "terminal.reset", { terminal: term.address }],
+            ]
+          : []),
         ...(inTab ? [["Close pane", "pane.close", { pane: tg.pane }]] : []),
       ];
     }
@@ -68,6 +85,10 @@ function items(p, git) {
         ["New tab", "tab.new", { space: tg.space }],
         ...(shown && shown !== tg.id ? [["Move into the current group", "tab.join", { id: tg.id }]] : []),
         ...(shown && tabs.length > 1 ? [["Gather all tabs into the current group", "tab.join", { all: true }]] : []),
+        // HERDR 한국어 판: 탭을 새 OS 창으로 떼어 냅니다. 이미 떼어 낸 탭이면 메인 창으로 되돌립니다.
+        ...(tabs.find((c) => c.id === tg.id)?.detached
+          ? [["Move back to the main window", "tab.attach", { id: tg.id }]]
+          : [["Move to new window", "tab.detach", { id: tg.id }]]),
         ["Close", "tab.close", { id: tg.id }],
       ];
     }
@@ -76,6 +97,8 @@ function items(p, git) {
         ["Rename", "space.rename", { id: tg.id }],
         ...(git ? [["New worktree", "worktree", { space: tg.id, action: "new" }], ["Open worktree", "worktree", { space: tg.id, action: "open" }]] : []),
         ...(git === "linked" ? [["Remove worktree", "worktree", { space: tg.id, action: "remove" }]] : []),
+        // HERDR 한국어 판: 이 스페이스의 에이전트 알림을 끄거나 켭니다.
+        [(shared("space.muted") ?? []).includes(tg.id) ? "Unmute notifications" : "Mute notifications", "space.mute", { id: tg.id }],
         ["Close", "space.close", { id: tg.id }],
       ];
     default:
@@ -170,7 +193,7 @@ export default class Menu extends View {
     const it = items(props(), this.git)[i];
     if (!it) return;
     closeOverlay(props()?.overlay);
-    if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
+    if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 460, height: 360 }), props: it[2] });
     else run(it[1], it[2]);
   }
 

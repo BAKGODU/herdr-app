@@ -1,5 +1,6 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
+import { translate } from "herdr";
 
 export const MONO = "JetBrains Mono";
 
@@ -99,7 +100,15 @@ export const ui = {
   },
 
   rows(t, rows) {
-    return v_flex().w_full().children(rows.map((row, i) => i ? row.border_t(1).border_color(t.subtleBorder) : row));
+    // HERDR 한국어 판: 설정 검색에 맞지 않아 빠진 줄(null)은 건너뜁니다.
+    return v_flex().w_full().children(rows.filter(Boolean).map((row, i) => i ? row.border_t(1).border_color(t.subtleBorder) : row));
+  },
+
+  // HERDR 한국어 판: 설정 검색(왼쪽 검색 칸)의 글이 이 글들 가운데 하나에 들어 있는지입니다. 원문과 화면에 보이는 번역 둘 다 봅니다.
+  matchesQuery(...texts) {
+    const q = (this.query ?? "").trim().toLowerCase();
+    if (!q) return true;
+    return texts.some((x) => typeof x === "string" && (x.toLowerCase().includes(q) || translate(x).toLowerCase().includes(q)));
   },
 
   card(t, rows) {
@@ -107,6 +116,12 @@ export const ui = {
   },
 
   group(t, title, rows, caption, hint) {
+    // HERDR 한국어 판: 검색 중에는 맞는 줄이 없고 묶음 이름도 맞지 않으면 묶음을 그리지 않습니다.
+    if (this.query?.trim()) {
+      const titleHit = this.matchesQuery(title, caption);
+      if (!titleHit && !rows.some((r) => r && this.searchHits?.has(r))) return div();
+      this.searchCount = (this.searchCount ?? 0) + 1;
+    }
     return v_flex().w_full()
       .child(this.heading(t, title, hint))
       .child(this.card(t, rows))
@@ -127,13 +142,18 @@ export const ui = {
   },
 
   row(t, title, about, control, errorKey) {
+    // HERDR 한국어 판: 검색 중에는 제목 · 설명에 검색 글이 든 줄만 그립니다.
+    const searching = Boolean(this.query?.trim());
+    if (searching && !this.matchesQuery(title, about)) return null;
     const error = this.settingsErrors?.[errorKey];
-    return h_flex().w_full().min_h(44).px(14).py(9).gap(12).items_center().flex_wrap()
+    const row = h_flex().w_full().min_h(44).px(14).py(9).gap(12).items_center().flex_wrap()
       .child(v_flex().flex_grow(1).flex_basis(130).min_w(0).gap(2)
         .child(div().text_size(13).font_medium().text_color(t.foreground).child(title))
         .when(Boolean(about), el => el.child(div().text_size(11.5).line_height("16px").text_color(t.muted).child(about)))
         .when(Boolean(error), el => el.child(this.notice(t, error))))
       .when(Boolean(control), el => el.child(div().flex_none().max_w_full().child(control)));
+    if (searching) (this.searchHits ??= new Set()).add(row);
+    return row;
   },
 
   button(t, id, label, onClick, kind = "secondary") {

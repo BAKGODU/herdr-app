@@ -4,13 +4,14 @@
 // 이 파일은 항목을 그립니다. 탭을 닫으면 중계를 끝내고, 앱을 끄면 중계를 두었다가 다시 켤 때 다시 붙습니다.
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle, InputState, Input, NumberInput } from "gpui-base";
-import { theme, props, panes, spaces, run, exec, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, droppedFiles } from "herdr";
+import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, droppedFiles, commands } from "herdr";
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { Gemini } from "./gemini.js";
-import { fence, tail, raw, diffLines, tint } from "./common.js";
-import { saved, remember, alive, moving, moved } from "./relay.js";
+import { fence, tail, raw, diffLines, tint, codeBlocks, FULL_OUTPUT_LINES } from "./common.js";
+import { saved, remember, alive, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft } from "./relay.js";
 import { SessionPanel } from "./panel.js";
+import { recordTurn, statsView } from "./stats.js";
 import { chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv } from "./sessions.js";
 import { refreshRoster, coreReady } from "./roster.js";
 import { capture, changedSince, restore } from "./checkpoints.js";
@@ -28,8 +29,12 @@ const CHOICE = { allow: "Allow", deny: "Deny" };
 const PICKED = { allow: "Allowed", session: "Allowed", deny: "Denied", expired: "Not answered" };
 // 한도가 풀린 뒤 에이전트에게 보내는 글입니다.
 const CONTINUE_TEXT = "한도가 풀렸습니다. 멈춘 곳에서 이어서 하세요.";
+// HERDR 한국어 판: 앱이 꺼진 사이 끊긴 턴을 이어 하라고 보낼 글입니다.
+const RESUME_TEXT = "응답이 중간에 끊겼습니다. 멈춘 곳에서 이어서 하세요.";
 // 대화마다 돌고 있는 하위 에이전트입니다(publishSubagents). 왼쪽 에이전트 목록이 읽습니다.
 const SUBAGENTS = "chat.subagents";
+// HERDR 한국어 판: 새 대화가 처음 쓸 권한 모드입니다(에이전트마다): { claude: "acceptEdits", codex: "full" }. 없으면 각 에이전트 기본값입니다.
+const DEFAULT_MODES = "chat.default-mode";
 
 export default class Chat extends View {
   init(_props, cx) {
@@ -42,6 +47,12 @@ export default class Chat extends View {
     // 대화 목록(props {panel: "sessions"})과 사용량 칸(props {panel: "usage"})은 panel.js 가 그립니다.
     if (p.panel === "sessions" || p.panel === "usage") {
       this.panel = new SessionPanel(this, cx, p);
+      return;
+    }
+    // HERDR 한국어 판: 사용량 통계(props {panel: "stats"})는 stats.js 가 그립니다. 날이 바뀌면 다시 그리게 1분마다 봅니다.
+    if (p.panel === "stats") {
+      this.stats = true;
+      cx.timer.every(60000, cx => cx.notify());
       return;
     }
     // 작업 목록이 펼쳐져 있는 동안 1초마다 다시 그려 걸린 시간을 늘립니다.
@@ -73,6 +84,13 @@ export default class Chat extends View {
             setShared("chat.groups", store);
             this.grouped = true;
           }
+        }
+        // HERDR 한국어 판: 이 대화가 hc 로 맡긴 일(하위 터미널)이 승인을 기다리거나 끝나면 대화에 알립니다.
+        if (this.watchChildren()) cx.notify();
+        // HERDR 한국어 판: 일하는 중인지가 바뀌면 저장해 둡니다. 앱이 꺼진 사이 중계가 사라지면 다시 열 때 끊긴 턴을 알립니다.
+        if (this.started && this.busy !== this.savedBusy) {
+          this.savedBusy = this.busy;
+          this.save();
         }
         // 한도에 걸려 다음 계정으로 옮길 차례면, 그 계정으로 바꾸고 같은 대화를 다시 열어 이어 보냅니다.
         if (this.switchTo && !this.busy && !this.switching) {
@@ -137,7 +155,7 @@ export default class Chat extends View {
     });
     // HERDR 한국어 판: 입력 칸의 @(파일 · 폴더) · /(명령 · 스킬) 목록입니다: { mode, start, end, items, at }.
     this.suggest = null;
-    this.input.on("change", (_e, cx) => this.updateSuggest(cx));
+    this.input.on("change", (_e, cx) => { this.updateSuggest(cx); this.persistDraft(); });
     // 글이 아닌 붙여 넣기는 첨부로 붙입니다. 스크린샷 · 그림 파일은 그림으로, 그 밖의 복사한 파일 · 폴더는 경로로 보냅니다.
     this.images = [];
     this.files = [];
@@ -168,6 +186,7 @@ export default class Chat extends View {
     this.title = this.chat.name;
     this.shownTitle = null;
     if (checking()) return;
+    this.restoreDraft();
     // 프로세스는 이 컴퓨터에서만 띄웁니다. 원격 머신의 스페이스에서는 시작하지 않습니다.
     if (space?.machine) {
       this.notice("Chat tabs run on this computer only. Open one in a local space.", "error");
@@ -194,9 +213,14 @@ export default class Chat extends View {
   async begin(cx) {
     const p = props() ?? {};
     const handed = saved(this.pane) ? null : p.attach ?? null;
-    const info = saved(this.pane) ?? handed;
+    // HERDR 한국어 판: 닫은 탭을 다시 열면(같은 창 id) 닫을 때 남긴 정보로 그 대화를 이어 엽니다.
+    const info = saved(this.pane) ?? handed ?? takeClosed(this.pane);
     // 고른 모델 · 권한 모드 · 추론 수준과 제목은 중계가 살아 있든 없든 되살립니다(재부팅하면 중계가 사라집니다).
     const mine = info?.kind === this.chat.kind ? info : null;
+    // HERDR 한국어 판: 이어 여는 대화가 아니면, 이 에이전트에 정해 둔 기본 권한 모드로 시작합니다.
+    // Gemini 는 시작한 뒤에야 모드 목록을 받으므로, 그때 목록에 있을 때만 씁니다(gemini.js).
+    const preferred = (shared(DEFAULT_MODES) ?? {})[this.chat.kind];
+    if (!mine && preferred !== undefined && (this.chat.kind === "gemini" || this.chat.modes.some(m => m.value === preferred))) this.chat.mode = preferred;
     if (mine) {
       if (mine.model !== undefined) this.chat.model = mine.model;
       if (mine.mode !== undefined) this.chat.mode = mine.mode;
@@ -226,6 +250,8 @@ export default class Chat extends View {
       if (!mine?.title) this.title = `${this.chat.name}: ${short(p.title || resume)}${copy}`;
       this.retitle();
       await this.chat.resume(String(resume), cx, fork, fork ? p.at ?? null : null);
+      // HERDR 한국어 판: 저장할 때 일하던 중이었는데 중계가 사라졌으면(재부팅 · 중계 종료) 그 턴은 끊긴 것입니다.
+      if (mine?.busy && mine?.session) this.add({ kind: "notice", tone: "dim", text: "This chat's reply stopped while Herdr was closed.", resumeTurn: true });
       this.save();
       await this.pin(cx);
       return;
@@ -274,6 +300,8 @@ export default class Chat extends View {
       this.chat.detach();
       moved(this.pane);
     } else {
+      // HERDR 한국어 판: 닫은 탭 다시 열기로 이어 열 수 있게 마지막 정보를 남깁니다(중계는 끝나므로 세션으로 이어 엽니다).
+      rememberClosed(this.pane, saved(this.pane));
       this.chat.end();
     }
     remember(this.pane, null);
@@ -304,7 +332,7 @@ export default class Chat extends View {
   // 다시 켤 때 다시 붙을 수 있게 중계 · 모델 · 모드 · 제목을 창 id 와 함께 둡니다.
   save() {
     const info = this.chat.saved();
-    remember(this.pane, info ? { ...info, title: this.title } : null);
+    remember(this.pane, info ? { ...info, title: this.title, busy: this.busy } : null);
   }
 
   // ---- 어댑터가 부르는 것 ----
@@ -411,6 +439,8 @@ export default class Chat extends View {
   // 턴이 끝났습니다. stats 는 그 턴만의 { ms(걸린 시간), input · output(토큰), cost(달러) } 이고, 없는 값은 빠집니다.
   done(stats) {
     this.busy = false;
+    // HERDR 한국어 판: 끝난 턴의 토큰 · 금액을 날짜 · 모델별 사용량 통계에 더합니다(stats.js).
+    if (stats && typeof stats === "object") recordTurn(this.chat.kind, this.chat.modelLabel ?? this.chat.model, stats);
     // 턴 안에서 돈 작업(하위 에이전트 등)은 턴과 함께 끝납니다. 백그라운드 작업만 남깁니다.
     this.tasks = this.tasks.filter(x => x.background);
     const parts = typeof stats === "string" ? [stats].filter(Boolean) : turnParts(stats);
@@ -566,11 +596,16 @@ export default class Chat extends View {
     cx.notify();
   }
 
-  answer(tool, choice, cx) {
+  // HERDR 한국어 판: reason 은 거부하며 쓴 말입니다. 어댑터가 거부 응답에 넣지 못하면(Codex · Gemini) 거부한 뒤 지금 턴에 보탭니다.
+  answer(tool, choice, cx, reason = "") {
     if (!tool.ask || tool.ask.picked) return;
     tool.ask.picked = choice;
-    tool.ask.answer(choice);
+    const used = tool.ask.answer(choice, reason);
     if (choice === "deny") tool.status = "denied";
+    if (choice === "deny" && reason) {
+      tool.ask.said = reason;
+      if (used !== true) this.submit(cx, reason, true);
+    }
     this.retitle();
     this.input.focus();
     cx.notify();
@@ -850,7 +885,17 @@ export default class Chat extends View {
   pick(kind, item, cx) {
     this.menu = null;
     if (kind === "model") this.chat.setModel(item.value);
-    else if (kind === "mode") this.chat.setMode(item.value);
+    else if (kind === "mode") {
+      const changed = item.value !== this.chat.mode;
+      this.chat.setMode(item.value);
+      // HERDR 한국어 판: 일하는 도중에 바꾸면 언제부터 적용되는지 알립니다. Codex 는 다음 메시지(turn/start)에 실어 보내고,
+      // Claude · Gemini 는 지금 세션에 바로 바꿔 다음 도구 사용부터 따릅니다.
+      if (changed && this.busy) {
+        this.notice(this.chat.kind === "codex"
+          ? `${item.label} applies from your next message. This turn keeps the access it started with.`
+          : `${item.label} applies from its next tool use.`, "dim");
+      }
+    }
     this.input.focus();
     cx.notify();
   }
@@ -878,7 +923,75 @@ export default class Chat extends View {
     return true;
   }
 
+  // HERDR 한국어 판: 대화 안 찾기입니다. 질문 · 답 · 도구 이름 · 내용 · 출력에서 찾고(대소문자 무시), 지금 일치 항목의 앞뒤를 보입니다.
+  openFind(cx) {
+    if (!this.finding) {
+      const state = InputState.new({ placeholder: "Find in chat" });
+      state.on("change", (_e, cx) => { this.finding.at = 0; this.finding.scrolled = null; cx.notify(); });
+      state.on("submit", (e, cx) => this.stepFind(e?.shift ? -1 : 1, cx));
+      state.on("focus", (_e, cx) => { this.findFocused = true; cx.notify(); });
+      state.on("blur", (_e, cx) => { this.findFocused = false; cx.notify(); });
+      this.finding = { state, at: 0, scrolled: null };
+    }
+    this.finding.state.focus();
+    cx.notify();
+  }
+
+  closeFind(cx) {
+    this.finding = null;
+    this.findFocused = false;
+    this.follow = true;
+    this.stick = true;
+    this.input.focus();
+    cx.notify();
+  }
+
+  // 일치하는 항목의 위치(entries 안 번호)들입니다.
+  findMatches() {
+    const q = String(this.finding?.state.value() ?? "").trim().toLowerCase();
+    if (!q) return [];
+    const text = e => [e.text, e.target, e.detail, e.output].filter(x => typeof x === "string").join("\n").toLowerCase();
+    const out = [];
+    this.entries.forEach((e, i) => { if (text(e).includes(q)) out.push(i); });
+    return out;
+  }
+
+  stepFind(by, cx) {
+    const n = this.findMatches().length;
+    if (!this.finding || !n) return;
+    this.finding.at = (this.finding.at + by + n) % n;
+    this.finding.scrolled = null;
+    cx.notify();
+  }
+
+  findBar(t, matches) {
+    const f = this.finding;
+    const at = matches.length ? Math.min(f.at, matches.length - 1) + 1 : 0;
+    const btn = (id, label, act) => h_flex().id(id).h(22).px(6).flex_none().items_center().rounded(5).cursor_pointer().text_color(t.dim)
+      .hover(st => st.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => act(cx)).child(label);
+    return h_flex().id("chat-find").flex_none().gap(6).px(12).py(6).items_center().border_b_1().border_color(t.border).text_size(12)
+      .child(div().flex_1().min_w(0).h(26).px(8).flex().items_center().rounded(6).border_1().border_color(this.findFocused ? t.accent : t.border)
+        .on_mouse_down("left", (_ev, cx) => cx.stop_propagation()).child(Input.new(f.state).w_full().text_size(12.5).text_color(t.foreground)))
+      .child(div().flex_none().text_color(t.dim).child(matches.length ? raw(`${at}/${matches.length}`) : String(f.state.value() ?? "").trim() ? "No matches" : ""))
+      .child(btn("find-prev", "↑", cx => this.stepFind(-1, cx)))
+      .child(btn("find-next", "↓", cx => this.stepFind(1, cx)))
+      .child(btn("find-close", "×", cx => this.closeFind(cx)));
+  }
+
   key(e, cx) {
+    // HERDR 한국어 판: ⌘F(윈도우 · 리눅스는 Ctrl+F)로 대화 안 찾기를 열고, 찾기 칸에서 Esc 로 닫습니다. ↑↓ 는 일치 항목을 오갑니다.
+    const mods = e.modifiers ?? {};
+    if (e.key === "f" && (mods.platform || (window()?.platform !== "macos" && mods.control)) && !mods.shift && !mods.alt) {
+      this.openFind(cx);
+      cx.stop_propagation();
+      return;
+    }
+    if (this.finding && this.findFocused && ["escape", "up", "down"].includes(e.key)) {
+      if (e.key === "escape") this.closeFind(cx);
+      else this.stepFind(e.key === "up" ? -1 : 1, cx);
+      cx.stop_propagation();
+      return;
+    }
     // @ · / 목록이 열려 있으면 ↑↓ 로 고르고 Tab 으로 넣고 Esc 로 닫습니다(Enter 는 입력 칸의 submit 이 넣음).
     const s = this.suggest;
     if (s?.items?.length && ["up", "down", "tab", "escape"].includes(e.key)) {
@@ -932,6 +1045,53 @@ export default class Chat extends View {
     systemNotify({ tag: `chat-${this.tab ?? this.keys}`, title: this.title, body: kind === "ask" ? "Needs your approval" : "Finished" });
   }
 
+  // HERDR 한국어 판: 이 대화의 터미널이 hc run 으로 띄운 하위 터미널(terminals() 의 parent)을 1초마다 봅니다.
+  // 승인 · 입력을 기다리게 되면, 일을 마치면(에이전트가 쉬거나 프로그램이 끝나면) 알림 줄을 남기고 결과 읽기 · 열기 단추를 답니다.
+  // 처음 볼 때 이미 있던 하위 터미널은 알리지 않습니다(다시 붙은 대화).
+  watchChildren() {
+    const me = this.chat?.terminal;
+    if (!me) return false;
+    const stateOf = t => (t.state && t.state !== "live") ? "done"
+      : t.status?.state === "blocked" ? "blocked"
+      : (t.status?.state === "done" || t.status?.state === "idle") ? "done" : "working";
+    const now = new Map(terminals().filter(t => t.parent === me).map(t => [t.address, { name: t.name || t.address, state: stateOf(t), code: t.exit_code ?? null }]));
+    const before = this.children;
+    this.children = now;
+    if (!before) return false;
+    let changed = false;
+    const tell = (address, c, text) => {
+      this.add({ kind: "notice", tone: "dim", text, child: { address, name: c.name } });
+      changed = true;
+    };
+    for (const [address, c] of now) {
+      const was = before.get(address);
+      if (!was || was.state === c.state) continue;
+      if (c.state === "blocked") tell(address, c, `${c.name} is waiting for approval or input`);
+      else if (c.state === "done") tell(address, c, `${c.name} finished its work`);
+    }
+    for (const [address, c] of before) {
+      if (!now.has(address) && c.state !== "done") tell(address, c, `${c.name} has ended`);
+    }
+    return changed;
+  }
+
+  // 하위 터미널의 마지막 출력을 알림 줄 아래에 펼칩니다(hc read). 터미널이 없어졌으면 그렇게 적습니다.
+  readChild(e, cx) {
+    if (e.result !== undefined) { e.open = !e.open; cx.notify(); return; }
+    e.result = null;
+    e.open = true;
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        const r = await hc(["read", "--lines", "60", e.child.address]);
+        e.result = r.code === 0 ? tail(r.stdout.replace(/\s+$/, ""), 60) : "This terminal is no longer available.";
+      } catch (err) {
+        e.result = String(err?.message ?? err);
+      }
+      cx.notify();
+    });
+  }
+
   // HERDR 한국어 판: 활동 피드(왼쪽 메뉴 활동 탭 · Dock 배지)에 한 건 적습니다: 끝남(done) · 오류(error) · 승인 기다림(ask).
   // 보고 있던 대화의 일은 읽음으로 적습니다. 최근 60건까지 둡니다.
   logActivity(kind, read) {
@@ -972,7 +1132,31 @@ export default class Chat extends View {
     setShared(SUBAGENTS, all);
   }
 
+  // HERDR 한국어 판: 앱을 끄기 전에 쓰던 글과 대기열을 되살립니다. 되살린 대기열은 저절로 보내지 않고 이어 보내기를 기다립니다.
+  restoreDraft() {
+    const d = loadDraft(this.pane);
+    if (!d) return;
+    if (d.text) this.input.set_value(String(d.text));
+    const queue = Array.isArray(d.queue) ? d.queue : [];
+    this.queue = queue.filter(q => q && (q.text || (q.files ?? []).length))
+      .map(q => ({ id: ++this.queueSeq, text: String(q.text ?? ""), images: [], files: Array.isArray(q.files) ? q.files : [] }));
+    if (this.queue.length) this.queuePaused = true;
+    this.draftSaved = JSON.stringify({ text: d.text ?? "", queue });
+  }
+
+  // HERDR 한국어 판: 쓰던 글과 대기열이 바뀌었으면 저장합니다(입력이 바뀔 때와 그릴 때 부름).
+  persistDraft() {
+    if (!this.pane || checking()) return;
+    const draft = { text: this.input.value() ?? "", queue: this.queue.map(q => ({ text: q.text ?? "", files: q.files ?? [] })) };
+    const key = JSON.stringify(draft);
+    if (key === this.draftSaved) return;
+    this.draftSaved = key;
+    saveDraft(this.pane, draft);
+  }
+
   render(cx) {
+    if (this.stats) return statsView(theme());
+    this.persistDraft();
     if (this.panel) return this.panel.render(theme());
     this.publishSubagents();
     // 대화 목록에서 이 대화의 이름을 바꾸면(panel.js 의 chat.renamed) 탭 · 창 이름도 따라 바꿉니다.
@@ -992,13 +1176,43 @@ export default class Chat extends View {
     }
     const t = theme();
     const mono = settings().font_family ?? "JetBrains Mono";
-    const shown = this.entries.slice(-SHOWN);
+    // HERDR 한국어 판: 앞 항목 더 보기(shownMore)로 숨긴 항목을 300개씩 더 그립니다.
+    const shown = this.entries.slice(-(SHOWN + (this.shownMore ?? 0)));
     const rows = [];
-    if (this.entries.length > shown.length) rows.push(div().text_size(11.5).text_color(t.dim).child(`${this.entries.length - shown.length} earlier items hidden`));
+    const hidden = this.entries.length - shown.length;
+    if (hidden > 0) rows.push(h_flex().gap(6).items_center().text_size(11.5).text_color(t.dim)
+      .child(div().child(`${hidden} earlier items hidden`))
+      .child(this.chip(t, "show-earlier", "Show earlier", cx => { this.shownMore = (this.shownMore ?? 0) + SHOWN; this.follow = false; this.stick = false; cx.notify(); })));
+    // 다 보이는데 기록을 끝 일부만 읽었으면(Claude 의 긴 대화) 앞 기록을 더 불러옵니다.
+    else if (this.historyCut && typeof this.chat.loadEarlier === "function" && !this.busy) rows.push(h_flex().gap(6).items_center().text_size(11.5).text_color(t.dim)
+      .child(this.chip(t, "load-earlier", "Load earlier messages", cx => this.launch(cx, async cx => {
+        await this.chat.loadEarlier(cx);
+        this.shownMore = this.entries.length;
+        this.follow = false;
+        this.stick = false;
+      }))));
     if (!this.entries.length) rows.push(this.empty(t));
     for (const e of shown) {
       const row = this.entry(e, t, mono);
       if (row) rows.push(row);
+    }
+    // HERDR 한국어 판: 찾는 중이면 지금 일치 항목의 앞뒤만 대화 줄 상자의 바로 아래 자식으로 그려, 그 항목으로 스크롤합니다.
+    const matches = this.finding ? this.findMatches() : [];
+    let found = null;
+    if (this.finding && matches.length) {
+      const cur = matches[Math.min(this.finding.at, matches.length - 1)];
+      const from = Math.max(0, cur - 3), to = Math.min(this.entries.length, cur + 12);
+      found = [];
+      for (let i = from; i < to; i++) {
+        const row = this.entry(this.entries[i], t, mono);
+        if (!row) continue;
+        found.push(i === cur ? div().w_full().pl(8).border_l_2().border_color(t.accent).child(row) : row);
+        if (i === cur) found.target = found.length - 1;
+      }
+      if (this.finding.scrolled !== cur && found.target !== undefined) {
+        this.finding.scrolled = cur;
+        this.scroll.scroll_to_item(found.target);
+      }
     }
     // 일하는 동안 턴을 시작한 뒤 지난 시간(분:초)을 붙입니다. 긴 생각 · 오래 도는 도구에도 멈춘 것이 아님을 보이려는 것입니다.
     if (!this.busy) this.busySince = null;
@@ -1019,7 +1233,8 @@ export default class Chat extends View {
       const bottom = off.y + view.height >= all.height - 24;
       // 위로 올라간 것은 사람이 굴리거나 끈 직후(touched)에만 따라가기를 끕니다. 글 높이를 새로 재거나 탭이 다시 보일 때 바뀌는 위치로는 끄지 않습니다.
       const touched = Date.now() - (this.touchedAt ?? 0) < 1000;
-      if (this.follow || bottom) this.stick = true;
+      if (this.finding) this.stick = false;
+      else if (this.follow || bottom) this.stick = true;
       else if (touched && off.y < this.lastY - 1) this.stick = false;
       if (this.stick) this.scroll.scroll_to_item(1);
       this.lastY = off.y;
@@ -1036,13 +1251,15 @@ export default class Chat extends View {
       .size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
       // 창 제목(위 탭 이름 줄)과 대화를 선으로 나눕니다.
       .border_t_1().border_color(t.border)
+      .when(Boolean(this.finding), el => el.child(this.findBar(t, matches)))
       .child(v_flex().id("chat-log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).px(16).py(12)
         .on_scroll_wheel((_e, cx) => this.touch(cx))
         .on_mouse_move((e, cx) => { if (e.pressed_button === "left") this.touch(cx); })
         // 글 높이는 그린 뒤에도 마크다운 · 표를 재며 늘어납니다. 줄 전체를 한 상자에 담아 높이가 바뀔 때마다 맨 아래에 다시 맞춥니다.
-        .child(v_flex().id("chat-rows").w_full().gap(10).on_size_change((_size, cx) => this.grew(cx)).children(rows))
-        // 맨 아래 표시입니다. scroll_to_item(1) 이 이 줄을 화면에 넣어 맨 아래로 갑니다.
-        .child(div().h(1).flex_none()))
+        .when(!found, el => el.child(v_flex().id("chat-rows").w_full().gap(10).on_size_change((_size, cx) => this.grew(cx)).children(rows))
+          // 맨 아래 표시입니다. scroll_to_item(1) 이 이 줄을 화면에 넣어 맨 아래로 갑니다.
+          .child(div().h(1).flex_none()))
+        .when(Boolean(found), el => el.gap(10).children(found ?? [])))
       .child(this.composer(t));
   }
 
@@ -1059,11 +1276,20 @@ export default class Chat extends View {
     // 모델 메뉴 맨 위에는 VS Code 처럼 지금 모델이 고를 수 있는 추론 수준을 둡니다.
     const efforts = kind === "model" ? this.chat.efforts ?? [] : [];
     // 모드 · 모델은 VS Code 메뉴처럼 이름 아래에 설명을 둡니다.
+    // HERDR 한국어 판: 모드 메뉴에는 새 대화의 기본 모드 표시와, 지금 모드를 기본으로 삼는 줄을 둡니다.
+    const defaults = shared(DEFAULT_MODES) ?? {};
+    const preferred = kind === "mode" ? defaults[this.chat.kind] : undefined;
     return list.when(efforts.length > 0, el => el.child(this.effortRow(t, "menu-effort").pt(3).pb(7).mb(3).border_b_1().border_color(t.border))).children(items.map((item, i) => row(item, i).py(4).items_start()
       .child(check(item))
       .child(v_flex().flex_1().min_w(0)
-        .child(div().truncate().child(item.label))
-        .when(Boolean(item.description), el => el.child(div().truncate().text_size(11).text_color(t.dim).child(item.description))))));
+        .child(h_flex().gap(6).items_center().child(div().truncate().child(item.label))
+          .when(preferred !== undefined && item.value === preferred, el => el.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.dim).child("Default for new chats"))))
+        .when(Boolean(item.description), el => el.child(div().truncate().text_size(11).text_color(t.dim).child(item.description))))))
+      .when(kind === "mode" && current !== undefined && current !== preferred, el => el.child(h_flex().id("menu-default-mode").mt(3).pt(5).px(8).py(4).gap(8).flex_none()
+        .border_t_1().border_color(t.border).rounded(6).cursor_pointer().text_size(11.5).text_color(t.muted).hover(s => s.bg(t.selected).text_color(t.foreground))
+        .on_click((_e, cx) => { setShared(DEFAULT_MODES, { ...(shared(DEFAULT_MODES) ?? {}), [this.chat.kind]: current }); cx.notify(); })
+        .child(div().w(12).flex_none())
+        .child(div().child("Use this mode for new chats"))));
   }
 
   // 다른 에이전트로 이어 하기 메뉴입니다. 이 대화의 기록 파일 경로를 첫 질문에 넣은 다른 에이전트의 대화 탭을 이 창의 묶음에 엽니다(sessions.js).
@@ -1153,24 +1379,26 @@ export default class Chat extends View {
           .when(Boolean(e.text), el => el.child(md("u", (env?.text ?? e.text).replace(/\n/g, "  \n"))))
           // HERDR 한국어 판: 쉬는 동안 질문에 마우스를 올리면 "여기로 되감기" 를 보입니다.
           .id(`ask-${e.key}`).on_hover((hovered, cx) => { this.hoverAsk = hovered ? e.key : this.hoverAsk === e.key ? null : this.hoverAsk; cx.notify(); })
-          .when(this.hoverAsk === e.key && !this.busy && this.canRewind() && this.started, el => el.child(h_flex().justify_end()
-            .child(h_flex().id(`rewind-${e.key}`).h(18).px(6).items_center().rounded(5).cursor_pointer().text_size(10.5).text_color(t.dim)
-              .border_1().border_color(t.border).hover(st => st.bg(t.hover).text_color(t.foreground))
-              .on_click((_e, cx) => { cx.stop_propagation(); this.askRewind(e, cx); }).child("Rewind to here"))));
+          // HERDR 한국어 판: 마우스를 올리면 복사와(쉬는 동안) 여기로 되감기를 보입니다.
+          .when(this.hoverAsk === e.key && Boolean(e.text), el => el.child(h_flex().justify_end().gap(6)
+            .child(this.chip(t, `copy-ask-${e.key}`, "Copy", cx => cx.write_to_clipboard(env?.text ?? e.text)))
+            .when(!this.busy && this.canRewind() && this.started, row => row
+              .child(this.chip(t, `rewind-${e.key}`, "Rewind to here", cx => this.askRewind(e, cx))))));
       }
       case "assistant": {
         if (!e.text) return null;
         // HERDR 한국어 판: 답에 마우스를 올리면 "여기서 갈래 치기" 를 보입니다(그 답까지의 기록으로 새 대화 탭).
         const forkable = Boolean(e.at) && Boolean(this.chat.session ?? this.chat.thread) && (this.chat.kind === "claude" || this.chat.kind === "codex");
+        // HERDR 한국어 판: 답에 마우스를 올리면 복사 · 코드 복사(코드 블록이 있을 때)도 보입니다.
+        const code = codeBlocks(e.text);
         return v_flex().id(`answer-${e.key}`).w_full().gap(2)
           .on_hover((hovered, cx) => { this.hoverAnswer = hovered ? e.key : this.hoverAnswer === e.key ? null : this.hoverAnswer; cx.notify(); })
           .child(div().w_full().child(md("a", e.text)))
-          .when(forkable, el => el.child(h_flex().h(18).gap(6).items_center()
+          .child(h_flex().h(18).gap(6).items_center()
             .when(this.hoverAnswer !== e.key, row => row.opacity(0))
-            .child(h_flex().id(`fork-${e.key}`).h(18).px(6).items_center().rounded(5).cursor_pointer().text_size(10.5).text_color(t.dim)
-              .border_1().border_color(t.border).hover(st => st.bg(t.hover).text_color(t.foreground))
-              .on_click((_e, cx) => { cx.stop_propagation(); this.forkFrom(e); })
-              .child("Fork from here"))));
+            .child(this.chip(t, `copy-${e.key}`, "Copy", cx => cx.write_to_clipboard(e.text)))
+            .when(code.length > 0, row => row.child(this.chip(t, `copy-code-${e.key}`, code.length > 1 ? `Copy code (${code.length})` : "Copy code", cx => cx.write_to_clipboard(code.join("\n\n")))))
+            .when(forkable, row => row.child(this.chip(t, `fork-${e.key}`, "Fork from here", () => this.forkFrom(e)))));
       }
       case "thinking":
         if (!e.text.trim()) return null;
@@ -1189,6 +1417,23 @@ export default class Chat extends View {
             .hover(s => s.bg(t.hover).text_color(t.foreground))
             .on_click(() => run("tab.new", { mod: "changes", name: "Review", folder: this.folder, group: true, props: { folder: this.folder } }))
             .child("Review")));
+        // HERDR 한국어 판: 끊긴 턴 알림에는 멈춘 곳에서 이어 하라고 보내는 단추를 붙입니다(한 번 누르면 사라짐).
+        if (e.resumeTurn) return h_flex().gap(6).items_center().text_size(12).text_color(t.dim).child(div().child(e.text))
+          .child(div().id(`resume-turn-${e.key}`).px(6).rounded(4).border_1().border_color(t.border).cursor_pointer().text_color(t.foreground)
+            .hover(s => s.bg(t.hover))
+            .on_click((_e, cx) => { e.resumeTurn = false; this.submit(cx, RESUME_TEXT); cx.notify(); })
+            .child("Continue"));
+        // HERDR 한국어 판: 맡긴 일(하위 터미널) 알림에는 결과 읽기 · 열기 단추를 달고, 읽은 결과를 아래에 펼칩니다.
+        if (e.child) return v_flex().gap(4)
+          .child(h_flex().gap(6).items_center().text_size(12).text_color(t.dim)
+            .child(div().child("↳"))
+            .child(div().min_w(0).truncate().child(raw(e.text.slice(0, e.child.name.length))).text_color(t.foreground))
+            .child(div().flex_none().child(e.text.slice(e.child.name.length).trim()))
+            .child(this.chip(t, `child-read-${e.key}`, e.open ? "Hide result" : "Read result", cx => this.readChild(e, cx)))
+            .child(this.chip(t, `child-open-${e.key}`, "Open", () => run("terminal.peek", { terminal: e.child.address }))))
+          .when(Boolean(e.open), el => el.child(e.result === null
+            ? div().text_size(11.5).text_color(t.dim).child("Reading…")
+            : div().w_full().rounded(6).bg(t.raised).p(8).text_size(11.5).font_family(mono).text_color(t.muted).child(raw(e.result ?? ""))));
         return div().text_size(e.tone === "meta" ? 11 : 12).text_color(e.tone === "error" ? t.ansi1 : t.dim).child(e.text);
     }
     return null;
@@ -1203,23 +1448,61 @@ export default class Chat extends View {
     return e.kind === "tool" && !e.quiet && Boolean(e.diffs?.length);
   }
 
+  // HERDR 한국어 판: 메시지 · 카드 위의 작은 단추입니다(누르면 카드가 접히거나 펴지지 않게 전파를 멈춤).
+  chip(t, id, label, act) {
+    return h_flex().id(id).h(18).px(6).flex_none().items_center().rounded(5).cursor_pointer().text_size(10.5).text_color(t.dim)
+      .border_1().border_color(t.border).hover(st => st.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => { cx.stop_propagation(); act(cx); })
+      .child(label);
+  }
+
+  // HERDR 한국어 판: 파일을 엽니다. Power Tools 편집기(file-editor)가 있으면 이 탭 옆에 열고(편집기 링크와 같은 방식),
+  // 없으면 시스템 기본 앱으로 엽니다. 상대 경로는 이 대화의 폴더 기준입니다.
+  openPath(path) {
+    const p = String(path ?? "");
+    if (!p) return;
+    const abs = p.startsWith("/") || p.startsWith("~") || /^[A-Za-z]:[\\/]/.test(p) ? p : `${String(this.folder ?? "").replace(/[\\/]+$/, "")}/${p}`;
+    const editor = (commands() ?? []).some(c => String(c.name ?? "").startsWith("file-editor."));
+    if (editor && this.tab) {
+      const here = panes().filter(x => x.tab === this.tab);
+      const open = here.find(x => x.mod === "file-editor");
+      setShared("file-editor.open", { tab: this.tab, path: abs, on: null, at: Date.now(), select: null });
+      if (open) run("pane.focus", { pane: open.pane });
+      else run("pane.split", { pane: this.pane, direction: "right", mod: "file-editor", props: { tab: this.tab } });
+      return;
+    }
+    const platform = window()?.platform;
+    const [cmd, args] = platform === "windows" ? ["cmd", ["/c", "start", "", abs]] : [platform === "macos" ? "open" : "xdg-open", [abs]];
+    exec(cmd, args).catch(() => {});
+  }
+
   tool(e, t, mono, md) {
     const pending = Boolean(e.ask && !e.ask.picked) || Boolean(e.form && !e.form.done);
     const open = this.isOpen(e) || pending;
     const color = { running: t.dim, done: t.done, error: t.ansi1, denied: t.ansi1, stopped: t.dim }[e.status] ?? t.dim;
-    const out = tail(e.output);
+    const out = tail(e.output, e.fullOutput ? FULL_OUTPUT_LINES : undefined);
     const body = v_flex().px(10).pb(9).gap(6)
       .when(Boolean(e.diffs?.length), el => el.child(this.diff(e, t, mono)))
       .when(Boolean(e.detail), el => el.child(md("d", e.detail)))
+      // HERDR 한국어 판: 출력 위에 숨긴 줄 수 · 전체 보기(접기) · 출력 복사를 둡니다.
       .when(Boolean(out.text) && !e.quiet, el => el
-        .when(out.hidden > 0, el => el.child(div().text_size(11).text_color(t.dim).child(`${out.hidden} earlier lines hidden`)))
+        .child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
+          .when(out.hidden > 0, row => row.child(div().child(`${out.hidden} earlier lines hidden`)))
+          .when(out.hidden > 0 && !e.fullOutput, row => row.child(this.chip(t, `out-all-${e.key}`, "Show all", cx => { e.fullOutput = true; cx.notify(); })))
+          .when(Boolean(e.fullOutput), row => row.child(this.chip(t, `out-less-${e.key}`, "Show less", cx => { e.fullOutput = false; cx.notify(); })))
+          .child(div().flex_1())
+          .child(this.chip(t, `out-copy-${e.key}`, "Copy output", cx => cx.write_to_clipboard(String(e.output ?? "")))))
         .child(md("o", fence(out.text))))
       .when(Boolean(out.text) && e.quiet, el => el.child(div().text_size(11.5).text_color(t.dim).child(`${out.text.split("\n").length} lines`)));
     return v_flex().w_full().rounded(8).border_1().border_color(pending ? t.accent : t.border).bg(t.surface ?? t.raised)
       .child(this.toggle(e, t, h_flex().h(30).px(10).gap(8).items_center()
         .child(div().w(12).flex_none().text_color(color).child(MARK[e.status] ?? ""))
         .child(div().flex_none().text_size(12.5).font_medium().child(e.verb))
-        .child(div().flex_1().min_w(0).truncate().font_family(mono).text_size(12).text_color(t.dim).child(raw(e.target)))
+        // HERDR 한국어 판: 파일 도구(읽기 · 쓰기 · 고치기)는 이름을 누르면 그 파일을 엽니다.
+        .child(div().id(`target-${e.key}`).flex_1().min_w(0).truncate().font_family(mono).text_size(12).text_color(t.dim)
+          .when(Boolean(e.path), el => el.cursor_pointer().hover(st => st.text_color(t.accent))
+            .on_click((_ev, cx) => { cx.stop_propagation(); this.openPath(e.path); }))
+          .child(raw(e.target)))
         // 하위 에이전트가 실제로 쓴 모델입니다(claude.js 의 results).
         .when(Boolean(e.model), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(raw(e.model))))
         // HERDR 한국어 판: 하위 에이전트의 기록(쓴 도구 · 답)을 카드 안에 펼칩니다. 도는 동안 3초마다 새로 읽습니다.
@@ -1307,11 +1590,19 @@ export default class Chat extends View {
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12).font_medium()
       .hover(s => s.opacity(0.88)).on_click((_ev, cx) => this.answer(e, choice, cx)).child(choice === "session" ? a.label : CHOICE[choice]);
+    // HERDR 한국어 판: 거부하며 다음에 할 일을 쓰는 칸입니다. Enter 로 거부와 함께 보냅니다.
+    if (!a.picked && !a.why) {
+      a.why = InputState.new({ placeholder: `Or tell ${this.chat.name} what to do instead…` });
+      a.why.on("submit", (_ev, cx) => { const said = String(a.why.value() ?? "").trim(); if (said) this.answer(e, "deny", cx, said); });
+    }
     return v_flex().px(10).pb(10).gap(8)
       .when(Boolean(a.reason) && !a.picked, el => el.child(div().text_size(12).text_color(t.dim).child(md("r", a.reason))))
       .child(a.picked
         ? div().text_size(11.5).text_color(a.picked === "deny" ? t.ansi1 : t.dim).child(PICKED[a.picked])
-        : h_flex().gap(6).items_center().children(a.choices.map((c, i) => button(c, i === 0))));
+        : h_flex().gap(6).items_center().children(a.choices.map((c, i) => button(c, i === 0))))
+      .when(!a.picked && Boolean(a.why), el => el.child(div().id(`why-${e.key}`).h(28).px(8).flex().items_center().rounded(6).border_1().border_color(t.border)
+        .on_mouse_down("left", (_ev, cx) => cx.stop_propagation()).child(Input.new(a.why).w_full().text_size(12).text_color(t.foreground))))
+      .when(Boolean(a.picked === "deny" && a.said), el => el.child(div().text_size(11.5).text_color(t.dim).child(raw(`“${a.said}”`))));
   }
 
   composer(t) {

@@ -508,6 +508,8 @@ export class Codex {
         const t = this.entry(item.id, () => tool(verb, "", ""));
         t.verb = verb;
         t.target = changes.map(c => rel(c.path)).join(", ");
+        // HERDR 한국어 판: 파일 하나를 바꾼 것이면 카드의 이름을 눌러 그 파일을 엽니다(main.js 의 openPath).
+        if (changes.length === 1) t.path = changes[0].path;
         t.diffs = changes.map(c => ({ path: rel(c.path), text: c.diff ?? "" }));
         if (completed) t.status = status(item.status);
         return;

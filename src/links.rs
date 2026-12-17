@@ -76,6 +76,54 @@ pub enum Target {
     File(PathBuf),
 }
 
+impl Target {
+    /// HERDR 한국어 판: 명령 인자로 받은 글입니다. 절대 경로면 파일, 아니면 링크입니다.
+    pub fn from_text(text: &str) -> Target {
+        if Path::new(text).is_absolute() { Target::File(PathBuf::from(text)) } else { Target::Url(text.to_owned()) }
+    }
+
+    pub fn text(&self) -> String {
+        match self {
+            Target::Url(u) => u.clone(),
+            Target::File(p) => p.display().to_string(),
+        }
+    }
+
+    /// HERDR 한국어 판: 사람이 누른 대로 바로 열면 안 되는 것입니다. 웹 · 메일 밖의 링크(다른 앱을 부르는 주소 · file:)와,
+    /// 프로그램을 돌리는 파일(실행 권한이 있는 파일, 앱 · 스크립트 · 설치 파일 확장자)은 열기 전에 묻습니다.
+    pub fn needs_confirmation(&self) -> bool {
+        match self {
+            Target::Url(u) => {
+                let scheme = u.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
+                !matches!(scheme.as_deref(), Some("http" | "https" | "mailto"))
+            }
+            Target::File(p) => runs_something(p),
+        }
+    }
+}
+
+/// 여는 것만으로 프로그램이 돌 수 있는 파일입니다.
+fn runs_something(path: &Path) -> bool {
+    const RUNNABLE: &[&str] = &[
+        "app", "command", "tool", "terminal", "workflow", "scpt", "applescript", "pkg", "mpkg", "dmg", "jar", "sh", "run",
+        "appimage", "desktop", "exe", "bat", "cmd", "com", "ps1", "msi", "vbs", "lnk",
+    ];
+    if path.extension().and_then(|e| e.to_str()).is_some_and(|e| RUNNABLE.contains(&e.to_ascii_lowercase().as_str())) {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(path)
+            && meta.is_file()
+            && meta.permissions().mode() & 0o111 != 0
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn has_scheme(link: &str) -> bool {
     link.split_once(':').is_some_and(|(s, _)| {
         s.len() > 1 && s.starts_with(|c: char| c.is_ascii_alphabetic()) && s.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
@@ -518,6 +566,34 @@ fn open_system(arg: &std::ffi::OsStr) {
 
 #[cfg(test)]
 mod tests {
+    /// HERDR 한국어 판: 웹 · 메일 링크와 보통 파일은 바로 열고, 다른 앱을 부르는 링크와 프로그램을 돌리는 파일은 묻습니다.
+    #[test]
+    fn risky_targets_ask_first() {
+        use super::Target;
+        assert!(!Target::Url("https://example.com".into()).needs_confirmation());
+        assert!(!Target::Url("HTTP://example.com".into()).needs_confirmation());
+        assert!(!Target::Url("mailto:a@example.com".into()).needs_confirmation());
+        assert!(Target::Url("file:///tmp/x".into()).needs_confirmation());
+        assert!(Target::Url("vscode://open".into()).needs_confirmation());
+        assert!(Target::File("/Applications/Calculator.app".into()).needs_confirmation());
+        assert!(Target::File("/tmp/install.command".into()).needs_confirmation());
+        let dir = std::env::temp_dir().join(format!("herdr-link-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let note = dir.join("notes.txt");
+        std::fs::write(&note, "x").unwrap();
+        assert!(!Target::File(note.clone()).needs_confirmation());
+        assert!(!Target::File(dir.clone()).needs_confirmation(), "a folder opens in the file manager");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&note, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(Target::File(note.clone()).needs_confirmation(), "an executable file");
+        }
+        assert_eq!(Target::from_text("/tmp/a b"), Target::File("/tmp/a b".into()));
+        assert_eq!(Target::from_text("https://x"), Target::Url("https://x".into()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     use super::*;
 
     #[test]

@@ -39,12 +39,16 @@ const SHIPPED_KEYS: &[&str] = &[
     include_str!("keys/shipped/v0.1.4-keys.json"),
     include_str!("keys/shipped/v0.1.5-keys.json"),
     include_str!("keys/shipped/v0.1.12-keys.json"),
+    // HERDR 한국어 판: Ctrl+Tab 을 최근 창 목록(tab-switcher)으로 바꾸기 전의 한국어 판 기본값입니다.
+    include_str!("keys/shipped/v0.1.21-ko-keys.json"),
 ];
 #[cfg(any(target_os = "macos", test))]
 const SHIPPED_MACOS_KEYS: &[&str] = &[
     include_str!("keys/shipped/v0.1.4-keys.macos.json"),
     include_str!("keys/shipped/v0.1.5-keys.macos.json"),
     include_str!("keys/shipped/v0.1.15-keys.macos.json"),
+    // HERDR 한국어 판: ⌘⇧T(tab.reopen)를 더하기 전의 한국어 판 기본값입니다.
+    include_str!("keys/shipped/v0.1.21-ko-keys.macos.json"),
 ];
 
 #[derive(serde::Deserialize)]
@@ -90,6 +94,17 @@ fn defaults() -> Sections {
 pub fn listing() -> Vec<(String, String, String)> {
     let text = std::fs::read_to_string(path()).unwrap_or_default();
     let sections: Sections = serde_json::from_str(&text).unwrap_or_else(|_| defaults());
+    let mut out = list_sections(sections);
+    out.push(("global".into(), ESCAPE_HATCH.into(), "app.reset".into()));
+    out
+}
+
+/// HERDR 한국어 판: 이 판에 들어 있는 기본 단축키입니다(설정의 단축키 화면이 "기본값으로" 에 씁니다).
+pub fn default_listing() -> Vec<(String, String, String)> {
+    list_sections(defaults())
+}
+
+fn list_sections(sections: Sections) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
     for (s, keys) in sections {
         for (k, a) in keys {
@@ -104,7 +119,6 @@ pub fn listing() -> Vec<(String, String, String)> {
             }
         }
     }
-    out.push(("global".into(), ESCAPE_HATCH.into(), "app.reset".into()));
     out
 }
 

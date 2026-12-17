@@ -98,6 +98,33 @@ function tone(t, status) {
   return t[status] ?? t.unknown;
 }
 
+// HERDR 한국어 판: 스페이스 목록의 보기 순서입니다(공유 값 space.sort). manual 은 끌어 놓은 순서 그대로입니다.
+// 보기 순서만 바꾸고 스페이스 순서(space.move)는 건드리지 않습니다. 고정한 스페이스(space.pinned)는 늘 위에 둡니다.
+export const SPACE_SORTS = [["manual", "Manual order"], ["name", "Name"], ["recent", "Recently used"], ["attention", "Needs attention first"]];
+const ATTENTION = { blocked: 0, done: 1, working: 2 };
+
+// 본 checkout 줄과 그 아래 worktree 줄을 한 덩어리로 정렬 · 거릅니다. 글자로 거르면 이름 · 폴더 · 브랜치에 그 글자가 든 덩어리만 남깁니다.
+export function arrangeSpaces(rows, { sort = "manual", pinned = [], recent = {}, filter = "" } = {}) {
+  const units = [];
+  for (const r of rows) {
+    if (r.tree && units.length) units.at(-1).push(r);
+    else units.push([r]);
+  }
+  const needle = filter.trim().toLowerCase();
+  const match = r => [r.w.name, r.w.folder, r.g?.branch, r.g?.name].some(v => String(v ?? "").toLowerCase().includes(needle));
+  const kept = needle ? units.filter(u => u.some(match)) : units;
+  const pin = new Set(pinned);
+  const key = {
+    manual: () => 0,
+    // QuickJS 의 localeCompare 는 글자 코드 순이라 대소문자를 맞춘 뒤 견줍니다.
+    name: (a, b) => String(a[0].w.name).toLowerCase().localeCompare(String(b[0].w.name).toLowerCase()),
+    recent: (a, b) => Math.max(0, ...b.map(r => recent[r.w.id] ?? 0)) - Math.max(0, ...a.map(r => recent[r.w.id] ?? 0)),
+    attention: (a, b) => Math.min(...a.map(r => ATTENTION[r.w.status] ?? 3)) - Math.min(...b.map(r => ATTENTION[r.w.status] ?? 3)),
+  }[sort] ?? (() => 0);
+  const pinnedFirst = (a, b) => Number(!a.some(r => pin.has(r.w.id))) - Number(!b.some(r => pin.has(r.w.id)));
+  return kept.map((u, at) => ({ u, at })).sort((a, b) => pinnedFirst(a.u, b.u) || key(a.u, b.u) || a.at - b.at).flatMap(x => x.u);
+}
+
 export async function coreMachines() {
   const result = await hc(["machine", "ls", "--json"]);
   return result.code === 0 ? (JSON.parse(result.stdout).machines ?? []).filter(m => !m.temporary) : null;
@@ -409,7 +436,17 @@ export class SpaceList {
 
   // The rows, under a header per machine once one isn't this computer.
   grouped(t, collapsed, sp, ms, colors) {
-    const rows = this.ordered(sp, ms);
+    // HERDR 한국어 판: 최근에 고른 스페이스를 적어 두고(space.recent), 고른 정렬 · 고정 · 거르기로 보기 순서를 정합니다.
+    const active = sp.find(s => s.active)?.id;
+    if (active && active !== this.lastActive) {
+      this.lastActive = active;
+      setShared("space.recent", { ...(shared("space.recent") ?? {}), [active]: Date.now() });
+    }
+    const sort = shared("space.sort") ?? "manual";
+    const filter = collapsed ? "" : (this.filterText ?? "");
+    // 정렬하거나 거르는 동안은 끌어서 순서를 바꾸지 않습니다(보이는 순서와 실제 순서가 달라서).
+    this.manual = sort === "manual" && !filter.trim();
+    const rows = arrangeSpaces(this.ordered(sp, ms), { sort, filter, pinned: shared("space.pinned") ?? [], recent: shared("space.recent") ?? {} });
     const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
     const draw = r => {
       const fill = markFill(t, colors[r.w.id]);
@@ -539,7 +576,7 @@ export class SpaceList {
       .when(on, (el) => el.bg(t.selected))
       .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
-      .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
+      .when(this.manual !== false && this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
           .when(fromIndex < i, line => line.bottom(0))
           .when(fromIndex > i, line => line.top(0)),
@@ -562,7 +599,7 @@ export class SpaceList {
         const over = this.over;
         this.pressed = null;
         this.over = null;
-        if (from !== null && over === w.id && from !== w.id) {
+        if (from !== null && over === w.id && from !== w.id && this.manual !== false) {
           const index = spaces().findIndex(s => s.id === w.id);
           if (index !== -1) run("space.move", { id: from, index: index + 1 });
         } else if (from === w.id) run("space.select", { id: w.id });
@@ -578,6 +615,10 @@ export class SpaceList {
           .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
             .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
+          // HERDR 한국어 판: 알림을 끈 스페이스(space.mute)는 이름 뒤에 표시합니다.
+          .when((shared("space.muted") ?? []).includes(w.id), el => el.child(div().flex_none().text_size(11).text_color(t.dim).tooltip("Notifications muted").child("🔕")))
+          // HERDR 한국어 판: 위에 고정한 스페이스(space.pinned)는 핀을 보입니다.
+          .when((shared("space.pinned") ?? []).includes(w.id), el => el.child(svg("mods/workspace-chrome/pin.svg").size(11).flex_none().text_color(t.dim)))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
       );
   }
@@ -617,6 +658,11 @@ export class SpaceList {
         delete colors[id];
         changed = true;
       }
+      // HERDR 한국어 판: 고정 · 최근 사용 기록도 없는 스페이스 것을 지웁니다.
+      const pinned = shared("space.pinned") ?? [];
+      if (pinned.some(id => !ids.has(id))) setShared("space.pinned", pinned.filter(id => ids.has(id)));
+      const recent = shared("space.recent") ?? {};
+      if (Object.keys(recent).some(id => !ids.has(id))) setShared("space.recent", Object.fromEntries(Object.entries(recent).filter(([id]) => ids.has(id))));
     }
     const counts = new Map(PALETTE.map(([token]) => [token, 0]));
     for (const color of Object.values(colors)) if (counts.has(color)) counts.set(color, counts.get(color) + 1);

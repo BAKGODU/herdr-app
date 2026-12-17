@@ -95,6 +95,8 @@ impl AppWindow {
             "fullscreen": window.is_fullscreen(),
             "active": self.window_active,
             "visible": window.is_visible(),
+            // HERDR 한국어 판: macOS 가 Herdr 의 알림을 막았는지(설정의 알림 화면이 안내를 보입니다).
+            "notifications_blocked": crate::notify_access::denied(),
         })
     }
 

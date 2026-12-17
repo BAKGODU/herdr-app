@@ -113,6 +113,8 @@ pub enum TerminalEvent {
     ContextMenu(Point<Pixels>),
     /// Something the person asked for failed: an error toast.
     Notice { title: String, body: String },
+    /// HERDR 한국어 판: 누른 링크가 웹 밖 주소이거나 프로그램을 돌리는 파일이라, 창이 물어본 뒤 엽니다.
+    OpenAsk(links::Target),
 }
 
 /// Rows of scrollback history as Ghostty's scrollbar reports them. `from_bottom`
@@ -227,6 +229,13 @@ pub struct TerminalView {
     pending_focus: bool,
     /// The window frame this terminal was last put on screen in (`FRAME`).
     shown_in: Cell<u64>,
+    /// HERDR 한국어 판: 다른 OS 창(떼어 낸 탭)에 보이는지입니다. 프레임 번호는 메인 창이 그릴 때만 늘어,
+    /// 그 창에 보이는 터미널은 이것으로 화면에 있다고 봅니다(src/window/detached.rs).
+    shown_elsewhere: Cell<bool>,
+    /// HERDR 한국어 판: 마지막으로 화면에 보인 때입니다(오래 안 보이면 화면 기록을 내려놓습니다, `rest`).
+    seen_at: Cell<std::time::Instant>,
+    /// 화면 기록을 내려놓고 코어 스트림을 뗀 상태입니다. 다시 그려질 때 다시 붙습니다.
+    resting: bool,
     /// When the person last typed or sent an active pointer event here.
     typed_at: Cell<Option<Instant>>,
     /// Scrolled this gesture, in lines, toward the next whole one.
@@ -448,6 +457,9 @@ impl TerminalView {
             focus_seen: false,
             pending_focus: false,
             shown_in: Cell::new(0),
+            shown_elsewhere: Cell::new(false),
+            seen_at: Cell::new(std::time::Instant::now()),
+            resting: false,
             typed_at: Cell::new(None),
             scrolled: point(0.0, 0.0),
             search_open: false,
@@ -470,6 +482,7 @@ impl TerminalView {
         if matches!(self.ended.as_deref(), Some("exited" | "killed" | "finished")) {
             return;
         }
+        self.resting = false;
         self.ended = None;
         self.lost = false;
         self.connect(core, cx);
@@ -814,6 +827,41 @@ impl TerminalView {
     /// The window puts this terminal on screen in the frame it's building.
     pub fn mark_shown(&self) {
         self.shown_in.set(FRAME.load(Ordering::Relaxed));
+        self.seen_at.set(std::time::Instant::now());
+    }
+
+    /// HERDR 한국어 판: 오래 안 보인 터미널의 화면 · 기록 사본을 내려놓고 코어 스트림을 뗍니다. 프로그램은 코어에서 계속 돕니다.
+    /// 다시 그려질 때(`render`) 다시 붙으면 코어가 화면과 기록을 다시 보내 줍니다. 내려놓았으면 true 입니다.
+    pub fn rest_if_unseen(&mut self, after: Duration, cx: &mut Context<Self>) -> bool {
+        if self.resting || self.ended.is_some() || self.lost || self.search_open || self.on_screen_this_frame() || self.seen_at.get().elapsed() < after {
+            return false;
+        }
+        let mut g = self.grid.borrow_mut();
+        let Some(ch) = g.channel.take() else { return false };
+        // 읽던 작업부터 멈춰야 스트림 끝을 프로그램 끝으로 읽지 않습니다.
+        self._reader = None;
+        g.core.detach(ch);
+        let (cols, rows) = g.fitted;
+        let cell = g.vt_cell;
+        g.vt = Vt::new(cols, rows);
+        g.vt.resize(cols, rows, cell.0, cell.1);
+        drop(g);
+        self.resting = true;
+        cx.notify();
+        true
+    }
+
+    #[cfg(test)]
+    pub fn resting(&self) -> bool {
+        self.resting
+    }
+
+    fn wake(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.resting) {
+            return;
+        }
+        let core = self.grid.borrow().core.clone();
+        self.connect(core, cx);
     }
 
     /// A hidden pane cannot render its focus loss.
@@ -836,7 +884,15 @@ impl TerminalView {
     }
 
     pub fn on_screen_this_frame(&self) -> bool {
-        self.shown_in.get() == FRAME.load(Ordering::Relaxed)
+        self.shown_elsewhere.get() || self.shown_in.get() == FRAME.load(Ordering::Relaxed)
+    }
+
+    /// HERDR 한국어 판: 떼어 낸 탭의 OS 창에 보이는 터미널이면 켭니다(창이 sync 때마다 맞춤).
+    pub fn set_shown_elsewhere(&self, on: bool) {
+        self.shown_elsewhere.set(on);
+        if on {
+            self.seen_at.set(std::time::Instant::now());
+        }
     }
 
     fn send(&self, bytes: &[u8]) {
@@ -1026,6 +1082,21 @@ impl TerminalView {
     /// Copies the selection to the clipboard (and the primary selection on Linux).
     /// Returns whether anything was copied. Does not clear the selection: mouse
     /// copy-on-select uses this and keeps the highlight.
+    /// HERDR 한국어 판: 화면과 스크롤 기록을 지우고, 프로그램에 Ctrl+L 을 보내 지금 화면을 다시 그리게 합니다(셸은 프롬프트만 남음).
+    pub fn clear_screen(&mut self, cx: &mut Context<Self>) {
+        self.grid.borrow_mut().vt.write(b"\x1b[H\x1b[2J\x1b[3J");
+        self.send(b"\x0c");
+        cx.notify();
+    }
+
+    /// HERDR 한국어 판: 터미널 상태를 처음으로 되돌립니다(RIS). 프로그램이 켜 두고 끝난 키 · 마우스 모드(kitty 키보드,
+    /// 마우스 보고, 붙여넣기 묶음)가 풀려 키가 이상하게 들어가는 것을 셸을 다시 띄우지 않고 고칩니다. 그 뒤 Ctrl+L 로 다시 그립니다.
+    pub fn reset_terminal(&mut self, cx: &mut Context<Self>) {
+        self.grid.borrow_mut().vt.write(b"\x1bc");
+        self.send(b"\x0c");
+        cx.notify();
+    }
+
     pub fn copy(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(text) = self.grid.borrow().vt.selection_text() else {
             return false;
@@ -1457,7 +1528,11 @@ impl TerminalView {
             LinkTarget::External(click) if !click.handlers.is_empty() => cx.emit(TerminalEvent::Link(click)),
             LinkTarget::External(click) => {
                 if let Some(target) = click.native {
-                    links::open(&target);
+                    if target.needs_confirmation() {
+                        cx.emit(TerminalEvent::OpenAsk(target));
+                    } else {
+                        links::open(&target);
+                    }
                 }
             }
             LinkTarget::Terminal(address) => cx.emit(TerminalEvent::Peek(address)),
@@ -3338,6 +3413,8 @@ impl EntityInputHandler for TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // HERDR 한국어 판: 쉬던 터미널이 다시 보이면 코어에 다시 붙어 화면과 기록을 받습니다.
+        self.wake(cx);
         self.publish_scroll_if_changed(cx);
         crate::bench::count(&crate::bench::TERMINAL);
         let terminal_focused = self.focus.is_focused(window);
@@ -4000,6 +4077,34 @@ mod tests {
         });
     }
 
+    /// HERDR 한국어 판: 오래 안 보인 터미널은 화면 기록을 내려놓고 스트림을 떼며, 끝난 것으로 치지 않습니다.
+    /// 최근에 보였거나 찾기를 연 터미널은 그대로 둡니다.
+    #[gpui::test]
+    fn an_unseen_terminal_rests_without_ending(cx: &mut gpui::TestAppContext) {
+        use gpui::*;
+
+        let terminal = cx.new(|cx| super::TerminalView::attach(crate::hc::offline(), "t1".into(), (80, 24), cx));
+        let (_tx, rx) = async_channel::unbounded();
+        terminal.update(cx, |terminal, cx| {
+            let attached = crate::hc::Attached { channel: 7, stream: rx, terminal: json!({"title": "shell"}), size_control: false };
+            assert!(terminal.attached(Ok(attached), (80, 24), cx).is_some());
+            terminal.ingest_test_output(b"history line\r\n", cx);
+            // 이 프레임에 그려지지 않은 것으로 둡니다(시험에서는 FRAME 이 늘지 않습니다).
+            terminal.shown_in.set(u64::MAX);
+            assert!(!terminal.rest_if_unseen(std::time::Duration::from_secs(60), cx), "seen just now");
+            terminal.search_open = true;
+            assert!(!terminal.rest_if_unseen(std::time::Duration::ZERO, cx), "find is open");
+            terminal.search_open = false;
+            assert!(terminal.rest_if_unseen(std::time::Duration::ZERO, cx));
+            assert!(terminal.resting());
+            assert!(terminal.ended.is_none() && !terminal.lost, "resting is not an end");
+            assert!(terminal.grid.borrow().channel.is_none());
+            assert!(!terminal.grid.borrow().vt.selection_text().unwrap_or_default().contains("history"));
+            assert_eq!(terminal.dimensions(), (80, 24));
+            assert!(!terminal.rest_if_unseen(std::time::Duration::ZERO, cx), "already resting");
+        });
+    }
+
     #[gpui::test]
     fn terminal_release_ends_window_text_selection(cx: &mut gpui::TestAppContext) {
         use gpui::*;
@@ -4044,6 +4149,27 @@ mod tests {
             cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
             assert!(!root.read_with(cx, |root, cx| root.text.read(cx).selected_text()).is_empty());
         }
+    }
+
+    // HERDR 한국어 판: 화면 지우기는 화면 · 스크롤 기록을 비우고, 터미널 초기화는 프로그램이 남긴 마우스 모드를 풉니다.
+    #[gpui::test]
+    fn clear_and_reset_empty_the_screen_and_drop_left_modes(cx: &mut gpui::TestAppContext) {
+        let view = cx.update(|cx| gpui::AppContext::new(cx, |cx| {
+            let terminal = super::TerminalView::attach(crate::hc::offline(), "t1".into(), (40, 5), cx);
+            terminal.grid.borrow_mut().vt.write(b"alpha beta gamma\r\nsecond row\x1b[?1000h\x1b[?1006h");
+            terminal
+        }));
+        view.update(cx, |t, cx| {
+            assert!(t.grid.borrow().vt.mouse_tracking());
+            t.grid.borrow_mut().vt.select_all();
+            assert!(t.grid.borrow().vt.selection_text().is_some_and(|s| s.contains("alpha")));
+            t.clear_screen(cx);
+            t.grid.borrow_mut().vt.select_all();
+            assert!(!t.grid.borrow().vt.selection_text().unwrap_or_default().contains("alpha"), "screen and scrollback are empty");
+            assert!(t.grid.borrow().vt.mouse_tracking(), "clearing keeps modes");
+            t.reset_terminal(cx);
+            assert!(!t.grid.borrow().vt.mouse_tracking(), "a reset drops the mouse mode a program left on");
+        });
     }
 
     #[gpui::test]

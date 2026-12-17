@@ -22,6 +22,9 @@ pub struct Tab {
     /// Put away (ms since the epoch): out of the lists, still running. Comes
     /// back when it's shown or one of its agents needs the person.
     pub settled: Option<u64>,
+    /// HERDR 한국어 판: 다른 OS 창에 떼어 낸 탭인지입니다(src/window/detached.rs). 저장하지 않아 다시 켜면 메인 창으로 돌아옵니다.
+    /// 메인 창은 그리지 않고, 탭 줄 · 탭 순환 · 하나뿐인 탭 판정에서 빠집니다.
+    pub detached: bool,
     /// Fields of its document entry this build doesn't read (a newer build's),
     /// written back as they were.
     pub rest: serde_json::Map<String, serde_json::Value>,
@@ -123,6 +126,7 @@ impl Tab {
             root: Node::container(id, Axis::Row, vec![pane]),
             zoomed: None,
             settled: None,
+            detached: false,
             rest: Default::default(),
         }
     }
@@ -162,8 +166,9 @@ impl Space {
     }
 
     /// The selected tab, else the first.
+    /// HERDR 한국어 판: 떼어 낸 탭은 메인 창이 보이지 않으므로, 고른 탭이 아니면 첫 탭 대신 떼어 내지 않은 첫 탭입니다.
     pub fn active_tab(&self) -> Option<&Tab> {
-        self.active.as_deref().and_then(|a| self.tab(a)).or(self.tabs.first())
+        self.active.as_deref().and_then(|a| self.tab(a)).or_else(|| self.tabs.iter().find(|t| !t.detached))
     }
 
     fn select(&mut self, ctx: &str) {
@@ -215,7 +220,7 @@ impl Model {
     /// either end.
     pub fn shift_tab(&mut self, id: &str, by: i64) -> bool {
         let Some(p) = self.spaces.iter().find(|p| p.tabs.iter().any(|c| c.id == id)) else { return false };
-        let shown: Vec<_> = p.tabs.iter().enumerate().filter(|(_, c)| c.settled.is_none() || c.id == id).map(|(i, _)| i).collect();
+        let shown: Vec<_> = p.tabs.iter().enumerate().filter(|(_, c)| (c.settled.is_none() && !c.detached) || c.id == id).map(|(i, _)| i).collect();
         let from = shown.iter().position(|&i| p.tabs[i].id == id).unwrap();
         let n = shown.len() as i64;
         let to = shown[(from as i64 + by.rem_euclid(n)).rem_euclid(n) as usize];
@@ -268,7 +273,8 @@ impl Model {
 
     /// HERDR 한국어 판: 스페이스에 탭이 이것 하나뿐인지입니다. 그때 `lift_to` 머리는 맨 위에 닿은 칸에서 빠집니다.
     pub fn only_tab(&self, tab: &Tab) -> bool {
-        self.space_of(&tab.id).is_some_and(|s| s.tabs.len() == 1)
+        // HERDR 한국어 판: 떼어 낸 탭은 메인 창 탭 줄에 없으므로 세지 않습니다.
+        !tab.detached && self.space_of(&tab.id).is_some_and(|s| s.tabs.iter().filter(|t| !t.detached).count() == 1)
     }
 
     /// The tab holding a node (pane, container).
@@ -907,6 +913,7 @@ pub fn space_json(m: &Model, p: &Space, index: usize, branch: Option<&str>, home
                 "zoomed": c.zoomed.is_some(),
                 "settled": c.settled.is_some(),
                 "settled_at": c.settled,
+                "detached": c.detached,
                 "changed_at": m.changed_at(c),
                 "working_since": m.working_since(c),
             })

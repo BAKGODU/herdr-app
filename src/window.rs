@@ -6,6 +6,7 @@
 
 use crate::hc::Core;
 mod corners;
+mod detached;
 mod floats;
 mod movable;
 mod pane_drag;
@@ -232,7 +233,11 @@ pub(crate) fn aside(path: &std::path::Path, tag: &str) -> PathBuf {
 /// a file. Says whether it worked.
 fn write_atomic(path: &std::path::Path, text: &str) -> bool {
     match crate::persist::write_atomic(path, text) {
-        Ok(()) => true,
+        Ok(()) => {
+            // HERDR 한국어 판: view.json · 레이아웃 같은 상태 파일은 1시간에 한 번 백업을 남깁니다.
+            crate::persist::backup_hourly(path);
+            true
+        }
         Err(error) => {
             tracing::warn!("cannot write {}: {error}", path.display());
             false
@@ -423,6 +428,8 @@ struct Overlay {
     /// The app's own screen (a `frame-` mod: What's new, the welcome): only
     /// its own close ends it, never a layout switch.
     frame: bool,
+    /// HERDR 한국어 판: 떼어 낸 탭의 OS 창에 띄운 것이면 그 탭 id 입니다(그 창에서 연 메뉴 · 확인 창). None 이면 메인 창입니다.
+    host: Option<String>,
 }
 
 enum DividerResize {
@@ -475,6 +482,41 @@ enum LaunchTarget {
     Group { target: String, name: String },
 }
 
+/// HERDR 한국어 판: 사람이 닫은 창 하나를 다시 열 때 쓰는 것입니다.
+/// 터미널은 그 폴더의 새 셸로, mod 창은 같은 id · props 로 엽니다(대화 탭은 같은 창 id 라 그 대화를 이어 엽니다).
+#[derive(Clone, Debug)]
+struct ClosedPane {
+    id: String,
+    title: Option<String>,
+    kind: ClosedKind,
+}
+
+#[derive(Clone, Debug)]
+enum ClosedKind {
+    Terminal { cwd: String },
+    Mod { name: String, props: Value },
+}
+
+/// HERDR 한국어 판: 사람이 닫은 창 · 탭입니다. `tab` 이 있으면 그 탭의 그룹에서 닫은 창 하나이고, 없으면 탭째 닫은 것입니다.
+#[derive(Clone, Debug)]
+struct Closed {
+    space: String,
+    tab: Option<String>,
+    tab_name: String,
+    panes: Vec<ClosedPane>,
+}
+
+/// HERDR 한국어 판: 알림을 끈 스페이스 id 목록을 두는 공유 값입니다(space.mute).
+const MUTED_SPACES: &str = "space.muted";
+/// HERDR 한국어 판: 같은 스페이스의 같은 종류 알림을 한 번만 울리는 간격입니다.
+const ALERT_BURST: Duration = Duration::from_secs(5);
+
+/// HERDR 한국어 판: 기억해 두는 닫은 창 · 탭 수입니다.
+const CLOSED_KEEP: usize = 20;
+/// HERDR 한국어 판: 빠른 터미널(`terminal.quick`)의 오버레이 id 와, 그 셸 주소를 남기는 공유 값입니다.
+const QUICK_TERMINAL: &str = "quick-terminal";
+const QUICK_TERMINAL_SHARED: &str = "app.quick-terminal";
+
 struct TerminalLaunch {
     target: LaunchTarget,
     machine: Option<String>,
@@ -520,6 +562,24 @@ pub struct AppWindow {
     pane_drop_at: Option<(String, bool)>,
     /// HERDR 한국어 판: 끄는 동안 맨 위 탭 줄의 `새 탭으로` 칸이 놓을 자리로 알렸는지입니다. 놓으면 그 창을 떼어 새 탭으로 엽니다.
     pane_drop_new: bool,
+    /// HERDR 한국어 판: 스페이스 · 알림 종류마다 마지막으로 울린 때입니다(같은 알림이 몰릴 때 거름).
+    alert_burst: HashMap<(String, &'static str), Instant>,
+    /// HERDR 한국어 판: 사람이 닫은 창 · 탭(최근 CLOSED_KEEP 개)입니다. `tab.reopen`(⌘⇧T)이 마지막 것부터 다시 엽니다.
+    closed: Vec<Closed>,
+    /// HERDR 한국어 판: 다시 여는 탭의 첫 터미널이 자리 잡으면 그 그룹에 이어 열 창들입니다(첫 창 id → 남은 창).
+    reopen_rest: HashMap<String, Vec<ClosedPane>>,
+    /// HERDR 한국어 판: 다른 OS 창에 떼어 낸 탭과 그 창입니다(src/window/detached.rs).
+    detached: HashMap<String, AnyWindowHandle>,
+    /// HERDR 한국어 판: 스페이스마다 메인 창이 마지막으로 보인(떼어 내지 않은) 탭입니다. 떼어 낸 탭이 골라지면 메인 창은 이것으로 돌아갑니다.
+    main_tabs: HashMap<String, String>,
+    /// HERDR 한국어 판: 지금 쓰는(앞에 있는) 떼어 낸 창의 탭입니다. 그동안 여는 메뉴 · 확인 창은 그 창에 뜹니다.
+    active_detached: Option<String>,
+    /// HERDR 한국어 판: 떼어 낸 창에서 마지막으로 누른 자리(그 창 좌표)입니다. 그 창의 메뉴가 여기서 열립니다.
+    detached_pointer: Point<Pixels>,
+    /// HERDR 한국어 판: 떼어 낸 창마다 마지막 자리 · 크기입니다. detached.json 에 적어 다시 켤 때 같은 자리에 엽니다.
+    detached_bounds: HashMap<String, Bounds<Pixels>>,
+    /// HERDR 한국어 판: 다시 켠 뒤 떼어 낸 창들을 되살렸는지입니다(한 번만).
+    detached_restored: bool,
     /// HERDR 한국어 판: 맨 위 탭 줄이 그리는 칸 자리(`lift_spans`)를 마지막으로 알린 값과, 칸 자리가 바뀌면 한 번 더 그릴지입니다.
     lift_seen: Vec<(String, f32, f32)>,
     lift_watch: std::rc::Rc<std::cell::Cell<bool>>,
@@ -569,6 +629,10 @@ pub struct AppWindow {
     person: settings::Person,
     notification_prefix: String,
     notification_actions: VecDeque<(String, Value)>,
+    /// HERDR 한국어 판: macOS 가 알림을 막아 앱 안 토스트로 대신 보인다고 이번 실행에서 알렸는지입니다.
+    notification_blocked_told: bool,
+    /// HERDR 한국어 판: 안 보인 터미널을 쉬게 할지 마지막으로 본 때입니다(`rest_unseen_terminals`).
+    rest_checked_at: Option<Instant>,
     /// What the last command made or why it didn't (for callers that wait for it).
     reply: Option<Value>,
     /// The `where` label last written per terminal address.
@@ -675,6 +739,15 @@ impl AppWindow {
             pane_drag: None,
             pane_drop_at: None,
             pane_drop_new: false,
+            alert_burst: HashMap::new(),
+            closed: Vec::new(),
+            reopen_rest: HashMap::new(),
+            detached: HashMap::new(),
+            main_tabs: HashMap::new(),
+            active_detached: None,
+            detached_pointer: Point::default(),
+            detached_bounds: HashMap::new(),
+            detached_restored: false,
             lift_seen: Vec::new(),
             lift_watch: Default::default(),
             pane_grip_hover: None,
@@ -712,6 +785,8 @@ impl AppWindow {
             person: settings::Person::default(),
             notification_prefix: format!("herdr-app/{:x}/", SystemTime::UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos()),
             notification_actions: VecDeque::new(),
+            notification_blocked_told: false,
+            rest_checked_at: None,
             reply: None,
             written_where: HashMap::new(),
             written_seen: HashMap::new(),
@@ -841,8 +916,17 @@ impl AppWindow {
                                 break;
                             }
                             (**cx).update(crate::terminal::flush_output_clock);
+                            // HERDR 한국어 판: window(탭 id)를 주면 그 탭을 떼어 낸 OS 창을 찍습니다.
+                            let target = match cmd.get("window").and_then(Value::as_str) {
+                                Some(tab) => this.update(cx, |this, _| this.detached.get(tab).copied()).ok().flatten(),
+                                None => Some(cx.window_handle()),
+                            };
+                            let Some(target) = target else {
+                                let _ = reply.send(json!({ "error": "no window for that tab: it is not in another window" }));
+                                continue;
+                            };
                             let body = match crate::control::save_shot(
-                                cx.window_handle(),
+                                target,
                                 cx,
                                 std::path::Path::new(path),
                             ) {
@@ -954,8 +1038,16 @@ impl AppWindow {
                     }
                     if changed { this.sync(window, cx); }
                     this.fit_hidden_tabs(window, cx);
+                    this.rest_unseen_terminals(cx);
                     this.flush_documents(refresh, window, cx);
                 }).is_err() { break; }
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+            }
+        }));
+        // HERDR 한국어 판: UI 스레드가 0.5초마다 살아 있다고 알립니다(diag.rs 의 멈춤 감시). 코어를 기다리는 일과 따로 돕니다.
+        w._tasks.push(cx.spawn(async move |_, cx| {
+            loop {
+                crate::diag::beat();
                 cx.background_executor().timer(Duration::from_millis(500)).await;
             }
         }));
@@ -968,7 +1060,7 @@ impl AppWindow {
                 tracing::warn!("lost the core; reconnecting");
                 crate::telemetry::count("core_lost");
                 let mut failures = 0u32;
-                let notice = crate::wsl::active().map(|_| mods::new_overlay_id());
+                let notice = Some(mods::new_overlay_id());
                 let fresh = loop {
                     let (delay, message) = reconnect_wait(crate::wsl::active(), failures);
                     if failures == 3 && let (Some(message), Some(id)) = (message, notice.as_ref()) {
@@ -1012,6 +1104,19 @@ impl AppWindow {
             cx.defer_in(window, |this, window, cx| this.open_whats_new(false, window, cx));
         } else {
             w.update_success = crate::update_notes::changed();
+        }
+        // HERDR 한국어 판: 지난 실행이 비정상 종료로 끝났으면 알리고, 누르면 기록이 든 폴더(logs)를 엽니다.
+        if !cfg!(test) && let Some(report) = crate::diag::take_crash() {
+            tracing::warn!("the last run crashed: {}", report.display());
+            cx.defer_in(window, move |this, window, cx| {
+                let folder = report.parent().map(|p| p.display().to_string()).unwrap_or_default();
+                this.open_overlay(mods::new_overlay_id(), json!({"kind": "toast", "notification": {
+                    "title": "Herdr quit unexpectedly last time",
+                    "body": "A crash report is saved in the logs folder. Click to open it.",
+                    "level": "warning", "timeout": 15000,
+                    "action": {"name": "app.open_link", "args": {"link": folder}},
+                }}), window, cx);
+            });
         }
         crate::telemetry::window_open();
         w
@@ -1198,6 +1303,7 @@ impl AppWindow {
                 Ok(p) => {
                     self.option_projection_dirty = true;
                     self.person = p;
+                    self.check_notification_access(cx);
                     let _ = std::fs::remove_file(file("settings.error"));
                 }
                 Err(e) => self.report("settings", &e),
@@ -1598,6 +1704,21 @@ impl AppWindow {
                 }
             }
         }
+        // HERDR 한국어 판: 떼어 낸 탭은 그 OS 창에 보입니다(창 머리는 늘 그림).
+        if let Some(style) = self.pane_style() {
+            for c in self.model.tabs().filter(|c| c.detached) {
+                let frame = pane_size::TabFrame::for_tab(style, c, false);
+                for n in c.shown().visible_blocks() {
+                    if n.is_pane()
+                        && let Some(h) = frame.and_then(|f| f.header_for(&n.id))
+                        && let HeaderContent::Mod { name, props } = &h.content
+                    {
+                        mods.push(pane_header_mod(n, name, props));
+                    }
+                    visit(n, &mut terms, &mut mods);
+                }
+            }
+        }
         for o in &self.overlays {
             if let Some(c) = self.copies.get(&o.slot) {
                 mods.push((o.slot.clone(), c.inst.clone()));
@@ -1840,6 +1961,10 @@ impl AppWindow {
 
     /// Creates what's visible, drops what isn't, publishes state, saves, focuses.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // HERDR 한국어 판: 떼어 낸 탭이 골라졌으면 메인 창은 보이던 탭으로 두고 그 창을 앞으로 가져옵니다.
+        self.keep_detached_out_of_main(true, cx);
+        // 다시 켠 뒤 첫 배치를 읽었으면 지난번에 떼어 내 둔 탭의 창을 다시 엽니다.
+        self.restore_detached(window, cx);
         self.enroll_link_handlers();
         if self.option_projection_dirty {
             let look = self.shown_chrome().look.clone();
@@ -1870,6 +1995,11 @@ impl AppWindow {
             if !displayed.contains(id) {
                 t.view.update(cx, |v, _| v.blur());
             }
+        }
+        // HERDR 한국어 판: 떼어 낸 탭의 터미널은 그 OS 창에 보이므로, 새 출력에 그 창을 다시 그리게 합니다.
+        let elsewhere: HashSet<String> = self.model.tabs().filter(|t| t.detached).flat_map(|t| t.root.panes().into_iter().map(|n| n.id.clone())).collect();
+        for (id, t) in &self.terms {
+            t.view.read(cx).set_shown_elsewhere(elsewhere.contains(id));
         }
         // Every tab's terminals stay attached (only visible ones are drawn): tab
         // switches are instant and kitty images survive, which a repaint can't bring back.
@@ -1914,6 +2044,7 @@ impl AppWindow {
                     this.open_menu("pane", json!({ "pane": block.trim_end_matches(SWAP), "terminal": addr }), Some(*at), window, cx)
                 }
                 TerminalEvent::Notice { title, body } => this.error_notice(title, body, window, cx),
+                TerminalEvent::OpenAsk(target) => this.open_native(target, window, cx),
             });
             let focus = view.read(cx).focus_handle().clone();
             if let Some(previous) = self.terms.insert(id, Term { view, address, focus, _sub: sub }) {
@@ -2310,6 +2441,8 @@ impl AppWindow {
                     let shown = visible.contains(&p.id.as_str());
                     let dragging = self.pane_dragging(&p.id);
                     let lift = lifts.get(&p.id).map(|(x, w)| json!({ "x": x, "w": w }));
+                    // HERDR 한국어 판: 최근에 초점을 둔 순서입니다(0: 지금 · 마지막). Ctrl+Tab 목록(tab-switcher)이 씁니다.
+                    let recent = self.pane_history.iter().rev().position(|id| *id == p.id);
                     let agent = |addr: &str, status: &str, title: String| {
                         let a = m.agents.get(addr);
                         json!({
@@ -2324,7 +2457,7 @@ impl AppWindow {
                     };
                     // A mod pane: what it shows, no terminal.
                     if let Some(Content::Mod { name, .. }) = p.content() {
-                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id), "group": group, "order": order, "shown": shown, "dragging": dragging, "alone": alone, "lift": lift }));
+                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id), "group": group, "order": order, "shown": shown, "dragging": dragging, "alone": alone, "lift": lift, "recent": recent }));
                         // HERDR 한국어 판: 대화 탭은 그 대화를 돌리는 중계 터미널의 상태로 에이전트 목록에 올립니다.
                         if let Some(addr) = m.relays.get(&p.id)
                             && let Some(status) = m.status(addr)
@@ -2344,6 +2477,7 @@ impl AppWindow {
                         "status": m.status(addr), "app": a.and_then(|a| a.app.clone()), "program": self.program(addr),
                         "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id),
                         "group": group, "order": order, "shown": shown, "dragging": dragging, "alone": alone, "lift": lift,
+                        "recent": recent,
                     }));
                     let Some(status) = m.status(addr) else { continue };
                     agents.push(agent(addr, status, title.unwrap_or_default()));
@@ -2643,7 +2777,7 @@ impl AppWindow {
                 match result {
                     Ok(false) => {
                         if let Some(target) = native {
-                            crate::links::open(&target);
+                            this.open_native(&target, window, cx);
                         }
                     }
                     Ok(true) => {}
@@ -2753,8 +2887,20 @@ impl AppWindow {
     /// Plays the attention sound and, unless the person is looking at that agent,
     /// posts a notification they can click to go there.
     fn alert(&mut self, addr: &str, alert: model::Alert, looking: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if settings::get().sounds.enabled {
-            crate::sound::play(if alert == model::Alert::Blocked { "blocked" } else { "done" });
+        // HERDR 한국어 판: 끈 종류(설정 alerts) · 음소거한 스페이스(space.mute)는 울리지 않고, 같은 스페이스의 같은 종류는 5초에 한 번만 울립니다.
+        // 치워 둔 탭을 다시 꺼내는 일(아래)은 그대로 합니다.
+        let kind = if alert == model::Alert::Blocked { "blocked" } else { "done" };
+        let space = self.model.pane_of(&self.root_agent(addr)).or_else(|| self.model.relay_pane(addr)).and_then(|p| self.model.space_of(&p)).map(|s| s.id.clone());
+        let muted = space.as_ref().is_some_and(|s| mods::shared(MUTED_SPACES).and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().any(|v| v.as_str() == Some(s.as_str())));
+        let enabled = if alert == model::Alert::Blocked { self.person.alerts.blocked } else { self.person.alerts.done };
+        let key = (space.clone().unwrap_or_default(), kind);
+        let burst = self.alert_burst.get(&key).is_some_and(|at| at.elapsed() < ALERT_BURST);
+        let quiet = muted || !enabled || burst;
+        if !quiet {
+            self.alert_burst.insert(key, Instant::now());
+        }
+        if settings::get().sounds.enabled && !quiet {
+            crate::sound::play(kind);
         }
         // Needing the person brings a settled tab back.
         // HERDR 한국어 판: 대화 탭의 중계는 그 대화 탭 창에 있는 것으로 봅니다.
@@ -2765,7 +2911,7 @@ impl AppWindow {
             self.save();
             self.publish(cx);
         }
-        if looking {
+        if looking || quiet {
             return;
         }
         let rec = self.live.get(addr);
@@ -2978,11 +3124,98 @@ impl AppWindow {
                 return self.sync(window, cx);
             }
             if closed && self.model.address_of(block).as_deref() == Some(t.address.as_str()) {
+                // HERDR 한국어 판: 창은 지금처럼 닫고, 0 이 아닌 코드로 끝났거나 강제로 꺼졌으면 알리고 다시 시작할 수 있게 합니다.
+                let (address, space) = (t.address.clone(), self.model.space_of(block).map(|s| s.id.clone()));
+                let cwd = self.cwds.get(&address).cloned();
+                self.notify_program_ended(&address, space, cwd, window, cx);
                 self.model.remove_pane(block);
                 return self.sync(window, cx);
             }
         }
         // Otherwise the next listing checks closure; core owns lost terminals.
+    }
+
+    /// HERDR 한국어 판: 창의 프로그램이 0 이 아닌 코드로 끝났거나 강제로 꺼졌으면 마지막 몇 줄과 함께 알립니다.
+    /// 알림을 누르면 같은 명령을 같은 폴더의 새 탭에서 다시 시작합니다. 0 으로 끝남(exit)은 알리지 않고,
+    /// 시작하자마자(2초 안) 실패한 것은 `notify_launch_failure` 가 알립니다.
+    /// HERDR 한국어 판: 오래(`rest_terminals_after` 분) 안 보인 터미널의 화면 · 기록 사본을 내려놓습니다(1분에 한 번 봅니다).
+    /// 초점이 있는 창과 최근에 초점을 둔 창 REST_KEEP_RECENT 개는 남깁니다. 다시 보이면 코어가 다시 보내 줍니다.
+    fn rest_unseen_terminals(&mut self, cx: &mut Context<Self>) {
+        const REST_KEEP_RECENT: usize = 8;
+        let minutes = self.person.rest_terminals_after;
+        let now = Instant::now();
+        if minutes == 0 || self.rest_checked_at.is_some_and(|at| now.duration_since(at) < Duration::from_secs(60)) {
+            return;
+        }
+        self.rest_checked_at = Some(now);
+        let after = Duration::from_secs(u64::from(minutes) * 60);
+        let focused = self.model.focused_pane();
+        let keep: HashSet<&str> = self.pane_history.iter().rev().take(REST_KEEP_RECENT).map(String::as_str)
+            .chain(focused.as_deref()).collect();
+        let mut rested = 0;
+        for (block, t) in &self.terms {
+            if keep.contains(block.as_str()) {
+                continue;
+            }
+            if t.view.update(cx, |v, cx| v.rest_if_unseen(after, cx)) {
+                rested += 1;
+            }
+        }
+        if rested > 0 {
+            tracing::info!("rested {rested} unseen terminals");
+        }
+    }
+
+    /// HERDR 한국어 판: 시스템 알림을 고른 사람이면 macOS 의 알림 권한을 백그라운드에서 다시 읽습니다.
+    /// 바뀌었으면 다시 그려 설정 화면의 안내가 따라오게 합니다.
+    fn check_notification_access(&mut self, cx: &mut Context<Self>) {
+        if !cfg!(target_os = "macos") || self.person.notifications != settings::NotificationDelivery::System {
+            return;
+        }
+        let query = cx.background_executor().spawn(async { crate::notify_access::query() });
+        cx.spawn(async move |this, cx| {
+            if let Some(denied) = query.await
+                && crate::notify_access::set(denied)
+            {
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
+        }).detach();
+    }
+
+    fn notify_program_ended(&mut self, address: &str, space: Option<String>, cwd: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let core = self.core.clone();
+        let address = address.to_owned();
+        cx.spawn_in(window, async move |this, cx| {
+            let ended = cx.background_executor().spawn(async move {
+                let record = core.call("terminal.get", json!({"terminal": address})).ok()?;
+                let code = record["exit_code"].as_i64();
+                let killed = record["reason"].as_str() == Some("killed");
+                if !killed && code.is_none_or(|c| c == 0) {
+                    return None;
+                }
+                if launch_failure(&record, "").is_some() {
+                    return None;
+                }
+                let argv: Vec<String> = record.get("argv").and_then(Value::as_array).into_iter().flatten().filter_map(|a| a.as_str().map(str::to_owned)).collect();
+                let output = core.call("terminal.read", json!({"terminal": address, "lines": 5})).unwrap_or(Value::Null);
+                let lines: Vec<&str> = output["text"].as_str().unwrap_or_default().lines().filter(|l| !l.trim().is_empty()).collect();
+                let tail = lines[lines.len().saturating_sub(5)..].join("\n");
+                Some((code, argv, tail))
+            }).await;
+            let Some((code, argv, tail)) = ended else { return };
+            let name = argv.first().map(|a| a.rsplit('/').next().unwrap_or(a).to_owned()).unwrap_or_else(|| "The program".into());
+            let title = match code {
+                Some(c) => format!("{name} ended with exit code {c}"),
+                None => format!("{name} was stopped"),
+            };
+            let body = if tail.is_empty() { "Click to start it again.".to_owned() } else { format!("{tail}\nClick to start it again.") };
+            let mut args = json!({ "argv": argv, "group": true });
+            if let Some(cwd) = cwd { args["folder"] = json!(cwd); }
+            if let Some(space) = space { args["space"] = json!(space); }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.open_overlay(mods::new_overlay_id(), json!({"kind":"toast", "notification":{"title": title, "body": body, "level":"warning", "timeout": 12000, "action": {"name": "tab.new", "args": args}}}), window, cx);
+            });
+        }).detach();
     }
 
     fn notify_launch_failure(&mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -3061,6 +3294,7 @@ impl AppWindow {
         let display = crate::terminal::initial_display(window);
         let name = name.to_owned();
         self.pending_launches.insert(launch.pane.clone());
+        let launched_pane = launch.pane.clone();
         let job = cx.background_executor().spawn(async move {
             let on = launch.machine.as_deref();
             let argv = launch.argv.as_deref().unwrap_or_default();
@@ -3098,6 +3332,12 @@ impl AppWindow {
                     };
                     match committed {
                         Ok(value) => {
+                            // HERDR 한국어 판: 다시 여는 탭의 첫 터미널이면 남은 창을 그 그룹에 이어 엽니다.
+                            if let Some(rest) = this.reopen_rest.remove(&launched_pane)
+                                && let Err(e) = this.reopen_into(&launched_pane, rest, window, cx)
+                            {
+                                tracing::warn!("tab.reopen: {e}");
+                            }
                             this.sync(window, cx);
                             this.flush_documents(false, window, cx);
                             Ok(value)
@@ -3296,14 +3536,123 @@ impl AppWindow {
         })
     }
 
+    /// HERDR 한국어 판: 아무 탭 · 바깥 틀에서도 쓰지 않는 창 id 면 그대로 돌려줍니다.
+    fn free_id(&self, id: Option<&str>) -> Option<String> {
+        let id = id.filter(|id| !id.is_empty())?;
+        let used = self.model.tabs().any(|t| t.root.find(id).is_some()) || self.chrome.find(id).is_some();
+        (!used).then(|| id.to_owned())
+    }
+
+    /// HERDR 한국어 판: 사람이 닫으려는 창들에서 닫으면 끝나는 일의 이름입니다.
+    /// 에이전트(쉬는 중 포함)와 셸이 아닌 프로그램, 일하거나 승인을 기다리는 대화 탭이 들어가고 빈 셸은 넣지 않습니다.
+    fn running_names(&self, panes: &[&Node]) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for n in panes {
+            let name = if let Some(addr) = n.terminal().filter(|a| self.live.contains_key(*a)) {
+                let program = self.program(addr);
+                let busy = matches!(self.model.status(addr), Some("working" | "blocked"));
+                (program["shell"].as_bool() != Some(true) || busy).then(|| program["name"].as_str().unwrap_or("a program").to_owned())
+            } else if let Some(addr) = self.model.relays.get(&n.id) {
+                matches!(self.model.status(addr), Some("working" | "blocked")).then(|| n.title.clone().unwrap_or_else(|| "a chat".to_owned()))
+            } else {
+                None
+            };
+            if let Some(name) = name.filter(|x| !names.contains(x)) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
+    /// HERDR 한국어 판: 닫는 탭(pane 이 있으면 그 창 하나)을 다시 열 수 있게 기억합니다.
+    fn remember_closed(&mut self, tab: &str, pane: Option<&str>) {
+        let Some(space) = self.model.space_of(tab).map(|s| s.id.clone()) else { return };
+        let Some(t) = self.model.tab(tab) else { return };
+        let nodes: Vec<&Node> = match pane {
+            Some(p) => t.root.find(p).into_iter().collect(),
+            None => t.root.panes(),
+        };
+        let panes: Vec<ClosedPane> = nodes.into_iter().filter_map(|n| {
+            let kind = match n.content()? {
+                Content::Terminal { terminal } => ClosedKind::Terminal {
+                    cwd: self.cwds.get(terminal).cloned().or_else(|| self.model.pane_folders.get(&n.id).cloned()).unwrap_or_else(|| self.folder_for(&space)),
+                },
+                Content::Mod { name, props } => ClosedKind::Mod { name: name.clone(), props: props.clone() },
+                _ => return None,
+            };
+            Some(ClosedPane { id: n.id.clone(), title: n.title.clone(), kind })
+        }).collect();
+        if panes.is_empty() {
+            return;
+        }
+        let entry = Closed { space, tab: pane.map(|_| tab.to_owned()), tab_name: t.name.clone(), panes };
+        self.closed.push(entry);
+        let extra = self.closed.len().saturating_sub(CLOSED_KEEP);
+        self.closed.drain(..extra);
+    }
+
+    /// HERDR 한국어 판: 닫은 창 · 탭을 다시 엽니다. 그 탭이 남아 있으면 그 그룹에 넣고, 아니면 새 탭으로 엽니다.
+    /// 새 탭은 mod 창이 있으면 그것으로 바로 만들고, 터미널만 있으면 첫 터미널이 자리 잡은 뒤 나머지를 그 그룹에 넣습니다.
+    fn reopen(&mut self, entry: Closed, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        let space = Some(entry.space.clone()).filter(|s| self.model.space(s).is_some())
+            .or_else(|| self.model.active_space().map(|p| p.id.clone()))
+            .ok_or("no space to reopen in")?;
+        let mut panes = entry.panes;
+        let anchor = entry.tab.as_deref().and_then(|t| self.model.tab(t))
+            .and_then(|t| t.focused_pane().or_else(|| t.root.panes().first().map(|p| p.id.clone())));
+        let anchor = match anchor {
+            Some(anchor) => anchor,
+            None => {
+                if let Some(i) = panes.iter().position(|p| matches!(p.kind, ClosedKind::Mod { .. })) {
+                    let first = panes.remove(i);
+                    let ClosedKind::Mod { name, props } = first.kind else { return Err("no pane to reopen".into()) };
+                    let r = self.new_mod_tab_as(Some(space.clone()), &entry.tab_name, name, props, true, Some(&first.id))?;
+                    r["pane"].as_str().unwrap_or_default().to_owned()
+                } else {
+                    let first = panes.remove(0);
+                    let ClosedKind::Terminal { cwd } = first.kind else { return Err("no pane to reopen".into()) };
+                    let launch = self.prepare_tab(Some(space), &entry.tab_name, Some(cwd), None, None, true, window)?;
+                    if !panes.is_empty() {
+                        self.reopen_rest.insert(launch.pane.clone(), panes);
+                    }
+                    self.start_launch(launch, "tab.reopen", None, window, cx);
+                    return Ok(());
+                }
+            }
+        };
+        self.reopen_into(&anchor, panes, window, cx)
+    }
+
+    /// HERDR 한국어 판: 닫은 창들을 `anchor` 창의 그룹에 탭으로 다시 엽니다.
+    fn reopen_into(&mut self, anchor: &str, panes: Vec<ClosedPane>, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        for p in panes {
+            let title = p.title.clone().unwrap_or_default();
+            match p.kind {
+                ClosedKind::Mod { name, props } => {
+                    self.new_mod_in_group_as(anchor, &title, name, props, true, Some(&p.id))?;
+                }
+                ClosedKind::Terminal { cwd } => {
+                    let launch = self.prepare_group(anchor.to_owned(), &title, Some(cwd), None, None, true, window)?;
+                    self.start_launch(launch, "tab.reopen", None, window, cx);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// HERDR 한국어 판: mod 창을 `target` 창의 그룹에 탭으로 넣습니다(새 탭 대신).
     fn new_mod_in_group(&mut self, target: &str, name: &str, m: String, props: Value, focus: bool) -> Result<Value, String> {
+        self.new_mod_in_group_as(target, name, m, props, focus, None)
+    }
+
+    /// HERDR 한국어 판: `id` 를 주면 그 창 id 로 엽니다(닫은 창 다시 열기). 이미 쓰는 id 면 새 id 입니다.
+    fn new_mod_in_group_as(&mut self, target: &str, name: &str, m: String, props: Value, focus: bool, id: Option<&str>) -> Result<Value, String> {
         if self.view_mod(&m).is_none() {
             return Err(format!("no mod {m:?} in mods/"));
         }
         let Some((space, machine)) = self.model.space_of(target).map(|s| (s.id.clone(), s.machine.clone())) else { return Err(format!("no pane {target:?}")) };
         self.require_document(machine.as_deref())?;
-        let pane = self.model.fresh_id_on("p", machine.as_deref());
+        let pane = self.free_id(id).unwrap_or_else(|| self.model.fresh_id_on("p", machine.as_deref()));
         let mut block = Node::block(pane.clone(), Content::Mod { name: m, props });
         let name = name.trim();
         if !name.is_empty() {
@@ -3332,6 +3681,10 @@ impl AppWindow {
 
     /// A tab whose only pane is a mod (a file, a board), shown at once unless focus is false.
     fn new_mod_tab(&mut self, space: Option<String>, name: &str, m: String, props: Value, focus: bool) -> Result<Value, String> {
+        self.new_mod_tab_as(space, name, m, props, focus, None)
+    }
+
+    fn new_mod_tab_as(&mut self, space: Option<String>, name: &str, m: String, props: Value, focus: bool, id: Option<&str>) -> Result<Value, String> {
         let space = space.or_else(|| self.model.active_space().map(|p| p.id.clone())).ok_or("no space yet: make one first (space.new)")?;
         if self.model.space(&space).is_none() {
             return Err(format!("no space {space:?}"));
@@ -3341,7 +3694,8 @@ impl AppWindow {
         }
         let machine = self.machine_of(&space);
         self.require_document(machine.as_deref())?;
-        let (ctx, pane) = (self.model.fresh_id_on("tb", machine.as_deref()), self.model.fresh_id_on("p", machine.as_deref()));
+        let ctx = self.model.fresh_id_on("tb", machine.as_deref());
+        let pane = self.free_id(id).unwrap_or_else(|| self.model.fresh_id_on("p", machine.as_deref()));
         self.add_new_tab(&space, Tab::with_pane(&ctx, name.trim(), Node::block(pane.clone(), Content::Mod { name: m, props })), focus);
         Ok(json!({ "space": space, "tab": ctx, "pane": pane }))
     }
@@ -3603,6 +3957,12 @@ impl AppWindow {
         } else {
             self.run(name, args, window, cx);
         }
+    }
+
+    /// HERDR 한국어 판: 명령의 x · y(화면 좌표, 논리 픽셀)입니다.
+    fn screen_arg(args: &Value) -> Option<Point<Pixels>> {
+        let n = |k: &str| args.get(k).and_then(Value::as_f64).map(|v| px(v as f32));
+        Some(point(n("x")?, n("y")?))
     }
 
     fn argv(args: &Value) -> Option<Vec<String>> {
@@ -3898,6 +4258,21 @@ impl AppWindow {
                 let addrs = self.model.remove_space(&id);
                 self.close_terminals(addrs, cx);
             }
+            // HERDR 한국어 판: 스페이스의 에이전트 알림(소리 · 알림)을 끄거나 켭니다. muted 를 주지 않으면 바꿉니다.
+            "space.mute" => {
+                let Some(id) = Self::owned(a, "id").or_else(|| self.model.active.clone()) else { return self.fail("no space to mute") };
+                if self.model.space(&id).is_none() { return self.fail(format!("no space {id:?}")) }
+                let mut list: Vec<String> = mods::shared(MUTED_SPACES).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+                list.retain(|s| self.model.space(s).is_some());
+                let now = list.contains(&id);
+                let want = a.get("muted").and_then(Value::as_bool).unwrap_or(!now);
+                list.retain(|s| s != &id);
+                if want {
+                    list.push(id);
+                }
+                mods::set_shared(MUTED_SPACES.to_owned(), json!(list));
+                self.publish(cx);
+            }
             "space.rename" => {
                 let Some(id) = Self::owned(a, "id").or_else(|| self.model.active.clone()) else { return self.fail("no space to rename") };
                 let Some(name) = Self::arg(a, "name") else { return self.fail("space.rename needs name (empty: automatic)") };
@@ -3945,9 +4320,42 @@ impl AppWindow {
                 }
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab to close") };
                 if self.model.space_of(&id).is_none() { return self.fail(format!("no tab {id:?}")) }
+                // HERDR 한국어 판: 사람이 닫을 때 끝나는 일(에이전트 · 프로그램 · 일하는 대화)이 있으면 먼저 묻습니다.
+                if person && a.get("confirmed").and_then(Value::as_bool) != Some(true) {
+                    let names = self.model.tab(&id).map(|t| self.running_names(&t.root.panes())).unwrap_or_default();
+                    if !names.is_empty() {
+                        self.confirm("Stop and close?", &format!("Running: {}. Closing stops it.", names.join(", ")), "tab.close", json!({ "id": id, "confirmed": true }), window, cx);
+                        return;
+                    }
+                }
+                // HERDR 한국어 판: 사람이 닫은 탭은 ⌘⇧T(tab.reopen)로 다시 열 수 있게 기억합니다.
+                if person && a.get("reopen").and_then(Value::as_bool) != Some(false) {
+                    self.remember_closed(&id, None);
+                }
                 // HERDR 한국어 판: 마지막 탭도 탭만 닫고, 스페이스는 빈 채로 남깁니다(본가는 스페이스 닫기를 물었습니다).
                 let (addrs, _) = self.model.remove_tab(&id);
                 self.close_terminals(addrs, cx);
+            }
+            // HERDR 한국어 판: 사람이 마지막으로 닫은 창 · 탭을 다시 엽니다(⌘⇧T).
+            "tab.reopen" => {
+                let Some(entry) = self.closed.pop() else { return self.fail("no closed tab to reopen") };
+                if let Err(e) = self.reopen(entry, window, cx) {
+                    return self.fail(e);
+                }
+            }
+            // HERDR 한국어 판: 탭을 새 OS 창으로 떼어 냅니다. x · y 는 새 창의 화면 위치입니다(없으면 메인 창 옆).
+            "tab.detach" => {
+                let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab to detach") };
+                let at = Self::screen_arg(a);
+                if let Err(e) = self.detach_tab(&id, at, window, cx) {
+                    return self.fail(e);
+                }
+            }
+            // HERDR 한국어 판: 떼어 낸 탭을 메인 창으로 되돌립니다.
+            "tab.attach" => {
+                let Some(id) = Self::owned(a, "id") else { return self.fail("tab.attach needs id") };
+                if !self.model.tab(&id).is_some_and(|t| t.detached) { return self.fail(format!("tab {id:?} is not in another window")) }
+                self.attach_tab(&id, cx);
             }
             "tab.rename" => {
                 let Some(id) = Self::owned(a, "id").or(active_ctx) else { return self.fail("no tab to rename") };
@@ -3981,6 +4389,23 @@ impl AppWindow {
                 self.model.focus_pane(&target);
             }
             // HERDR 한국어 판: 창 하나를 떼어 새 탭으로 옮깁니다(넓게 보기). 창 · 터미널은 그대로입니다.
+            // HERDR 한국어 판: 창을 새 OS 창으로 떼어 냅니다. 탭에 다른 창이 있으면 먼저 새 탭으로 옮깁니다.
+            "pane.detach" => {
+                let Some(pane) = Self::owned(a, "pane").or_else(|| self.model.focused_pane()) else { return self.fail("no pane to detach") };
+                let Some(tab) = self.model.tab_of(&pane).map(|t| (t.id.clone(), t.root.panes().len())) else { return self.fail(format!("no pane {pane:?}")) };
+                let tab = if tab.1 > 1 {
+                    match self.model.pane_to_tab(&pane) {
+                        Some(new) => new,
+                        None => return self.fail(format!("cannot move pane {pane:?} out of its tab")),
+                    }
+                } else {
+                    tab.0
+                };
+                let at = Self::screen_arg(a);
+                if let Err(e) = self.detach_tab(&tab, at, window, cx) {
+                    return self.fail(e);
+                }
+            }
             "pane.to_tab" => {
                 let Some(pane) = Self::owned(a, "pane").or_else(|| self.model.focused_pane()) else { return self.fail("no pane to move") };
                 if self.model.pane_to_tab(&pane).is_none() {
@@ -4030,7 +4455,7 @@ impl AppWindow {
                 {
                     let n = p.tabs.len();
                     let step = |k: usize| if name == "tab.next" { (i + k) % n } else { (i + n * k - k) % n };
-                    if let Some(id) = (1..n).map(|k| &p.tabs[step(k)]).find(|c| c.settled.is_none()).map(|c| c.id.clone()) {
+                    if let Some(id) = (1..n).map(|k| &p.tabs[step(k)]).find(|c| c.settled.is_none() && !c.detached).map(|c| c.id.clone()) {
                         self.model.select_tab(&id);
                     }
                 }
@@ -4055,7 +4480,23 @@ impl AppWindow {
                 }
                 if c.root.panes().len() == 1 {
                     let id = c.id.clone();
-                    return self.dispatch("tab.close", &json!({ "id": id }), person, window, cx);
+                    let mut args = json!({ "id": id });
+                    for key in ["confirmed", "reopen"] {
+                        if let Some(v) = a.get(key) { args[key] = v.clone(); }
+                    }
+                    return self.dispatch("tab.close", &args, person, window, cx);
+                }
+                let tab_id = c.id.clone();
+                // HERDR 한국어 판: 사람이 닫을 때 끝나는 일이 있으면 먼저 묻고, 닫은 창은 ⌘⇧T 로 다시 열 수 있게 기억합니다.
+                if person && a.get("confirmed").and_then(Value::as_bool) != Some(true) {
+                    let names = c.root.find(&pane).map(|n| self.running_names(&[n])).unwrap_or_default();
+                    if !names.is_empty() {
+                        self.confirm("Stop and close?", &format!("Running: {}. Closing stops it.", names.join(", ")), "pane.close", json!({ "pane": pane, "confirmed": true }), window, cx);
+                        return;
+                    }
+                }
+                if person && a.get("reopen").and_then(Value::as_bool) != Some(false) {
+                    self.remember_closed(&tab_id, Some(&pane));
                 }
                 let addr = self.model.address_of(&pane);
                 self.model.remove_pane(&pane);
@@ -4237,14 +4678,23 @@ impl AppWindow {
                 t.view.update(cx, |view, cx| view.open_search(window, cx));
                 return;
             }
-            "terminal.copy" | "terminal.paste" | "terminal.paste_image" => {
-                if let Some(t) = self.focused_terminal(window, cx) {
-                    t.view.update(cx, |v, cx| match name {
+            "terminal.copy" | "terminal.paste" | "terminal.paste_image" | "terminal.clear" | "terminal.reset" => {
+                // HERDR 한국어 판: terminal 을 주면 그 터미널(오른쪽 클릭 메뉴가 가리킨 것), 아니면 초점 터미널입니다.
+                let view = match Self::owned(a, "terminal") {
+                    Some(address) => self.shown_terminal_view(&address, window, cx).ok(),
+                    None => self.focused_terminal(window, cx).map(|t| t.view.clone()),
+                };
+                if let Some(view) = view {
+                    view.update(cx, |v, cx| match name {
                         "terminal.paste" => v.paste(cx),
                         "terminal.paste_image" => v.paste_image(cx),
+                        "terminal.clear" => v.clear_screen(cx),
+                        "terminal.reset" => v.reset_terminal(cx),
                         // A command, not a key: copy and leave the selection.
                         _ => { let _ = v.copy(cx); }
                     });
+                } else if matches!(name, "terminal.clear" | "terminal.reset") {
+                    return self.fail("no terminal to clear or reset");
                 }
                 return;
             }
@@ -4514,7 +4964,59 @@ impl AppWindow {
                     return self.fail(error);
                 }
             }
-            "app.test_notification" => cx.show_system_notification(crate::alert::test_notification()),
+            "app.test_notification" => {
+                if crate::notify_access::denied() {
+                    return self.fail("macOS is blocking Herdr's notifications. Allow them in System Settings > Notifications.");
+                }
+                cx.show_system_notification(crate::alert::test_notification());
+            }
+            // HERDR 한국어 판: 링크 · 파일을 시스템 기본 앱으로 엽니다. 사람이 연 것이 웹 밖 주소이거나 프로그램을 돌리는 파일이면 먼저 묻습니다.
+            "app.open_link" => {
+                let Some(link) = Self::arg(a, "link").filter(|l| !l.is_empty()) else { return self.fail("link is required") };
+                let target = crate::links::Target::from_text(link);
+                if person && a.get("confirmed").and_then(Value::as_bool) != Some(true) {
+                    self.open_native(&target, window, cx);
+                } else {
+                    crate::links::open(&target);
+                }
+            }
+            // HERDR 한국어 판: 창 위에 떠 있는 빠른 터미널을 보이거나 숨깁니다. 숨겨도 셸은 코어에서 계속 돌고,
+            // 다시 열면 같은 셸이 나옵니다(주소는 공유 값 app.quick-terminal 에 남겨 앱을 다시 켜도 이어 씁니다).
+            "terminal.quick" => {
+                if self.overlays.iter().any(|o| o.id == QUICK_TERMINAL) {
+                    return self.close_overlay(QUICK_TERMINAL, window, cx);
+                }
+                let known = mods::shared(QUICK_TERMINAL_SHARED).and_then(|v| v.as_str().map(str::to_owned));
+                let cwd = self.model.focused_pane().and_then(|p| self.model.address_of(&p)).and_then(|a| self.cwds.get(&a).cloned());
+                let (core, display) = (self.core.clone(), crate::terminal::initial_display(window));
+                cx.spawn_in(window, async move |this, cx| {
+                    let address = cx.background_executor().spawn(async move {
+                        if let Some(a) = known
+                            && core.call("terminal.get", json!({"terminal": a})).is_ok_and(|r| r.get("finished_ms").is_none_or(Value::is_null))
+                        {
+                            return Ok(a);
+                        }
+                        core.run(vec![], cwd, json!({"herdr.quick": "1"}), None, None, display)
+                    }).await;
+                    let _ = this.update_in(cx, |this, window, cx| match address {
+                        Ok(a) => {
+                            mods::set_shared(QUICK_TERMINAL_SHARED.into(), json!(a));
+                            this.open_overlay(QUICK_TERMINAL.into(), json!({
+                                "kind": "popup", "at": "top", "offset": 44, "width": 0.86, "height": 0.55,
+                                "layout": { "type": "column", "children": [{ "type": "block", "content": { "terminal": a } }] },
+                            }), window, cx);
+                        }
+                        Err(e) => this.error_notice("Cannot start the quick terminal", &format!("{e:#}"), window, cx),
+                    });
+                }).detach();
+            }
+            // HERDR 한국어 판: macOS 시스템 설정의 알림 화면을 엽니다.
+            "app.notification_settings" => {
+                if !cfg!(target_os = "macos") {
+                    return self.fail("notification settings open only on macOS");
+                }
+                crate::links::open(&crate::links::Target::Url("x-apple.systempreferences:com.apple.Notifications-Settings.extension".into()));
+            }
             "app.update_core" => {
                 if crate::update::disabled_by_env() {
                     return self.fail("updates are disabled by HERDR_APP_NO_UPDATE");
@@ -4729,6 +5231,20 @@ impl AppWindow {
 
     // ---- overlays ----------------------------------------------------------
 
+    /// HERDR 한국어 판: 사람이 누른 링크 · 파일을 엽니다. 웹 밖 주소나 프로그램을 돌리는 파일이면 먼저 묻습니다(app.open_link 로 엶).
+    fn open_native(&mut self, target: &crate::links::Target, window: &mut Window, cx: &mut Context<Self>) {
+        if !target.needs_confirmation() {
+            return crate::links::open(target);
+        }
+        let title = match target {
+            crate::links::Target::Url(_) => "Open this link in another app?",
+            crate::links::Target::File(_) => "Open this file? It can run a program.",
+        };
+        // 링크 · 경로는 번역표를 거치지 않게 U+2060 을 앞에 붙입니다.
+        let detail = format!("\u{2060}{}", target.text());
+        self.confirm(title, &detail, "app.open_link", json!({ "link": target.text(), "confirmed": true }), window, cx);
+    }
+
     fn confirm(&mut self, title: &str, detail: &str, command: &str, args: Value, window: &mut Window, cx: &mut Context<Self>) {
         let spec = json!({ "mod": "confirm", "kind": "dialog", "width": 380,
             "props": { "title": title, "detail": detail, "command": { "name": command, "args": args } } });
@@ -4775,7 +5291,19 @@ impl AppWindow {
             Some("window") => OverlayKind::Window,
             _ => OverlayKind::Dialog,
         };
-        if kind == OverlayKind::Toast && self.person.notifications == settings::NotificationDelivery::System {
+        // HERDR 한국어 판: macOS 가 알림을 막았으면 시스템 알림은 아무 데도 보이지 않으므로 앱 안 토스트로 보이고, 이번 실행에서 한 번 알립니다.
+        let system_blocked = kind == OverlayKind::Toast && self.person.notifications == settings::NotificationDelivery::System && crate::notify_access::denied();
+        if system_blocked && !self.notification_blocked_told {
+            self.notification_blocked_told = true;
+            let note = json!({"kind": "toast", "notification": {
+                "title": "macOS is blocking Herdr's notifications",
+                "body": "Alerts show inside Herdr until you allow them. Click to open System Settings.",
+                "level": "warning", "timeout": 12000,
+                "action": {"name": "app.notification_settings"},
+            }});
+            self.open_overlay(mods::new_overlay_id(), note, window, cx);
+        }
+        if !system_blocked && kind == OverlayKind::Toast && self.person.notifications == settings::NotificationDelivery::System {
             let note = &spec["notification"];
             let tag = format!("{}{id}", self.notification_prefix);
             self.take_notification_action(&id);
@@ -4832,8 +5360,11 @@ impl AppWindow {
             // No height: as tall as the content, up to most of the window.
             _ => size(num("width", 420.0), num("height", 0.85)),
         };
+        // HERDR 한국어 판: 떼어 낸 창을 쓰는 중이면 알림이 아닌 겹창은 그 창에 띄우고, 그 창에서 누른 자리를 씁니다.
+        let host = self.active_detached.clone().filter(|t| kind != OverlayKind::Toast && self.detached.contains_key(t));
         let at = match spec.get("at") {
             Some(v) if v.get("x").is_some() => point(px(num_in(v, "x")), px(num_in(v, "y"))),
+            _ if host.is_some() => self.detached_pointer,
             _ => self.pointer,
         };
         let top = (spec.get("at").and_then(Value::as_str) == Some("top")).then(|| num("offset", 0.0));
@@ -4849,7 +5380,16 @@ impl AppWindow {
         // The frame takes the keyboard first, so a mod that focuses itself while loading wins.
         let focus = cx.focus_handle();
         if kind.modal_keys() || id == "settings" {
-            focus.focus(window, cx);
+            match host.as_ref().and_then(|t| self.detached.get(t)).copied() {
+                // 그 창이 키보드를 받게, 그 창에서 초점을 줍니다(지금 일이 끝난 뒤).
+                Some(handle) => {
+                    let focus = focus.clone();
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| focus.focus(window, cx));
+                    });
+                }
+                None => focus.focus(window, cx),
+            }
         }
         if layout.is_none() {
             let copy = self.load(&slot, Instance { name, props }, window, cx);
@@ -4879,6 +5419,7 @@ impl AppWindow {
             place,
             key: key.clone(),
             frame: spec.get("mod").and_then(Value::as_str).is_some_and(|m| m.starts_with("frame-")),
+            host,
         });
         if let Some(k) = &key {
             if spec.get("keep").and_then(Value::as_bool) == Some(true) {
@@ -5146,6 +5687,8 @@ impl AppWindow {
         if active != self.window_active {
             self.window_active = active;
             if active {
+                // 시스템 설정에서 알림 권한을 바꾸고 돌아왔을 수 있습니다.
+                self.check_notification_access(cx);
                 self.sync(window, cx);
             } else {
                 self.looked.clear();
@@ -5390,6 +5933,49 @@ impl AppWindow {
             out.insert(p.clone());
         }
         out
+    }
+
+    /// HERDR 한국어 판: 탭이 없는 스페이스의 안내입니다. 스페이스 이름 · 폴더와, 누르면 바로 하는 일(새 터미널 · 새 메뉴 ·
+    /// 폴더 열기 · 스페이스 닫기)을 단축키와 함께 보입니다. Rust 가 직접 그려 글은 사전을 직접 거칩니다.
+    fn empty_space_card(&self, radius: Option<f32>, cx: &mut Context<Self>) -> AnyElement {
+        let tr = herdr_shell::translate_text;
+        let Some(space) = self.model.active_space() else { return div().into_any_element() };
+        let name = self.model.space_name(space, &home());
+        let folder = space.folder.replace(&home(), "~");
+        let keys = crate::keys::listing();
+        let key_of = |action: &str| keys.iter().find(|(section, _, a)| section == "global" && a == action).map(|(_, k, _)| crate::keys::shortcut_label(k));
+        let surface = c("surface");
+        let opacity = settings::get().terminal_opacity;
+        let radius = settings::z(radius.unwrap_or_default());
+        let row = |id: &'static str, label: &str, key: Option<String>, command: &'static str, args: Value| {
+            div().id(id).w_full().flex().items_center().justify_between().gap(settings::z(12.0))
+                .px(settings::z(12.0)).py(settings::z(8.0)).rounded(settings::z(8.0)).cursor_pointer()
+                .border_1().border_color(c("border")).bg(c("background"))
+                .hover(|s| s.bg(c("raised")))
+                // "overlay" 는 명령이 아니라 mod 겹창(새 메뉴)을 엽니다.
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if command == "overlay" {
+                        this.open_overlay(mods::new_overlay_id(), args.clone(), window, cx);
+                    } else {
+                        this.run(command, args.clone(), window, cx);
+                    }
+                }))
+                .child(div().text_size(settings::z(13.0)).text_color(c("foreground")).child(tr(label)))
+                .child(div().text_size(settings::z(12.0)).text_color(c("dim")).child(key.unwrap_or_default()))
+        };
+        let new_menu = json!({ "mod": "new-menu", "kind": "popup", "width": 250, "height": 512 });
+        div().size_full().flex().items_center().justify_center().bg(surface.opacity(opacity)).rounded(radius)
+            .child(div().w_full().max_w(settings::z(380.0)).min_w_0()
+                .flex().flex_col().gap(settings::z(8.0)).p(settings::z(12.0))
+                .when(opacity < 1.0, |d| d.bg(surface).rounded(radius))
+                .child(div().text_size(settings::z(16.0)).font_weight(FontWeight::SEMIBOLD).text_color(c("foreground"))
+                    .child(format!("{}{}", '\u{2060}', name)))
+                .child(div().text_size(settings::z(12.0)).text_color(c("muted")).mb(settings::z(6.0)).child(format!("{}{}", '\u{2060}', folder)))
+                .child(row("empty-terminal", "New terminal", key_of("tab.new"), "tab.new", json!({})))
+                .child(row("empty-new", "Agents, chats and worktrees…", None, "overlay", new_menu))
+                .child(row("empty-open", "Open folder…", key_of("space.open"), "space.open", json!({})))
+                .child(row("empty-close", "Close this space", None, "space.close", json!({ "id": space.id }))))
+            .into_any_element()
     }
 
     fn pane_style(&self) -> Option<&PaneFrame> {
@@ -5732,6 +6318,8 @@ impl AppWindow {
                         self.render_node(tab.shown(), focused, frame, tab_scope, rendered_dividers, cx)
                     }
                     None if self.documents.get("").is_some_and(|s| s.layout() == "loading") => div().size_full().into_any_element(),
+                    // HERDR 한국어 판: 스페이스는 있는데 탭이 없으면(마지막 탭을 닫음 · 새 빈 스페이스) 할 일 안내를 보입니다.
+                    None if self.model.active_space().is_some() => self.empty_space_card(pane.as_ref().and_then(|frame| frame.radius), cx),
                     None => {
                         let hint = crate::keys::listing().into_iter().find(|(section, _, action)| section == "global" && action == "space.new")
                             .map_or_else(
@@ -6019,13 +6607,14 @@ impl AppWindow {
         }
     }
 
-    fn render_overlays(&self, viewport: Size<Pixels>, rendered_dividers: &mut HashSet<(String, usize)>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// HERDR 한국어 판: `host` 는 그릴 창입니다(None: 메인 창, 탭 id: 그 탭을 떼어 낸 창).
+    fn render_overlays(&self, host: Option<&str>, viewport: Size<Pixels>, rendered_dividers: &mut HashSet<(String, usize)>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut windows = Vec::new();
         let mut overlays = Vec::new();
         let mut toasts = Vec::new();
         let inset = settings::z(16.0);
         let gap = settings::z(8.0);
-        for o in &self.overlays {
+        for o in self.overlays.iter().filter(|o| o.host.as_deref() == host) {
             let id = o.id.clone();
             // Up to 1: a share of the window (terminals in overlays want room, not px).
             let span = |v: f32, full: Pixels| if v <= 1.0 { full * v } else { settings::z(v) };
@@ -6496,7 +7085,11 @@ fn reconnect_wait(distro: Option<&str>, failures: u32) -> (Duration, Option<Stri
             Duration::from_secs(u64::from(failures.saturating_add(1).min(5))),
             (failures >= 3).then(|| format!("Waiting for WSL ({distro})…")),
         ),
-        None => (Duration::from_secs(1), None),
+        // HERDR 한국어 판: 1초부터 두 배씩 늘려 30초까지 기다리고, 세 번 실패하면 알립니다(코어가 오래 없을 때 붙어 보기를 줄입니다).
+        None => (
+            Duration::from_secs(1u64 << failures.min(5)).min(Duration::from_secs(30)),
+            (failures >= 3).then(|| "Lost the connection to herdr-core".to_owned()),
+        ),
     }
 }
 
@@ -6836,7 +7429,11 @@ impl Render for AppWindow {
         let scope = corners::Scope::root(self.chrome.window_blur, background);
         let tree = self.render_node(self.shown_chrome(), &focused, None, scope, &mut rendered_dividers, cx);
         let tree = self.window_frame(tree, window, cx);
-        let overlays = self.render_overlays(window.viewport_size(), &mut rendered_dividers, cx);
+        // HERDR 한국어 판: 메인 창이 앞에 있으면 겹창은 메인 창에 띄웁니다.
+        if window.is_window_active() {
+            self.active_detached = None;
+        }
+        let overlays = self.render_overlays(None, window.viewport_size(), &mut rendered_dividers, cx);
         // GPUI drops a removed handle without sending its hover-leave callback.
         self.divider_hover.retain(|key| rendered_dividers.contains(key));
         let tracker = self.float_tracker(cx);
@@ -6985,7 +7582,11 @@ mod tests {
         assert_eq!(super::reconnect_wait(Some("Ubuntu"), 2), (Duration::from_secs(3), None));
         assert_eq!(super::reconnect_wait(Some("Ubuntu"), 3), (Duration::from_secs(4), Some("Waiting for WSL (Ubuntu)…".into())));
         assert_eq!(super::reconnect_wait(Some("Ubuntu"), u32::MAX).0, Duration::from_secs(5));
-        assert_eq!(super::reconnect_wait(None, 100), (Duration::from_secs(1), None));
+        // HERDR 한국어 판: WSL 밖에서도 1 → 2 → 4 … 30초로 늘리고, 세 번 실패하면 알립니다.
+        assert_eq!(super::reconnect_wait(None, 0), (Duration::from_secs(1), None));
+        assert_eq!(super::reconnect_wait(None, 2), (Duration::from_secs(4), None));
+        assert_eq!(super::reconnect_wait(None, 3), (Duration::from_secs(8), Some("Lost the connection to herdr-core".into())));
+        assert_eq!(super::reconnect_wait(None, 100).0, Duration::from_secs(30));
     }
 
     use gpui::{div, point, px, size, Context, IntoElement, Render, TestAppContext, Window};
@@ -7822,6 +8423,159 @@ export default class Bar extends View {
         let (tabs, shown) = panes_of(&view, cx);
         assert_eq!(tabs, [vec!["x2"], vec!["x1"]], "the pane leaves for a new tab right after its old one");
         assert_eq!(shown, Some(vec!["x1".to_owned()]), "and that new tab is shown");
+    }
+
+    // HERDR 한국어 판: 사람이 닫은 창 · 탭을 tab.reopen 이 같은 창 id 로 다시 열고, 돌던 프로그램이 있으면 닫기 전에 묻습니다.
+    #[test]
+    fn closed_panes_and_tabs_reopen_and_running_work_asks_first() {
+        in_own_process("reopen_closed");
+    }
+
+    #[gpui::test]
+    fn reopen_closed(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("reopen_closed") { return; }
+        let layout = json!({"id":"test","type":"column","children":[
+            {"id":"tabs","type":"block","content":{"tab":"active"}}
+        ]});
+        let (view, cx) = open_window(cx, "reopen-probe", "export default () => null;", layout);
+        view.update_in(cx, |this, window, cx| {
+            let mut tab = crate::model::Tab::new("c1", "one", "x1", "");
+            tab.root = serde_json::from_value(json!({"id":"split1","type":"row","children":[
+                {"id":"x1","type":"block","content":{"mod":"reopen-probe","props":{"n":1}}},
+                {"id":"x2","type":"block","content":{"mod":"reopen-probe","props":{"n":2}}},
+                {"id":"x3","type":"block","content":{"terminal":"t9"}}
+            ]})).unwrap();
+            this.model.add_space("s", "s", "/", tab);
+            // 다시 열기는 이 머신의 배치 문서가 있어야 하므로 쓸 수 있다고 둡니다.
+            this.documents.entry(String::new()).or_default().available = true;
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+        let panes = |view: &gpui::Entity<super::AppWindow>, cx: &mut gpui::VisualTestContext| view.update(cx, |this, _| {
+            let space = this.model.spaces.iter().find(|p| p.id == "s").unwrap();
+            space.tabs.iter().map(|c| c.root.panes().into_iter().map(|n| n.id.clone()).collect::<Vec<_>>()).collect::<Vec<_>>()
+        });
+        // 시험 창은 코어가 없어 run_command 가 문서 확인에서 먼저 빠지므로, 명령 처리(dispatch)를 바로 부릅니다.
+        // 그룹 탭 하나를 닫고 다시 열면 같은 탭에 같은 id · props 로 돌아옵니다.
+        view.update_in(cx, |this, window, cx| this.dispatch("pane.close", &json!({ "pane": "x1" }), true, window, cx));
+        assert_eq!(panes(&view, cx), [vec!["x2", "x3"]]);
+        view.update_in(cx, |this, window, cx| { this.dispatch("tab.reopen", &json!({}), true, window, cx); });
+        let back = view.update(cx, |this, _| this.model.tabs().find_map(|t| t.root.find("x1")).and_then(|n| n.content().cloned()));
+        assert!(matches!(back, Some(crate::layout::Content::Mod { ref props, .. }) if props["n"] == 1), "{back:?}");
+        assert_eq!(panes(&view, cx)[0].len(), 3, "the pane went back into its tab");
+        // 셸이 아닌 프로그램(vim)이 도는 창은 사람이 닫으면 먼저 묻고, 닫지 않습니다.
+        view.update_in(cx, |this, window, cx| {
+            this.live.insert("t9".into(), json!({ "argv": ["vim"] }));
+            let overlays = this.overlays.len();
+            this.dispatch("pane.close", &json!({ "pane": "x3" }), true, window, cx);
+            assert_eq!(this.overlays.len(), overlays + 1, "a confirm dialog opened");
+            assert!(this.model.tabs().any(|t| t.root.find("x3").is_some()), "nothing closed yet");
+            assert!(!this.running_names(&[this.model.tabs().find_map(|t| t.root.find("x3")).unwrap()]).is_empty());
+            // 스크립트(사람이 아님)는 묻지 않고 닫으며, 다시 열 목록에도 넣지 않습니다.
+            let kept = this.closed.len();
+            this.dispatch("pane.close", &json!({ "pane": "x3" }), false, window, cx);
+            assert!(!this.model.tabs().any(|t| t.root.find("x3").is_some()));
+            assert_eq!(this.closed.len(), kept);
+        });
+        // 탭째 닫으면(확인함) 탭이 사라지고, 다시 열면 새 탭에 mod 창이 같은 id 로 돌아옵니다.
+        view.update_in(cx, |this, window, cx| {
+            this.live.remove("t9");
+            this.dispatch("tab.close", &json!({ "id": "c1", "confirmed": true }), true, window, cx);
+        });
+        assert!(panes(&view, cx).is_empty());
+        view.update_in(cx, |this, window, cx| { this.dispatch("tab.reopen", &json!({}), true, window, cx); });
+        let reopened = panes(&view, cx);
+        assert_eq!(reopened.len(), 1, "one new tab");
+        for id in ["x1", "x2"] {
+            assert!(reopened[0].iter().any(|p| p == id), "{id} came back: {reopened:?}");
+        }
+        // 다시 열 것이 없으면 오류입니다.
+        view.update_in(cx, |this, window, cx| {
+            this.closed.clear();
+            this.dispatch("tab.reopen", &json!({}), true, window, cx);
+            assert!(this.model.tabs().count() == 1, "nothing more to reopen");
+        });
+    }
+
+    // HERDR 한국어 판: 탭을 새 OS 창으로 떼어 내면 메인 창은 다른 탭을 보이고, 그 창을 닫으면(되돌리기) 탭이 메인으로 돌아옵니다.
+    // 창 머리의 그룹 탭을 창 밖으로 끌어 놓아도 그 창만 새 OS 창으로 떼어 냅니다.
+    #[test]
+    fn a_tab_detaches_into_its_own_window_and_comes_back() {
+        in_own_process("detach_window");
+    }
+
+    #[gpui::test]
+    fn detach_window(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("detach_window") { return; }
+        let layout = json!({"id":"test","type":"column","children":[
+            {"id":"tabs","type":"block","content":{"tab":"active"}}
+        ]});
+        let (view, cx) = open_window(cx, "detach-probe", "export default () => null;", layout);
+        cx.simulate_resize(gpui::size(gpui::px(400.), gpui::px(300.)));
+        view.update_in(cx, |this, window, cx| {
+            let mut one = crate::model::Tab::new("c1", "one", "x1", "");
+            one.root = serde_json::from_value(json!({"id":"split1","type":"row","children":[
+                {"id":"x1","type":"block","content":{"mod":"detach-probe"}},
+                {"id":"x2","type":"block","content":{"mod":"detach-probe"}}
+            ]})).unwrap();
+            this.model.add_space("s", "s", "/", one);
+            let mut two = crate::model::Tab::new("c2", "two", "y1", "");
+            two.root = crate::layout::Node::block("y1", crate::layout::Content::Mod { name: "detach-probe".into(), props: json!({}) });
+            this.model.add_tab_unselected("s", two);
+            this.documents.entry(String::new()).or_default().available = true;
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+        let windows = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| cx.windows().len());
+        let shown = |view: &gpui::Entity<super::AppWindow>, cx: &mut gpui::VisualTestContext| view.update(cx, |this, _| this.model.active_tab().map(|t| t.id.clone()));
+        assert_eq!(windows(cx), 1);
+        assert_eq!(shown(&view, cx).as_deref(), Some("c1"));
+        // 보이는 탭을 떼어 내면 새 창이 생기고, 메인 창은 떼어 내지 않은 탭을 보입니다.
+        view.update_in(cx, |this, window, cx| this.dispatch("tab.detach", &json!({ "id": "c1" }), true, window, cx));
+        cx.run_until_parked();
+        assert_eq!(windows(cx), 2, "a window for the tab");
+        assert!(view.update(cx, |this, _| this.model.tab("c1").unwrap().detached));
+        assert_eq!(shown(&view, cx).as_deref(), Some("c2"), "the main window shows the other tab");
+        // 떼어 낸 탭을 고르면(목록에서) 메인 창은 그대로이고 그 창이 앞으로 옵니다.
+        view.update_in(cx, |this, window, cx| { this.model.select_tab("c1"); this.sync(window, cx); });
+        assert_eq!(shown(&view, cx).as_deref(), Some("c2"));
+        // 되돌리면 창이 닫히고 그 탭이 메인 창에 보입니다.
+        view.update_in(cx, |this, window, cx| this.dispatch("tab.attach", &json!({ "id": "c1" }), true, window, cx));
+        cx.run_until_parked();
+        assert_eq!(windows(cx), 1, "the window closed");
+        assert_eq!(shown(&view, cx).as_deref(), Some("c1"));
+        assert!(!view.update(cx, |this, _| this.model.tab("c1").unwrap().detached));
+        // 창 머리의 그룹 탭(x2)을 끌어 창 밖 멀리 놓으면 그 창만 새 탭이 되어 새 창으로 떨어집니다.
+        cx.update(|window, cx| { window.draw(cx).clear(cx); });
+        view.update_in(cx, |this, _, cx| this.pane_press("x2", gpui::point(gpui::px(300.), gpui::px(150.)), cx));
+        for x in [320., 380., 420., 470., 520.] {
+            cx.simulate_mouse_move(gpui::point(gpui::px(x), gpui::px(150.)), gpui::MouseButton::Left, gpui::Modifiers::default());
+            cx.run_until_parked();
+        }
+        cx.simulate_mouse_up(gpui::point(gpui::px(520.), gpui::px(150.)), gpui::MouseButton::Left, gpui::Modifiers::default());
+        cx.run_until_parked();
+        assert_eq!(windows(cx), 2, "dragged out: a new window");
+        let (x2_tab, detached) = view.update(cx, |this, _| {
+            let t = this.model.tab_of("x2").unwrap();
+            (t.id.clone(), t.detached)
+        });
+        assert_ne!(x2_tab, "c1", "x2 left its tab");
+        assert!(detached);
+        assert_eq!(shown(&view, cx).as_deref(), Some("c1"), "the main window keeps showing x1");
+        // 떼어 낸 창을 쓰는 중에 연 메뉴는 그 창에 뜨고, 그 탭을 되돌리면 메인 창으로 옮겨집니다.
+        view.update_in(cx, |this, window, cx| {
+            this.active_detached = Some(x2_tab.clone());
+            this.open_overlay("probe-menu".into(), json!({ "kind": "popup", "mod": "detach-probe" }), window, cx);
+            assert_eq!(this.overlays.iter().find(|o| o.id == "probe-menu").and_then(|o| o.host.clone()).as_deref(), Some(x2_tab.as_str()));
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| for w in cx.windows() { let _ = w.update(cx, |_, window, cx| { window.draw(cx).clear(cx); }); });
+        view.update_in(cx, |this, window, cx| this.dispatch("tab.attach", &json!({ "id": x2_tab }), true, window, cx));
+        cx.run_until_parked();
+        assert!(view.update(cx, |this, _| this.overlays.iter().find(|o| o.id == "probe-menu").is_some_and(|o| o.host.is_none())));
+        assert_eq!(windows(cx), 1);
     }
 
     #[test]
@@ -8980,6 +9734,28 @@ export default class extends View {
         cx.simulate_system_notification_response(click(&sent.tag));
         assert!(cx.dismissed_system_notifications().contains(&sent.tag));
         cx.update(|_, cx| assert!(view.read(cx).overlays.iter().any(|o| o.id == "settings")));
+
+        // HERDR 한국어 판: macOS 가 알림을 막았으면 앱 안 토스트로 보이고, 막혔다는 안내는 한 번만 띄웁니다.
+        crate::notify_access::set(true);
+        let shown = cx.shown_system_notifications().len();
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            let note = json!({"kind": "toast", "notification": {"title": "Done"}});
+            this.open_overlay("blocked-1".into(), note.clone(), window, cx);
+            this.open_overlay("blocked-2".into(), note, window, cx);
+            assert!(this.overlays.iter().any(|o| o.id == "blocked-1") && this.overlays.iter().any(|o| o.id == "blocked-2"));
+            let notices = this.overlays.iter().filter(|o| o.kind == super::OverlayKind::Toast && o.id != "blocked-1" && o.id != "blocked-2" && o.id != "in-app").count();
+            assert_eq!(notices, 1, "one notice that macOS blocks notifications");
+            this.run("app.test_notification", serde_json::Value::Null, window, cx);
+        }));
+        assert_eq!(cx.shown_system_notifications().len(), shown, "nothing goes to a blocked Notification Center");
+        crate::notify_access::set(false);
+
+        // HERDR 한국어 판: 사람이 여는 웹 밖 링크는 확인 창부터 띄우고, 그 창의 명령은 확인을 건너뜁니다.
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            this.run("app.open_link", json!({"link": "vscode://file/tmp/x"}), window, cx);
+            let ask = this.overlays.iter().rev().find_map(|o| this.copies.get(&o.slot).filter(|c| c.inst.name == "confirm")).expect("a confirm dialog");
+            assert_eq!(ask.inst.props["command"], json!({"name": "app.open_link", "args": {"link": "vscode://file/tmp/x", "confirmed": true}}));
+        }));
     }
 
     #[test]

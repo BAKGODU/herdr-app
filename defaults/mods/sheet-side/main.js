@@ -1,6 +1,8 @@
 import { View, div, image, svg } from "gpui-kit";
-import { h_flex, v_flex, ScrollHandle } from "gpui-base";
+import { h_flex, v_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import { agents, checking, hc, keys, layout, openOverlay, props, run, setBadge, setShared, settings, shared, spaces, startProcess, stopProcess, theme, updates, window } from "herdr";
+import { activityUnread } from "./activity.js";
+import { tick as automationTick } from "./automations.js";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
@@ -13,8 +15,15 @@ const ACTIVITY = "chat.activity";
 const ACTIVITY_SEEN = "chat.activity-seen";
 const unreadCount = () => {
   const seen = shared(ACTIVITY_SEEN) ?? 0;
-  return (shared(ACTIVITY) ?? []).filter(x => !x.read && x.at > seen).length;
+  return (shared(ACTIVITY) ?? []).filter(x => activityUnread(x, seen)).length;
 };
+// 활동 탭의 거르기입니다: 모두 · 안 읽음 · 승인 기다림 · 오류 · 끝남. 앱을 다시 켜도 남습니다.
+const ACTIVITY_FILTER = "sheet-side.activity-filter";
+const ACTIVITY_FILTERS = [["all", "All"], ["unread", "Unread"], ["ask", "Needs you"], ["error", "Errors"], ["done", "Done"]];
+// 지우기를 되돌릴 수 있는 시간(ms)입니다.
+const UNDO_CLEAR_MS = 30000;
+// 스페이스 거르기 칸을 열었는지입니다(정렬 메뉴의 "스페이스 거르기"가 켬). 다시 켜면 닫혀 있습니다.
+const SPACE_FILTER = "sheet-side.space-filter";
 // 사이드바를 접을 때 보던 탭입니다. 접힌 동안은 스페이스 아이콘만 보이고, 펼치면 이 탭으로 돌아갑니다.
 const BEFORE_RAIL = "sheet-side.tab-before-rail";
 // 에이전트 목록의 간략히 보기(아이콘 · 상태 점을 가로로 줄지음)와, 간략히로 바꾸기 전 칸 크기입니다. 앱을 다시 켜도 남습니다.
@@ -45,12 +54,16 @@ export default class SheetSide extends View {
       };
       badge();
       cx.timer.every(2000, badge);
+      // HERDR 한국어 판: 예약 자동화를 30초마다 봅니다(automations.js). 시작 직후에도 한 번 봐서 놓친 실행을 따라잡습니다.
+      cx.timer.after(5000, () => automationTick());
+      cx.timer.every(30000, () => automationTick());
     }
     // 스페이스 목록이 탭 줄 아래 칸에 들어가면 검색 줄 · "스페이스" 머리를 탭 줄이 대신 그립니다.
     this.bare = Boolean(options?.bare);
     const persist = !checking();
     if (this.part === "spaces") {
       this.spaces = new SpaceList(cx, persist);
+      if (persist && shared(SPACE_FILTER)) setShared(SPACE_FILTER, null);
       this.scroll = ScrollHandle.new();
     } else if (this.part === "agents") {
       this.agents = new AgentList(cx, persist);
@@ -221,16 +234,25 @@ export default class SheetSide extends View {
       .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
       .child(h_flex().h(30).mt(searchRow ? 4 : 0).px(8).gap(2).items_center()
         .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden().children(ids.map(tab)))
-        .when(body?.active === "spaces", el => el.child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new")).size(24)))), root);
+        .when(body?.active === "spaces", el => el.child(this.sortButton(t).size(24)).child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new")).size(24)))), root);
   }
 
   // HERDR 한국어 판: 활동 탭입니다(props {part: "activity"}). 끝난 턴 · 오류 · 승인 기다림을 새 것부터 보이고, 누르면 그 대화로 갑니다.
-  // 이 탭이 보이면 모두 읽음으로 합니다.
-  activityList(t, root) {
-    const items = shared(ACTIVITY) ?? [];
+  // 이 탭이 보이면 모두 읽음으로 합니다(오른쪽 클릭으로 안 읽음 표시한 것은 남깁니다).
+  // 위 줄에서 종류로 거르고, 오른쪽 클릭으로 그 대화로 가기 · 읽음/안 읽음 · 지우기를 고릅니다. 모두 지우기는 30초 안에 되돌립니다.
+  activityList(t, root, cx) {
+    const all = shared(ACTIVITY) ?? [];
     const seen = shared(ACTIVITY_SEEN) ?? 0;
     const shown = findNode(root, "panel-body")?.active === "activity" && !findNode(root, SIDEBAR.id)?.hidden;
-    if (shown && unreadCount() > 0) setShared(ACTIVITY_SEEN, Date.now());
+    if (shown && all.some(x => !x.read && !x.unread && x.at > seen)) setShared(ACTIVITY_SEEN, Date.now());
+    const filter = shared(ACTIVITY_FILTER) ?? "all";
+    const items = all.filter(x => filter === "all" || (filter === "unread" ? activityUnread(x, seen) : (x.kind ?? "done") === filter));
+    const undo = this.clearedActivity && Date.now() - this.clearedActivity.at < UNDO_CLEAR_MS ? this.clearedActivity : null;
+    if (undo && !this.undoTimer) {
+      // 되돌리기 단추가 30초 뒤에 사라지게 한 번 다시 그립니다.
+      this.undoTimer = true;
+      cx?.timer.after(UNDO_CLEAR_MS + 100, cx => { this.undoTimer = false; cx.notify(); });
+    }
     const mark = { done: ["✓", t.done ?? t.dim], error: ["✗", t.ansi1], ask: ["●", t.blocked] };
     // 대화 목록(chat mod 의 when)과 같은 글입니다: just now · 5m ago · 3h ago · 12-17.
     const ago = at => {
@@ -242,20 +264,36 @@ export default class SheetSide extends View {
       return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     };
     const raw = text => `\u2060${text ?? ""}`;
+    const headButton = (id, label, action) => div().id(id).px(6).rounded(5).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => { action(); cx.notify(); }).child(label);
+    const chip = ([id, label]) => div().id(`activity-filter-${id}`).px(7).py(1).rounded(9).flex_none().cursor_pointer()
+      .text_size(11).text_color(filter === id ? t.foreground : t.dim).when(filter === id, el => el.bg(t.selected))
+      .hover(s => s.bg(t.hover).text_color(t.foreground))
+      .on_click(() => setShared(ACTIVITY_FILTER, id === "all" ? null : id)).child(label);
+    const empty = filter === "all" ? "Finished turns and approvals show up here." : "Nothing here with this filter.";
     return v_flex().size_full().min_h(0).text_size(12.5)
       .child(h_flex().h(28).flex_none().px(12).items_center().justify_between().text_size(11.5).text_color(t.dim)
         .child(div().child("Activity"))
-        .when(items.length > 0, el => el.child(div().id("activity-clear").px(6).rounded(5).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click(() => setShared(ACTIVITY, [])).child("Clear"))))
-      .when(!items.length, el => el.child(div().px(14).py(4).text_size(12).text_color(t.dim).child("Finished turns and approvals show up here.")))
+        .child(h_flex().gap(2).items_center()
+          .when(Boolean(undo), el => el.child(headButton("activity-undo", "Undo clear", () => {
+            setShared(ACTIVITY, [...(shared(ACTIVITY) ?? []), ...undo.items].slice(0, 60));
+            this.clearedActivity = null;
+          })))
+          .when(all.length > 0, el => el.child(headButton("activity-clear", "Clear", () => {
+            this.clearedActivity = { items: all, at: Date.now() };
+            setShared(ACTIVITY, []);
+          })))))
+      .when(all.length > 0, el => el.child(h_flex().flex_none().px(10).pb(4).gap(2).items_center().overflow_hidden().children(ACTIVITY_FILTERS.map(chip))))
+      .when(!items.length, el => el.child(div().px(14).py(4).text_size(12).text_color(t.dim).child(empty)))
       .child(v_flex().id("sheet-activity").flex_1().min_h(0).px(6).overflow_y_scrollbar().mode("hover").children(items.map(x => {
         const [m, color] = mark[x.kind] ?? mark.done;
-        const unread = !x.read && x.at > seen;
+        const unread = activityUnread(x, seen);
         return h_flex().id(`act-${x.id}`).px(6).py(4).gap(8).items_start().rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
           .on_click(() => {
             if (x.pane) run("pane.focus", { pane: x.pane });
-            setShared(ACTIVITY, (shared(ACTIVITY) ?? []).map(y => (y.id === x.id ? { ...y, read: true } : y)));
+            setShared(ACTIVITY, (shared(ACTIVITY) ?? []).map(y => (y.id === x.id ? { ...y, read: true, unread: false } : y)));
           })
+          .on_mouse_down("right", () => openOverlay({ mod: "sheet-side", kind: "popup", width: 200, height: x.pane ? 114 : 83, props: { menu: "activity", item: x.id } }))
           .child(div().w(12).flex_none().text_color(color).child(m))
           .child(v_flex().flex_1().min_w(0)
             .child(div().truncate().when(unread, el => el.font_medium()).text_color(unread ? t.foreground : t.muted).child(raw(x.title)))
@@ -295,7 +333,9 @@ export default class SheetSide extends View {
       .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
       .when(!this.bare || narrow, el => el.child(this.heading(t, narrow ? "" : "Spaces").mt(1).mx(narrow ? 0 : 8)
         .when(narrow, el => el.justify_center().px(0))
-        .child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new")))))
+        .when(!narrow, el => el.child(h_flex().gap(2).items_center().child(this.sortButton(t)).child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new")))))
+        .when(narrow, el => el.child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new"))))))
+      .when(!narrow && Boolean(shared(SPACE_FILTER)), el => el.child(this.spaceFilter(t)))
       .child(v_flex().id("sheet-spaces").flex_1().min_h(0).px(narrow ? 0 : 8).when(this.bare && !narrow, el => el.pt(2))
         .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
         .on_size_change((_size, cx) => {
@@ -305,6 +345,34 @@ export default class SheetSide extends View {
         })
         .on_mouse_up("left", (_e, cx) => this.cancelSpaceDrag(cx))
         .children(spaceRows));
+  }
+
+  // HERDR 한국어 판: 스페이스 정렬 · 거르기 메뉴를 여는 단추입니다. 정렬이 기본(직접 정렬)이 아니면 강조합니다.
+  sortButton(t) {
+    const sorted = (shared("space.sort") ?? "manual") !== "manual";
+    return this.button(t, "sheet-space-sort", "arrow-up-down", "Sort and filter spaces",
+      () => openOverlay({ mod: "sheet-side", kind: "popup", width: 220, height: 180, props: { menu: "space-sort" } }))
+      .when(sorted, el => el.text_color(t.accent));
+  }
+
+  // HERDR 한국어 판: 스페이스 거르기 칸입니다. 이름 · 폴더 · 브랜치에 든 글자로 거릅니다. Esc 나 × 로 닫으면 거르기를 풉니다.
+  spaceFilter(t) {
+    if (!this.filterInput) {
+      this.filterInput = InputState.new({ placeholder: "Filter spaces" });
+      this.filterInput.on("change", (_e, cx) => { this.spaces.filterText = this.filterInput.value(); cx.notify(); });
+      this.filterInput.focus();
+    }
+    const close = cx => {
+      this.filterInput = null;
+      this.spaces.filterText = "";
+      setShared(SPACE_FILTER, null);
+      cx?.notify();
+    };
+    return h_flex().id("sheet-space-filter").flex_none().mx(8).mb(4).h(26).px(8).gap(6).items_center().rounded(6).bg(t.raised)
+      .on_key_down((e, cx) => { if (e.key === "escape") { close(cx); cx.stop_propagation(); } })
+      .child(icon("search", 12).text_color(t.dim))
+      .child(Input.new(this.filterInput).flex_1().h_full().text_size(12.5).text_color(t.foreground))
+      .child(this.button(t, "sheet-space-filter-close", "x", "Close filter", (_e, cx) => close(cx)).size(20));
   }
 
   herdDiscovery(t) {
@@ -357,7 +425,7 @@ export default class SheetSide extends View {
           .on_click(toggleSidebar).child("»"))));
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     if (this.menu) return this.menu.render(t);
     const root = layout();
@@ -379,7 +447,7 @@ export default class SheetSide extends View {
         this.node = partNode(root, "switch");
         return this.switcher(t, narrow, window()?.platform === "macos", width, root);
       case "foot": return this.footer(t, narrow);
-      case "activity": return this.activityList(t, root);
+      case "activity": return this.activityList(t, root, cx);
       case "agents":
         this.node = partNode(root, "agents");
         return this.agents ? this.agentList(t, narrow, root) : div().size_full();

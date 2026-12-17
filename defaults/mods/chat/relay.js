@@ -18,6 +18,47 @@ export function remember(pane, info) {
   setShared(SAVED, all);
 }
 
+// HERDR 한국어 판: 닫은 대화 탭의 마지막 정보입니다: 창 id → info(최근 CLOSED_KEEP 개).
+// 닫은 탭 다시 열기(tab.reopen, ⌘⇧T)는 같은 창 id 로 열어, begin() 이 이 정보로 그 대화를 이어 엽니다.
+const CLOSED = "chat.closed";
+const CLOSED_KEEP = 20;
+
+export function rememberClosed(pane, info) {
+  if (!pane || !info) return;
+  const all = Object.entries(shared(CLOSED) ?? {}).filter(([key]) => key !== pane);
+  setShared(CLOSED, Object.fromEntries([...all, [pane, info]].slice(-CLOSED_KEEP)));
+}
+
+// 닫은 대화 정보를 꺼내고 지웁니다(한 번만 씀).
+export function takeClosed(pane) {
+  const all = { ...(shared(CLOSED) ?? {}) };
+  const info = pane ? all[pane] ?? null : null;
+  if (info) {
+    delete all[pane];
+    setShared(CLOSED, all);
+  }
+  return info;
+}
+
+// HERDR 한국어 판: 대화 탭의 쓰던 글과 대기열입니다: 창 id → { text, queue: [{ text, files }], at }(최근 DRAFTS_KEEP 개).
+// 앱을 다시 켜거나 닫은 탭을 다시 열면(같은 창 id) 되살립니다. 붙여 넣은 그림은 크기가 커서 저장하지 않습니다.
+const DRAFTS = "chat.drafts";
+const DRAFTS_KEEP = 50;
+
+export function loadDraft(pane) {
+  return pane ? (shared(DRAFTS) ?? {})[pane] ?? null : null;
+}
+
+// 비었으면 지웁니다. 같은 내용이면 쓰지 않도록 부르는 쪽이 비교합니다.
+export function saveDraft(pane, draft) {
+  if (!pane) return;
+  const all = Object.entries(shared(DRAFTS) ?? {}).filter(([key]) => key !== pane);
+  const empty = !draft || (!draft.text && !(draft.queue ?? []).length);
+  if (!empty) all.push([pane, { ...draft, at: Date.now() }]);
+  all.sort((a, b) => (a[1]?.at ?? 0) - (b[1]?.at ?? 0));
+  setShared(DRAFTS, Object.fromEntries(all.slice(-DRAFTS_KEEP)));
+}
+
 // 다른 창 옆으로 옮기는 중인 창입니다: 창 id → 표시한 시각(ms). 옮기는 창은 닫혀도 중계를 끝내지 않습니다.
 const MOVING = "chat.moving";
 // 표시가 남아 있어도 이만큼 지나면 보지 않습니다(창 닫기가 실패한 경우).

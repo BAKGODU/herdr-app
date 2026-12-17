@@ -218,7 +218,8 @@ export class SessionPanel {
       return;
     }
     markMoving(here.pane);
-    run("pane.close", { pane: here.pane });
+    // 옮기는 창은 중계가 이어지므로 묻지 않고, 닫은 탭으로 기억하지도 않습니다.
+    run("pane.close", { pane: here.pane, confirmed: true, reopen: false });
     run("pane.split", { pane: target, direction: "right", mod: "chat", even: true, props: { ...this.props(item), attach: info } });
   }
 
@@ -452,7 +453,7 @@ export class SessionPanel {
         .children(["claude", "codex"].map(kind => h_flex().id(`wt-${kind}`).h(26).px(8).items_center().rounded(6).cursor_pointer().text_size(12)
           .hover(s => s.bg(t.hover)).on_click((_e, cx) => {
             this.menu = null;
-            openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: this.space()?.id, folder: this.folder, action: "new", chat: kind } });
+            openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 360, props: { space: this.space()?.id, folder: this.folder, action: "new", chat: kind } });
             cx.notify();
           }).child(kind === "claude" ? "Claude in a new worktree" : "Codex in a new worktree")))))
       .when(Boolean(this.notice), el => el.child(div().px(12).py(6).flex_none().text_size(11.5).text_color(t.ansi1).child(this.notice)))
@@ -542,7 +543,11 @@ export class SessionPanel {
       .on_click((_e, cx) => { setShared(USAGE_COMPACT, !compact); cx.notify(); })
       .child(svg(`mods/workspace-chrome/chevron-${compact ? "right" : "down"}.svg`).size(13));
     return v_flex().id("chat-usage").flex_none().px(10).pt(compact ? 4 : 8).pb(compact ? 6 : 10).gap(compact ? 2 : 8).border_t_1().border_color(t.border).bg(t.chrome)
-      .child(h_flex().h(20).px(2).items_center().text_size(11).text_color(t.dim).child(div().flex_1().child("Usage")).when(box, el => el.child(toggle)))
+      .child(h_flex().h(20).px(2).gap(4).items_center().text_size(11).text_color(t.dim).child(div().flex_1().child("Usage"))
+        // HERDR 한국어 판: 날짜 · 모델별 사용량 통계 탭을 엽니다(stats.js).
+        .child(div().id("usage-stats").px(5).rounded(4).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+          .on_click(() => run("tab.new", { mod: "chat", name: "Usage stats", group: true, props: { panel: "stats" } })).child("Stats"))
+        .when(box, el => el.child(toggle)))
       .children(kinds.map(kind => (compact && this.usage[kind].length ? line(kind) : card(kind))));
   }
 

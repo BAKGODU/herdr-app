@@ -1,10 +1,51 @@
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { telemetry } from "herdr";
+import { appHome, telemetry } from "herdr";
+import { readdir, readFile } from "fs/promises";
 
 import { MONO } from "../ui.js";
 
+// HERDR 한국어 판: mod.json 의 permissions 이름과 화면 글입니다.
+const PERMISSIONS = { exec: "Runs programs", network: "Network", files: "Writes any file", clipboard: "Clipboard" };
+
 export const privacyPage = {
+  // HERDR 한국어 판: 기본 mod 가 아닌 mod(직접 넣은 것)와 mod.json 의 permissions 를 읽습니다.
+  // 기본 mod 는 installed.json 에 적힌 것입니다. permissions 가 없는 mod 는 제한 없이 돕니다.
+  loadUserMods(cx) {
+    cx.spawn(async (cx) => {
+      const home = appHome();
+      let shipped = {};
+      try { shipped = JSON.parse(await readFile(`${home}/installed.json`, "utf8")) ?? {}; } catch {}
+      const list = [];
+      try {
+        for (const name of (await readdir(`${home}/mods`)).filter((n) => !n.startsWith(".")).sort()) {
+          if (shipped[name]) continue;
+          let permissions = null;
+          try {
+            const declared = JSON.parse(await readFile(`${home}/mods/${name}/mod.json`, "utf8")).permissions;
+            if (Array.isArray(declared)) permissions = declared.filter((p) => typeof p === "string");
+          } catch {}
+          list.push({ name, permissions });
+        }
+      } catch {}
+      this.userMods = list;
+      cx.notify();
+    });
+  },
+
+  userModsGroup(t) {
+    const list = this.userMods ?? [];
+    const rows = list.length
+      ? list.map((m) => this.row(
+        t,
+        `\u2060${m.name}`,
+        m.permissions ? (m.permissions.length ? m.permissions.map((p) => PERMISSIONS[p] ?? p).join(" · ") : "No extra access") : null,
+        m.permissions ? null : this.pill(t, "Not declared: full access", "warn"),
+      ))
+      : [this.row(t, "No mods of your own", "Mods you add to the mods folder show here.")];
+    return this.group(t, "Your mods", rows, "A mod can limit itself with \"permissions\" in its mod.json: exec, network, files, clipboard. Without it, a mod can run programs, reach the network and write files.");
+  },
+
   // A report as it goes out, one line per line of JSON.
   report(t, id, title, about, report) {
     const lines = JSON.stringify(report, null, 2).split("\n");
@@ -58,11 +99,12 @@ export const privacyPage = {
           }),
       ),
     ];
-    if (!this.showData) return this.group(t, "Usage data", rows);
-    if (!s?.enabled) return this.group(t, "Usage data", rows, "Nothing is collected or sent while it's off.");
+    const page = (usage) => v_flex().w_full().gap(26).child(usage).child(this.userModsGroup(t));
+    if (!this.showData) return page(this.group(t, "Usage data", rows));
+    if (!s?.enabled) return page(this.group(t, "Usage data", rows, "Nothing is collected or sent while it's off."));
     rows.push(...s.queued.map((r, i) => this.report(t, `st-tq-${i}`, `Waiting to send: ${r.day}`, "Sent as is, soon.", r)));
     if (s.draft) rows.push(this.report(t, "st-td", "Today so far", "A draft: it changes until the day ends (UTC), then goes out once.", s.draft));
     if (s.last_sent) rows.push(this.report(t, "st-tl", `Last sent: ${s.last_sent.report.day}`, `Sent ${at(s.last_sent.at)}.`, s.last_sent.report));
-    return this.group(t, "Usage data", rows);
+    return page(this.group(t, "Usage data", rows));
   },
 };
