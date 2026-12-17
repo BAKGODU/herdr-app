@@ -848,8 +848,9 @@ The main ones:
   `pane.to_tab {pane?}` (moves the pane out of its tab into a new tab right after it, and
   shows it; fails for a tab's only pane), `pane.detach {pane?, x?, y?}` and
   `tab.detach {id?, x?, y?}` (into a new OS window of its own, at x, y on the screen;
-  closing that window, its top bar's Back to main window, dragging out of it, or `tab.attach {id}`,
-  brings it back to the main window; the main tab bar lists it as a `↗` chip; the main window
+  closing that window, dragging its tab out of it, or `tab.attach {id}`, brings it back to the
+  main window; dragged over the main window it shows where it would go, and dropped on a pane's
+  edge it splits beside that pane, on a pane header it joins that group, elsewhere it becomes a tab; the main tab bar lists it as a `↗` chip; the main window
   never draws a detached tab, even when a click there makes it the picked tab; the
   window comes back on the next start), `pane.drag {pane?}` (a pane header's group tab press: dropped on another pane's header
   or middle, it joins that pane's group; on an edge, it moves beside that pane's group;

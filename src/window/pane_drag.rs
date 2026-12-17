@@ -9,13 +9,15 @@ pub(super) struct PaneDrag {
     from_tab: Option<String>,
     down: Point<Pixels>,
     moving: bool,
-    target: Option<(String, Option<Edge>)>,
+    pub(super) target: Option<(String, Option<Edge>)>,
     /// HERDR 한국어 판: 포인터가 창 머리(그룹 탭 줄) 위인지. 그때는 끌기 층이 가리지 않아, 머리가 놓을 자리(pane.drop_at)를 알립니다.
     over_header: bool,
     /// HERDR 한국어 판: 포인터가 탭의 창 위인지. 창 밖(맨 위 탭 줄 등)에서는 가리지 않아, 탭 줄의 그룹 탭이 놓을 자리를 알립니다.
     in_panes: bool,
     /// HERDR 한국어 판: 포인터가 끄는 창(OS 창) 밖으로 나갔으면 어느 쪽으로, 놓으면 떼어 낼 만큼(DETACH_MARGIN) 나갔는지입니다.
     outside: Option<Outside>,
+    /// HERDR 한국어 판: 떼어 낸 창에서 끄는 탭이 메인 창 위에 있으면 그 자리(메인 창 좌표)입니다. 그동안 메인 창이 들어갈 자리를 보입니다.
+    pub(super) over_main: Option<Point<Pixels>>,
 }
 
 /// HERDR 한국어 판: 끄는 포인터가 OS 창 밖으로 나간 쪽과, 놓으면 떼어 내거나(메인 창) 되돌릴(떼어 낸 창) 만큼 나갔는지입니다.
@@ -152,10 +154,13 @@ impl AppWindow {
     }
 
     pub(super) fn pane_press(&mut self, pane: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.pane_movable(pane) {
+        // HERDR 한국어 판: 떼어 낸 탭의 창은 창이 하나여도 끕니다(끌어서 메인 창에 다시 넣거나 되돌리려고).
+        let detached = self.model.tab_of(pane).is_some_and(|t| t.detached);
+        if detached || self.pane_movable(pane) {
+            let shown = self.model.active_tab().map(|t| t.id.clone()).unwrap_or_default();
             self.pane_drag = Some(PaneDrag {
-                pane: pane.to_owned(), tab: self.model.active_tab().unwrap().id.clone(), from_tab: None,
-                down: at, moving: false, target: None, over_header: false, in_panes: false, outside: None,
+                pane: pane.to_owned(), tab: shown, from_tab: None,
+                down: at, moving: false, target: None, over_header: false, in_panes: false, outside: None, over_main: None,
             });
             cx.notify();
         }
@@ -171,7 +176,7 @@ impl AppWindow {
         }
         self.pane_drag = Some(PaneDrag {
             pane: String::new(), tab: shown.id.clone(), from_tab: Some(tab.to_owned()),
-            down: at, moving: false, target: None, over_header: false, in_panes: false, outside: None,
+            down: at, moving: false, target: None, over_header: false, in_panes: false, outside: None, over_main: None,
         });
         cx.notify();
     }
@@ -181,7 +186,8 @@ impl AppWindow {
         let tab = self.model.active_tab().filter(|t| t.id == d.tab && t.zoomed.is_none())?;
         let bounds = self.bounds.borrow();
         let rows = self.pane_grip_rows.borrow();
-        let whole_tab = d.from_tab.is_some();
+        // HERDR 한국어 판: 떼어 낸 창에서 메인 창으로 끌어 온 것도 탭 하나로 다룹니다(창 가장자리에 나눠 붙거나 머리의 그룹에 들어감).
+        let whole_tab = d.from_tab.is_some() || d.over_main.is_some();
         // HERDR 한국어 판: 그룹에 다른 창이 있으면 끄는 창 자신의 가장자리도 받습니다(그룹에서 빠져 옆 칸이 됨).
         let leaves = tab.root.group_of(&d.pane).is_some_and(|g| g.children().len() > 1);
         tab.shown().visible_blocks().into_iter().filter(|n| n.is_pane() && (n.id != d.pane || (leaves && !whole_tab)))
@@ -371,6 +377,11 @@ impl AppWindow {
         self.pane_drop_at = None;
         self.pane_drop_new = false;
         self.publish(cx);
+        // HERDR 한국어 판: 메인 창 위에서 놓았으면 보인 자리(창 가장자리 · 창 머리)에 넣고, 자리가 없으면 탭으로 넣습니다.
+        if d.moving && d.over_main.is_some() {
+            self.drop_into_main(tab, d, cx);
+            return true;
+        }
         if !Self::dropped_outside(at, window) {
             cx.notify();
             return false;
@@ -413,8 +424,21 @@ impl AppWindow {
             .child(place.child(pill)).into_any_element())
     }
 
-    /// HERDR 한국어 판: 떼어 낸 창(`tab`)에서 그 탭의 창 · 탭을 끄는 동안의 움직임입니다. 그 창 밖으로 나갔는지만 봅니다(자리 바꾸기는 없음).
-    pub(super) fn drag_in_detached(&mut self, tab: &str, at: Point<Pixels>, size: Size<Pixels>, pressed: bool, cx: &mut Context<Self>) {
+    /// HERDR 한국어 판: 떼어 낸 창에서 끄는 탭이 메인 창 위에 있는데 붙을 창이 없으면(탭 줄 · 사이드바 등) 탭으로 들어간다고 보입니다.
+    fn main_drop_hint(&self) -> Option<AnyElement> {
+        let d = self.pane_drag.as_ref().filter(|d| d.moving && d.over_main.is_some() && d.target.is_none())?;
+        let _ = d;
+        let accent = c("accent");
+        let pill = div().px(settings::z(12.)).py(settings::z(6.)).rounded(px(8.)).bg(accent).text_size(settings::z(12.5))
+            .text_color(c("accent_foreground")).child(herdr_shell::translate_text("Release to put it here as a tab"));
+        Some(div().absolute().inset_0().border_2().border_color(accent)
+            .child(div().absolute().inset_0().flex().flex_col().items_center().justify_start().p(settings::z(14.)).child(pill))
+            .into_any_element())
+    }
+
+    /// HERDR 한국어 판: 떼어 낸 창(`tab`)에서 그 탭의 창 · 탭을 끄는 동안의 움직임입니다. 그 창 밖으로 나갔는지와,
+    /// 메인 창 위에 있으면 메인 창의 어느 자리에 들어갈지(창 가장자리 · 창 머리)를 봅니다. `origin` 은 그 창 내용의 화면 위치입니다.
+    pub(super) fn drag_in_detached(&mut self, tab: &str, at: Point<Pixels>, origin: Point<Pixels>, size: Size<Pixels>, pressed: bool, cx: &mut Context<Self>) {
         let mine = self.pane_drag.as_ref().is_some_and(|d| d.from_tab.as_deref() == Some(tab) || self.model.tab_of(&d.pane).is_some_and(|t| t.id == tab));
         if !mine {
             return;
@@ -429,18 +453,58 @@ impl AppWindow {
         let started = !d.moving;
         d.moving = true;
         let outside = outside_of(at, size);
-        if started || d.outside != outside {
-            d.outside = outside;
-            if started {
-                self.publish(cx);
-            }
+        // 화면 위치를 메인 창 좌표로 바꿔, 메인 창 안이면 그 자리를 둡니다.
+        let main_at = origin + at - self.main_origin;
+        let over_main = (outside.is_some() && main_at.x >= px(0.) && main_at.y >= px(0.) && main_at.x <= self.main_size.width && main_at.y <= self.main_size.height).then_some(main_at);
+        let d = self.pane_drag.as_mut().expect("checked above");
+        d.outside = outside;
+        d.over_main = over_main;
+        let (target, over_header) = match over_main {
+            Some(p) => (self.pane_target(p), self.header_at(p).is_some()),
+            None => (None, false),
+        };
+        let d = self.pane_drag.as_mut().expect("checked above");
+        let changed = started || d.target != target || d.over_header != over_header;
+        d.target = target;
+        d.over_header = over_header;
+        if started {
+            self.publish(cx);
+        }
+        if changed || over_main.is_some() || outside.is_some() {
             cx.notify();
         }
     }
 
+    /// HERDR 한국어 판: 떼어 낸 창(`tab`)에서 끈 탭 · 창을 메인 창에 넣습니다. 탭에 창이 여럿인데 그중 하나를 끌었으면 그 창만 새 탭으로 떼어 넣습니다.
+    /// 창 가장자리면 그쪽에 나눠 붙고(merge_tab), 창 머리면 그 그룹에 들어가며(join_tab), 자리가 없거나 합칠 수 없으면(다른 스페이스) 탭으로 되돌립니다.
+    fn drop_into_main(&mut self, tab: &str, d: PaneDrag, cx: &mut Context<Self>) {
+        let panes = self.model.tab(tab).map_or(0, |t| t.root.panes().len());
+        let from = if d.from_tab.is_some() || panes <= 1 { Some(tab.to_owned()) } else { self.model.pane_to_tab(&d.pane) };
+        let Some(from) = from else { return self.attach_tab(tab, cx) };
+        let merged = match (&d.target, d.over_header) {
+            (Some((target, None)), _) | (Some((target, _)), true) => self.model.join_tab(&from, target, true),
+            (Some((target, Some(edge))), false) => self.model.merge_tab(&from, target, *edge),
+            _ => false,
+        };
+        if merged {
+            // 합친 탭은 사라지므로 그 창은 메인 창이 다음에 맞출 때 닫힙니다(keep_detached_out_of_main).
+            self.on_main_later(cx, |this, window, cx| {
+                this.sync(window, cx);
+                this.restore_focus(window, cx);
+            });
+        } else if from == tab {
+            self.attach_tab(tab, cx);
+        } else {
+            self.model.select_tab(&from);
+            self.on_main_later(cx, |this, window, cx| this.sync(window, cx));
+        }
+        self.publish(cx);
+        cx.notify();
+    }
+
     pub(super) fn pane_drag_layer(&self, cx: &mut Context<Self>) -> AnyElement {
         // HERDR 한국어 판: 창 머리 위에서는 머리가 들어갈 자리를 세로줄로 보여, 큰 상자를 그리지 않습니다.
-        let preview = self.pane_drag.as_ref().filter(|d| !d.over_header).and_then(|d| d.target.as_ref()).and_then(|(id, edge)| {
+        let preview = self.pane_drag.as_ref().filter(|d| !d.over_header || d.over_main.is_some()).and_then(|d| d.target.as_ref()).and_then(|(id, edge)| {
             let mut b = *self.bounds.borrow().get(id)?;
             match edge {
                 Some(Edge::Left) => b.size.width /= 2.,
@@ -459,7 +523,7 @@ impl AppWindow {
         let covering = self.pane_drag.as_ref().is_some_and(|d| !d.over_header && (if d.from_tab.is_none() { d.in_panes } else { d.target.is_some() }));
         div().id("pane-drag-layer").absolute().inset_0()
             .when(covering, |d| d.occlude().cursor(CursorStyle::ClosedHand))
-            .children(preview).children(self.drag_outside_hint(false)).child(canvas(
+            .children(preview).children(self.drag_outside_hint(false)).children(self.main_drop_hint()).child(canvas(
             |_, _, _| {},
             move |_, _, window, _| {
                 let t = this.clone();

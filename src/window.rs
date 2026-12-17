@@ -572,6 +572,9 @@ pub struct AppWindow {
     detached: HashMap<String, AnyWindowHandle>,
     /// HERDR 한국어 판: 이 AppWindow 의 메인 OS 창입니다. 떼어 낸 창에서 온 일을 메인 창에서 하려고 둡니다(`on_main`).
     main_window: AnyWindowHandle,
+    /// HERDR 한국어 판: 메인 창 내용의 화면 위치와 크기입니다(떼어 낸 창에서 끄는 탭이 메인 창 위인지 볼 때, 그릴 때마다 맞춤).
+    main_origin: Point<Pixels>,
+    main_size: Size<Pixels>,
     /// HERDR 한국어 판: 스페이스마다 메인 창이 마지막으로 보인(떼어 내지 않은) 탭입니다. 떼어 낸 탭이 골라지면 메인 창은 이것으로 돌아갑니다.
     main_tabs: HashMap<String, String>,
     /// HERDR 한국어 판: 지금 쓰는(앞에 있는) 떼어 낸 창의 탭입니다. 그동안 여는 메뉴 · 확인 창은 그 창에 뜹니다.
@@ -746,6 +749,8 @@ impl AppWindow {
             reopen_rest: HashMap::new(),
             detached: HashMap::new(),
             main_window: window.window_handle(),
+            main_origin: Point::default(),
+            main_size: Size::default(),
             main_tabs: HashMap::new(),
             active_detached: None,
             detached_pointer: Point::default(),
@@ -4523,7 +4528,8 @@ impl AppWindow {
             "pane.drag" => {
                 let Some(pane) = Self::owned(a, "pane").or_else(|| self.model.focused_pane()) else { return self.fail("no pane to drag") };
                 if self.model.tab_of(&pane).is_none() { return self.fail(format!("no pane {pane:?}")) }
-                let at = window.mouse_position();
+                // HERDR 한국어 판: 떼어 낸 창의 머리에서 누른 것이면 그 창에서 누른 자리입니다(이 명령은 메인 창에서 돕니다).
+                let at = if self.model.tab_of(&pane).is_some_and(|t| t.detached) { self.detached_pointer } else { window.mouse_position() };
                 self.pane_press(&pane, at, cx);
             }
             // HERDR 한국어 판: 끄는 동안 창 머리가 포인터 아래의 그룹 탭과 그 앞 · 뒤를 알립니다. 놓으면 그 자리에 들어갑니다.
@@ -7409,6 +7415,8 @@ impl Render for AppWindow {
         if self.model.tabs().any(|t| t.detached) {
             self.keep_detached_out_of_main(false, cx);
         }
+        self.main_origin = Self::content_origin(window);
+        self.main_size = window.viewport_size();
         crate::terminal::next_frame();
         window.set_rem_size(px(settings::ui_font_size()));
         // A terminal the person clicked into becomes the focused pane.
@@ -8526,6 +8534,74 @@ export default class Bar extends View {
     }
 
     // HERDR 한국어 판: 탭을 새 OS 창으로 떼어 내면 메인 창은 다른 탭을 보이고, 그 창을 닫으면(되돌리기) 탭이 메인으로 돌아옵니다.
+    // HERDR 한국어 판: 떼어 낸 창의 탭을 끌어 메인 창의 창 가장자리에 놓으면 그 탭에 나눠 붙고 떼어 낸 창은 닫힙니다.
+    // 메인 창 위에 있는 동안 메인 창은 들어갈 자리(target)를 압니다. 메인 창의 빈 곳(자리 없음)에 놓으면 탭으로 돌아옵니다.
+    #[test]
+    fn a_detached_tab_drags_back_into_the_main_window() {
+        in_own_process("drag_back_into_main");
+    }
+
+    #[gpui::test]
+    fn drag_back_into_main(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("drag_back_into_main") { return; }
+        let layout = json!({"id":"test","type":"column","children":[
+            {"id":"tabs","type":"block","content":{"tab":"active"}}
+        ]});
+        let (view, cx) = open_window(cx, "drag-back-probe", "export default () => null;", layout);
+        cx.simulate_resize(gpui::size(gpui::px(400.), gpui::px(300.)));
+        view.update_in(cx, |this, window, cx| {
+            // 실제 탭처럼 탭 뿌리(탭 id 인 칸) 안에 창 하나를 둡니다.
+            let block = |id: &str| crate::layout::Node::block(id, crate::layout::Content::Mod { name: "drag-back-probe".into(), props: json!({ "p": id }) });
+            this.model.add_space("s", "s", "/", crate::model::Tab::with_pane("c1", "one", block("x1")));
+            for (tab, pane) in [("c2", "y1"), ("c3", "z1")] {
+                this.model.add_tab_unselected("s", crate::model::Tab::with_pane(tab, tab, block(pane)));
+            }
+            this.documents.entry(String::new()).or_default().available = true;
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+        for tab in ["c2", "c3"] {
+            view.update_in(cx, |this, window, cx| this.dispatch("tab.detach", &json!({ "id": tab }), true, window, cx));
+            cx.run_until_parked();
+        }
+        cx.update(|window, cx| { window.draw(cx).clear(cx); });
+        let windows = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| cx.windows().len());
+        assert_eq!(windows(cx), 3);
+        // 메인 창의 x1 오른쪽 가장자리 위치에 해당하는 화면 자리로, 떼어 낸 창(c2) 밖 왼쪽에서 끕니다.
+        let (main_origin, x1) = view.update(cx, |this, _| (this.main_origin, *this.bounds.borrow().get("x1").expect("x1 drawn")));
+        let over = gpui::point(x1.origin.x + x1.size.width - gpui::px(6.), x1.origin.y + x1.size.height / 2.);
+        let at = gpui::point(gpui::px(-50.), gpui::px(100.));
+        let origin = main_origin + over - at;
+        let size = gpui::size(gpui::px(560.), gpui::px(380.));
+        view.update_in(cx, |this, _, cx| {
+            this.pane_press("y1", gpui::point(gpui::px(20.), gpui::px(10.)), cx);
+            this.drag_in_detached("c2", at, origin, size, true, cx);
+            let d = this.pane_drag.as_ref().unwrap();
+            assert_eq!(d.over_main, Some(over), "over the main window");
+            assert_eq!(d.target, Some(("x1".to_owned(), Some(crate::layout::Edge::Right))), "the main window knows where it goes");
+        });
+        view.update_in(cx, |this, window, cx| { assert!(this.release_in_detached("c2", at, window, cx)); });
+        cx.run_until_parked();
+        assert!(view.update(cx, |this, _| this.model.tab("c2").is_none()), "c2 merged away");
+        let panes: Vec<String> = view.update(cx, |this, _| this.model.tab("c1").unwrap().root.panes().iter().map(|n| n.id.clone()).collect());
+        assert_eq!(panes, ["x1", "y1"], "y1 sits right of x1");
+        assert_eq!(windows(cx), 2, "c2's window closed");
+        // 메인 창의 붙을 자리가 없는 곳(창 밖 위쪽 끝 바깥)에 놓으면 탭으로 돌아옵니다.
+        let top = gpui::point(gpui::px(5.), gpui::px(-1.));
+        view.update_in(cx, |this, window, cx| {
+            this.pane_press("z1", gpui::point(gpui::px(20.), gpui::px(10.)), cx);
+            this.drag_in_detached("c3", at, main_origin + gpui::point(gpui::px(390.), gpui::px(2.)) - at, size, true, cx);
+            assert!(this.pane_drag.as_ref().unwrap().over_main.is_some());
+            assert!(this.pane_drag.as_ref().unwrap().target.is_none(), "nothing to split there");
+            assert!(this.release_in_detached("c3", at, window, cx));
+            let _ = top;
+        });
+        cx.run_until_parked();
+        assert!(view.update(cx, |this, _| this.model.tab("c3").is_some_and(|t| !t.detached)), "c3 is a main tab again");
+        assert_eq!(windows(cx), 1);
+    }
+
     // HERDR 한국어 판: 떼어 낸 창의 mod(입력 칸)를 누르면 그 입력 칸이 키보드를 받아, 친 글이 들어갑니다.
     // 누를 때 메인 창의 틀에 초점을 주면 그 창에는 그 틀이 없어 입력이 사라졌습니다.
     #[test]

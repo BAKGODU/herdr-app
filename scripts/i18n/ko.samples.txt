@@ -219,3 +219,4 @@ Next: 12-17 09:00 · Last: 12-16 09:00
 Drag a little further out
 Release to open in a new window
 Release to move back to the main window
+Release to put it here as a tab
