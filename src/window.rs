@@ -2942,26 +2942,20 @@ impl AppWindow {
         }
         let rec = self.live.get(addr);
         let app = self.model.agents.get(addr).and_then(|a| a.app.clone());
-        // 대화 탭은 중계의 이름(claude-1a2b3c) 대신 대화 이름으로 부릅니다.
-        let chat = relay.as_deref().and_then(|p| self.model.tab_of(p)?.root.find(p)).and_then(|n| n.title.clone()).filter(|s| !s.is_empty());
-        let name = chat
+        // HERDR 한국어 판: 제목은 그 창의 탭 제목이고 본문은 무슨 일인지입니다(`Claude: herdr` / `작업 완료` · `입력 필요`).
+        // 대화 탭은 중계의 이름(claude-1a2b3c) 대신 대화 이름, 이름을 바꾼 창은 그 이름이고, 창이 없는 하위 에이전트는 자기 이름입니다.
+        let titled = |pane: &str| self.model.tab_of(pane)?.root.find(pane)?.title.clone().filter(|s| !s.trim().is_empty());
+        let name = relay.as_deref().and_then(titled)
+            .or_else(|| self.model.pane_of(addr).as_deref().and_then(titled))
             .or_else(|| rec.filter(|_| relay.is_none()).and_then(|r| r.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)))
             .or_else(|| app.as_deref().map(crate::programs::name))
             .unwrap_or_else(|| "An agent".into());
-        // A sub-agent lives where its top agent does.
-        let home = self.root_agent(addr);
-        // HERDR 한국어 판: 대화 탭은 탭 이름이 그 그룹의 대화 이름을 이은 것이라, 제목(대화 이름)과 겹치지 않게 스페이스 이름만 둡니다.
-        let place = self.model.pane_of(&home).or(relay.clone()).and_then(|pane| {
-            let (p, c) = (self.model.space_of(&pane)?, self.model.tab_of(&pane)?);
-            let space = self.model.space_name(p, &self::home());
-            Some(if relay.is_some() { space } else { format!("{space} / {}", Model::tab_name(p, c)) })
-        });
-        let (title, level) = match alert {
-            model::Alert::Blocked => (format!("{name} needs you"), "error"),
-            model::Alert::Done => (format!("{name} finished"), "info"),
+        let (body, level) = match alert {
+            model::Alert::Blocked => ("Needs you", "error"),
+            model::Alert::Done => ("Finished", "info"),
         };
         let notification = json!({
-            "title": title, "body": place, "level": level,
+            "title": name, "body": body, "level": level,
             "action": { "name": "agent.focus", "args": { "terminal": addr } },
         });
         self.open_overlay(mods::new_overlay_id(), json!({ "kind": "toast", "notification": notification }), window, cx);
