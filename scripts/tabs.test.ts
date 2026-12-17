@@ -265,13 +265,16 @@ test("an empty or collapsed strip leaves no retry timer and measures again when 
   resize(sheet.render(), 0);
   expect(sheet.pending.size).toBe(0);
 
-  const collapsed = sheet.render(["a"]);
+  // HERDR 한국어 판: 탭이 하나뿐이면 탭 줄에 그리지 않으므로 탭 둘로 잽니다.
+  const collapsed = sheet.render(["a", "b"]);
   expect(sheet.pending.size).toBe(1);
   sheet.measureOnce();
   expect(sheet.pending.size).toBe(0);
 
-  const tabResized = collapsed.findById("tab-slot-a")!.calls.on_size_change[0] as (size: { width: number }, cx: unknown) => void;
-  tabResized({ width: 100 }, sheet.cx);
+  for (const [id, width] of [["a", 100], ["b", 30]] as const) {
+    const tabResized = collapsed.findById(`tab-slot-${id}`)!.calls.on_size_change[0] as (size: { width: number }, cx: unknown) => void;
+    tabResized({ width }, sheet.cx);
+  }
   sheet.viewport.width = 50;
   resize(collapsed, 50);
   sheet.measureOnce();

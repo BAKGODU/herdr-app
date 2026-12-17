@@ -88,8 +88,8 @@ export default class NewMenu extends View {
     // HERDR 한국어 판: 대화 탭(defaults/mods/chat)은 이 컴퓨터의 스페이스에서만 엽니다.
     const folder = panes().find(p => p.focused)?.cwd ?? space?.folder;
     const openChat = agent => run("tab.new", { space: space?.id, mod: "chat", name: { codex: "Codex", gemini: "Gemini" }[agent] ?? "Claude", props: { agent, ...(folder ? { folder } : {}) }, group: true });
-    // HERDR 한국어 판: 설치되지 않은 에이전트는 시작 목록 · 대화 줄 모두 두지 않습니다. 확인 전에는 대화 줄을 모두 둡니다.
-    const chatShown = key => this.agents.length === 0 || this.agents.some(a => a.key === key && a.installed);
+    // HERDR 한국어 판: 설치되지 않은 에이전트는 시작 목록 · 대화 줄 모두 두지 않습니다. 확인하는 동안에는 대화 줄을 모두 두고, 확인에 실패해 아는 것이 없으면 두지 않습니다.
+    const chatShown = key => (this.agents.length === 0 && !this.failed) || this.agents.some(a => a.key === key && a.installed);
     const chats = [["claude", image("icons/claude.svg").size(14), "Claude chat"], ["codex", image("icons/codex.svg").size(14), "Codex chat"],
       ["gemini", svg("icons/gemini.svg").size(14).text_color(t.foreground), "Gemini chat"]].filter(([key]) => chatShown(key));
     const installed = this.agents.filter(a => a.installed);
