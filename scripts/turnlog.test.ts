@@ -204,3 +204,29 @@ test("the ranking file names the next model for each axis and tier with its reas
   expect(text).toContain("Gemini gemini-4-neon");
   expect(text).toContain("맡긴 결과 없음");
 });
+
+test("exploration counts per tier across axes, then each axis cell judges by its own records once it has enough, else by the tier's", () => {
+  const cands = api.candidatesOf(agents, null);
+  const dels = [
+    ...Array.from({ length: 3 }, () => del("claude", "claude-sonnet-5-5", "agent", 1)),
+    ...Array.from({ length: 2 }, () => del("claude", "claude-sonnet-5-5", "code", 1)),
+    ...Array.from({ length: 5 }, () => del("codex", "gpt-6.1-terra", "image", 1)),
+  ];
+  const r = api.rank(cands, api.summarize([], dels, NOW), {}, NOW);
+  const light = (axis: string) => r.axes.find((a: any) => a.id === axis).tiers.find((t: any) => t.id === "light");
+  // 가벼움 등급은 두 모델 모두 등급 전체 5건이라 탐색이 끝났고, 어느 축도 두 모델이 그 축 5건씩은 아니라 등급 기록으로 고릅니다.
+  expect(light("agent")).toMatchObject({ state: "mine", basis: "tier" });
+  expect(light("reason").order[0].delegations).toBe(5);
+  expect(light("agent").order.find((m: any) => m.launch === "sonnet").axisDelegations).toBe(3);
+  // 전체 진행은 4등급 × 2후보 × 5건 = 40건 가운데 10건, 탐색을 마친 등급 1/4 입니다.
+  expect(r.explore).toEqual({ need: 40, got: 10, settled: 1, total: 4 });
+});
+
+test("an axis whose company is pinned is left out of exploration, and a tier left with only pinned cells drops out of the total", () => {
+  const cands = api.candidatesOf(agents, null);
+  const all = { agent: "codex", code: "codex", image: "codex", reason: "codex" };
+  expect(api.rank(cands, api.summarize([], [], NOW), all, NOW).explore).toEqual({ need: 0, got: 0, settled: 0, total: 0 });
+  const some = api.rank(cands, api.summarize([], [], NOW), { agent: "codex" }, NOW);
+  expect(some.explore.need).toBe(40);
+  expect(some.axes.find((a: any) => a.id === "agent").tiers[0].state).toBe("pinned");
+});

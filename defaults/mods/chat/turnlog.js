@@ -11,9 +11,11 @@
 //
 // 맡긴 결과: 에이전트가 DELEGATION_LOG 에 `날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 결과 | 이유` 로 남긴 줄에서 날짜 · 모델 · 축 · 결과만 읽습니다.
 //
-// 고르기: 같은 축 · 같은 등급 안의 모델끼리만 견줍니다.
-// - 탐색: 모델마다 맡긴 결과가 MIN_DELEGATIONS 건이 될 때까지, 가장 적게 맡긴 모델에 돌아가며 맡깁니다.
-// - 그 뒤: 받아들임 비율(표본이 적으면 낮춰 봄)이 높은 모델 > 턴 안정성 > 환산 금액 > 공개 수치 > 걸린 시간 순입니다.
+// 고르기: 같은 등급 안의 모델끼리만 견줍니다.
+// - 탐색: 등급마다, 모델별 맡긴 결과가 축과 상관없이 MIN_DELEGATIONS 건이 될 때까지 가장 적게 맡긴 모델에 돌아가며 맡깁니다.
+//   축 × 등급 칸마다 따로 채우면 16칸 × 후보 × 5건이 필요해 드문 칸은 끝나지 않아, 탐색은 등급 단위(4등급 × 후보 × 5건)로 셉니다.
+// - 그 뒤 축 칸마다: 그 칸의 후보가 모두 그 축 결과 MIN_DELEGATIONS 건 이상이면 그 축 기록(basis "axis"), 아니면 그 등급의 모든 축 기록(basis "tier")으로
+//   받아들임 비율(표본이 적으면 낮춰 봄) > 턴 안정성 > 환산 금액 > 그 축의 공개 수치 > 걸린 시간 순입니다.
 //   EXPLORE_EVERY 번에 한 번은 2위에 맡겨, 판이 바뀌거나 패치로 달라진 것을 봅니다.
 import { appHome, exec, readTextFile } from "herdr";
 import { BENCH, BENCH_CHECKED, DELEGATION_LOG, PRICES, STRENGTHS } from "./strengths.js";
@@ -277,8 +279,20 @@ export function summarize(records, delegations = [], now = Date.now()) {
     for (const d of dels) if (d.axis === axis.id) group(d.kind, d.model).delegations.push(d);
     return { id: axis.id, turns: mine.length, share: turns.length ? mine.length / turns.length : 0, models: [...groups.values()].map(g => statsOf(g, now)) };
   });
+  // 축과 상관없이 모은 모델별 요약입니다(등급 단위 탐색 · 등급 판정용). 축 칸이 없는 예전 맡긴 결과도 여기에는 셉니다.
+  const pooledAll = new Map();
+  for (const d of delegations) if (d) pooledAll.set(`${d.kind}:${d.model}`, (pooledAll.get(`${d.kind}:${d.model}`) ?? 0) + 1);
+  const pooled = new Map();
+  const pool = (kind, model) => {
+    const k = `${kind}:${model}`;
+    if (!pooled.has(k)) pooled.set(k, { kind, model, turns: [], delegations: [], all: pooledAll.get(k) ?? 0 });
+    return pooled.get(k);
+  };
+  for (const t of turns) if (familyOf(t.model).version) pool(t.kind, t.model).turns.push(t);
+  for (const d of delegations) if (d && inWindow(d)) pool(d.kind, d.model).delegations.push(d);
+  const overall = [...pooled.values()].map(g => statsOf(g, now));
   const first = [...turns, ...dels].reduce((m, t) => Math.min(m, Date.parse(t.at) || m), Infinity);
-  return { at: now, turns: turns.length, delegations: dels.length, since: Number.isFinite(first) ? new Date(first).toISOString().slice(0, 10) : null, axes };
+  return { at: now, turns: turns.length, delegations: dels.length, since: Number.isFinite(first) ? new Date(first).toISOString().slice(0, 10) : null, axes, overall };
 }
 
 const metricOf = (b, m) => (m === "iq" ? b?.iq?.[0] : b?.[m]);
@@ -343,42 +357,61 @@ export function byMerit(a, b, useCost = false) {
 // 축 · 등급마다 다음에 맡길 모델과 순서를 정합니다.
 // cands: 이 컴퓨터에서 쓸 수 있는 모델({ kind, launch, id, name, tier, bench, benchOther }, roster.js 의 candidatesOf),
 // summary: summarize 의 값, manual: 설정에서 축마다 고른 회사({ agent: "codex" }).
-// 칸의 state: pinned(사용자 지정) · only(후보 하나) · explore(탐색 중) · mine(내 기록으로 고름) · check(2위 확인 차례).
+// 칸의 state: pinned(사용자 지정) · only(후보 하나) · explore(그 등급 탐색 중) · mine(기록으로 고름) · check(2위 확인 차례),
+// basis: 기록으로 고를 때 쓴 기록(axis 그 축 · tier 그 등급의 모든 축). 후보의 delegations 등은 basis 의 값입니다(탐색 중이면 tier).
+// explore: 전체 탐색 진행 { need, got, settled, total }. 회사를 지정해 탐색하지 않는 칸만 남은 등급은 셈에서 뺍니다.
 export function rank(cands, summary, manual = {}, now = Date.now()) {
   const candidateIds = new Set(cands.map(c => `${c.kind}:${c.id}`));
+  const pinnedIn = (axisId, pool) => Boolean(manual?.[axisId] && pool.some(c => c.kind === manual[axisId]));
+  const tierInfo = TIERS.map(tier => {
+    const pool = cands.filter(c => c.tier === tier.id);
+    const stats = new Map(pool.map(c => [c, candidateStats(c, summary?.overall ?? [], candidateIds)]));
+    const exploring = pool.length > 1 && pool.some(c => stats.get(c).delegations < MIN_DELEGATIONS);
+    const needed = pool.length > 1 && AXES.some(a => !pinnedIn(a.id, pool));
+    return { id: tier.id, pool, stats, exploring, needed };
+  });
   const axes = AXES.map(axis => {
     const s = summary?.axes?.find(x => x.id === axis.id);
     const pinned = manual?.[axis.id] ?? null;
-    const tiers = TIERS.map(tier => {
-      const pool = cands.filter(c => c.tier === tier.id).map(c => ({
+    const tiers = tierInfo.map(ti => {
+      if (!ti.pool.length) return { id: ti.id, state: "none", basis: null, order: [] };
+      const own = new Map(ti.pool.map(c => [c, candidateStats(c, s?.models ?? [], candidateIds)]));
+      const basis = ti.pool.length > 1 && ti.pool.every(c => own.get(c).delegations >= MIN_DELEGATIONS) ? "axis" : "tier";
+      const rows = ti.pool.map(c => ({
         ...c, public: c.bench ? publicScore(axis, c.bench) : null, values: c.bench ? publicValues(axis, c.bench) : [],
-        ...candidateStats(c, s?.models ?? [], candidateIds),
+        ...(basis === "axis" ? own.get(c) : ti.stats.get(c)),
+        axisDelegations: own.get(c).delegations, tierDelegations: ti.stats.get(c).delegations,
       }));
-      if (!pool.length) return { id: tier.id, state: "none", order: [] };
-      const useCost = pool.every(c => c.cost != null);
-      const order = [...pool].sort((a, b) => byMerit(a, b, useCost));
+      const useCost = rows.every(c => c.cost != null);
+      const order = [...rows].sort((a, b) => byMerit(a, b, useCost));
       let state, pick;
-      if (pinned && order.some(c => c.kind === pinned)) {
+      if (pinnedIn(axis.id, ti.pool)) {
         state = "pinned";
         pick = order.find(c => c.kind === pinned);
-      } else if (pool.length === 1) {
+      } else if (rows.length === 1) {
         state = "only";
         pick = order[0];
-      } else if (pool.some(c => c.delegations < MIN_DELEGATIONS)) {
+      } else if (ti.exploring) {
         state = "explore";
         pick = [...order].sort((a, b) => a.delegations - b.delegations)[0];
       } else {
-        const done = pool.reduce((a, c) => a + c.allDelegations, 0);
+        const done = rows.reduce((a, c) => a + c.allDelegations, 0);
         state = done % EXPLORE_EVERY === EXPLORE_EVERY - 1 ? "check" : "mine";
         pick = order[state === "check" ? 1 : 0];
       }
-      return { id: tier.id, state, order: [pick, ...order.filter(c => c !== pick)] };
+      return { id: ti.id, state, basis, order: [pick, ...order.filter(c => c !== pick)] };
     });
     return { id: axis.id, name: axis.name, share: s?.share ?? 0, turns: s?.turns ?? 0, pinned, tiers };
   });
+  const active = tierInfo.filter(ti => ti.needed);
+  const explore = {
+    need: active.reduce((a, ti) => a + ti.pool.length * MIN_DELEGATIONS, 0),
+    got: active.reduce((a, ti) => a + ti.pool.reduce((b, c) => b + Math.min(ti.stats.get(c).delegations, MIN_DELEGATIONS), 0), 0),
+    settled: active.filter(ti => !ti.exploring).length, total: active.length,
+  };
   return {
     at: now, turns: summary?.turns ?? 0, delegations: summary?.delegations ?? 0, since: summary?.since ?? null,
-    stale: publicStale(now), checked: BENCH_CHECKED, axes,
+    stale: publicStale(now), checked: BENCH_CHECKED, explore, axes,
   };
 }
 

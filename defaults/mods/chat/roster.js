@@ -163,13 +163,16 @@ export function candidatesOf(agents, geminiModels, geminiRan = false) {
 
 const AXIS_KO = Object.fromEntries(AXES.map(a => [a.id, a.ko]));
 const TIER_KO = Object.fromEntries(TIERS.map(t => [t.id, t.ko]));
-const STATE_KO = { pinned: "사용자 지정", only: "후보 하나", explore: "탐색 중", mine: "내 기록으로 고름", check: "2위 확인 차례" };
+const STATE_KO = { pinned: "사용자 지정", only: "후보 하나", explore: "탐색 중", check: "2위 확인 차례" };
+// 기록으로 고른 칸이 그 축 기록을 썼는지, 그 등급의 모든 축 기록을 썼는지입니다.
+const stateKo = t => (t.state === "mine" ? (t.basis === "axis" ? "이 축 기록으로 고름" : "등급 전체 기록으로 고름") : STATE_KO[t.state]);
 
 // 순위 한 모델의 근거입니다(맡긴 결과 · 턴 · 환산 금액 · 공개 수치).
 function basis(m) {
   const pc = x => `${Math.round((x ?? 0) * 100)}%`;
   const parts = [];
   parts.push(m.delegations ? `맡긴 결과 ${m.delegations}건 · 받아들임 ${pc(m.accepted)}` : "맡긴 결과 없음");
+  if (m.axisDelegations != null && m.axisDelegations !== m.delegations) parts.push(`그중 이 축 ${m.axisDelegations}건`);
   if (m.judged) parts.push(`턴 ${m.judged}건 · 정상 ${pc(m.reliable)}`);
   if (m.cost != null) parts.push(`턴당 $${m.cost.toFixed(3)}`);
   if (m.values?.length) parts.push(`공개 ${m.values.map(([k, v]) => `${k} ${v}`).join(" · ")}${m.benchOther ? `(${m.benchOther} 수치)` : ""}`);
@@ -187,12 +190,14 @@ export function rankingText(auto) {
     `# 축 · 등급별 다음 모델(${when(auto.at)} 기준)`,
     "Herdr 가 턴이 끝날 때마다 다시 씁니다. 맡길 조각의 축과 등급을 정하고, 그 칸의 \"다음\" 모델에 맡깁니다.",
     "그 회사가 한도이거나 쓸 수 없으면 같은 칸의 그다음 모델로 갑니다. 사용자가 모델을 정하면 그것을 따릅니다.",
-    `- 탐색 중: 칸의 모델마다 맡긴 결과가 ${MIN_DELEGATIONS}건이 될 때까지, 가장 적게 맡긴 모델이 다음입니다.`,
-    `- 내 기록으로 고름: 받아들임 비율(표본이 적으면 낮춰 봄)이 높은 모델이 다음이고, ${EXPLORE_EVERY}번에 한 번은 2위가 다음입니다(2위 확인 차례).`,
+    `- 탐색 중: 등급마다 모델별 맡긴 결과가 축과 상관없이 ${MIN_DELEGATIONS}건이 될 때까지, 그 등급에서 가장 적게 맡긴 모델이 다음입니다.`,
+    `- 기록으로 고름: 그 칸의 모델이 모두 그 축 결과 ${MIN_DELEGATIONS}건 이상이면 그 축 기록, 아니면 그 등급의 모든 축 기록으로 받아들임 비율(표본이 적으면 낮춰 봄)이 높은 모델이 다음입니다.`,
+    `- ${EXPLORE_EVERY}번에 한 번은 2위가 다음입니다(2위 확인 차례).`,
     "- 축: 고치고 실행까지 하면 에이전트 코딩, 고치기만 하면 코드 작성, 고치지 않고 그림을 다루면 그림 이해, 그 밖은 추론 · 판단입니다.",
     "- 등급: 무거움(막힌 원인 진단 · 어려운 설계 판단), 중간(겹치지 않는 고칠 일 · 위험한 변경의 diff 검토), 가벼움(정해진 반복 수정 · 여러 파일 정리 · 스크린샷 읽기), 제일 가벼움(찾기 · 짧은 요약 · 목록 뽑기).",
   ];
   if (auto.turns || auto.delegations) lines.push(`내 기록: ${auto.since ?? ""} 부터 턴 ${auto.turns}건 · 맡긴 결과 ${auto.delegations}건(최근 90일).`);
+  if (auto.explore?.total) lines.push(`탐색 진행: 맡긴 결과 ${auto.explore.got}/${auto.explore.need}건, 탐색을 마친 등급 ${auto.explore.settled}/${auto.explore.total}.`);
   if (auto.stale) lines.push(`공개 수치를 확인한 지 60일이 지났습니다(${auto.checked} 확인). 사용자에게 다시 확인하자고 알립니다.`);
   for (const a of auto.axes) {
     lines.push("", `## ${AXIS_KO[a.id]}(내 턴의 ${pc(a.share)})`);
@@ -200,7 +205,7 @@ export function rankingText(auto) {
     for (const t of a.tiers) {
       if (!t.order.length) continue;
       const [next, ...rest] = t.order;
-      const state = t.state === "explore" ? `탐색 중 ${next.delegations}/${MIN_DELEGATIONS}` : STATE_KO[t.state];
+      const state = t.state === "explore" ? `탐색 중 ${next.delegations}/${MIN_DELEGATIONS}` : stateKo(t);
       lines.push(`- ${TIER_KO[t.id]}: 다음 ${who(next)} [${state}] (${basis(next)})`);
       for (const m of rest) lines.push(`  - 그다음 ${who(m)} (${basis(m)})`);
     }
@@ -298,7 +303,7 @@ export function hcGuide(me) {
     "- 제일 가벼움(빠르다 · 쉬운 일에 싸다고 한 모델): 찾기 · 짧은 요약 · 목록 뽑기.",
     `모델 고르는 순서: 사용자가 정한 모델 > 순위 파일(\`${RANKING_FILE}\`)에서 그 축 · 등급의 "다음" 모델 > 할 일이 근거 있는 강점과 맞는 모델 > 같은 등급에서 주간 사용량이 더 남은 회사.`,
     "- 순위 파일은 Herdr 가 턴이 끝날 때마다 내 기록(맡긴 결과 · 턴)으로 다시 씁니다. 맡기기 직전에 읽고, 이 안내를 받은 때의 기억으로 고르지 않습니다.",
-    "- 처음에는 칸마다 모델을 돌아가며 맡겨(탐색) 기록을 쌓습니다. 탐색 중인 칸은 공개 수치가 낮은 모델이 \"다음\" 이어도 그대로 맡깁니다.",
+    "- 처음에는 등급마다 모델을 돌아가며 맡겨(탐색) 기록을 쌓습니다. 탐색 중인 칸은 공개 수치가 낮은 모델이 \"다음\" 이어도 그대로 맡깁니다.",
     "- 같은 회사는 자기 하위 에이전트 기능(Claude 는 Agent 도구의 model, Codex 는 spawn_agent 의 model)으로, 다른 회사는 hc 로 부릅니다. 하위 에이전트 기능이 없거나 확인되지 않은 에이전트(Gemini)는 같은 회사 모델도 hc 로 띄웁니다.",
     "- 한쪽만 주간 사용량이 70% 를 넘으면 70% 아래인 회사에 맡기고, 둘 다 넘으면 그래도 더 남은 회사에 맡깁니다.",
     "- 한도에 닿은 회사에는 풀릴 때까지 맡기지 않습니다.",

@@ -1519,16 +1519,17 @@
     "Exploring": "탐색 중",
     "Checking 2nd": "2위 확인",
     "Turn records are off": "턴 기록이 꺼져 있습니다",
-    "By your records": "내 기록으로 고름",
     "Only candidate": "후보 하나",
-    "Explored": "탐색을 마친 칸",
-    "Each model gets 5 delegated results per axis and tier, then the one whose results were accepted most goes first. Every tenth goes to the runner-up.": "축 · 등급마다 모델별로 맡긴 결과가 5건이 될 때까지 돌아가며 맡기고, 그 뒤에는 결과를 가장 많이 받아들인 모델을 먼저 씁니다. 10번에 한 번은 2위에 맡깁니다.",
     "Your records": "내 기록",
     "None yet": "아직 없음",
     "Use first": "먼저 쓸 회사",
     "Image": "그림",
     "Reason": "추론",
-    "Exploration": "탐색 진행"
+    "Exploration": "탐색 진행",
+    "Each model gets 5 delegated results per tier, on any axis. Then each axis picks the model whose results were accepted most, using that axis's records once every model has 5 there and the whole tier's records until then. Every tenth goes to the runner-up.": "등급마다 모델별로 맡긴 결과가 축과 상관없이 5건이 될 때까지 돌아가며 맡깁니다. 그 뒤 축마다 결과를 가장 많이 받아들인 모델을 고르는데, 모든 모델이 그 축 결과 5건을 채우면 그 축 기록으로, 그 전에는 등급 전체 기록으로 봅니다. 10번에 한 번은 2위에 맡깁니다.",
+    "Explored tiers": "탐색을 마친 등급",
+    "By this axis": "이 축 기록으로 고름",
+    "By the whole tier": "등급 전체 기록으로 고름"
   },
   "pieces": {
     "left": "왼쪽",
@@ -1910,6 +1911,6 @@
     "Could not save a turn record: {}": "턴 기록을 저장하지 못했습니다: {}",
     "Pinned: {}": "지정: {}",
     "Since {}": "{} 부터",
-    "Explored {}/{}": "탐색을 마친 칸 {}/{}"
+    "Explored tiers {}/{}": "탐색을 마친 등급 {}/{}"
   }
 }

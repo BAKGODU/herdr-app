@@ -13,19 +13,15 @@ const COMPANY = [["claude", "Claude"], ["codex", "Codex"], ["gemini", "Gemini"]]
 const AXIS = { agent: "Agent coding", code: "Code writing", image: "Image understanding", reason: "Reasoning" };
 // 등급 이름입니다. Light · Medium 은 테마 · 추론 수준 번역과 겹쳐 "work" 를 붙인 글자로 씁니다(왼쪽 메뉴 모델 탭과 같음).
 const TIER = { heavy: "Heavy work", medium: "Medium work", light: "Light work", lightest: "Lightest work" };
-// 칸의 판정 상태입니다(turnlog.js 의 rank).
-const STATE = { explore: "Exploring", mine: "By your records", check: "Checking 2nd", pinned: "Pinned", only: "Only candidate" };
+// 칸의 판정 상태입니다(turnlog.js 의 rank). 기록으로 고른 칸은 그 축 기록인지 등급 전체 기록인지 나눕니다(왼쪽 메뉴 모델 탭과 같은 글자).
+const STATE = { explore: "Exploring", check: "Checking 2nd", pinned: "Pinned", only: "Only candidate" };
+const stateOf = tier => (tier.state === "mine" ? (tier.basis === "axis" ? "By this axis" : "By the whole tier") : STATE[tier.state] ?? tier.state);
 // 탐색을 마치는 맡긴 결과 수입니다(mods/chat/turnlog.js 의 MIN_DELEGATIONS 와 같음).
 const MIN_DELEGATIONS = 5;
 
 const pct = x => `${Math.round((x ?? 0) * 100)}%`;
 // 빈 칸 · 막대 바탕은 강조색의 옅은 단계입니다(왼쪽 메뉴 모델 탭과 같음).
 const pale = t => `${t.accent}33`;
-// 한 칸의 탐색 진행(후보마다 5건까지 센 맡긴 결과 / 필요한 수)입니다.
-const progress = tier => ({
-  need: tier.order.length > 1 ? tier.order.length * MIN_DELEGATIONS : 0,
-  got: tier.order.reduce((a, m) => a + Math.min(m.delegations ?? 0, MIN_DELEGATIONS), 0),
-});
 
 export const modelsPage = {
   models(t) {
@@ -42,13 +38,11 @@ export const modelsPage = {
         this.row(t, "No ranking yet", "Open a chat tab once. Herdr ranks models from public benchmarks and, as you use them, from your own records.", div()),
       ])).child(records);
     }
-    const cells = auto.axes.flatMap(a => a.tiers.filter(x => x.order.length > 1));
-    const settled = cells.filter(x => x.state !== "explore").length;
-    const need = cells.reduce((a, x) => a + progress(x).need, 0), got = cells.reduce((a, x) => a + progress(x).got, 0);
+    const { need = 0, got = 0, settled = 0, total = 0 } = auto.explore ?? {};
     const summary = this.group(t, "Model priority", [
-      this.row(t, "Exploration", "Each model gets 5 delegated results per axis and tier, then the one whose results were accepted most goes first. Every tenth goes to the runner-up.",
+      this.row(t, "Exploration", "Each model gets 5 delegated results per tier, on any axis. Then each axis picks the model whose results were accepted most, using that axis's records once every model has 5 there and the whole tier's records until then. Every tenth goes to the runner-up.",
         h_flex().gap(10).items_center().child(this.meter(t, need ? got / need : 1, 140)).child(this.figure(t, `${got}/${need}`))),
-      this.row(t, "Explored", null, this.figure(t, `${settled}/${cells.length}`)),
+      this.row(t, "Explored tiers", null, this.figure(t, `${settled}/${total}`)),
       this.row(t, "Your records", auto.since ? `Since ${auto.since}` : "None yet",
         h_flex().gap(6).text_size(12).text_color(t.muted).child(div().child(`${auto.turns} turns`)).child(div().child(`${auto.delegations} delegated`))),
     ]);
@@ -108,7 +102,7 @@ export const modelsPage = {
     return h_flex().id(`st-model-${axis}-${tier.id}`).w_full().min_h(40).px(14).py(8).gap(12).items_start()
       .child(v_flex().w(96).flex_none().gap(2)
         .child(div().text_size(12.5).font_medium().text_color(t.foreground).child(TIER[tier.id]))
-        .child(div().text_size(11).text_color(color).child(STATE[tier.state] ?? tier.state)))
+        .child(div().text_size(11).text_color(color).child(stateOf(tier))))
       .child(v_flex().flex_1().min_w(0).gap(4).text_size(12).children(tier.order.map(model)));
   },
 };

@@ -715,7 +715,8 @@ fn hover_only_controls_render(cx: &mut TestAppContext) {
 fn model_priority_screens_render(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
-    let auto = r#"herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 7, since: "2026-12-01", stale: true, axes: [
+    let auto = r#"herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 7, since: "2026-12-01", stale: true,
+      explore: { need: 10, got: 7, settled: 0, total: 1 }, axes: [
       { id: "agent", name: "Agent coding", share: 0.6, turns: 24, pinned: "claude", tiers: [
         { id: "light", state: "explore", order: [
           { kind: "codex", launch: "gpt-6.1-terra", id: "gpt-6.1-terra", name: "GPT-6.1 Terra", delegations: 2, accepted: 1, judged: 12, reliable: 0.95, cost: 0.12, values: [["Terminal-Bench 4.1", 56.6]], shifted: true },
@@ -728,7 +729,7 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
     values.insert("checking".into(), json!(true));
     let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, Some(auto)).unwrap();
     // 전체 탐색 진행(7/10) · 칸 지도(행 머리 · 짧은 이름) · 많이 쓴 축(에이전트 코딩)의 후보별 진행이 보입니다.
-    for text in ["Exploration", "7/10", "Explored 0/1", "models-row-agent", "Terra", "GPT-6.1 Terra", "Exploring", "2/5", "Changed lately", "Pinned: Claude",
+    for text in ["Exploration", "7/10", "Explored tiers 0/1", "models-row-agent", "models-cell-agent-light", "Terra", "GPT-6.1 Terra", "Exploring", "2/5", "Changed lately", "Pinned: Claude",
         "Claude Sonnet 5.5", "80%", "Public benchmarks are over 60 days old", "Could not save a turn record: disk full"] {
         assert!(tree.contains(text), "{text}: {tree}");
     }
