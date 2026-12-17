@@ -1048,7 +1048,8 @@ export default class Chat extends View {
   attention(kind) {
     const mine = this.pane ? panes().find(x => x.pane === this.pane) : panes().find(x => x.tab === this.tab && x.mod === "chat");
     this.logActivity(kind, Boolean(window()?.active && mine?.focused));
-    if (window()?.active && (mine?.focused || this.chat.relay)) return;
+    // HERDR 한국어 판: 중계로 도는 대화는 앱이 그 터미널의 에이전트 알림으로 알리므로(src/window.rs), 여기서 또 알리면 두 번 옵니다.
+    if (this.chat.relay || (window()?.active && mine?.focused)) return;
     systemNotify({ tag: `chat-${this.tab ?? this.keys}`, title: this.title, body: kind === "ask" ? "Needs your approval" : "Finished" });
   }
 

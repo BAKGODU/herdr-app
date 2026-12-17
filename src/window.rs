@@ -2950,9 +2950,11 @@ impl AppWindow {
             .unwrap_or_else(|| "An agent".into());
         // A sub-agent lives where its top agent does.
         let home = self.root_agent(addr);
-        let place = self.model.pane_of(&home).or(relay).and_then(|pane| {
+        // HERDR 한국어 판: 대화 탭은 탭 이름이 그 그룹의 대화 이름을 이은 것이라, 제목(대화 이름)과 겹치지 않게 스페이스 이름만 둡니다.
+        let place = self.model.pane_of(&home).or(relay.clone()).and_then(|pane| {
             let (p, c) = (self.model.space_of(&pane)?, self.model.tab_of(&pane)?);
-            Some(format!("{} / {}", self.model.space_name(p, &self::home()), Model::tab_name(p, c)))
+            let space = self.model.space_name(p, &self::home());
+            Some(if relay.is_some() { space } else { format!("{space} / {}", Model::tab_name(p, c)) })
         });
         let (title, level) = match alert {
             model::Alert::Blocked => (format!("{name} needs you"), "error"),
@@ -5346,10 +5348,15 @@ impl AppWindow {
                 cx.dismiss_system_notification(&format!("{}{old_id}", self.notification_prefix)).detach();
             }
             self.notification_actions.push_back((id, note["action"].clone()));
+            // HERDR 한국어 판: 앱 안 토스트처럼 시스템 알림의 제목 · 본문도 번역표를 거칩니다.
+            let tr = |v: &Value| {
+                let text = v.as_str().unwrap_or_default().to_owned();
+                crate::i18n::translate(&text).unwrap_or(text)
+            };
             cx.show_system_notification(gpui::SystemNotification {
                 tag: tag.into(),
-                title: note["title"].as_str().unwrap_or_default().to_owned().into(),
-                body: note["body"].as_str().unwrap_or_default().to_owned().into(),
+                title: tr(&note["title"]).into(),
+                body: tr(&note["body"]).into(),
                 actions: Vec::new(),
             });
             return;
