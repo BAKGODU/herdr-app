@@ -4,7 +4,7 @@
 // 이 파일은 항목을 그립니다. 탭을 닫으면 중계를 끝내고, 앱을 끄면 중계를 두었다가 다시 켤 때 다시 붙습니다.
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle, InputState, Input, NumberInput } from "gpui-base";
-import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, droppedFiles, commands } from "herdr";
+import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, droppedFiles, commands, translate } from "herdr";
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { Gemini } from "./gemini.js";
@@ -957,7 +957,9 @@ export default class Chat extends View {
   findMatches() {
     const q = String(this.finding?.state.value() ?? "").trim().toLowerCase();
     if (!q) return [];
-    const text = e => [e.text, e.target, e.detail, e.output].filter(x => typeof x === "string").join("\n").toLowerCase();
+    // HERDR 한국어 판: 앱이 넣은 알림 줄은 화면에 번역돼 보이므로 번역된 글로도 찾습니다.
+    const text = e => [e.text, e.kind === "notice" && typeof e.text === "string" ? translate(e.text) : null, e.target, e.detail, e.output]
+      .filter(x => typeof x === "string").join("\n").toLowerCase();
     const out = [];
     this.entries.forEach((e, i) => { if (text(e).includes(q)) out.push(i); });
     return out;

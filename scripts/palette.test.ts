@@ -26,6 +26,7 @@ let dark = true;
 const home = "/home/app";
 let disk: Record<string, string> = {};
 const shipped = [["graphite", false], ["ink", false], ["moss", false], ["paper", true], ["atom-one-dark", false], ["mine-light", true], ["win98", true]];
+const ko: Record<string, string> = {};
 const values = {
   View: class {}, div: element, svg: (path: string) => { icons.push(path); return element(); }, v_flex: element, h_flex: element, Input: { new: element }, theme: () => ({}), keys: () => [], win: () => ({ platform }),
   commands: () => [
@@ -38,6 +39,8 @@ const values = {
   ], layouts: () => ["main", "win98"], shared: () => "main",
   themes: () => shipped.map(([name, light]) => ({ name, light })), settings: () => ({ dark }),
   appHome: () => home,
+  // HERDR 한국어 판: 시험에서 바꿀 수 있는 번역표입니다(없는 글은 그대로).
+  translate: (text: string) => ko[text] ?? text,
   readdir: async (path: string) => {
     if (path !== `${home}/mods`) throw new Error("no such folder");
     return [...new Set(Object.keys(disk).map((k) => k.split("/")[4]))];
@@ -155,6 +158,20 @@ async function listed(spec: Record<string, unknown>, query = "") {
   return view.rows().map((r: any) => r.e).filter((e: any) => !before.has(e.id));
 }
 const tui = { title: "TUI sessions", command: "mod.open", args: { name: "tui-sessions" }, words: "tui agents" };
+
+// HERDR 한국어 판: 화면에 번역된 이름으로 보이는 항목은 그 이름(한국어)으로도 찾고, 강조도 보이는 이름 기준입니다.
+test("an entry is found by the name the screen shows after translation", async () => {
+  const spec = { "tui-sessions": { place: "none", palette: [tui] } };
+  ko["TUI sessions"] = "TUI 세션 목록";
+  try {
+    const found = await listed(spec, "세션 목록");
+    expect(found.map((x: any) => x.title)).toEqual(["TUI sessions"]);
+    expect(found[0].shown).toBe("TUI 세션 목록");
+    expect((await listed(spec, "sessions")).map((x: any) => x.title)).toEqual(["TUI sessions"]);
+  } finally {
+    delete ko["TUI sessions"];
+  }
+});
 
 test("a mod's palette entry is listed under Mod and found by its words", async () => {
   const spec = { "tui-sessions": { place: "none", palette: [tui] } };

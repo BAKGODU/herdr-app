@@ -3,7 +3,7 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { keys, props, closeOverlay, theme, window } from "herdr";
+import { keys, props, closeOverlay, theme, translate, window } from "herdr";
 
 const GROUPS = [
   ["spaces", /^space\./],
@@ -83,7 +83,9 @@ export default class Help extends View {
     const f = this.filter.toLowerCase();
     const mac = window()?.platform === "macos";
     const all = keys().map((k) => ({ ...k, shortcut: formatShortcut(k.keys, mac) }))
-      .filter((k) => !f || k.keys.toLowerCase().includes(f) || k.shortcut.toLowerCase().includes(f) || label(k.action).includes(f));
+      // HERDR 한국어 판: 화면에 보이는 번역된 이름(예: "새 탭")으로도 거릅니다.
+      .filter((k) => !f || k.keys.toLowerCase().includes(f) || k.shortcut.toLowerCase().includes(f) || label(k.action).includes(f)
+        || translate(label(k.action)).toLowerCase().includes(f));
     const seen = new Set();
     const groups = GROUPS.map(([name, re]) => {
       const rows = all.filter((k) => !seen.has(k) && re.test(k.action) && (seen.add(k) || true));
