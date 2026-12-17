@@ -65,6 +65,9 @@ export default class SheetSide extends View {
       this.spaces = new SpaceList(cx, persist);
       if (persist && shared(SPACE_FILTER)) setShared(SPACE_FILTER, null);
       this.scroll = ScrollHandle.new();
+      // 스페이스 거르기 칸입니다(spaceFilter 가 그립니다).
+      this.filterInput = InputState.new({ placeholder: "Filter spaces" });
+      this.filterInput.on("change", (_e, cx) => { this.spaces.filterText = this.filterInput.value(); cx.notify(); });
     } else if (this.part === "agents") {
       this.agents = new AgentList(cx, persist);
       if (shared("herd.enabled") && persist && !shared("herd.discoveryDismissed")) {
@@ -356,14 +359,15 @@ export default class SheetSide extends View {
   }
 
   // HERDR 한국어 판: 스페이스 거르기 칸입니다. 이름 · 폴더 · 브랜치에 든 글자로 거릅니다. Esc 나 × 로 닫으면 거르기를 풉니다.
+  // 칸(filterInput)은 init 에서 만들어 둡니다. 그리는 중에는 InputState 를 만들 수 없습니다.
   spaceFilter(t) {
-    if (!this.filterInput) {
-      this.filterInput = InputState.new({ placeholder: "Filter spaces" });
-      this.filterInput.on("change", (_e, cx) => { this.spaces.filterText = this.filterInput.value(); cx.notify(); });
+    if (!this.filterShown) {
+      this.filterShown = true;
       this.filterInput.focus();
     }
     const close = cx => {
-      this.filterInput = null;
+      this.filterShown = false;
+      this.filterInput.set_value("");
       this.spaces.filterText = "";
       setShared(SPACE_FILTER, null);
       cx?.notify();

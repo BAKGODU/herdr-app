@@ -2,7 +2,7 @@
   "name": "herdr-app-scripts",
   "private": true,
   "scripts": {
-    "test:scripts": "bun test scripts/api-lock.test.ts scripts/changes.test.ts scripts/files.test.ts scripts/machine-add.test.ts scripts/picker.test.ts scripts/palette.test.ts scripts/agents.test.ts scripts/spaces.test.ts scripts/mod-storage.test.ts scripts/default-layout-storage.test.ts scripts/worktree.test.ts scripts/settings.test.ts scripts/tabs.test.ts scripts/activity.test.ts scripts/sidebar-spaces.test.ts scripts/chat-children.test.ts scripts/chat-stats.test.ts scripts/source-update.test.ts scripts/shortcuts.test.ts scripts/settings-search.test.ts scripts/review.test.ts scripts/automations.test.ts"
+    "test:scripts": "bun test scripts/api-lock.test.ts scripts/changes.test.ts scripts/files.test.ts scripts/machine-add.test.ts scripts/picker.test.ts scripts/palette.test.ts scripts/agents.test.ts scripts/spaces.test.ts scripts/mod-storage.test.ts scripts/default-layout-storage.test.ts scripts/worktree.test.ts scripts/settings.test.ts scripts/tabs.test.ts scripts/activity.test.ts scripts/sidebar-spaces.test.ts scripts/chat-children.test.ts scripts/chat-stats.test.ts scripts/chat-prefs.test.ts scripts/source-update.test.ts scripts/shortcuts.test.ts scripts/settings-search.test.ts scripts/review.test.ts scripts/automations.test.ts"
   },
   "devDependencies": {
     "typescript": "5.9.3"

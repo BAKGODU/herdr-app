@@ -9,7 +9,7 @@ import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { Gemini } from "./gemini.js";
 import { fence, tail, raw, diffLines, tint, codeBlocks, FULL_OUTPUT_LINES } from "./common.js";
-import { saved, remember, alive, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft } from "./relay.js";
+import { saved, remember, alive, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft, rememberPrefs, sessionPrefs } from "./relay.js";
 import { SessionPanel } from "./panel.js";
 import { recordTurn, statsView } from "./stats.js";
 import { chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv } from "./sessions.js";
@@ -221,12 +221,14 @@ export default class Chat extends View {
     // Gemini 는 시작한 뒤에야 모드 목록을 받으므로, 그때 목록에 있을 때만 씁니다(gemini.js).
     const preferred = (shared(DEFAULT_MODES) ?? {})[this.chat.kind];
     if (!mine && preferred !== undefined && (this.chat.kind === "gemini" || this.chat.modes.some(m => m.value === preferred))) this.chat.mode = preferred;
-    if (mine) {
-      if (mine.model !== undefined) this.chat.model = mine.model;
-      if (mine.mode !== undefined) this.chat.mode = mine.mode;
-      if (mine.effort) this.chat.effortLevel = mine.effort;
-      if (mine.title) this.title = mine.title;
+    // HERDR 한국어 판: 대화 목록에서 연 대화(props.resume)는 그 대화에서 마지막으로 고른 모델 · 모드 · 추론 수준으로 엽니다.
+    const last = mine ?? sessionPrefs(this.chat.kind, p.resume ?? null);
+    if (last) {
+      if (last.model != null) this.chat.model = last.model;
+      if (last.mode != null) this.chat.mode = last.mode;
+      if (last.effort) this.chat.effortLevel = last.effort;
     }
+    if (mine?.title) this.title = mine.title;
     if (mine && await alive(mine.name)) {
       // 금액 누계는 같은 프로세스일 때만 이어 셉니다.
       if (typeof mine.costTotal === "number") this.chat.costTotal = mine.costTotal;
@@ -333,6 +335,7 @@ export default class Chat extends View {
   save() {
     const info = this.chat.saved();
     remember(this.pane, info ? { ...info, title: this.title, busy: this.busy } : null);
+    if (info?.session) rememberPrefs(this.chat.kind, info.session, { model: info.model ?? null, mode: info.mode ?? null, effort: info.effort ?? null });
   }
 
   // ---- 어댑터가 부르는 것 ----
@@ -404,7 +407,11 @@ export default class Chat extends View {
   }
 
   ask(tool, choices, reason, label, answer) {
-    tool.ask = { choices, reason, label, answer, picked: null };
+    // HERDR 한국어 판: 거부하며 다음에 할 일을 쓰는 칸입니다. Enter 로 거부와 함께 보냅니다.
+    // 그리는 중에는 InputState 를 만들 수 없어(그리기가 실패해 승인 단추가 안 보임) 여기서 만듭니다.
+    const why = InputState.new({ placeholder: `Or tell ${this.chat.name} what to do instead…` });
+    why.on("submit", (_ev, cx) => { const said = String(why.value() ?? "").trim(); if (said) this.answer(tool, "deny", cx, said); });
+    tool.ask = { choices, reason, label, answer, picked: null, why };
     tool.open = true;
     this.follow = true;
     this.attention("ask");
@@ -1590,11 +1597,6 @@ export default class Chat extends View {
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(12).font_medium()
       .hover(s => s.opacity(0.88)).on_click((_ev, cx) => this.answer(e, choice, cx)).child(choice === "session" ? a.label : CHOICE[choice]);
-    // HERDR 한국어 판: 거부하며 다음에 할 일을 쓰는 칸입니다. Enter 로 거부와 함께 보냅니다.
-    if (!a.picked && !a.why) {
-      a.why = InputState.new({ placeholder: `Or tell ${this.chat.name} what to do instead…` });
-      a.why.on("submit", (_ev, cx) => { const said = String(a.why.value() ?? "").trim(); if (said) this.answer(e, "deny", cx, said); });
-    }
     return v_flex().px(10).pb(10).gap(8)
       .when(Boolean(a.reason) && !a.picked, el => el.child(div().text_size(12).text_color(t.dim).child(md("r", a.reason))))
       .child(a.picked

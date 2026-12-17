@@ -29,6 +29,30 @@ export function rememberClosed(pane, info) {
   setShared(CLOSED, Object.fromEntries([...all, [pane, info]].slice(-CLOSED_KEEP)));
 }
 
+// HERDR 한국어 판: 대화(세션)마다 마지막으로 고른 모델 · 권한 모드 · 추론 수준입니다: "종류:세션 id" → { model, mode, effort }(최근 PREFS_KEEP 개).
+// 대화 목록에서 연 탭은 새 창이라 창 id 로 저장한 값(chat.relays)이 없어, 이것으로 그 대화의 설정을 되살립니다.
+const PREFS = "chat.session-prefs";
+const PREFS_KEEP = 200;
+
+export function rememberPrefs(kind, session, prefs) {
+  if (!kind || !session) return;
+  const key = `${kind}:${session}`;
+  const all = shared(PREFS) ?? {};
+  if (JSON.stringify(all[key] ?? null) === JSON.stringify(prefs)) return;
+  const rest = Object.entries(all).filter(([k]) => k !== key);
+  setShared(PREFS, Object.fromEntries([...rest, [key, prefs]].slice(-PREFS_KEEP)));
+}
+
+// 없으면 열린 탭(chat.relays) · 닫은 탭(chat.closed)에 남은 그 대화의 값을 씁니다.
+export function sessionPrefs(kind, session) {
+  if (!kind || !session) return null;
+  const kept = (shared(PREFS) ?? {})[`${kind}:${session}`];
+  if (kept) return kept;
+  const info = [...Object.values(shared(SAVED) ?? {}), ...Object.values(shared(CLOSED) ?? {}).reverse()]
+    .find(x => x?.kind === kind && x?.session === session);
+  return info ? { model: info.model ?? null, mode: info.mode ?? null, effort: info.effort ?? null } : null;
+}
+
 // 닫은 대화 정보를 꺼내고 지웁니다(한 번만 씀).
 export function takeClosed(pane) {
   const all = { ...(shared(CLOSED) ?? {}) };

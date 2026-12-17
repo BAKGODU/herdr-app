@@ -116,7 +116,7 @@ impl Staged {
     fn wrapper(&self, entry: &str, setup: &str) -> PathBuf {
         let dir = self.0.clone();
         std::fs::write(dir.join("main.js"), format!(
-            "import Real from './{entry}/main.js'; export default class Scenario extends Real {{ init(props, cx) {{ super.init(props, cx); {setup} }} }}"
+            "import * as herdr from 'herdr'; import Real from './{entry}/main.js'; export default class Scenario extends Real {{ init(props, cx) {{ super.init(props, cx); {setup} }} }}"
         )).unwrap();
         dir
     }
@@ -677,6 +677,23 @@ fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
         let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap();
         assert!(tree.contains(expected), "{tree}");
     }
+}
+
+/// HERDR 한국어 판: 그리는 중에는 InputState 를 만들 수 없습니다(새로 만들면 그리기가 실패해 화면이 굳습니다).
+/// 승인 카드의 거부 사유 칸과 스페이스 거르기 칸은 그리기 전에 만들어 둬야 합니다.
+#[gpui::test]
+fn inputs_that_appear_later_are_made_before_render(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let ask = r#"const t = this.add({ kind: "tool", name: "Bash", verb: "Run", target: "launchctl list", detail: "", output: "", status: "running" }); this.ask(t, ["allow", "deny"], "", "Don't ask again", () => false);"#;
+    let tree = describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(ask)).unwrap();
+    assert!(tree.contains("ask-allow-") && tree.contains("why-"), "{tree}");
+
+    let mut values = fixture(true, json!({"part":"spaces"}), updates("current", "current"));
+    values.insert("checking".into(), json!(true));
+    let filter = r#"herdr.setShared("sheet-side.space-filter", true);"#;
+    let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, Some(filter)).unwrap();
+    assert!(tree.contains("sheet-space-filter-close"), "{tree}");
 }
 
 /// A mod's localStorage write lands on the executor; one that lands after the
