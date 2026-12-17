@@ -8564,20 +8564,20 @@ export default class Bar extends View {
             // 실제 탭처럼 탭 뿌리(탭 id 인 칸) 안에 창 하나를 둡니다.
             let block = |id: &str| crate::layout::Node::block(id, crate::layout::Content::Mod { name: "drag-back-probe".into(), props: json!({ "p": id }) });
             this.model.add_space("s", "s", "/", crate::model::Tab::with_pane("c1", "one", block("x1")));
-            for (tab, pane) in [("c2", "y1"), ("c3", "z1")] {
+            for (tab, pane) in [("c2", "y1"), ("c3", "z1"), ("c4", "w1")] {
                 this.model.add_tab_unselected("s", crate::model::Tab::with_pane(tab, tab, block(pane)));
             }
             this.documents.entry(String::new()).or_default().available = true;
             this.sync(window, cx);
         });
         cx.run_until_parked();
-        for tab in ["c2", "c3"] {
+        for tab in ["c2", "c3", "c4"] {
             view.update_in(cx, |this, window, cx| this.dispatch("tab.detach", &json!({ "id": tab }), true, window, cx));
             cx.run_until_parked();
         }
         cx.update(|window, cx| { window.draw(cx).clear(cx); });
         let windows = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| cx.windows().len());
-        assert_eq!(windows(cx), 3);
+        assert_eq!(windows(cx), 4);
         // 메인 창의 x1 오른쪽 가장자리 위치에 해당하는 화면 자리로, 떼어 낸 창(c2) 밖 왼쪽에서 끕니다.
         let (main_origin, x1) = view.update(cx, |this, _| (this.main_origin, *this.bounds.borrow().get("x1").expect("x1 drawn")));
         let over = gpui::point(x1.origin.x + x1.size.width - gpui::px(6.), x1.origin.y + x1.size.height / 2.);
@@ -8596,7 +8596,25 @@ export default class Bar extends View {
         assert!(view.update(cx, |this, _| this.model.tab("c2").is_none()), "c2 merged away");
         let panes: Vec<String> = view.update(cx, |this, _| this.model.tab("c1").unwrap().root.panes().iter().map(|n| n.id.clone()).collect());
         assert_eq!(panes, ["x1", "y1"], "y1 sits right of x1");
-        assert_eq!(windows(cx), 2, "c2's window closed");
+        assert_eq!(windows(cx), 3, "c2's window closed");
+        // 창 가운데에 놓으면 나누지 않고 그 창의 그룹에 탭으로 들어갑니다(VS Code 와 같음).
+        cx.update(|window, cx| { window.draw(cx).clear(cx); });
+        let x1 = view.update(cx, |this, _| *this.bounds.borrow().get("x1").expect("x1 drawn"));
+        let middle = gpui::point(x1.origin.x + x1.size.width / 2., x1.origin.y + x1.size.height / 2.);
+        view.update_in(cx, |this, window, cx| {
+            this.pane_press("w1", gpui::point(gpui::px(20.), gpui::px(10.)), cx);
+            this.drag_in_detached("c4", at, main_origin + middle - at, size, true, cx);
+            assert_eq!(this.pane_drag.as_ref().unwrap().target, Some(("x1".to_owned(), None)), "the middle joins x1's group");
+            assert!(this.release_in_detached("c4", at, window, cx));
+        });
+        cx.run_until_parked();
+        assert!(view.update(cx, |this, _| this.model.tab("c4").is_none()), "c4 joined");
+        let grouped = view.update(cx, |this, _| {
+            let root = &this.model.tab("c1").unwrap().root;
+            root.group_of("w1").zip(root.group_of("x1")).is_some_and(|(a, b)| a.id == b.id)
+        });
+        assert!(grouped, "w1 is a group tab beside x1");
+        assert_eq!(windows(cx), 2, "c4's window closed");
         // 메인 창의 붙을 자리가 없는 곳(창 밖 위쪽 끝 바깥)에 놓으면 탭으로 돌아옵니다.
         let top = gpui::point(gpui::px(5.), gpui::px(-1.));
         view.update_in(cx, |this, window, cx| {

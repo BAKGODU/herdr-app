@@ -851,7 +851,7 @@ The main ones:
   `tab.detach {id?, x?, y?}` (into a new OS window of its own, at x, y on the screen;
   closing that window, dragging its tab out of it, or `tab.attach {id}`, brings it back to the
   main window; dragged over the main window it shows where it would go, and dropped on a pane's
-  edge it splits beside that pane, on a pane header it joins that group, elsewhere it becomes a tab; dropped outside every window, that window
+  outer quarter it splits beside that pane, on its middle or header it joins that group, elsewhere it becomes a tab; dropped outside every window, that window
   moves there; with a one-row layout (`panes()[i].one_row`: the header has `hide_alone` or `lift_to`)
   a tab coming back joins the focused group instead of becoming a tab, and on start a space's
   other unsplit tabs join its first tab's group; the main tab bar lists it as a `↗` chip; the main window

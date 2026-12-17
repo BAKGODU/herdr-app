@@ -202,6 +202,11 @@ impl AppWindow {
                 let header = rows.get(&n.id).copied().unwrap_or(STRIP);
                 // HERDR 한국어 판: 창 머리(그룹 탭 줄) 위면 그 그룹에 들어갑니다. 자리는 머리가 알린 pane.drop_at 입니다.
                 let on_header = header > STRIP && top_strip(b, header, at);
+                // HERDR 한국어 판: 떼어 낸 창에서 끌어 온 것은 그룹 탭처럼, 창 가운데면 그 그룹에 탭으로 들어가고
+                // 바깥 4분의 1 이면 그쪽에 나눠 붙습니다(VS Code 와 같음). 한 줄 탭 레이아웃은 맨 위 창의 머리가 없어 가운데가 그 자리입니다.
+                if d.over_main.is_some() {
+                    return Some((n.id.clone(), if on_header { None } else { drop_zone(b, at)? }));
+                }
                 if whole_tab {
                     return Some((n.id.clone(), if on_header { None } else { Some(nearest_edge(b, at)?) }));
                 }
