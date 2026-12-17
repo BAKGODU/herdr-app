@@ -181,16 +181,18 @@ re:Attached files:\n\{\}
 새 git worktree 에서 일하는 작업자
 command: {}
 부를 수 있는 에이전트를 아직 모르면 `hc templates` 와 각 CLI 의 설치 여부를 보고 고릅니다.
-독립 기관(Artificial Analysis)이 같은 시험으로 잰 수치입니다(2026-12-17 확인, max 추론 기준).
-- {} {}: 지능 {}(max) · {}(medium), 과제당 ${}, 초당 {}토큰,
+독립 기관(Artificial Analysis)이 같은 시험으로 잰 수치입니다(2026-12-17 확인, 그 모델의 가장 높은 추론 설정 기준).
+- {} {}: 지능 {}(가장 높은 설정) · {}(medium), 과제당 ${}, 초당 {}토큰,
 코딩 Terminal-Bench 4.1 {} · FrontierCode {}, 그림 MMMU-Pro {} · VIALS {} · MKA {}
 - 중간(그 회사의 기본 모델): 서로 안 겹치는 고칠 일 하나를 `<에이전트>-work-wt` 로 맡기기, 위험한 변경의 diff 만 읽기 전용 검토(vendor 패치 · 저장된 상태를 바꾸는 코드 · 창 · 스레드를 넘나드는 처리 · 보안).
 - 같은 회사는 자기 하위 에이전트 기능(Claude 는 Agent 도구의 model, Codex 는 spawn_agent 의 model)으로, 다른 회사는 hc 로 부릅니다.
 # 모델별 근거 있는 강점 표(defaults/mods/chat/strengths.js)입니다. 대화 탭 안내에만 들어가고 화면에 나오지 않습니다
+기본 생각 수준 medium(low · high 도 됨)
+터미널 에이전트 코딩(Terminal-Bench 4.1)은 Gemini 4 Carbon(66.2%), Sonnet 5.5 · Gemini 4 Neon(65.2%)이 가장 높습니다. 나눠 맡기는 코딩 조각은 이 셋 가운데 쓸 수 있는 모델을 먼저 봅니다.
+그림 이해는 OpenAI 가 terra 를 권하지만 독립 수치로는 Gemini 4 Carbon(MMMU-Pro 89), Opus 5.5 · Astra · Gemini 4 Argon(88)이 terra(85)보다 높고, 과학 그림 추론(VIALS-AA)은 Sonnet 과 terra 가 같습니다(60). terra 의 장점은 싼 값입니다.
+Google Cloud 모델 고르기 안내(docs.cloud.google.com/gemini/platform/models/gemini/choosing-a-model) 2026-12-17 확인
 무거움: Fable 5.2(지능 65)와 GPT-6.3 Astra(64)가 거의 같고, 과제당 비용은 Astra 가 약 4분의 1입니다. 그림 · 여러 매체 업무는 Fable 이 조금 높습니다.
 중간: 기본 추론(medium)에서는 GPT-6.2 Sol(52)이 Opus 5.5(48)보다 높고 과제당 비용은 약 10분의 1입니다. 출력 속도는 Opus 가 빠릅니다(113 대 67).
-터미널 에이전트 코딩(Terminal-Bench 4.1)은 Sonnet 5.5(65.2%)가 여덟 모델 가운데 가장 높습니다. 나눠 맡기는 코딩 조각은 Sonnet 을 먼저 봅니다.
-그림 이해는 OpenAI 가 terra 를 권하지만 독립 수치로는 Opus 5.5 · Astra(MMMU-Pro 88)가 terra(85)보다 높고, 과학 그림 추론(VIALS-AA)은 Sonnet 과 terra 가 같습니다(60). terra 의 장점은 싼 값입니다.
 제일 가벼움: Haiku 5.5 가 GPT-6 Luna 보다 지능(37 대 28) · 코딩(33.3% 대 12.6%) · 속도(255 대 148) 모두 높고, Luna 는 과제당 비용이 약 9분의 1입니다.
 회사 발표(같은 조건이 아님): OpenAI 는 Terminal-Bench 4.1 에서 Astra 67.3%, Fable 5.2 · Opus 5.5 65.8% 라고 했고(openai.com/index/introducing-gpt-6-3-astra), Anthropic 은 OSWorld 2.1 일부 과제에서 Fable 5.2 89.3%, Opus 5.5 87.2% 라고 했습니다(anthropic.com/claude-fable-and-mythos-5-2).
 번역(추론 low): 줄마다 2.0~3.3초, 로컬 Gemma 를 예비로 두고 GPT 를 먼저 씀(2026-12-14, 내부 시험)

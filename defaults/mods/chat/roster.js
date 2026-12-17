@@ -174,10 +174,16 @@ export function hcGuide(me) {
 }
 
 // HERDR 한국어 판: 근거 있는 강점(strengths.js)과 맡긴 결과 기록을 안내 끝에 붙입니다. 이 컴퓨터의 목록에 있는 모델만 넣습니다.
+// 모델 목록을 읽을 수 없는 에이전트(Gemini: 로그인 · 모델을 묻는 길이 없음)는 설치돼 있으면 표에 적은 그 회사 모델을 모두 넣습니다.
 function evidence(roster) {
-  const listed = new Set((roster?.agents ?? []).flatMap(a => (a.models ?? []).map(m => `${a.kind}:${m.value}`)));
-  const has = x => listed.has(`${x.kind}:${x.model}`);
+  const agents = roster?.agents ?? [];
+  const listed = new Set(agents.flatMap(a => (a.models ?? []).map(m => `${a.kind}:${m.value}`)));
+  const unlisted = new Set(agents.filter(a => !(a.models ?? []).length).map(a => a.kind));
+  const has = x => listed.has(`${x.kind}:${x.model}`) || unlisted.has(x.kind);
   const out = ["", "## 근거 있는 강점"];
+  if (unlisted.size) {
+    out.push(`${[...unlisted].map(k => NAMES[k]).join(" · ")} 는 모델 목록 · 사용량을 읽지 못해, 아래 표의 모델 이름으로 띄웁니다(-m <모델>). 사용량을 모르므로 근거가 분명히 나을 때나 다른 회사가 한도일 때 맡깁니다.`);
+  }
   const strengths = STRENGTHS.filter(has);
   if (strengths.length) {
     out.push("공식 자료에 적힌 것입니다(모델 · 등급 · 강점 · 참고 · 출처).");
@@ -188,9 +194,9 @@ function evidence(roster) {
   const bench = BENCH.filter(has);
   if (bench.length) {
     const v = (x, unit = "") => (x == null ? "없음" : `${x}${unit}`);
-    out.push("독립 기관(Artificial Analysis)이 같은 시험으로 잰 수치입니다(2026-12-17 확인, max 추론 기준).");
+    out.push("독립 기관(Artificial Analysis)이 같은 시험으로 잰 수치입니다(2026-12-17 확인, 그 모델의 가장 높은 추론 설정 기준).");
     for (const x of bench) {
-      out.push(`- ${NAMES[x.kind]} ${x.model}: 지능 ${x.iq[0]}(max) · ${x.iq[1]}(medium), 과제당 $${x.task}, 초당 ${x.speed}토큰, `
+      out.push(`- ${NAMES[x.kind]} ${x.model}: 지능 ${x.iq[0]}(가장 높은 설정) · ${x.iq[1]}(medium), 과제당 $${x.task}, 초당 ${x.speed}토큰, `
         + `코딩 Terminal-Bench 4.1 ${v(x.tb, "%")} · FrontierCode ${v(x.fc, "%")}, 그림 MMMU-Pro ${v(x.mmmu, "%")} · VIALS ${v(x.vials, "%")} · MKA ${v(x.mka, "%")}`);
     }
     out.push("수치를 읽은 요약:", ...FINDINGS.map(f => `- ${f}`));
