@@ -54,7 +54,8 @@ function items(p, git) {
               ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
               ["Zoom", "pane.zoom", { pane: tg.pane }],
               // HERDR 한국어 판: 그 탭에 창이 둘 이상이면 이 창을 떼어 새 탭으로 엽니다(넓게 보기, pane.to_tab).
-              ...(multi ? [["Open in new tab", "pane.to_tab", { pane: tg.pane }]] : []),
+              // 한 줄 탭 레이아웃(panes() 의 one_row)에서는 탭 줄이 두 줄이 되므로 두지 않고, 아래 새 창으로 열기를 씁니다.
+              ...(multi && !panes().find((pane) => pane.pane === tg.pane)?.one_row ? [["Open in new tab", "pane.to_tab", { pane: tg.pane }]] : []),
               // HERDR 한국어 판: 이 창을 새 OS 창으로 떼어 냅니다(창 밖으로 끌어 놓기와 같음, pane.detach).
               // 이미 떼어 낸 탭의 창이면 그 탭을 메인 창으로 되돌립니다(tab.attach).
               ...(detachedTab

@@ -93,7 +93,7 @@ impl AppWindow {
         }
         let title = self.model.space_of(tab).map(|s| Model::tab_name(s, t)).unwrap_or_default();
         let main = window.bounds();
-        let size = sized.unwrap_or_else(|| size(main.size.width * 0.6, main.size.height * 0.7).max(&size(px(560.0), px(380.0))));
+        let size = sized.unwrap_or_else(|| Self::new_window_size(main.size));
         let origin = at.unwrap_or(main.origin + point(px(48.0), px(48.0)));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size })),
@@ -143,7 +143,13 @@ impl AppWindow {
         Ok(())
     }
 
+    /// 새로 떼어 낸 창의 크기입니다. 메인 창(`main`)의 가로 60% · 세로 70% 이고, 560×380 보다 작게는 열지 않습니다.
+    pub(super) fn new_window_size(main: Size<Pixels>) -> Size<Pixels> {
+        size(main.width * 0.6, main.height * 0.7).max(&size(px(560.0), px(380.0)))
+    }
+
     /// 떼어 낸 탭을 메인 창으로 되돌리고 그 탭을 보입니다. 그 OS 창은 닫힙니다(닫는 중이 아니면 닫음).
+    /// HERDR 한국어 판: 한 줄 탭 레이아웃이면 따로 탭으로 두지 않고 메인 창이 보이던 탭의 초점 창 그룹에 넣습니다(탭 줄이 두 줄이 되지 않게).
     pub(super) fn attach_tab(&mut self, tab: &str, cx: &mut Context<Self>) {
         let handle = self.detached.remove(tab);
         // 그 창에 떠 있던 메뉴 · 확인 창은 메인 창으로 옮깁니다.
@@ -157,7 +163,10 @@ impl AppWindow {
         self.save_detached();
         if let Some(t) = self.model.tab_mut(tab) {
             t.detached = false;
-            self.model.select_tab(tab);
+            let _ = match self.one_row_target(tab) {
+                Some((main, pane)) if self.model.join_tab(tab, &pane, true) => self.model.select_tab(&main),
+                _ => self.model.select_tab(tab),
+            };
         }
         if let Some(handle) = handle {
             // 그 창이 닫히는 중이거나 지금 그리는 중일 수 있어, 이번 일이 끝난 뒤 닫습니다.
@@ -352,14 +361,67 @@ impl AppWindow {
         }
     }
 
+    /// HERDR 한국어 판: 한 줄 탭 레이아웃에서 `tab` 을 넣을 자리입니다: 그 스페이스에서 메인 창이 보이던(떼어 내지 않은) 탭과
+    /// 그 탭의 초점 창입니다. 레이아웃이 한 줄 탭이 아니거나 넣을 탭이 없으면 None 입니다.
+    pub(super) fn one_row_target(&self, tab: &str) -> Option<(String, String)> {
+        if !self.one_row_tabs() {
+            return None;
+        }
+        let space = self.model.space_of(tab)?;
+        let main = self.main_tabs.get(&space.id).filter(|id| *id != tab).and_then(|id| space.tab(id))
+            .or_else(|| space.active.as_deref().filter(|id| *id != tab).and_then(|id| space.tab(id)))
+            .or_else(|| space.tabs.iter().find(|t| t.id != tab))
+            .filter(|t| !t.detached)?;
+        let pane = main.focused.clone().filter(|p| main.root.find(p).is_some_and(Node::is_pane))
+            .or_else(|| main.root.panes().first().map(|p| p.id.clone()))?;
+        Some((main.id.clone(), pane))
+    }
+
+    /// HERDR 한국어 판: 한 줄 탭 레이아웃인데 스페이스에 탭이 여럿이면(예전에 떼어 낸 창을 되돌린 탭 등) 나누지 않은 탭들을
+    /// 첫 탭의 그룹 뒤에 차례로 넣어 탭 줄을 한 줄로 만듭니다. `keep` 의 탭(다시 떼어 낼 탭)과 나눈 탭은 그대로 둡니다.
+    /// 보이던 창은 그대로 보입니다. 바꾼 것이 있으면 true 입니다.
+    pub(super) fn merge_into_one_row(&mut self, keep: &HashSet<String>) -> bool {
+        if !self.one_row_tabs() {
+            return false;
+        }
+        let shown = self.model.focused_pane();
+        let mut merged = false;
+        let spaces: Vec<Vec<String>> = self.model.spaces.iter()
+            .map(|s| s.tabs.iter().filter(|t| !t.detached && !keep.contains(&t.id)).map(|t| t.id.clone()).collect())
+            .collect();
+        for tabs in spaces {
+            let Some((first, rest)) = tabs.split_first() else { continue };
+            let Some(mut anchor) = self.model.tab(first).and_then(|t| {
+                let pane = t.focused.clone().filter(|p| t.root.find(p).is_some_and(Node::is_pane)).or_else(|| t.root.panes().first().map(|p| p.id.clone()))?;
+                let group = t.root.group_of(&pane).map(|g| g.children().iter().map(|c| c.id.clone()).collect::<Vec<_>>());
+                Some(group.and_then(|g| g.last().cloned()).unwrap_or(pane))
+            }) else { continue };
+            for tab in rest {
+                let Some(last) = self.model.tab(tab).filter(|t| t.root.single_unit()).and_then(|t| t.root.panes().last().map(|p| p.id.clone())) else { continue };
+                if self.model.join_tab(tab, &anchor, true) {
+                    anchor = last;
+                    merged = true;
+                }
+            }
+        }
+        if merged && let Some(pane) = shown {
+            self.model.focus_pane(&pane);
+        }
+        merged
+    }
+
     /// 앱을 켠 뒤 첫 배치를 읽었으면, 지난번에 떼어 내 두었던 탭을 그 자리 · 크기의 창으로 다시 엽니다(한 번만).
     pub(super) fn restore_detached(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.detached_restored || !self.documents.values().any(|s| s.document.is_some()) {
             return;
         }
         self.detached_restored = true;
-        let Ok(text) = std::fs::read_to_string(file("detached.json")) else { return };
-        let list: Vec<Value> = serde_json::from_str(&text).unwrap_or_default();
+        let list: Vec<Value> = std::fs::read_to_string(file("detached.json")).ok()
+            .and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        let keep: HashSet<String> = list.iter().filter_map(|e| e["tab"].as_str().map(str::to_owned)).collect();
+        if self.merge_into_one_row(&keep) {
+            self.publish(cx);
+        }
         for e in list {
             let Some(tab) = e["tab"].as_str().filter(|t| self.model.tab(t).is_some_and(|t| !t.detached)) else { continue };
             let n = |k: &str| e[k].as_f64().map(|v| px(v as f32));

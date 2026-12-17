@@ -310,7 +310,8 @@ export default class Tabs extends View {
     if (!paneDragging) this.overTear = false;
     // HERDR 한국어 판: 끄는 창의 탭에 창이 둘 이상이면 탭 줄 오른쪽에 `새 탭으로` 칸을 둡니다(놓으면 그 창만 담은 새 탭).
     const dragged = allPanes.find(p => p.dragging);
-    const canTear = Boolean(dragged) && allPanes.filter(p => p.tab === dragged.tab).length > 1;
+    // HERDR 한국어 판: 한 줄 탭 레이아웃(one_row)에서는 새 탭이 탭 줄을 두 줄로 만들어 `새 탭으로` 칸을 두지 않습니다(창 밖으로 끌면 새 창).
+    const canTear = Boolean(dragged) && !dragged.one_row && allPanes.filter(p => p.tab === dragged.tab).length > 1;
     // HERDR 한국어 판: 나눈 탭에서 맨 위에 닿은 칸(panes() 의 lift)은 창 머리 대신 이 줄의 그 칸 자리에 그룹 탭을 그립니다.
     // lift 는 이 줄 기준 가로 자리(x, 폭)이고, 칸의 보이는 창에만 실립니다. 같은 그룹의 다른 창은 그 칸의 탭으로 같이 그립니다.
     const units = alone ? [] : allPanes.filter(p => p.tab === selected && p.lift).map(p => ({
@@ -384,7 +385,8 @@ export default class Tabs extends View {
         .when(!programSheet, el => el.hover(s => s.bg(t.hover)))
         .text_color(ink)
         // HERDR 한국어 판: 보이지 않는 탭은 끌어서 보이는 창 가장자리에 놓으면 그쪽에 나눠 붙습니다(tab.drag). 탭 줄에 놓으면 지금처럼 고르기 · 순서 바꾸기입니다.
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); else if (!c.active) run("tab.drag", { id: c.id }); })
+        // 보이는 탭도 tab.drag 로 끌어, 창 밖으로 놓으면 새 창으로 떼어 냅니다(자기 창에는 붙지 않음).
+        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); else run("tab.drag", { id: c.id }); })
         .on_mouse_up("left", () => {
           // 끄는 중이면 탭 줄(sheet-tab-row)의 놓기가 들어갈 자리로 옮깁니다.
           if (this.dragging) return;

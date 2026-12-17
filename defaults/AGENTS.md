@@ -831,7 +831,8 @@ The main ones:
   `tab.select {index | id}`, `tab.next`, `tab.prev`,
   `tab.drag {id}` (a tab bar's press: dropped on a pane of the shown tab, the
   tab's panes join it at that pane's nearest edge and the tab goes; dropped on a
-  pane header, they join that group as group tabs), `tab.join {id | all, pane?}`
+  pane header, they join that group as group tabs; the shown tab itself only
+  drags out into a new window, and a space's only tab doesn't drag), `tab.join {id | all, pane?}`
   (another tab's panes, or every other tab's with all, join a pane's group as group
   tabs and those tabs go; terminals keep running),
   `tab.settle {id?}`, `tab.unsettle {id?}` (index, next and prev
@@ -850,7 +851,10 @@ The main ones:
   `tab.detach {id?, x?, y?}` (into a new OS window of its own, at x, y on the screen;
   closing that window, dragging its tab out of it, or `tab.attach {id}`, brings it back to the
   main window; dragged over the main window it shows where it would go, and dropped on a pane's
-  edge it splits beside that pane, on a pane header it joins that group, elsewhere it becomes a tab; the main tab bar lists it as a `↗` chip; the main window
+  edge it splits beside that pane, on a pane header it joins that group, elsewhere it becomes a tab; dropped outside every window, that window
+  moves there; with a one-row layout (`panes()[i].one_row`: the header has `hide_alone` or `lift_to`)
+  a tab coming back joins the focused group instead of becoming a tab, and on start a space's
+  other unsplit tabs join its first tab's group; the main tab bar lists it as a `↗` chip; the main window
   never draws a detached tab, even when a click there makes it the picked tab; the
   window comes back on the next start), `pane.drag {pane?}` (a pane header's group tab press: dropped on another pane's header
   or middle, it joins that pane's group; on an edge, it moves beside that pane's group;

@@ -167,11 +167,13 @@ impl AppWindow {
     }
 
     /// HERDR 한국어 판: 탭 줄이 탭을 누를 때 부릅니다(`tab.drag`). 보이는 탭의 창에 놓으면 그 탭의 창을 그 가장자리에 붙입니다.
-    /// 보이는 탭 자신이나 다른 스페이스의 탭은 끌지 않습니다. 놓기 전까지는 아무것도 바꾸지 않습니다.
+    /// 보이는 탭 자신은 창 밖으로 끌어 새 창으로 떼어 낼 때만 씁니다(자기 창에는 붙지 않음).
+    /// 스페이스의 하나뿐인 탭은 떼면 메인 창에 보일 탭이 없어 끌지 않고, 다른 스페이스의 탭도 끌지 않습니다.
+    /// 놓기 전까지는 아무것도 바꾸지 않습니다.
     pub(super) fn tab_press(&mut self, tab: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
         let Some(shown) = self.model.active_tab() else { return };
         let same_space = self.model.space_of(tab).zip(self.model.space_of(&shown.id)).is_some_and(|(a, b)| a.id == b.id);
-        if shown.id == tab || !same_space {
+        if !same_space || (shown.id == tab && self.model.only_tab(shown)) {
             return;
         }
         self.pane_drag = Some(PaneDrag {
@@ -181,8 +183,12 @@ impl AppWindow {
         cx.notify();
     }
 
-    fn pane_target(&self, at: Point<Pixels>) -> Option<(String, Option<Edge>)> {
+    pub(super) fn pane_target(&self, at: Point<Pixels>) -> Option<(String, Option<Edge>)> {
         let d = self.pane_drag.as_ref()?;
+        // HERDR 한국어 판: 보이는 탭 자신을 끌 때는 자기 창에 붙을 자리가 없습니다(창 밖으로 떼어 내기만).
+        if d.from_tab.as_deref() == Some(d.tab.as_str()) {
+            return None;
+        }
         let tab = self.model.active_tab().filter(|t| t.id == d.tab && t.zoomed.is_none())?;
         let bounds = self.bounds.borrow();
         let rows = self.pane_grip_rows.borrow();
@@ -217,7 +223,8 @@ impl AppWindow {
             })
     }
 
-    fn pane_move(&mut self, at: Point<Pixels>, size: Size<Pixels>, pressed: bool, cx: &mut Context<Self>) {
+    /// `origin` 은 그 창의 화면 위치입니다(창 밖으로 나가면 새 창이 열릴 자리를 화면 좌표로 보일 때 씀).
+    fn pane_move(&mut self, at: Point<Pixels>, size: Size<Pixels>, origin: Point<Pixels>, pressed: bool, cx: &mut Context<Self>) {
         let Some(d) = self.pane_drag.as_mut() else { return };
         if !pressed {
             self.cancel_pane_drag(cx);
@@ -236,6 +243,13 @@ impl AppWindow {
         d.over_header = over_header;
         d.in_panes = in_panes;
         d.outside = outside_of(at, size);
+        // HERDR 한국어 판: 창 밖으로 충분히 나갔으면 놓았을 때 새 창이 열릴 자리에 반투명 창을 보입니다.
+        if d.outside.is_some_and(|o| o.beyond) {
+            let title = self.dragged_title();
+            self.show_drag_ghost(origin + at, Self::new_window_size(size), title, cx);
+        } else {
+            self.hide_drag_ghost(cx);
+        }
         // 창 밖에서는 맨 위 탭 줄이 알린 자리를 둡니다(탭 줄이 포인터가 나갈 때 지움).
         if !over_header && in_panes {
             self.pane_drop_at = None;
@@ -249,6 +263,7 @@ impl AppWindow {
     }
 
     pub(super) fn cancel_pane_drag(&mut self, cx: &mut Context<Self>) {
+        self.hide_drag_ghost(cx);
         self.pane_drop_at = None;
         self.pane_drop_new = false;
         if self.pane_drag.take().is_some_and(|d| d.moving) {
@@ -262,6 +277,7 @@ impl AppWindow {
         let drop_at = self.pane_drop_at.take();
         let drop_new = std::mem::take(&mut self.pane_drop_new);
         let Some(d) = self.pane_drag.take() else { return false };
+        self.hide_drag_ghost(cx);
         if d.moving {
             self.publish(cx);
         }
@@ -364,9 +380,10 @@ impl AppWindow {
         true
     }
 
-    /// HERDR 한국어 판: 떼어 낸 창(`tab`)에서 끌던 창 · 탭을 놓았습니다. 그 창 밖으로 DETACH_MARGIN 넘게 나가서 놓았으면
-    /// 메인 창으로 돌려보냅니다(탭에 창이 하나면 탭째, 아니면 그 창만 새 탭으로). 그 창 안에서 놓으면 끌기만 끝냅니다.
-    /// 떼어 낸 창 안의 자리 바꾸기 · 그룹 합치기는 아직 하지 않습니다. 돌려보냈으면 true 입니다.
+    /// HERDR 한국어 판: 떼어 낸 창(`tab`)에서 끌던 창 · 탭을 놓았습니다. 메인 창 위면 보인 자리에 넣습니다.
+    /// 어느 창에도 안 놓고 그 창 밖으로 DETACH_MARGIN 넘게 나갔으면 미리보기 창이 보인 자리에 둡니다
+    /// (탭째면 그 창을 옮기고, 탭의 창 하나면 그 창만 새 창으로 엽니다). 그 창 안에서 놓으면 끌기만 끝냅니다.
+    /// 떼어 낸 창 안의 자리 바꾸기 · 그룹 합치기는 아직 하지 않습니다. 무언가 했으면 true 입니다.
     pub(super) fn release_in_detached(&mut self, tab: &str, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(d) = self.pane_drag.as_ref() else { return false };
         let mine = d.from_tab.as_deref() == Some(tab) || self.model.tab_of(&d.pane).is_some_and(|t| t.id == tab);
@@ -374,70 +391,88 @@ impl AppWindow {
             return false;
         }
         let d = self.pane_drag.take().expect("checked above");
+        self.hide_drag_ghost(cx);
         self.pane_drop_at = None;
         self.pane_drop_new = false;
         self.publish(cx);
-        // HERDR 한국어 판: 메인 창 위에서 놓았으면 보인 자리(창 가장자리 · 창 머리)에 넣고, 자리가 없으면 탭으로 넣습니다.
         if d.moving && d.over_main.is_some() {
             self.drop_into_main(tab, d, cx);
             return true;
         }
-        if !Self::dropped_outside(at, window) {
+        if !d.moving || !Self::dropped_outside(at, window) {
             cx.notify();
             return false;
         }
+        let screen = Self::content_origin(window) + at;
         let panes = self.model.tab(tab).map_or(0, |t| t.root.panes().len());
         if d.from_tab.is_some() || panes <= 1 {
-            self.attach_tab(tab, cx);
+            Self::move_detached(tab, screen, window, self, cx);
         } else if let Some(new) = self.model.pane_to_tab(&d.pane) {
-            // 새 탭은 떼어 낸 표시가 없어 메인 창의 탭이 되고, 그 탭을 보입니다.
-            self.model.select_tab(&new);
-            self.publish(cx);
+            self.on_main_later(cx, move |this, window, cx| {
+                if let Err(error) = this.detach_tab(&new, Some(screen), window, cx) {
+                    this.command_error("pane.detach", &error, window, cx);
+                }
+            });
         }
         cx.notify();
         true
     }
 
-    /// HERDR 한국어 판: 끄는 포인터가 OS 창 밖으로 나가면, 놓았을 때 무슨 일이 생기는지 창 테두리와 글로 보입니다.
-    /// 메인 창은 새 창으로 떼어 내기, 떼어 낸 창(`detached`)은 메인 창으로 되돌리기이고, 덜 나갔으면 조금 더 끌라고 보입니다.
-    pub(super) fn drag_outside_hint(&self, detached: bool) -> Option<AnyElement> {
-        let d = self.pane_drag.as_ref().filter(|d| d.moving)?;
-        let out = d.outside?;
-        let text = match (out.beyond, detached) {
-            (false, _) => "Drag a little further out",
-            (true, false) => "Release to open in a new window",
-            (true, true) => "Release to move back to the main window",
-        };
-        let accent = c("accent");
-        let pill = div().px(settings::z(12.)).py(settings::z(6.)).rounded(px(8.)).bg(if out.beyond { accent } else { c("popover") })
-            .border_1().border_color(accent).text_size(settings::z(12.5))
-            .text_color(if out.beyond { c("accent_foreground") } else { c("foreground") }).child(herdr_shell::translate_text(text));
-        let place = div().absolute().inset_0().flex().p(settings::z(14.));
-        let place = match out.edge {
-            Edge::Left => place.items_center().justify_start(),
-            Edge::Right => place.items_center().justify_end(),
-            Edge::Top => place.flex_col().items_center().justify_start(),
-            Edge::Bottom => place.flex_col().items_center().justify_end(),
-        };
-        Some(div().absolute().inset_0()
-            .border_2().border_color(if out.beyond { accent } else { accent.opacity(0.4) })
-            .child(place.child(pill)).into_any_element())
+    /// 떼어 낸 창을 놓은 자리(`screen`, 왼쪽 위)로 옮깁니다. 창을 옮길 수 없는 플랫폼은 메인 창으로 되돌립니다.
+    #[cfg(target_os = "macos")]
+    fn move_detached(_tab: &str, screen: Point<Pixels>, window: &mut Window, _this: &mut Self, _cx: &mut Context<Self>) {
+        window.set_origin(screen);
     }
 
-    /// HERDR 한국어 판: 떼어 낸 창에서 끄는 탭이 메인 창 위에 있는데 붙을 창이 없으면(탭 줄 · 사이드바 등) 탭으로 들어간다고 보입니다.
+    #[cfg(not(target_os = "macos"))]
+    fn move_detached(tab: &str, _screen: Point<Pixels>, _window: &mut Window, this: &mut Self, cx: &mut Context<Self>) {
+        this.attach_tab(tab, cx);
+    }
+
+    /// HERDR 한국어 판: 끄는 포인터가 OS 창 밖으로 충분히 나가면 끄는 창의 테두리를 강조합니다(글은 두지 않음).
+    /// 새 창이 열릴 자리는 반투명 창(src/window/drag_ghost.rs)이, 메인 창으로 끌어 온 것은 메인 창의 들어갈 자리가 보입니다.
+    pub(super) fn drag_outside_hint(&self, detached: bool) -> Option<AnyElement> {
+        let d = self.pane_drag.as_ref().filter(|d| d.moving && d.outside.is_some_and(|o| o.beyond))?;
+        if detached && d.over_main.is_some() {
+            return None;
+        }
+        Some(div().absolute().inset_0().border_2().border_color(c("accent")).into_any_element())
+    }
+
+    /// HERDR 한국어 판: 떼어 낸 창에서 끄는 탭이 메인 창 위인데 붙을 자리가 없으면(한 줄 탭 레이아웃이 아님) 메인 창 전체를 강조합니다.
+    /// 놓으면 메인 창의 탭으로 돌아갑니다.
     fn main_drop_hint(&self) -> Option<AnyElement> {
-        let d = self.pane_drag.as_ref().filter(|d| d.moving && d.over_main.is_some() && d.target.is_none())?;
-        let _ = d;
+        self.pane_drag.as_ref().filter(|d| d.moving && d.over_main.is_some() && d.target.is_none())?;
         let accent = c("accent");
-        let pill = div().px(settings::z(12.)).py(settings::z(6.)).rounded(px(8.)).bg(accent).text_size(settings::z(12.5))
-            .text_color(c("accent_foreground")).child(herdr_shell::translate_text("Release to put it here as a tab"));
-        Some(div().absolute().inset_0().border_2().border_color(accent)
-            .child(div().absolute().inset_0().flex().flex_col().items_center().justify_start().p(settings::z(14.)).child(pill))
-            .into_any_element())
+        Some(div().absolute().inset_0().border_2().border_color(accent).bg(accent.opacity(0.06)).into_any_element())
+    }
+
+    /// HERDR 한국어 판: 한 줄 탭 레이아웃이면, 메인 창에서 붙을 자리가 없는 곳(탭 줄 · 사이드바)에 놓은 것은
+    /// 보이는 탭의 초점 창 그룹에 넣습니다(따로 탭이 되어 탭 줄이 두 줄이 되지 않게).
+    pub(super) fn main_join_target(&self) -> Option<(String, Option<Edge>)> {
+        if !self.one_row_tabs() {
+            return None;
+        }
+        let tab = self.model.active_tab().filter(|t| !t.detached && t.zoomed.is_none())?;
+        let shown = tab.shown();
+        let visible: Vec<&str> = shown.visible_blocks().into_iter().filter(|n| n.is_pane()).map(|n| n.id.as_str()).collect();
+        let pane = tab.focused.as_deref().filter(|p| visible.contains(p)).or_else(|| visible.first().copied())?;
+        Some((pane.to_owned(), None))
+    }
+
+    /// HERDR 한국어 판: 끄는 탭 · 창의 이름입니다(미리보기 창의 머리에 씀). 창이면 창 이름, 없으면 그 탭 이름입니다.
+    pub(super) fn dragged_title(&self) -> String {
+        let Some(d) = self.pane_drag.as_ref() else { return String::new() };
+        let tab = d.from_tab.as_deref().and_then(|t| self.model.tab(t)).or_else(|| self.model.tab_of(&d.pane));
+        let pane = (d.from_tab.is_none()).then(|| tab.and_then(|t| t.root.find(&d.pane)).and_then(|n| n.title.clone())).flatten();
+        pane.filter(|s| !s.trim().is_empty())
+            .or_else(|| tab.and_then(|t| self.model.space_of(&t.id).map(|s| Model::tab_name(s, t))))
+            .unwrap_or_default()
     }
 
     /// HERDR 한국어 판: 떼어 낸 창(`tab`)에서 그 탭의 창 · 탭을 끄는 동안의 움직임입니다. 그 창 밖으로 나갔는지와,
-    /// 메인 창 위에 있으면 메인 창의 어느 자리에 들어갈지(창 가장자리 · 창 머리)를 봅니다. `origin` 은 그 창 내용의 화면 위치입니다.
+    /// 메인 창 위에 있으면 메인 창의 어느 자리에 들어갈지(창 가장자리 · 창 머리 · 한 줄 탭이면 초점 창 그룹)를 봅니다.
+    /// 어느 창 위도 아니면 놓았을 때 창이 놓일 자리에 미리보기 창을 보입니다. `origin` 은 그 창 내용의 화면 위치입니다.
     pub(super) fn drag_in_detached(&mut self, tab: &str, at: Point<Pixels>, origin: Point<Pixels>, size: Size<Pixels>, pressed: bool, cx: &mut Context<Self>) {
         let mine = self.pane_drag.as_ref().is_some_and(|d| d.from_tab.as_deref() == Some(tab) || self.model.tab_of(&d.pane).is_some_and(|t| t.id == tab));
         if !mine {
@@ -460,13 +495,22 @@ impl AppWindow {
         d.outside = outside;
         d.over_main = over_main;
         let (target, over_header) = match over_main {
-            Some(p) => (self.pane_target(p), self.header_at(p).is_some()),
+            Some(p) => (self.pane_target(p).or_else(|| self.main_join_target()), self.header_at(p).is_some()),
             None => (None, false),
         };
         let d = self.pane_drag.as_mut().expect("checked above");
         let changed = started || d.target != target || d.over_header != over_header;
         d.target = target;
         d.over_header = over_header;
+        let whole = d.from_tab.is_some() || self.model.tab(tab).is_none_or(|t| t.root.panes().len() <= 1);
+        if over_main.is_none() && outside.is_some_and(|o| o.beyond) {
+            let size = if whole { self.detached_bounds.get(tab).map(|b| b.size) } else { None }
+                .unwrap_or_else(|| Self::new_window_size(self.main_size));
+            let title = self.dragged_title();
+            self.show_drag_ghost(origin + at, size, title, cx);
+        } else {
+            self.hide_drag_ghost(cx);
+        }
         if started {
             self.publish(cx);
         }
@@ -528,11 +572,12 @@ impl AppWindow {
             move |_, _, window, _| {
                 let t = this.clone();
                 let size = window.viewport_size();
-                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Capture {
+                        let origin = window.bounds().origin;
                         let _ = t.update(cx, |this, cx| {
                             this.pane_hover(ev.position, cx);
-                            this.pane_move(ev.position, size, ev.pressed_button == Some(MouseButton::Left), cx);
+                            this.pane_move(ev.position, size, origin, ev.pressed_button == Some(MouseButton::Left), cx);
                         });
                     }
                 });

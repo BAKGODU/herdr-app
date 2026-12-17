@@ -7,6 +7,7 @@
 use crate::hc::Core;
 mod corners;
 mod detached;
+mod drag_ghost;
 mod floats;
 mod movable;
 mod pane_drag;
@@ -585,6 +586,8 @@ pub struct AppWindow {
     detached_bounds: HashMap<String, Bounds<Pixels>>,
     /// HERDR 한국어 판: 다시 켠 뒤 떼어 낸 창들을 되살렸는지입니다(한 번만).
     detached_restored: bool,
+    /// HERDR 한국어 판: 탭을 창 밖으로 끄는 동안 새 창이 열릴 자리에 보이는 반투명 창입니다(src/window/drag_ghost.rs).
+    drag_ghost: Option<drag_ghost::DragGhost>,
     /// HERDR 한국어 판: 맨 위 탭 줄이 그리는 칸 자리(`lift_spans`)를 마지막으로 알린 값과, 칸 자리가 바뀌면 한 번 더 그릴지입니다.
     lift_seen: Vec<(String, f32, f32)>,
     lift_watch: std::rc::Rc<std::cell::Cell<bool>>,
@@ -756,6 +759,7 @@ impl AppWindow {
             detached_pointer: Point::default(),
             detached_bounds: HashMap::new(),
             detached_restored: false,
+            drag_ghost: None,
             lift_seen: Vec::new(),
             lift_watch: Default::default(),
             pane_grip_hover: None,
@@ -2447,7 +2451,7 @@ impl AppWindow {
         let mut panes = Vec::new();
         // HERDR 한국어 판: 레이아웃의 창 머리가 hide_alone · lift_to 이면, 하나뿐이고 나누지 않은 탭의 창은 머리 없이 그려집니다(맨 위 탭 줄이 그룹 탭을 그림).
         // lift_to 면 나눈 탭에서도 맨 위에 닿은 칸은 머리 없이 그려지고, 그 칸의 자리를 lift 로 알립니다.
-        let hide_alone = self.pane_style().and_then(|s| s.header.as_ref()).is_some_and(|h| h.hide_alone || h.lift_to.is_some());
+        let hide_alone = self.one_row_tabs();
         let lifts: HashMap<String, (f32, f32)> = self.lift_spans().into_iter().map(|(p, x, w)| (p, (x, w))).collect();
         for pr in &m.spaces {
             for (ci, ctx) in pr.tabs.iter().enumerate() {
@@ -2479,7 +2483,7 @@ impl AppWindow {
                     };
                     // A mod pane: what it shows, no terminal.
                     if let Some(Content::Mod { name, .. }) = p.content() {
-                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id), "group": group, "order": order, "shown": shown, "dragging": dragging, "alone": alone, "lift": lift, "recent": recent }));
+                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id), "group": group, "order": order, "shown": shown, "dragging": dragging, "alone": alone, "lift": lift, "one_row": hide_alone, "recent": recent }));
                         // HERDR 한국어 판: 대화 탭은 그 대화를 돌리는 중계 터미널의 상태로 에이전트 목록에 올립니다.
                         if let Some(addr) = m.relays.get(&p.id)
                             && let Some(status) = m.status(addr)
@@ -2499,7 +2503,7 @@ impl AppWindow {
                         "status": m.status(addr), "app": a.and_then(|a| a.app.clone()), "program": self.program(addr),
                         "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id),
                         "group": group, "order": order, "shown": shown, "dragging": dragging, "alone": alone, "lift": lift,
-                        "recent": recent,
+                        "one_row": hide_alone, "recent": recent,
                     }));
                     let Some(status) = m.status(addr) else { continue };
                     agents.push(agent(addr, status, title.unwrap_or_default()));
@@ -6006,6 +6010,12 @@ impl AppWindow {
             .into_any_element()
     }
 
+    /// HERDR 한국어 판: 레이아웃의 창 머리가 hide_alone · lift_to 인지(맨 위 탭 줄 한 줄로 쓰는 레이아웃)입니다.
+    /// 이때는 스페이스의 탭을 하나로 두고 나머지 창은 그 탭의 그룹에 넣어, 탭 줄이 두 줄이 되지 않게 합니다.
+    pub(super) fn one_row_tabs(&self) -> bool {
+        self.pane_style().and_then(|s| s.header.as_ref()).is_some_and(|h| h.hide_alone || h.lift_to.is_some())
+    }
+
     fn pane_style(&self) -> Option<&PaneFrame> {
         self.shown_chrome().visible_blocks().into_iter().find_map(|n| match n.content() {
             Some(Content::Context { pane, .. }) => pane.as_ref(),
@@ -8602,6 +8612,72 @@ export default class Bar extends View {
         assert_eq!(windows(cx), 1);
     }
 
+    // HERDR 한국어 판: 한 줄 탭 레이아웃(창 머리 hide_alone)에서는 스페이스의 탭을 하나로 둡니다.
+    // 켤 때 따로 있던 탭은 첫 탭의 그룹에 합치고, 떼어 낸 창을 되돌리거나 메인 창의 빈 곳에 놓으면 그 그룹에 들어갑니다.
+    // 보이는 탭도 끌 수 있지만(창 밖으로 떼기), 스페이스의 하나뿐인 탭은 끌지 않습니다.
+    #[test]
+    fn one_row_layouts_keep_one_tab_per_space() {
+        in_own_process("one_row_tabs");
+    }
+
+    #[gpui::test]
+    fn one_row_tabs(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("one_row_tabs") { return; }
+        let layout = json!({"id":"test","type":"column","children":[
+            {"id":"tabs","type":"block","content":{"tab":"active","pane":{"lone":true,"header":{"height":20,"content":{"mod":"one-row-probe"},"hide_alone":true}}}}
+        ]});
+        let (view, cx) = open_window(cx, "one-row-probe", "export default () => null;", layout);
+        cx.simulate_resize(gpui::size(gpui::px(400.), gpui::px(300.)));
+        view.update_in(cx, |this, window, cx| {
+            let block = |id: &str| crate::layout::Node::block(id, crate::layout::Content::Mod { name: "one-row-probe".into(), props: json!({ "p": id }) });
+            this.model.add_space("s", "s", "/", crate::model::Tab::with_pane("c1", "one", block("x1")));
+            for (tab, pane) in [("c2", "y1"), ("c3", "z1")] {
+                this.model.add_tab_unselected("s", crate::model::Tab::with_pane(tab, tab, block(pane)));
+            }
+            this.documents.entry(String::new()).or_default().available = true;
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+        let tabs = |view: &gpui::Entity<super::AppWindow>, cx: &mut gpui::VisualTestContext| view.update(cx, |this, _| {
+            this.model.space_of("x1").map(|s| s.tabs.iter().map(|t| (t.id.clone(), t.root.panes().iter().map(|p| p.id.clone()).collect::<Vec<_>>())).collect::<Vec<_>>()).unwrap_or_default()
+        });
+        assert!(view.update(cx, |this, _| this.one_row_tabs()));
+        // 켤 때: c3 는 다시 떼어 낼 탭이라 두고, c2 만 c1 의 그룹에 합칩니다.
+        let merged = view.update(cx, |this, _| this.merge_into_one_row(&std::collections::HashSet::from(["c3".to_owned()])));
+        assert!(merged);
+        assert_eq!(tabs(&view, cx), [("c1".to_owned(), vec!["x1".to_owned(), "y1".to_owned()]), ("c3".to_owned(), vec!["z1".to_owned()])]);
+        // 떼어 낸 c3 를 되돌리면 따로 탭이 아니라 c1 의 그룹에 들어갑니다.
+        view.update_in(cx, |this, window, cx| this.dispatch("tab.detach", &json!({ "id": "c3" }), true, window, cx));
+        cx.run_until_parked();
+        view.update_in(cx, |this, window, cx| this.dispatch("tab.attach", &json!({ "id": "c3" }), true, window, cx));
+        cx.run_until_parked();
+        let after = tabs(&view, cx);
+        assert_eq!(after.len(), 1, "one tab: {after:?}");
+        assert!(after[0].1.contains(&"z1".to_owned()), "z1 joined c1's group: {after:?}");
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), 1, "c3's window closed");
+        // 스페이스의 하나뿐인 탭은 끌지 않습니다.
+        view.update_in(cx, |this, _, cx| this.tab_press("c1", gpui::point(gpui::px(10.), gpui::px(5.)), cx));
+        assert!(view.update(cx, |this, _| this.pane_drag.is_none()), "the only tab stays");
+        // 탭이 둘이면 보이는 탭도 끌지만, 자기 창에는 붙을 자리가 없습니다.
+        view.update_in(cx, |this, window, cx| {
+            let block = crate::layout::Node::block("w1", crate::layout::Content::Mod { name: "one-row-probe".into(), props: json!({ "p": "w1" }) });
+            this.model.add_tab_unselected("s", crate::model::Tab::with_pane("c4", "c4", block));
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| { window.draw(cx).clear(cx); });
+        view.update_in(cx, |this, _, cx| {
+            this.tab_press("c1", gpui::point(gpui::px(10.), gpui::px(5.)), cx);
+            assert!(this.pane_drag.is_some(), "the shown tab drags when it has a neighbour");
+            assert_eq!(this.pane_target(gpui::point(gpui::px(390.), gpui::px(150.))), None, "not onto itself");
+            this.cancel_pane_drag(cx);
+        });
+        // 메인 창의 붙을 자리가 없는 곳은 보이는 탭의 초점 창 그룹을 가리킵니다.
+        let target = view.update(cx, |this, _| this.main_join_target());
+        assert!(matches!(target, Some((_, None))), "{target:?}");
+    }
+
     // HERDR 한국어 판: 떼어 낸 창의 mod(입력 칸)를 누르면 그 입력 칸이 키보드를 받아, 친 글이 들어갑니다.
     // 누를 때 메인 창의 틀에 초점을 주면 그 창에는 그 틀이 없어 입력이 사라졌습니다.
     #[test]
@@ -8711,9 +8787,9 @@ export default class extends View {
         for x in [320., 380., 420., 470., 520.] {
             cx.simulate_mouse_move(gpui::point(gpui::px(x), gpui::px(150.)), gpui::MouseButton::Left, gpui::Modifiers::default());
             cx.run_until_parked();
-            // HERDR 한국어 판: 창 밖으로 나가면 놓았을 때 일어날 일을 보이고(덜 나갔으면 더 끌라고), 안에서는 보이지 않습니다.
+            // HERDR 한국어 판: 창 밖으로 DETACH_MARGIN 넘게 나가야 테두리가 강조되고, 덜 나갔거나 안에서는 보이지 않습니다.
             let hint = view.update(cx, |this, _| this.drag_outside_hint(false).is_some());
-            assert_eq!(hint, x > 400., "the outside hint shows past the window edge (x={x})");
+            assert_eq!(hint, x > 436., "the outside hint shows past the window edge and margin (x={x})");
         }
         cx.simulate_mouse_up(gpui::point(gpui::px(520.), gpui::px(150.)), gpui::MouseButton::Left, gpui::Modifiers::default());
         cx.run_until_parked();

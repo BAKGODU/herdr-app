@@ -216,7 +216,3 @@ Every 3 hours
 Next: 12-17 09:00 · Last: 12-16 09:00
 
 # 창을 창 밖으로 끌 때의 안내(src/window/pane_drag.rs 의 drag_outside_hint)
-Drag a little further out
-Release to open in a new window
-Release to move back to the main window
-Release to put it here as a tab
