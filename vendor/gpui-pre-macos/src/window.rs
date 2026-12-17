@@ -1771,6 +1771,28 @@ impl PlatformWindow for MacWindow {
         state.move_traffic_light();
     }
 
+    // HERDR: M12 moves the window the way `open` places it: `origin` is the top-left corner on the
+    // primary display, y down.
+    fn set_origin(&self, origin: Point<Pixels>) {
+        let native_window = self.0.lock().native_window;
+        let display = MacDisplay::primary();
+        let top_left = NSPoint::new(
+            display.bounds().origin.x.as_f32() as f64 + origin.x.as_f32() as f64,
+            (display.bounds().size.height - origin.y).as_f32() as f64,
+        );
+        unsafe {
+            let _: () = msg_send![native_window, setFrameTopLeftPoint: top_left];
+        }
+    }
+
+    // HERDR: M12 lets the pointer pass through the window.
+    fn set_ignores_mouse_events(&self, ignores: bool) {
+        let native_window = self.0.lock().native_window;
+        unsafe {
+            let _: () = msg_send![native_window, setIgnoresMouseEvents: ignores.to_objc()];
+        }
+    }
+
     fn scale_factor(&self) -> f32 {
         self.0.as_ref().lock().scale_factor()
     }
