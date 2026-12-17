@@ -1,5 +1,9 @@
-// HERDR 한국어 판: 왼쪽 메뉴 모델 탭(props {part: "models"})입니다. 성능 축마다, 등급(무거움 ~ 제일 가벼움)별로 판정 상태와 후보마다의 근거를 보이고, 다음에 맡길 모델에 점을 찍습니다.
-// 값은 대화 탭이 턴이 끝날 때마다 턴 기록 · 맡긴 결과(chat/turnlog.js)와 공개 수치(chat/strengths.js)로 골라 공유 값 chat.model-priority-auto 에 둡니다.
+// HERDR 한국어 판: 왼쪽 메뉴 모델 탭(props {part: "models"})입니다. 축 · 등급마다 다음에 맡길 모델과 탐색 진행을 그림으로 보입니다.
+// - 맨 위: 전체 탐색 진행 막대(채운 맡긴 결과 / 필요한 수)와 탐색을 마친 칸 수, 내 기록 건수
+// - 가운데: 축(행) × 등급(열) 칸 지도. 칸마다 다음 모델의 짧은 이름과 그 칸의 진행 막대입니다. 행을 누르면 그 축을 아래에 펼칩니다.
+// - 아래: 고른 축의 등급마다 후보 줄(이름 · 다섯 칸 진행 또는 받아들임 비율 막대 · 숫자). 점이 붙은 후보가 다음에 맡길 모델입니다.
+// 색은 강조색 하나만 씁니다(찬 칸은 강조색, 빈 칸은 같은 색의 옅은 단계). 글자는 글자 색만 씁니다.
+// 값은 대화 탭이 턴이 끝날 때마다 턴 기록 · 맡긴 결과(chat/turnlog.js)로 골라 공유 값 chat.model-priority-auto 에 둡니다.
 // 설정 › 모델에서 축마다 고른 회사(chat.model-priority)는 그 축의 모든 등급에서 먼저 쓰고 "지정" 으로 보입니다.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -11,24 +15,119 @@ const OFF = "chat.turnlog-off";
 const COMPANY = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
 // 등급 이름입니다. Light · Medium 은 테마 · 추론 수준 번역과 겹쳐 "work" 를 붙인 글자로 씁니다.
 const TIER = { heavy: "Heavy work", medium: "Medium work", light: "Light work", lightest: "Lightest work" };
+const TIERS = ["heavy", "medium", "light", "lightest"];
 const AXIS = { agent: "Agent coding", code: "Code writing", image: "Image understanding", reason: "Reasoning" };
+// 칸 지도의 행 머리(짧은 축 이름)입니다.
+const AXIS_SHORT = { agent: "Agent", code: "Code", image: "Image", reason: "Reason" };
+// 칸의 판정 상태입니다(chat/turnlog.js 의 rank, 설정 › 모델과 같은 글자).
+const STATE = { explore: "Exploring", mine: "By your records", check: "Checking 2nd", pinned: "Pinned", only: "Only candidate" };
 // 탐색을 마치는 맡긴 결과 수입니다(chat/turnlog.js 의 MIN_DELEGATIONS 와 같음).
 const MIN_DELEGATIONS = 5;
 
-// 칸의 판정 상태입니다(chat/turnlog.js 의 rank, 설정 › 모델과 같은 글자).
-const STATE = { explore: "Exploring", mine: "By your records", check: "Checking 2nd", pinned: "Pinned", only: "Only candidate" };
-
 const pct = x => `${Math.round((x ?? 0) * 100)}%`;
+// 빈 칸 · 막대 바탕은 강조색의 옅은 단계입니다(테마 색은 #rrggbb 글자라 투명도를 붙임).
+const pale = t => `${t.accent}33`;
 
-// 후보 한 모델의 판정 근거 조각들입니다. 탐색 중이면 맡긴 결과 n/5, 탐색을 마쳤으면 받아들임 비율 · 건수, 턴 기록이 있으면 정상 비율입니다.
-// 조각마다 따로 그려야 번역표가 조각 단위로 맞습니다.
-function proof(m) {
-  const parts = m.delegations < MIN_DELEGATIONS ? [`${m.delegations}/${MIN_DELEGATIONS}`] : [`accepted ${pct(m.accepted)}`, `${m.delegations} delegated`];
-  if (m.judged) parts.push(`ok ${pct(m.reliable)}`);
-  return parts;
+// 칸 지도에 쓰는 짧은 모델 이름입니다(GPT-6.3 Astra → Astra, Claude Sonnet 5.5 → Sonnet).
+function short(m) {
+  const id = String(m.id ?? "");
+  const hit = id.match(/^claude-([a-z]+)-/) ?? id.match(/^gpt-[\d.]+-([a-z]+)/) ?? id.match(/^gemini-[\d.]+-(.+)$/);
+  const word = hit ? hit[1] : m.name ?? id;
+  return word.split("-").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 }
 
-export function modelsView(t) {
+// 한 칸의 탐색 진행입니다: 후보마다 5건까지 센 맡긴 결과 / 필요한 수. 탐색을 마친 칸(또는 견줄 필요가 없는 칸)은 다 찬 것으로 봅니다.
+function progress(tier) {
+  const need = tier.order.length > 1 ? tier.order.length * MIN_DELEGATIONS : 0;
+  const got = tier.order.reduce((a, m) => a + Math.min(m.delegations ?? 0, MIN_DELEGATIONS), 0);
+  return { need, got, ratio: tier.state === "explore" && need ? got / need : 1 };
+}
+
+// 비율 막대입니다. 바탕은 옅은 단계, 채운 부분은 강조색입니다.
+function bar(t, ratio, w, h = 6) {
+  const fill = Math.max(0, Math.min(1, ratio ?? 0));
+  return div().w(w).h(h).flex_none().rounded(h / 2).bg(pale(t))
+    .when(fill > 0, el => el.child(div().h(h).w(Math.max(h, Math.round(w * fill))).rounded(h / 2).bg(t.accent)));
+}
+
+// 맡긴 결과 n/5 를 다섯 칸으로 그립니다.
+function steps(t, n) {
+  return h_flex().gap(2).flex_none().children(Array.from({ length: MIN_DELEGATIONS }, (_, i) =>
+    div().w(8).h(6).rounded(2).bg(i < n ? t.accent : pale(t))));
+}
+
+// 맨 위 요약입니다: 전체 탐색 진행 막대 · 숫자, 탐색을 마친 칸 수, 내 기록.
+function overview(t, auto, width) {
+  const cells = auto.axes.flatMap(a => a.tiers.map(progress)).filter(p => p.need);
+  const need = cells.reduce((a, p) => a + p.need, 0), got = cells.reduce((a, p) => a + p.got, 0);
+  const settled = auto.axes.flatMap(a => a.tiers).filter(x => x.order.length > 1 && x.state !== "explore").length;
+  return v_flex().flex_none().mx(10).mb(8).px(10).py(8).gap(6).rounded(7).bg(t.raised)
+    .child(h_flex().items_center().justify_between()
+      .child(div().text_size(12).font_medium().text_color(t.foreground).child("Exploration"))
+      .child(div().text_size(12).text_color(t.muted).child(`${got}/${need}`)))
+    .child(bar(t, need ? got / need : 1, Math.max(40, width - 40), 6))
+    .child(h_flex().gap(8).text_size(11).text_color(t.dim)
+      .child(div().child(`Explored ${settled}/${cells.length}`))
+      .child(div().child(`${auto.turns} turns`))
+      .child(div().child(`${auto.delegations} delegated`)));
+}
+
+// 칸 지도입니다. 행은 축, 열은 등급이고, 칸마다 다음 모델의 짧은 이름과 진행 막대입니다. 행을 누르면 그 축을 아래에 펼칩니다.
+function grid(t, auto, selected, view, width) {
+  const head = 52, gap = 4;
+  const cellW = Math.max(40, Math.floor((width - 20 - 12 - head - gap * 4) / 4));
+  const header = h_flex().gap(gap).text_size(10).text_color(t.dim)
+    .child(div().w(head).flex_none())
+    .children(TIERS.map(id => div().w(cellW).flex_none().truncate().child(TIER[id])));
+  const rows = auto.axes.map(a => {
+    const on = a.id === selected;
+    return h_flex().id(`models-row-${a.id}`).gap(gap).items_center().rounded(5).py(3)
+      .when(on, el => el.bg(t.selected)).cursor_pointer().hover(s => s.bg(on ? t.selected : t.hover))
+      .on_click((_e, cx) => { view.modelsAxis = a.id; cx.notify(); })
+      .child(div().w(head).flex_none().pl(4).truncate().text_size(11).text_color(on ? t.foreground : t.muted).child(AXIS_SHORT[a.id]))
+      .children(TIERS.map(id => {
+        const tier = a.tiers.find(x => x.id === id);
+        const next = tier?.order[0];
+        if (!next) return div().w(cellW).flex_none();
+        const p = progress(tier);
+        return v_flex().w(cellW).flex_none().gap(3)
+          .child(div().truncate().text_size(11).text_color(tier.state === "explore" ? t.muted : t.foreground)
+            .when(tier.state !== "explore", el => el.font_medium()).child(short(next)))
+          .child(bar(t, p.ratio, cellW - 6, 3));
+      }));
+  });
+  return v_flex().flex_none().mx(10).mb(8).px(6).py(6).gap(2).rounded(7).bg(t.raised).child(header).children(rows);
+}
+
+// 고른 축의 자세한 칸들입니다. 등급마다 상태 한 줄, 후보마다 이름 · 진행(다섯 칸 또는 받아들임 비율 막대) · 숫자 한 줄입니다.
+function detail(t, a) {
+  const tiers = a.tiers.filter(x => x.order.length);
+  const rows = tiers.map(tier => {
+    const [next] = tier.order;
+    return v_flex().gap(3)
+      .child(h_flex().gap(6).items_center().text_size(11)
+        .child(div().flex_none().text_color(t.muted).child(TIER[tier.id]))
+        .child(div().flex_none().text_color(tier.state === "pinned" ? t.accent : t.dim).child(STATE[tier.state] ?? tier.state)))
+      .children(tier.order.map(m => {
+        const explored = (m.delegations ?? 0) >= MIN_DELEGATIONS;
+        return h_flex().gap(6).items_center().text_size(12)
+          .child(div().size(5).flex_none().rounded_full().when(m === next, el => el.bg(t.accent)))
+          .child(div().flex_1().min_w(0).truncate().text_color(m === next ? t.foreground : t.muted).when(m === next, el => el.font_medium()).child(m.name))
+          .when(Boolean(m.shifted), el => el.child(div().flex_none().text_size(10).text_color(t.blocked).child("Changed lately")))
+          .child(explored ? bar(t, m.accepted, 46, 6) : steps(t, m.delegations ?? 0))
+          .child(div().w(30).flex_none().text_size(11).text_color(t.dim).child(explored ? pct(m.accepted) : `${m.delegations ?? 0}/${MIN_DELEGATIONS}`));
+      }));
+  });
+  return v_flex().flex_none().gap(8).px(10).py(8).rounded(7).bg(t.raised)
+    .child(h_flex().items_center().justify_between().text_size(12).font_medium()
+      .child(div().text_color(t.foreground).child(AXIS[a.id] ?? a.name))
+      .child(div().text_size(11).text_color(t.dim).child(`${pct(a.share)} of turns`)))
+    .when(Boolean(a.pinned), el => el.child(div().text_size(11).text_color(t.accent).child(`Pinned: ${COMPANY[a.pinned] ?? a.pinned}`)))
+    .children(rows.length ? rows : [div().text_size(11).text_color(t.dim).child("No usable model")]);
+}
+
+// view: 고른 축(modelsAxis)을 두는 왼쪽 메뉴 화면, width: 왼쪽 메뉴 폭.
+export function modelsView(t, view = {}, width = 300) {
   const auto = shared(AUTO);
   const error = shared(ERROR);
   const head = h_flex().h(28).flex_none().px(12).items_center().justify_between().text_size(11.5).text_color(t.dim)
@@ -39,40 +138,17 @@ export function modelsView(t) {
     return v_flex().size_full().min_h(0).text_size(12.5).child(head)
       .child(div().px(14).py(4).text_size(12).text_color(t.dim).child("Open a chat tab to rank models. Rankings update as you use them."));
   }
-  const cells = auto.axes.flatMap(a => a.tiers.filter(x => x.order.length > 1));
-  const settled = cells.filter(x => x.state !== "explore").length;
-  const intro = auto.turns || auto.delegations
-    ? `Your records: ${auto.turns} turns, ${auto.delegations} delegated since ${auto.since ?? ""}`
-    : "No records yet: exploring each model in turn";
+  // 고른 축이 없으면 내 턴이 가장 많은 축을 펼칩니다.
+  const busiest = [...auto.axes].sort((a, b) => (b.share ?? 0) - (a.share ?? 0))[0];
+  const selected = auto.axes.find(a => a.id === view.modelsAxis) ?? busiest;
   return v_flex().size_full().min_h(0).text_size(12.5)
     .child(head)
-    .child(div().flex_none().px(14).pb(2).text_size(11).text_color(t.dim).child(intro))
-    .child(div().flex_none().px(14).pb(4).text_size(11).text_color(t.dim).child(`Explored ${settled}/${cells.length}`))
     .when(Boolean(shared(OFF)), el => el.child(div().flex_none().px(14).pb(4).text_size(11).text_color(t.blocked).child("Turn records are off")))
     .when(Boolean(error), el => el.child(div().flex_none().px(14).pb(4).text_size(11).text_color(t.blocked).child(`Could not save a turn record: ${error.message}`)))
     .when(Boolean(auto.stale), el => el.child(div().flex_none().px(14).pb(4).text_size(11).text_color(t.blocked)
       .child("Public benchmarks are over 60 days old. Check them again.")))
-    .child(v_flex().id("sheet-models").flex_1().min_h(0).px(10).gap(10).overflow_y_scrollbar().mode("hover").children(auto.axes.map(a => {
-      const tiers = a.tiers.filter(x => x.order.length);
-      // 칸마다 등급 · 판정 상태 한 줄, 그 아래 후보마다 이름과 근거 한 줄입니다. 점이 붙은 첫 후보가 다음에 맡길 모델입니다.
-      const rows = tiers.map(tier => {
-        const [next] = tier.order;
-        const color = tier.state === "explore" || tier.state === "check" ? t.working : tier.state === "pinned" ? t.accent : t.dim;
-        return v_flex().gap(2).text_size(12)
-          .child(h_flex().gap(6).items_center()
-            .child(div().flex_none().text_size(11).text_color(t.dim).child(TIER[tier.id]))
-            .child(div().flex_none().text_size(10).text_color(color).child(STATE[tier.state] ?? tier.state)))
-          .children(tier.order.map(m => h_flex().pl(4).gap(5).items_center().overflow_hidden()
-            .child(div().size(5).flex_none().rounded_full().when(m === next, el => el.bg(t.accent)))
-            .child(div().min_w(0).truncate().text_color(m === next ? t.foreground : t.dim).when(m === next, el => el.font_medium()).child(m.name))
-            .children(proof(m).map(p => div().flex_none().text_size(11).text_color(t.dim).child(p)))
-            .when(Boolean(m.shifted), el => el.child(div().flex_none().text_size(10).text_color(t.blocked).child("Changed lately")))));
-      });
-      return v_flex().flex_none().gap(6).px(6).py(6).rounded(7).bg(t.raised)
-        .child(h_flex().items_center().justify_between().text_size(12).font_medium()
-          .child(div().text_color(t.foreground).child(AXIS[a.id] ?? a.name))
-          .child(div().text_size(11).text_color(t.dim).child(`${pct(a.share)} of turns`)))
-        .when(Boolean(a.pinned), el => el.child(div().text_size(11).text_color(t.accent).child(`Pinned: ${COMPANY[a.pinned] ?? a.pinned}`)))
-        .children(rows.length ? rows : [div().text_size(11).text_color(t.dim).child("No usable model")]);
-    })));
+    .child(v_flex().id("sheet-models").flex_1().min_h(0).overflow_y_scrollbar().mode("hover")
+      .child(overview(t, auto, width))
+      .child(grid(t, auto, selected.id, view, width))
+      .child(div().flex_none().mx(10).mb(10).child(detail(t, selected))));
 }

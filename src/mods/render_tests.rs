@@ -727,15 +727,16 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
     let mut values = fixture(true, json!({"part":"models"}), updates("current", "current"));
     values.insert("checking".into(), json!(true));
     let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, Some(auto)).unwrap();
-    for text in ["GPT-6.1 Terra", "Exploring", "2/5", "ok 95%", "Changed lately", "Pinned: Claude", "Claude Sonnet 5.5", "accepted 80%", "5 delegated",
-        "Explored 0/1", "No usable model", "Public benchmarks are over 60 days old", "Could not save a turn record: disk full"] {
+    // 전체 탐색 진행(7/10) · 칸 지도(행 머리 · 짧은 이름) · 많이 쓴 축(에이전트 코딩)의 후보별 진행이 보입니다.
+    for text in ["Exploration", "7/10", "Explored 0/1", "models-row-agent", "Terra", "GPT-6.1 Terra", "Exploring", "2/5", "Changed lately", "Pinned: Claude",
+        "Claude Sonnet 5.5", "80%", "Public benchmarks are over 60 days old", "Could not save a turn record: disk full"] {
         assert!(tree.contains(text), "{text}: {tree}");
     }
     let settings = format!("{auto} this.selectSection(\"models\", cx);");
     let tree = describe(cx, &staged, "frame/settings", true, json!({"section":"models"}), updates("current", "current"), Some(&settings)).unwrap();
     assert!(tree.contains("st-turnlog") && tree.contains("Keep turn records"), "{tree}");
     // 칸마다 판정 상태(탐색 중 · 다음 모델 · 맡긴 결과 n/5)와 탐색을 마친 칸 수가 보입니다.
-    for text in ["st-model-agent-light", "Exploring", "Next", "2/5", "0/1", "Use first"] {
+    for text in ["st-model-agent-light", "Exploration", "7/10", "Exploring", "Next", "2/5", "0/1", "Use first", "5 delegated", "ok 95%"] {
         assert!(tree.contains(text), "{text}: {tree}");
     }
     assert!(tree.contains("st-model-agent") && tree.contains("Model priority"), "{tree}");

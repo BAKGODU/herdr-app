@@ -454,8 +454,8 @@ export default class SheetSide extends View {
         return this.switcher(t, narrow, window()?.platform === "macos", width, root);
       case "foot": return this.footer(t, narrow);
       case "activity": return this.activityList(t, root, cx);
-      // HERDR 한국어 판: 모델 탭입니다(축별 모델 순위 · 근거 · 내 사용 비중, models.js).
-      case "models": return modelsView(t);
+      // HERDR 한국어 판: 모델 탭입니다(탐색 진행 · 축 × 등급 칸 지도 · 고른 축의 후보별 진행, models.js). 고른 축은 이 화면의 modelsAxis 에 둡니다.
+      case "models": return modelsView(t, this, width);
       case "agents":
         this.node = partNode(root, "agents");
         return this.agents ? this.agentList(t, narrow, root) : div().size_full();

@@ -1518,7 +1518,6 @@
     "Lightest work": "제일 가벼움",
     "Exploring": "탐색 중",
     "Checking 2nd": "2위 확인",
-    "No records yet: exploring each model in turn": "아직 기록이 없어 모델마다 돌아가며 맡깁니다",
     "Turn records are off": "턴 기록이 꺼져 있습니다",
     "By your records": "내 기록으로 고름",
     "Only candidate": "후보 하나",
@@ -1526,7 +1525,10 @@
     "Each model gets 5 delegated results per axis and tier, then the one whose results were accepted most goes first. Every tenth goes to the runner-up.": "축 · 등급마다 모델별로 맡긴 결과가 5건이 될 때까지 돌아가며 맡기고, 그 뒤에는 결과를 가장 많이 받아들인 모델을 먼저 씁니다. 10번에 한 번은 2위에 맡깁니다.",
     "Your records": "내 기록",
     "None yet": "아직 없음",
-    "Use first": "먼저 쓸 회사"
+    "Use first": "먼저 쓸 회사",
+    "Image": "그림",
+    "Reason": "추론",
+    "Exploration": "탐색 진행"
   },
   "pieces": {
     "left": "왼쪽",
@@ -1905,7 +1907,6 @@
     "{} of turns": "턴의 {}",
     "{} delegated": "맡긴 결과 {}건",
     "accepted {}": "받아들임 {}",
-    "Your records: {} turns, {} delegated since {}": "내 기록: 턴 {}건 · 맡긴 결과 {}건({} 부터)",
     "Could not save a turn record: {}": "턴 기록을 저장하지 못했습니다: {}",
     "Pinned: {}": "지정: {}",
     "Since {}": "{} 부터",
