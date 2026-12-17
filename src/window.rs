@@ -518,6 +518,8 @@ pub struct AppWindow {
     pane_drag: Option<pane_drag::PaneDrag>,
     /// HERDR 한국어 판: 끄는 동안 창 머리(그룹 탭 줄)가 알려 준 놓을 자리입니다: (그룹 탭 창, 그 뒤인지).
     pane_drop_at: Option<(String, bool)>,
+    /// HERDR 한국어 판: 끄는 동안 맨 위 탭 줄의 `새 탭으로` 칸이 놓을 자리로 알렸는지입니다. 놓으면 그 창을 떼어 새 탭으로 엽니다.
+    pane_drop_new: bool,
     /// HERDR 한국어 판: 맨 위 탭 줄이 그리는 칸 자리(`lift_spans`)를 마지막으로 알린 값과, 칸 자리가 바뀌면 한 번 더 그릴지입니다.
     lift_seen: Vec<(String, f32, f32)>,
     lift_watch: std::rc::Rc<std::cell::Cell<bool>>,
@@ -672,6 +674,7 @@ impl AppWindow {
             float_drag: None,
             pane_drag: None,
             pane_drop_at: None,
+            pane_drop_new: false,
             lift_seen: Vec::new(),
             lift_watch: Default::default(),
             pane_grip_hover: None,
@@ -4070,7 +4073,9 @@ impl AppWindow {
                 // HERDR 한국어 판: pane 이 없으면 알린 자리를 지웁니다(맨 위 탭 줄에서 포인터가 나갈 때).
                 let after = a.get("after").and_then(Value::as_bool).unwrap_or(true);
                 if self.pane_drag.is_some() {
-                    self.pane_drop_at = Self::owned(a, "pane").map(|pane| (pane, after));
+                    // new_tab 이면 그 창을 떼어 새 탭으로 엽니다(탭 줄의 `새 탭으로` 칸).
+                    self.pane_drop_new = a.get("new_tab").and_then(Value::as_bool).unwrap_or(false);
+                    self.pane_drop_at = if self.pane_drop_new { None } else { Self::owned(a, "pane").map(|pane| (pane, after)) };
                 }
             }
             "pane.zoom" => {
@@ -7758,6 +7763,65 @@ export default class Bar extends View {
         assert_eq!(weights(&view, cx), [2.0, 2.0], "a double click evens the two sides");
         // 탭 밖(바깥 틀)의 줄은 맞추지 않습니다.
         assert!(!view.update_in(cx, |this, window, cx| this.even_divider("test", 0, window, cx)));
+    }
+
+    // HERDR 한국어 판: 창을 끌어 탭 줄의 `새 탭으로` 칸(pane.drop_at 의 new_tab)에 놓으면 그 창만 담은 새 탭이 되고 그 탭이 보입니다.
+    #[test]
+    fn a_pane_dropped_on_the_new_tab_box_becomes_its_own_tab() {
+        in_own_process("tear_to_tab");
+    }
+
+    #[gpui::test]
+    fn tear_to_tab(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("tear_to_tab") { return; }
+        // 탭 줄 자리의 mod 입니다. 끄는 동안 포인터가 오면 `새 탭으로` 칸처럼 알립니다.
+        let bar = r#"
+import { View, div } from "gpui-kit";
+import { run, setShared } from "herdr";
+export default class Bar extends View {
+  render() {
+    return div().id("tear").w_full().h(30).on_mouse_move(() => { if (!this.told) { this.told = true; setShared("probe.tear", true); run("pane.drop_at", { new_tab: true }); } });
+  }
+}
+"#;
+        let layout = json!({"id":"test","type":"column","children":[
+            {"id":"bar","type":"block","size":{"px":30},"content":{"mod":"tear-probe"}},
+            {"id":"tabs","type":"block","content":{"tab":"active"}}
+        ]});
+        let (view, cx) = open_window(cx, "tear-probe", bar, layout);
+        cx.simulate_resize(gpui::size(gpui::px(400.), gpui::px(300.)));
+        view.update_in(cx, |this, window, cx| {
+            let mut tab = crate::model::Tab::new("c1", "one", "x1", "");
+            tab.root = serde_json::from_value(json!({"id":"split1","type":"row","children":[
+                {"id":"x1","type":"block","content":{"mod":"none"}},
+                {"id":"x2","type":"block","content":{"mod":"none"}}
+            ]})).unwrap();
+            this.model.add_space("s", "s", "/", tab);
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| { window.draw(cx).clear(cx); });
+        let panes_of = |view: &gpui::Entity<super::AppWindow>, cx: &mut gpui::VisualTestContext| view.update(cx, |this, _| {
+            let space = this.model.spaces.iter().find(|p| p.id == "s").unwrap();
+            (space.tabs.iter().map(|c| c.root.panes().into_iter().map(|n| n.id.clone()).collect::<Vec<_>>()).collect::<Vec<_>>(),
+             this.model.active_tab().map(|t| t.root.panes().into_iter().map(|n| n.id.clone()).collect::<Vec<_>>()))
+        });
+        assert_eq!(panes_of(&view, cx).0, [vec!["x1", "x2"]]);
+        // 시험 창은 코어가 없어 창 누르기가 먼저 빠지므로, 그룹 탭을 누를 때 부르는 함수로 끌기를 시작합니다.
+        // macOS 는 창 맨 위 28px 가 창을 끄는 띠라, 탭 줄 자리는 그 아래(28~58)입니다.
+        view.update_in(cx, |this, _, cx| this.pane_press("x1", gpui::point(gpui::px(100.), gpui::px(200.)), cx));
+        // 끌기 층은 포인터가 창 밖으로 나간 뒤 다시 그려야 걷히므로, 탭 줄 안에서 몇 번 더 움직입니다.
+        for y in [190., 150., 100., 60., 45., 43., 41.] {
+            cx.simulate_mouse_move(gpui::point(gpui::px(100.), gpui::px(y)), gpui::MouseButton::Left, gpui::Modifiers::default());
+            cx.run_until_parked();
+        }
+        assert_eq!(crate::mods::shared("probe.tear"), Some(json!(true)), "the bar sees the pointer while a pane is dragged");
+        cx.simulate_mouse_up(gpui::point(gpui::px(100.), gpui::px(43.)), gpui::MouseButton::Left, gpui::Modifiers::default());
+        cx.run_until_parked();
+        let (tabs, shown) = panes_of(&view, cx);
+        assert_eq!(tabs, [vec!["x2"], vec!["x1"]], "the pane leaves for a new tab right after its old one");
+        assert_eq!(shown, Some(vec!["x1".to_owned()]), "and that new tab is shown");
     }
 
     #[test]

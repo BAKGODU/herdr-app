@@ -823,9 +823,11 @@ The main ones:
   `pane.to_tab {pane?}` (moves the pane out of its tab into a new tab right after it, and
   shows it; fails for a tab's only pane), `pane.drag {pane?}` (a pane header's group tab press: dropped on another pane's header
   or middle, it joins that pane's group; on an edge, it moves beside that pane's group;
-  on an edge of its own pane, it leaves its group there), `pane.drop_at {pane?, after?}`
+  on an edge of its own pane, it leaves its group there), `pane.drop_at {pane?, after?, new_tab?}`
   (while dragging, the group tab the pointer is over and its side; released on a
-  header or the tab bar, the dragged pane or tab goes there; no pane forgets it),
+  header or the tab bar, the dragged pane or tab goes there; no pane forgets it;
+  `new_tab: true` makes a release outside the panes move the pane to a new tab, as
+  `pane.to_tab`),
   `pane.swap {pane?, direction | target}`, `pane.rename {pane?, name}` ("": unnamed
   again; `panes()[i].name`, kept with its tab), `pane.resize {direction, pane?, px?}` (moves
   the nearest border along that axis by px, default 40, as a drag would; a keyboard

@@ -211,6 +211,7 @@ impl AppWindow {
         // 창 밖에서는 맨 위 탭 줄이 알린 자리를 둡니다(탭 줄이 포인터가 나갈 때 지움).
         if !over_header && in_panes {
             self.pane_drop_at = None;
+            self.pane_drop_new = false;
         }
         // 끌기가 시작되면 mod 들이 panes() 의 dragging 을 보게 다시 알립니다.
         if started {
@@ -221,6 +222,7 @@ impl AppWindow {
 
     pub(super) fn cancel_pane_drag(&mut self, cx: &mut Context<Self>) {
         self.pane_drop_at = None;
+        self.pane_drop_new = false;
         if self.pane_drag.take().is_some_and(|d| d.moving) {
             self.publish(cx);
         }
@@ -230,12 +232,23 @@ impl AppWindow {
     fn pane_release(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let target = self.pane_target(at);
         let drop_at = self.pane_drop_at.take();
+        let drop_new = std::mem::take(&mut self.pane_drop_new);
         let Some(d) = self.pane_drag.take() else { return false };
         if d.moving {
             self.publish(cx);
         }
         // HERDR 한국어 판: 창 밖(맨 위 탭 줄의 그룹 탭)에 놓았으면 탭 줄이 알린 자리로 그룹 안 순서를 바꿉니다.
         let in_bar = d.moving && d.from_tab.is_none() && !d.over_header && !self.in_panes(at);
+        // HERDR 한국어 판: 탭 줄의 `새 탭으로` 칸에 놓았으면 그 창을 떼어 새 탭으로 열고 그 탭을 보입니다(pane.to_tab 과 같음).
+        if in_bar && drop_new {
+            if self.pane_movable(&d.pane) && self.model.pane_to_tab(&d.pane).is_some() {
+                self.model.focus_pane(&d.pane);
+                self.sync(window, cx);
+            }
+            cx.defer_in(window, |this, window, cx| this.restore_focus(window, cx));
+            cx.notify();
+            return true;
+        }
         if let Some((member, after)) = drop_at.clone().filter(|(p, _)| in_bar && self.model.tab_of(p).is_some_and(|tab| tab.id == d.tab)) {
             if member != d.pane && self.pane_movable(&d.pane) && self.model.join_group(&d.pane, &member, after) {
                 self.sync(window, cx);

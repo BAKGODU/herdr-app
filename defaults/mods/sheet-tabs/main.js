@@ -262,9 +262,19 @@ export default class Tabs extends View {
 
   // HERDR 한국어 판: 창을 끄는 동안 포인터 아래의 그룹 탭과 그 앞 · 뒤를 앱에 알립니다(pane.drop_at). 놓으면 그 자리로 옮깁니다.
   overPane(pane, after, cx) {
+    // `새 탭으로` 칸 위에서는 그 칸이 놓을 자리를 정합니다(그 칸 아래에 겹친 그룹 탭 줄이 덮어쓰지 않게).
+    if (this.overTear) return;
     if (this.paneDrop?.pane === pane && this.paneDrop.after === after) return;
     this.paneDrop = { pane, after };
     run("pane.drop_at", { pane, after });
+    cx.notify();
+  }
+
+  // HERDR 한국어 판: 창을 끄는 동안 `새 탭으로` 칸 위면 앱에 알립니다(pane.drop_at 의 new_tab). 놓으면 그 창을 떼어 새 탭으로 엽니다.
+  overNewTab(cx) {
+    if (this.paneDrop?.newTab) return;
+    this.paneDrop = { newTab: true };
+    run("pane.drop_at", { new_tab: true });
     cx.notify();
   }
 
@@ -290,6 +300,10 @@ export default class Tabs extends View {
     const current = alone ? members.find(o => o.shown) ?? members[0] : null;
     const paneDragging = allPanes.some(p => p.dragging);
     if (!paneDragging && this.paneDrop) this.paneDrop = null;
+    if (!paneDragging) this.overTear = false;
+    // HERDR 한국어 판: 끄는 창의 탭에 창이 둘 이상이면 탭 줄 오른쪽에 `새 탭으로` 칸을 둡니다(놓으면 그 창만 담은 새 탭).
+    const dragged = allPanes.find(p => p.dragging);
+    const canTear = Boolean(dragged) && allPanes.filter(p => p.tab === dragged.tab).length > 1;
     // HERDR 한국어 판: 나눈 탭에서 맨 위에 닿은 칸(panes() 의 lift)은 창 머리 대신 이 줄의 그 칸 자리에 그룹 탭을 그립니다.
     // lift 는 이 줄 기준 가로 자리(x, 폭)이고, 칸의 보이는 창에만 실립니다. 같은 그룹의 다른 창은 그 칸의 탭으로 같이 그립니다.
     const units = alone ? [] : allPanes.filter(p => p.tab === selected && p.lift).map(p => ({
@@ -544,6 +558,21 @@ export default class Tabs extends View {
             .child(current.branch ? `${folderOf(current.cwd)} · ${current.branch}` : folderOf(current.cwd))))))
       // HERDR 한국어 판: 나눈 탭의 칸 구간들입니다(그 칸의 자리에 겹쳐 그림).
       .children(units.map(segment).filter(Boolean))
+      // HERDR 한국어 판: 창을 끄는 동안만 보이는 `새 탭으로` 칸입니다. 칸 구간 위에 겹쳐 그려 포인터를 먼저 받습니다.
+      .when(canTear, el => {
+        const on = Boolean(this.paneDrop?.newTab);
+        const ink = on ? (t.solid_foreground ?? t.background) : t.muted;
+        return el.child(h_flex().id("tear-to-tab").absolute().bottom(0).h(TAB_HEIGHT).right(right + this.rightWidth + 6).items_center()
+          .on_hover((hovered, cx) => {
+            this.overTear = hovered;
+            if (!hovered && this.paneDrop?.newTab) this.leavePane(cx);
+          })
+          .on_mouse_move((_e, cx) => { cx.stop_propagation(); this.overTear = true; this.overNewTab(cx); })
+          .child(h_flex().h(TAB_HEIGHT - 9).px(10).gap(5).items_center().rounded(6).border_1().text_size(12)
+            .border_color(on ? t.accent : t.border).bg(on ? t.accent : t.background).text_color(ink)
+            .child(svg("mods/workspace-chrome/plus.svg").size(13).text_color(ink))
+            .child("To a new tab")));
+      })
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         .on_size_change(({ width }, cx) => {
           const w = width / settings().zoom;

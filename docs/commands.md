@@ -277,12 +277,13 @@ Start dragging a pane (default: the focused one), as a pane header's group tab d
 
 ## `pane.drop_at`
 
-While a pane or tab is being dragged, where it goes if released now: before or after (after true, the default) that group tab; no pane forgets the place. A pane header's group tabs, and the tab bar's when it shows a lone tab's group, call it as the pointer moves over them.
+While a pane or tab is being dragged, where it goes if released now: before or after (after true, the default) that group tab; no pane forgets the place. new_tab: true instead moves a dragged pane out to a new tab of its own when released outside the panes (as pane.to_tab). A pane header's group tabs, and the tab bar's when it shows a lone tab's group, call it as the pointer moves over them; the tab bar's drop-for-new-tab box calls it with new_tab.
 
 | Argument | Required |
 |---|---|
 | `pane` | no |
 | `after` | no |
+| `new_tab` | no |
 
 ## `pane.zoom`
 

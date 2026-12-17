@@ -560,6 +560,7 @@
     "Usage limit reached. The reset time is unknown, so it won't continue by itself.": "한도에 걸렸습니다. 초기화 시각을 몰라 자동으로 이어 하지 않습니다.",
     "Continue in terminal": "터미널에서 이어 하기",
     "Open in new tab": "새 탭으로 열기",
+    "To a new tab": "새 탭으로",
     "Compact view": "간략히 보기",
     "Full view": "자세히 보기",
     "Keep awake: while agents work": "잠자기 막기: 에이전트가 일하는 동안",
