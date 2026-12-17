@@ -1,8 +1,9 @@
-// HERDR 한국어 판: 왼쪽 메뉴 모델 탭(props {part: "models"})입니다. 축 · 등급마다 다음에 맡길 모델과 탐색 진행을 그림으로 보입니다.
-// - 맨 위: 전체 탐색 진행 막대 · 백분율(채운 맡긴 결과 / 필요한 수, 탐색은 등급 단위)과 탐색을 마친 등급 수, 내 기록 건수
-// - 가운데: 축(행) × 등급(열) 칸 지도. 칸마다 다음 모델의 짧은 이름과 그 칸의 진행 막대입니다. 행을 누르면 그 축을 아래에 펼칩니다.
-// - 아래: 고른 축의 등급마다 후보 줄(이름 · 탐색 진행 칸(n/10) 또는 받아들임 비율 막대 · 숫자). 점이 붙은 후보가 다음에 맡길 모델입니다.
-// 색은 강조색 하나만 씁니다(찬 칸은 강조색, 빈 칸은 같은 색의 옅은 단계). 글자는 글자 색만 씁니다.
+// HERDR 한국어 판: 왼쪽 메뉴 모델 탭(props {part: "models"})입니다. 등급별 탐색 진행과 축 · 등급마다 다음에 맡길 모델을 그림으로 보입니다.
+// - 맨 위: 전체 탐색 진행 막대 · 백분율, 탐색을 마친 등급 수, 내 기록 건수, 결과가 적히지 않은 맡김 수
+// - 등급별 탐색: 등급(최상위 · 표준 · 경량 · 초경량)마다 맡길 일, 후보마다 맡긴 결과 진행(n/10) 또는 받아들임 비율 막대
+// - 칸 지도: 축(행) × 등급(열). 칸마다 다음 모델의 짧은 이름과 그 칸의 진행 막대입니다. 행을 누르면 그 축을 아래에 펼칩니다.
+// - 축별 판정: 고른 축에서 탐색을 마친 등급의 후보별 받아들임 비율(그 축 기록 또는 등급 전체 기록). 탐색 중인 등급은 등급별 탐색에만 보입니다.
+// 점이 붙은 후보가 다음에 맡길 모델입니다. 색은 강조색 하나만 씁니다(찬 칸은 강조색, 빈 칸은 같은 색의 옅은 단계). 글자는 글자 색만 씁니다.
 // 값은 대화 탭이 턴이 끝날 때마다 턴 기록 · 맡긴 결과(chat/turnlog.js)로 골라 공유 값 chat.model-priority-auto 에 둡니다.
 // 설정 › 모델에서 축마다 고른 회사(chat.model-priority)는 그 축의 모든 등급에서 먼저 쓰고 "지정" 으로 보입니다.
 import { div } from "gpui-kit";
@@ -13,8 +14,9 @@ const AUTO = "chat.model-priority-auto";
 const ERROR = "chat.turnlog-error";
 const OFF = "chat.turnlog-off";
 const COMPANY = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
-// 등급 이름입니다. Light · Medium 은 테마 · 추론 수준 번역과 겹쳐 "work" 를 붙인 글자로 씁니다.
-const TIER = { heavy: "Heavy work", medium: "Medium work", light: "Light work", lightest: "Lightest work" };
+// 등급 이름과 그 등급에 맡기는 일입니다(설정 › 모델과 같은 글자).
+const TIER = { heavy: "Top tier", medium: "Standard tier", light: "Light tier", lightest: "Mini tier" };
+const TIER_JOB = { heavy: "Hard calls", medium: "Everyday work", light: "Repetitive work", lightest: "Quick lookups" };
 const TIERS = ["heavy", "medium", "light", "lightest"];
 const AXIS = { agent: "Agent coding", code: "Code writing", image: "Image understanding", reason: "Reasoning" };
 // 칸 지도의 행 머리(짧은 축 이름)입니다.
@@ -57,7 +59,18 @@ function steps(t, n, per) {
     div().w(5).h(6).rounded(1).bg(i < n ? t.accent : pale(t))));
 }
 
-// 맨 위 요약입니다: 전체 탐색 진행 막대 · 숫자(탐색은 등급 단위), 탐색을 마친 등급 수, 내 기록.
+// 후보 한 줄입니다: 다음 모델 점 · 이름 · 진행(탐색 중이면 n/per 칸, 마쳤으면 받아들임 비율 막대) · 숫자.
+function candidate(t, m, next, exploring, per) {
+  const judged = !exploring && (m.delegations ?? 0) > 0;
+  return h_flex().gap(6).items_center().text_size(12)
+    .child(div().size(5).flex_none().rounded_full().when(next, el => el.bg(t.accent)))
+    .child(div().flex_1().min_w(0).truncate().text_color(next ? t.foreground : t.muted).when(next, el => el.font_medium()).child(m.name))
+    .when(Boolean(m.shifted), el => el.child(div().flex_none().text_size(10).text_color(t.blocked).child("Changed lately")))
+    .child(judged ? bar(t, m.accepted, 59, 6) : steps(t, Math.min(m.delegations ?? 0, per), per))
+    .child(div().w(34).flex_none().text_size(11).text_color(t.dim).child(judged ? pct(m.accepted) : `${m.delegations ?? 0}/${per}`));
+}
+
+// 맨 위 요약입니다: 전체 탐색 진행 막대 · 백분율(탐색은 등급 단위), 탐색을 마친 등급 수, 내 기록, 결과가 적히지 않은 맡김.
 function overview(t, auto, width) {
   const { need = 0, got = 0, settled = 0, total = 0 } = auto.explore ?? {};
   return v_flex().flex_none().mx(10).mb(8).px(10).py(8).gap(6).rounded(7).bg(t.raised)
@@ -68,7 +81,22 @@ function overview(t, auto, width) {
     .child(h_flex().gap(8).text_size(11).text_color(t.dim)
       .child(div().child(`Explored tiers ${settled}/${total}`))
       .child(div().child(`${auto.turns} turns`))
-      .child(div().child(`${auto.delegations} delegated`)));
+      .child(div().child(`${auto.delegations} delegated`)))
+    .when(Boolean(auto.unlogged), el => el.child(div().text_size(11).text_color(t.blocked).child(`${auto.unlogged} delegations have no result logged`)));
+}
+
+// 등급별 탐색입니다. 등급마다 이름 · 맡기는 일 · 상태 한 줄, 후보마다 진행 한 줄입니다.
+function tierCard(t, auto) {
+  const per = perOf(auto);
+  return v_flex().flex_none().mx(10).mb(8).px(10).py(8).gap(8).rounded(7).bg(t.raised)
+    .child(div().text_size(12).font_medium().text_color(t.foreground).child("By tier"))
+    .children((auto.tiers ?? []).map(tier => v_flex().gap(3)
+      .child(h_flex().gap(6).items_center().text_size(11)
+        .child(div().flex_none().text_color(t.foreground).child(TIER[tier.id]))
+        .child(div().flex_none().text_color(t.dim).child(TIER_JOB[tier.id]))
+        .child(div().flex_1())
+        .child(div().flex_none().text_color(t.dim).child(tier.exploring ? "Exploring" : tier.order.length > 1 ? "Explored" : "Only candidate")))
+      .children(tier.order.map(m => candidate(t, m, m.id === tier.next, tier.exploring, per)))));
 }
 
 // 칸 지도입니다. 행은 축, 열은 등급이고, 칸마다 다음 모델의 짧은 이름과 진행 막대입니다. 행을 누르면 그 축을 아래에 펼칩니다.
@@ -101,31 +129,23 @@ function grid(t, auto, selected, view, width) {
   return v_flex().flex_none().mx(10).mb(8).px(6).py(6).gap(2).rounded(7).bg(t.raised).child(header).children(rows);
 }
 
-// 고른 축의 자세한 칸들입니다. 등급마다 상태 한 줄, 후보마다 이름 · 진행(탐색 중이면 n/10 칸, 마쳤으면 받아들임 비율 막대) · 숫자 한 줄입니다.
+// 고른 축의 판정입니다. 탐색을 마친 등급만, 등급마다 상태 한 줄과 후보마다 받아들임 비율 한 줄입니다.
 function detail(t, a, per) {
-  const tiers = a.tiers.filter(x => x.order.length);
+  const tiers = a.tiers.filter(x => x.order.length && x.state !== "explore");
   const rows = tiers.map(tier => {
     const [next] = tier.order;
     return v_flex().gap(3)
       .child(h_flex().gap(6).items_center().text_size(11)
         .child(div().flex_none().text_color(t.muted).child(TIER[tier.id]))
         .child(div().flex_none().text_color(tier.state === "pinned" ? t.accent : t.dim).child(stateOf(tier))))
-      .children(tier.order.map(m => {
-        const explored = tier.state !== "explore" && (m.delegations ?? 0) > 0;
-        return h_flex().gap(6).items_center().text_size(12)
-          .child(div().size(5).flex_none().rounded_full().when(m === next, el => el.bg(t.accent)))
-          .child(div().flex_1().min_w(0).truncate().text_color(m === next ? t.foreground : t.muted).when(m === next, el => el.font_medium()).child(m.name))
-          .when(Boolean(m.shifted), el => el.child(div().flex_none().text_size(10).text_color(t.blocked).child("Changed lately")))
-          .child(explored ? bar(t, m.accepted, 59, 6) : steps(t, Math.min(m.delegations ?? 0, per), per))
-          .child(div().w(34).flex_none().text_size(11).text_color(t.dim).child(explored ? pct(m.accepted) : `${m.delegations ?? 0}/${per}`));
-      }));
+      .children(tier.order.map(m => candidate(t, m, m === next, false, per)));
   });
   return v_flex().flex_none().gap(8).px(10).py(8).rounded(7).bg(t.raised)
     .child(h_flex().items_center().justify_between().text_size(12).font_medium()
       .child(div().text_color(t.foreground).child(AXIS[a.id] ?? a.name))
       .child(div().text_size(11).text_color(t.dim).child(`${pct(a.share)} of turns`)))
     .when(Boolean(a.pinned), el => el.child(div().text_size(11).text_color(t.accent).child(`Pinned: ${COMPANY[a.pinned] ?? a.pinned}`)))
-    .children(rows.length ? rows : [div().text_size(11).text_color(t.dim).child("No usable model")]);
+    .children(rows.length ? rows : [div().text_size(11).text_color(t.dim).child("Axis judgments appear once a tier finishes exploring.")]);
 }
 
 // view: 고른 축(modelsAxis)을 두는 왼쪽 메뉴 화면, width: 왼쪽 메뉴 폭.
@@ -151,6 +171,7 @@ export function modelsView(t, view = {}, width = 300) {
       .child("Public benchmarks are over 60 days old. Check them again.")))
     .child(v_flex().id("sheet-models").flex_1().min_h(0).overflow_y_scrollbar().mode("hover")
       .child(overview(t, auto, width))
+      .when(Boolean(auto.tiers?.length), el => el.child(tierCard(t, auto)))
       .child(grid(t, auto, selected.id, view, width))
       .child(div().flex_none().mx(10).mb(10).child(detail(t, selected, perOf(auto)))));
 }

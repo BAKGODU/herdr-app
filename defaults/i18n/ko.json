@@ -1505,17 +1505,12 @@
     "Open a chat tab to rank models. Rankings update as you use them.": "대화 탭을 열면 모델 순위를 매깁니다. 쓸수록 순위가 바뀝니다.",
     "Public benchmarks are over 60 days old. Check them again.": "공개 벤치마크를 확인한 지 60일이 지났습니다. 다시 확인해 주세요.",
     "Changed lately": "최근 달라짐",
-    "No usable model": "쓸 수 있는 모델 없음",
     "No agents working": "작업 중인 에이전트 없음",
     "Turn records": "턴 기록",
     "Keep turn records": "턴 기록 남기기",
     "After each turn, save the model, tokens, time, how it ended and the kind of work (no questions or answers). Kept for 180 days.": "턴이 끝날 때마다 모델 · 토큰 · 걸린 시간 · 끝난 상태 · 일의 종류를 남깁니다(질문 · 답 글은 남기지 않음). 180일 동안 둡니다.",
     "Open a chat tab once. Herdr ranks models from public benchmarks and, as you use them, from your own records.": "대화 탭을 한 번 여세요. 공개 벤치마크로 순위를 매기고, 쓸수록 내 기록으로 매깁니다.",
     "Not available": "쓸 수 없음",
-    "Heavy work": "무거움",
-    "Medium work": "중간",
-    "Light work": "가벼움",
-    "Lightest work": "제일 가벼움",
     "Exploring": "탐색 중",
     "Checking 2nd": "2위 확인",
     "Turn records are off": "턴 기록이 꺼져 있습니다",
@@ -1526,10 +1521,23 @@
     "Image": "그림",
     "Reason": "추론",
     "Exploration": "탐색 진행",
-    "Each model gets 5 delegated results per tier, on any axis. Then each axis picks the model whose results were accepted most, using that axis's records once every model has 5 there and the whole tier's records until then. Every tenth goes to the runner-up.": "등급마다 모델별로 맡긴 결과가 축과 상관없이 5건이 될 때까지 돌아가며 맡깁니다. 그 뒤 축마다 결과를 가장 많이 받아들인 모델을 고르는데, 모든 모델이 그 축 결과 5건을 채우면 그 축 기록으로, 그 전에는 등급 전체 기록으로 봅니다. 10번에 한 번은 2위에 맡깁니다.",
     "Explored tiers": "탐색을 마친 등급",
     "By this axis": "이 축 기록으로 고름",
-    "By the whole tier": "등급 전체 기록으로 고름"
+    "By the whole tier": "등급 전체 기록으로 고름",
+    "Each model gets 10 delegated results per tier, on any axis. Then each axis picks the model whose results were accepted most, using that axis's records once every model has 5 there and the whole tier's records until then. Every tenth goes to the runner-up.": "등급마다 모델별로 맡긴 결과가 축과 상관없이 10건이 될 때까지 돌아가며 맡깁니다. 그 뒤 축마다 결과를 가장 많이 받아들인 모델을 고르는데, 모든 모델이 그 축 결과 5건을 채우면 그 축 기록으로, 그 전에는 등급 전체 기록으로 봅니다. 10번에 한 번은 2위에 맡깁니다.",
+    "Results not logged": "결과가 안 적힌 맡김",
+    "Delegations (hc run or the Agent tool) seen in turns without a logged result. Agents are reminded through the ranking file.": "턴 기록에 맡김(hc run · Agent 도구)은 있는데 맡긴 결과가 적히지 않은 수입니다. 에이전트에게는 순위 파일로 알립니다.",
+    "Axis judgments appear once a tier finishes exploring.": "등급 탐색을 마치면 축별 판정이 여기 나옵니다.",
+    "Top tier": "최상위",
+    "Standard tier": "표준",
+    "Light tier": "경량",
+    "Mini tier": "초경량",
+    "Hard calls": "어려운 판단",
+    "Everyday work": "일반 작업",
+    "Repetitive work": "반복 작업",
+    "Quick lookups": "단순 조회",
+    "By tier": "등급별 탐색",
+    "Explored": "탐색 끝"
   },
   "pieces": {
     "left": "왼쪽",
@@ -1911,6 +1919,7 @@
     "Could not save a turn record: {}": "턴 기록을 저장하지 못했습니다: {}",
     "Pinned: {}": "지정: {}",
     "Since {}": "{} 부터",
-    "Explored tiers {}/{}": "탐색을 마친 등급 {}/{}"
+    "Explored tiers {}/{}": "탐색을 마친 등급 {}/{}",
+    "{} delegations have no result logged": "결과가 안 적힌 맡김 {}건"
   }
 }

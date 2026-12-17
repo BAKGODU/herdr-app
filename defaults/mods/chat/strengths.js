@@ -7,21 +7,21 @@ const ANTHROPIC = "Anthropic 모델 안내(platform.claude.com/docs/en/about-cla
 const OPENAI = "OpenAI 모델 고르기 안내(developers.openai.com/api/docs/guides/model-selection) 2026-12-17 확인, 가격은 가격 페이지(developers.openai.com/api/docs/pricing)의 첫 표";
 const GOOGLE = "Google Cloud 모델 고르기 안내(docs.cloud.google.com/gemini/platform/models/gemini/choosing-a-model) 2026-12-17 확인";
 
-// 공식 자료에 적힌 강점입니다. tier 는 무거움 · 중간 · 가벼움 · 제일 가벼움 가운데 하나입니다.
+// 공식 자료에 적힌 강점입니다. tier 는 최상위 · 표준 · 경량 · 초경량 가운데 하나입니다.
 export const STRENGTHS = [
-  { kind: "claude", model: "fable", tier: "무거움", good: "가장 어려운 추론 · 오래 걸리는 에이전트 일", note: "추론 수준은 high 부터, 입력 · 출력 100만 토큰당 $8 · $40", source: ANTHROPIC },
-  { kind: "claude", model: "opus", tier: "중간", good: "기본 모델, 일상 · 복잡한 일 전반", note: "기본 추론 수준 medium, $4 · $20", source: ANTHROPIC },
-  { kind: "claude", model: "sonnet", tier: "가벼움", good: "일상 코딩 · 에이전트 일을 빠르게, 판단이 더 필요한 하위 작업", note: "에이전트 코딩은 medium 부터, $2 · $10", source: ANTHROPIC },
-  { kind: "claude", model: "haiku", tier: "제일 가벼움", good: "빠른 답, 읽기 위주의 하위 작업", note: "$0.10 · $0.50", source: ANTHROPIC },
-  { kind: "codex", model: "gpt-6.3-astra", tier: "무거움", good: "여러 서비스를 넘는 버그 추적, 목업으로 화면 만들기, 가설을 코드로 시험", note: "최대 24시간 이어 가는 추론(persistent), $8 · $40", source: OPENAI },
-  { kind: "codex", model: "gpt-6.2-sol", tier: "중간", good: "코드 쓰고 시험하기, 문서 초안, 여러 단계 작업", note: "대부분은 sol medium 부터 시작하라고 함, $2 · $10", source: OPENAI },
-  { kind: "codex", model: "gpt-6.1-terra", tier: "가벼움", good: "차트 · 스크린샷 같은 그림 해석, 데스크톱 앱 조작, 짧은 요약, 범위가 좁은 버그", note: "$1 · $5", source: OPENAI },
-  { kind: "codex", model: "gpt-6-luna", tier: "제일 가벼움", good: "작은 반복 일, 파일 작은 수정, 필드 뽑기, 분류", note: "$0.10 · $0.50", source: OPENAI },
-  { kind: "gemini", model: "gemini-4-carbon", tier: "무거움", good: "가장 어려운 장기 엔지니어링 · 금융 · 법률 · 과학 연구, 깊이가 속도보다 중요할 때", note: "기본 생각 수준 medium(low · high 도 됨)", source: GOOGLE },
-  { kind: "gemini", model: "gemini-4-neon", tier: "중간", good: "복잡한 코딩 · 분석 추론 · 에이전트 일, 응답이 빨라야 할 때. 복잡한 일은 여기서 시작", note: "기본 생각 수준 high(xhigh 까지), 입력 · 출력 $3 · $15", source: GOOGLE },
-  { kind: "gemini", model: "gemini-4-argon", tier: "중간", good: "깊은 추론을 지역 · 판 유지 조건으로 쓸 때", note: "", source: GOOGLE },
-  { kind: "gemini", model: "gemini-4-hydrogen", tier: "가벼움", good: "빠른 일상 코딩 · 도구 사용 · 하위 작업자", note: "$1.50 · $7.50(Artificial Analysis 표기)", source: GOOGLE },
-  { kind: "gemini", model: "gemini-3.5-flash-lite", tier: "제일 가벼움", good: "많은 양의 분류 · 라우팅 · 뽑기, 가벼운 하위 작업자", note: "", source: GOOGLE },
+  { kind: "claude", model: "fable", tier: "최상위", good: "가장 어려운 추론 · 오래 걸리는 에이전트 일", note: "추론 수준은 high 부터, 입력 · 출력 100만 토큰당 $8 · $40", source: ANTHROPIC },
+  { kind: "claude", model: "opus", tier: "표준", good: "기본 모델, 일상 · 복잡한 일 전반", note: "기본 추론 수준 medium, $4 · $20", source: ANTHROPIC },
+  { kind: "claude", model: "sonnet", tier: "경량", good: "일상 코딩 · 에이전트 일을 빠르게, 판단이 더 필요한 하위 작업", note: "에이전트 코딩은 medium 부터, $2 · $10", source: ANTHROPIC },
+  { kind: "claude", model: "haiku", tier: "초경량", good: "빠른 답, 읽기 위주의 하위 작업", note: "$0.10 · $0.50", source: ANTHROPIC },
+  { kind: "codex", model: "gpt-6.3-astra", tier: "최상위", good: "여러 서비스를 넘는 버그 추적, 목업으로 화면 만들기, 가설을 코드로 시험", note: "최대 24시간 이어 가는 추론(persistent), $8 · $40", source: OPENAI },
+  { kind: "codex", model: "gpt-6.2-sol", tier: "표준", good: "코드 쓰고 시험하기, 문서 초안, 여러 단계 작업", note: "대부분은 sol medium 부터 시작하라고 함, $2 · $10", source: OPENAI },
+  { kind: "codex", model: "gpt-6.1-terra", tier: "경량", good: "차트 · 스크린샷 같은 그림 해석, 데스크톱 앱 조작, 짧은 요약, 범위가 좁은 버그", note: "$1 · $5", source: OPENAI },
+  { kind: "codex", model: "gpt-6-luna", tier: "초경량", good: "작은 반복 일, 파일 작은 수정, 필드 뽑기, 분류", note: "$0.10 · $0.50", source: OPENAI },
+  { kind: "gemini", model: "gemini-4-carbon", tier: "최상위", good: "가장 어려운 장기 엔지니어링 · 금융 · 법률 · 과학 연구, 깊이가 속도보다 중요할 때", note: "기본 생각 수준 medium(low · high 도 됨)", source: GOOGLE },
+  { kind: "gemini", model: "gemini-4-neon", tier: "표준", good: "복잡한 코딩 · 분석 추론 · 에이전트 일, 응답이 빨라야 할 때. 복잡한 일은 여기서 시작", note: "기본 생각 수준 high(xhigh 까지), 입력 · 출력 $3 · $15", source: GOOGLE },
+  { kind: "gemini", model: "gemini-4-argon", tier: "표준", good: "깊은 추론을 지역 · 판 유지 조건으로 쓸 때", note: "", source: GOOGLE },
+  { kind: "gemini", model: "gemini-4-hydrogen", tier: "경량", good: "빠른 일상 코딩 · 도구 사용 · 하위 작업자", note: "$1.50 · $7.50(Artificial Analysis 표기)", source: GOOGLE },
+  { kind: "gemini", model: "gemini-3.5-flash-lite", tier: "초경량", good: "많은 양의 분류 · 라우팅 · 뽑기, 가벼운 하위 작업자", note: "", source: GOOGLE },
 ];
 
 // 독립 기관이 같은 시험으로 잰 수치입니다(Artificial Analysis, artificialanalysis.ai/models/<모델>, 2026-12-17 확인).
@@ -47,12 +47,12 @@ export const BENCH = [
 
 // 위 독립 수치와 회사 발표를 읽은 요약입니다. 수치가 바뀌면 같이 고칩니다.
 export const FINDINGS = [
-  "무거움: Fable 5.2(지능 65)와 GPT-6.3 Astra(64)가 거의 같고, 과제당 비용은 Astra 가 약 4분의 1입니다. 그림 · 여러 매체 업무는 Fable 이 조금 높습니다.",
-  "중간: 기본 추론(medium)에서는 GPT-6.2 Sol(52)이 Opus 5.5(48)보다 높고 과제당 비용은 약 10분의 1입니다. 출력 속도는 Opus 가 빠릅니다(113 대 67).",
+  "최상위: Fable 5.2(지능 65)와 GPT-6.3 Astra(64)가 거의 같고, 과제당 비용은 Astra 가 약 4분의 1입니다. 그림 · 여러 매체 업무는 Fable 이 조금 높습니다.",
+  "표준: 기본 추론(medium)에서는 GPT-6.2 Sol(52)이 Opus 5.5(48)보다 높고 과제당 비용은 약 10분의 1입니다. 출력 속도는 Opus 가 빠릅니다(113 대 67).",
   "터미널 에이전트 코딩(Terminal-Bench 4.1)은 Gemini 4 Carbon(66.2%), Sonnet 5.5 · Gemini 4 Neon(65.2%)이 가장 높습니다. 나눠 맡기는 코딩 조각은 이 셋 가운데 쓸 수 있는 모델을 먼저 봅니다.",
   "그림 이해는 OpenAI 가 terra 를 권하지만 독립 수치로는 Gemini 4 Carbon(MMMU-Pro 89), Opus 5.5 · Astra · Gemini 4 Argon(88)이 terra(85)보다 높고, 과학 그림 추론(VIALS-AA)은 Sonnet 과 terra 가 같습니다(60). terra 의 장점은 싼 값입니다.",
   "Gemini 4: Google 은 Carbon 을 가장 어려운 일에 권하지만 지능 지수는 Neon(62, xhigh)이 Carbon(60)보다 높고 과제당 비용도 낮습니다($6.44 대 $7.76). Hydrogen 은 초당 195토큰으로 빠르고 지수 54(xhigh)로 Sonnet 5.5(55)와 비슷합니다.",
-  "제일 가벼움: Haiku 5.5 가 GPT-6 Luna 보다 지능(37 대 28) · 코딩(33.3% 대 12.6%) · 속도(255 대 148) 모두 높고, Luna 는 과제당 비용이 약 9분의 1입니다.",
+  "초경량: Haiku 5.5 가 GPT-6 Luna 보다 지능(37 대 28) · 코딩(33.3% 대 12.6%) · 속도(255 대 148) 모두 높고, Luna 는 과제당 비용이 약 9분의 1입니다.",
   "회사 발표(같은 조건이 아님): OpenAI 는 Terminal-Bench 4.1 에서 Astra 67.3%, Fable 5.2 · Opus 5.5 65.8% 라고 했고(openai.com/index/introducing-gpt-6-3-astra), Anthropic 은 OSWorld 2.1 일부 과제에서 Fable 5.2 89.3%, Opus 5.5 87.2% 라고 했습니다(anthropic.com/claude-fable-and-mythos-5-2).",
 ];
 

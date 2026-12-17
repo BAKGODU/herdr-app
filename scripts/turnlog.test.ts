@@ -202,7 +202,7 @@ test("the ranking file names the next model for each axis and tier with its reas
   const cands = api.candidatesOf(agents, [{ value: "gemini-4-neon" }]);
   const text = api.rankingText(api.rank(cands, api.summarize([], [], NOW), {}, NOW));
   expect(text).toContain("## 에이전트 코딩(내 턴의 0%)");
-  expect(text).toMatch(/- 가벼움: 다음 (Claude sonnet|Codex gpt-6\.1-terra) \[탐색 중 0\/10\]/);
+  expect(text).toMatch(/- 경량: 다음 (Claude sonnet|Codex gpt-6\.1-terra) \[탐색 중 0\/10\]/);
   expect(text).toContain("Gemini gemini-4-neon");
   expect(text).toContain("맡긴 결과 없음");
 });
@@ -216,7 +216,7 @@ test("exploration counts per tier across axes, then each axis cell judges by its
   ];
   const r = api.rank(cands, api.summarize([], dels, NOW), {}, NOW);
   const light = (axis: string) => r.axes.find((a: any) => a.id === axis).tiers.find((t: any) => t.id === "light");
-  // 가벼움 등급은 두 모델 모두 등급 전체 10건이라 탐색이 끝났고, 어느 축도 두 모델이 그 축 5건씩은 아니라 등급 기록으로 고릅니다.
+  // 경량 등급은 두 모델 모두 등급 전체 10건이라 탐색이 끝났고, 어느 축도 두 모델이 그 축 5건씩은 아니라 등급 기록으로 고릅니다.
   expect(light("agent")).toMatchObject({ state: "mine", basis: "tier" });
   expect(light("reason").order[0].delegations).toBe(10);
   expect(light("agent").order.find((m: any) => m.launch === "sonnet").axisDelegations).toBe(6);
@@ -231,4 +231,20 @@ test("an axis whose company is pinned is left out of exploration, and a tier lef
   const some = api.rank(cands, api.summarize([], [], NOW), { agent: "codex" }, NOW);
   expect(some.explore.need).toBe(80);
   expect(some.axes.find((a: any) => a.id === "agent").tiers[0].state).toBe("pinned");
+});
+
+test("delegations seen in turns but never logged are counted, and each tier shows its candidates with the next one when it is clear", () => {
+  const cands = api.candidatesOf(agents, null);
+  const withHc = { ...turn("claude-opus-5-5", "agent"), signals: { delegated: 3 } };
+  const dels = [del("codex", "gpt-6.1-terra", "agent", 1), del("codex", "gpt-6.2-sol", "reason", 1)];
+  const r = api.rank(cands, api.summarize([withHc, turn("claude-opus-5-5", "reason")], dels, NOW), {}, NOW);
+  // 턴 기록의 맡김 3번 가운데 결과가 적힌 것은 2건이라 1건이 빠졌습니다.
+  expect(r.delegatedTurns).toBe(3);
+  expect(r.unlogged).toBe(1);
+  expect(r.delegations).toBe(2);
+  const light = r.tiers.find((t: any) => t.id === "light");
+  expect(light.exploring).toBe(true);
+  // 경량은 Terra 1건 · Sonnet 0건이라 다음은 Sonnet, 최상위는 둘 다 0건이라 축마다 갈려 표시하지 않습니다.
+  expect(light.next).toBe("claude-sonnet-5-5");
+  expect(r.tiers.find((t: any) => t.id === "heavy").next).toBeNull();
 });

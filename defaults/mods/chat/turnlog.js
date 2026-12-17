@@ -32,10 +32,10 @@ export const AXES = [
 export const METRICS = { tb: "Terminal-Bench 4.1", fc: "FrontierCode", mmmu: "MMMU-Pro", vials: "VIALS", mka: "MKA", iq: "Intelligence index" };
 // 등급입니다. 모델의 등급은 strengths.js 의 STRENGTHS 에서 계열로 찾습니다(새 판도 같은 계열이면 같은 등급).
 export const TIERS = [
-  { id: "heavy", ko: "무거움" },
-  { id: "medium", ko: "중간" },
-  { id: "light", ko: "가벼움" },
-  { id: "lightest", ko: "제일 가벼움" },
+  { id: "heavy", ko: "최상위" },
+  { id: "medium", ko: "표준" },
+  { id: "light", ko: "경량" },
+  { id: "lightest", ko: "초경량" },
 ];
 // 턴이 끝난 상태입니다. 안정성에는 ok(되감지 않은 것)만 성공으로 세고, stopped(사용자가 멈춤)는 빼고, 나머지는 실패로 셉니다.
 // limit: 토큰 · 턴 · 사용량 한도, refused: 모델이 거절, error: 요청 · 턴 오류, exited: 프로세스가 끝남.
@@ -294,8 +294,16 @@ export function summarize(records, delegations = [], now = Date.now()) {
   for (const t of turns) if (familyOf(t.model).version) pool(t.kind, t.model).turns.push(t);
   for (const d of delegations) if (d && inWindow(d)) pool(d.kind, d.model).delegations.push(d);
   const overall = [...pooled.values()].map(g => statsOf(g, now));
-  const first = [...turns, ...dels].reduce((m, t) => Math.min(m, Date.parse(t.at) || m), Infinity);
-  return { at: now, turns: turns.length, delegations: dels.length, since: Number.isFinite(first) ? new Date(first).toISOString().slice(0, 10) : null, axes, overall };
+  const counted = delegations.filter(d => d && inWindow(d));
+  // 턴 기록이 센 맡김(hc run · Agent 도구) 가운데 맡긴 결과가 적히지 않은 수입니다. 턴 기록이 있는 기간만 견줍니다.
+  const firstTurn = turns.reduce((m, t) => Math.min(m, Date.parse(t.at) || m), Infinity);
+  const delegatedTurns = turns.reduce((a, t) => a + (t.signals?.delegated ?? 0), 0);
+  const loggedSince = counted.filter(d => Date.parse(d.at) >= firstTurn - DAY).length;
+  const first = [...turns, ...counted].reduce((m, t) => Math.min(m, Date.parse(t.at) || m), Infinity);
+  return {
+    at: now, turns: turns.length, delegations: counted.length, since: Number.isFinite(first) ? new Date(first).toISOString().slice(0, 10) : null,
+    delegatedTurns, unlogged: Math.max(0, delegatedTurns - loggedSince), axes, overall,
+  };
 }
 
 const metricOf = (b, m) => (m === "iq" ? b?.iq?.[0] : b?.[m]);
@@ -406,6 +414,21 @@ export function rank(cands, summary, manual = {}, now = Date.now()) {
     });
     return { id: axis.id, name: axis.name, share: s?.share ?? 0, turns: s?.turns ?? 0, pinned, tiers };
   });
+  // 등급마다 후보와 그 등급(모든 축)의 맡긴 결과입니다. 왼쪽 메뉴 · 설정의 등급별 탐색에 씁니다.
+  // next 는 탐색 중이면 가장 적게 맡긴 모델(같은 수면 축마다 공개 수치로 갈려 표시하지 않음), 탐색을 마쳤으면 등급 기록으로 앞선 모델입니다.
+  const tierView = tierInfo.filter(ti => ti.pool.length).map(ti => {
+    const rows = ti.pool.map(c => ({ kind: c.kind, launch: c.launch, id: c.id, name: c.name, ...ti.stats.get(c) }));
+    let next = null;
+    if (ti.exploring) {
+      const least = Math.min(...rows.map(r => r.delegations));
+      const fewest = rows.filter(r => r.delegations === least);
+      next = fewest.length === 1 ? fewest[0].id : null;
+    } else if (rows.length > 1) {
+      const useCost = rows.every(r => r.cost != null);
+      next = [...rows].sort((a, b) => byMerit(a, b, useCost))[0].id;
+    }
+    return { id: ti.id, exploring: ti.exploring, needed: ti.needed, next, order: rows };
+  });
   const active = tierInfo.filter(ti => ti.needed);
   const explore = {
     need: active.reduce((a, ti) => a + ti.pool.length * EXPLORE_DELEGATIONS, 0),
@@ -414,7 +437,8 @@ export function rank(cands, summary, manual = {}, now = Date.now()) {
   };
   return {
     at: now, turns: summary?.turns ?? 0, delegations: summary?.delegations ?? 0, since: summary?.since ?? null,
-    stale: publicStale(now), checked: BENCH_CHECKED, explore, axes,
+    stale: publicStale(now), checked: BENCH_CHECKED, explore, delegatedTurns: summary?.delegatedTurns ?? 0, unlogged: summary?.unlogged ?? 0,
+    tiers: tierView, axes,
   };
 }
 

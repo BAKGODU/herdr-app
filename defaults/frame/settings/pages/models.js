@@ -1,4 +1,4 @@
-// HERDR 한국어 판: 설정 › 모델입니다. 성능 축마다 먼저 쓸 회사를 고르고, 축 · 등급마다 판정 상태(탐색 중인지, 누가 다음인지, 그 근거)를 보이며, 턴 기록을 켜고 끕니다.
+// HERDR 한국어 판: 설정 › 모델입니다. 등급별 탐색 진행을 보이고, 성능 축마다 먼저 쓸 회사를 고르며 탐색을 마친 등급의 축별 판정(누가 다음인지, 그 근거)을 보이고, 턴 기록을 켜고 끕니다.
 // 축 · 등급별 다음 모델은 대화 탭이 턴이 끝날 때마다 턴 기록 · 맡긴 결과(mods/chat/turnlog.js)로 골라 공유 값 chat.model-priority-auto 에 둡니다.
 // 여기서 고른 회사는 공유 값 chat.model-priority 에 { 축: "claude" | "codex" | "gemini" } 로 두고, 그 축의 모든 등급에서 그 회사 모델을 먼저 씁니다.
 // 대화 탭이 30초 안에 순위 파일(~/.config/herdr-core/model-ranking.md)에 반영합니다.
@@ -11,8 +11,9 @@ const MANUAL = "chat.model-priority";
 const OFF = "chat.turnlog-off";
 const COMPANY = [["claude", "Claude"], ["codex", "Codex"], ["gemini", "Gemini"]];
 const AXIS = { agent: "Agent coding", code: "Code writing", image: "Image understanding", reason: "Reasoning" };
-// 등급 이름입니다. Light · Medium 은 테마 · 추론 수준 번역과 겹쳐 "work" 를 붙인 글자로 씁니다(왼쪽 메뉴 모델 탭과 같음).
-const TIER = { heavy: "Heavy work", medium: "Medium work", light: "Light work", lightest: "Lightest work" };
+// 등급 이름과 그 등급에 맡기는 일입니다(왼쪽 메뉴 모델 탭과 같은 글자).
+const TIER = { heavy: "Top tier", medium: "Standard tier", light: "Light tier", lightest: "Mini tier" };
+const TIER_JOB = { heavy: "Hard calls", medium: "Everyday work", light: "Repetitive work", lightest: "Quick lookups" };
 // 칸의 판정 상태입니다(turnlog.js 의 rank). 기록으로 고른 칸은 그 축 기록인지 등급 전체 기록인지 나눕니다(왼쪽 메뉴 모델 탭과 같은 글자).
 const STATE = { explore: "Exploring", check: "Checking 2nd", pinned: "Pinned", only: "Only candidate" };
 const stateOf = tier => (tier.state === "mine" ? (tier.basis === "axis" ? "By this axis" : "By the whole tier") : STATE[tier.state] ?? tier.state);
@@ -40,12 +41,18 @@ export const modelsPage = {
     }
     const { need = 0, got = 0, settled = 0, total = 0 } = auto.explore ?? {};
     const summary = this.group(t, "Model priority", [
-      this.row(t, "Exploration", "Each model gets 5 delegated results per tier, on any axis. Then each axis picks the model whose results were accepted most, using that axis's records once every model has 5 there and the whole tier's records until then. Every tenth goes to the runner-up.",
+      this.row(t, "Exploration", "Each model gets 10 delegated results per tier, on any axis. Then each axis picks the model whose results were accepted most, using that axis's records once every model has 5 there and the whole tier's records until then. Every tenth goes to the runner-up.",
         h_flex().gap(10).items_center().child(this.meter(t, need ? got / need : 1, 140)).child(this.figure(t, pct(need ? got / need : 1)))),
       this.row(t, "Explored tiers", null, this.figure(t, `${settled}/${total}`)),
       this.row(t, "Your records", auto.since ? `Since ${auto.since}` : "None yet",
         h_flex().gap(6).text_size(12).text_color(t.muted).child(div().child(`${auto.turns} turns`)).child(div().child(`${auto.delegations} delegated`))),
+      auto.unlogged ? this.row(t, "Results not logged", "Delegations (hc run or the Agent tool) seen in turns without a logged result. Agents are reminded through the ranking file.",
+        this.figure(t, String(auto.unlogged))) : null,
     ]);
+    // 등급별 탐색입니다. 등급마다 이름 · 맡기는 일 · 상태와 후보별 진행(그 등급의 모든 축 기록)입니다.
+    const per = perOf(auto);
+    const tiers = this.group(t, "By tier", (auto.tiers ?? []).map(x => this.tierRow(t, `st-tier-${x.id}`, x.id,
+      x.exploring ? "Exploring" : x.order.length > 1 ? "Explored" : "Only candidate", t.muted, x.order, m => m.id === x.next, x.exploring, per)));
     // 고를 수 있는 회사는 순위에 모델이 하나라도 있는 회사이고, 이미 고른 회사가 빠졌으면 "쓸 수 없음" 으로 둡니다.
     const present = new Set(auto.axes.flatMap(a => a.tiers.flatMap(x => x.order.map(m => m.kind))));
     const axes = auto.axes.map(a => {
@@ -59,9 +66,13 @@ export const modelsPage = {
         setShared(MANUAL, Object.keys(all).length ? all : null);
         cx.notify();
       }));
-      return this.group(t, AXIS[a.id] ?? a.name, [choose, ...a.tiers.filter(x => x.order.length).map(x => this.tierRow(t, a.id, x, perOf(auto)))]);
+      // 축별 판정은 탐색을 마친 등급만 보입니다(탐색 중인 등급은 위 등급별 탐색에).
+      const judged = a.tiers.filter(x => x.order.length && x.state !== "explore");
+      return this.group(t, AXIS[a.id] ?? a.name, [choose, ...judged.map(x => this.tierRow(t, `st-model-${a.id}-${x.id}`, x.id, stateOf(x),
+        x.state === "pinned" ? t.accent : t.muted, x.order, m => m === x.order[0], false, per))],
+        judged.length ? null : "Axis judgments appear once a tier finishes exploring.");
     });
-    return v_flex().w_full().gap(26).child(summary).children(axes).child(records);
+    return v_flex().w_full().gap(26).child(summary).child(tiers).children(axes).child(records);
   },
 
   // 비율 막대입니다. 바탕은 옅은 단계, 채운 부분은 강조색입니다.
@@ -82,27 +93,27 @@ export const modelsPage = {
     return div().text_size(15).font_semibold().text_color(t.foreground).child(text);
   },
 
-  // 한 칸(축 · 등급)의 판정 상태 줄입니다. 왼쪽은 등급 · 상태, 오른쪽은 후보마다 이름 · 진행 · 숫자 한 줄이고, "다음" 표시가 붙은 후보가 다음에 맡길 모델입니다.
-  // 진행은 그 등급이 탐색 중이면 맡긴 결과 칸(n/10), 탐색을 마쳤으면 받아들임 비율 막대(건수)입니다. 턴 기록이 있으면 정상 비율을 덧붙입니다.
+  // 한 등급(또는 축 · 등급 칸)의 줄입니다. 왼쪽은 등급 이름 · 맡기는 일 · 상태, 오른쪽은 후보마다 이름 · 진행 · 숫자 한 줄이고, "다음" 표시가 붙은 후보가 다음에 맡길 모델입니다.
+  // 진행은 탐색 중이면 맡긴 결과 칸(n/10), 탐색을 마쳤으면 받아들임 비율 막대(건수)입니다. 턴 기록이 있으면 정상 비율을 덧붙입니다.
   // 조각마다 따로 그려야 번역표가 맞습니다.
-  tierRow(t, axis, tier, per) {
-    const [next] = tier.order;
-    const color = tier.state === "pinned" ? t.accent : t.muted;
+  tierRow(t, id, tierId, state, color, order, isNext, exploring, per) {
     const model = m => {
-      const explored = tier.state !== "explore" && (m.delegations ?? 0) > 0;
+      const next = isNext(m);
+      const judged = !exploring && (m.delegations ?? 0) > 0;
       return h_flex().gap(8).items_center()
-        .child(div().w(150).flex_none().truncate().text_color(m === next ? t.foreground : t.muted).when(m === next, el => el.font_medium()).child(m.name))
-        .child(explored ? this.meter(t, m.accepted, 69) : this.steps(t, Math.min(m.delegations ?? 0, per), per))
-        .child(div().w(40).flex_none().text_color(t.dim).child(explored ? pct(m.accepted) : `${m.delegations ?? 0}/${per}`))
-        .when(explored, el => el.child(div().flex_none().text_color(t.dim).child(`${m.delegations} delegated`)))
+        .child(div().w(150).flex_none().truncate().text_color(next ? t.foreground : t.muted).when(next, el => el.font_medium()).child(m.name))
+        .child(judged ? this.meter(t, m.accepted, 69) : this.steps(t, Math.min(m.delegations ?? 0, per), per))
+        .child(div().w(40).flex_none().text_color(t.dim).child(judged ? pct(m.accepted) : `${m.delegations ?? 0}/${per}`))
+        .when(judged, el => el.child(div().flex_none().text_color(t.dim).child(`${m.delegations} delegated`)))
         .when(Boolean(m.judged), el => el.child(div().flex_none().text_color(t.dim).child(`ok ${pct(m.reliable)}`)))
         .when(Boolean(m.shifted), el => el.child(div().flex_none().text_color(t.blocked).child("Changed lately")))
-        .when(m === next, el => el.child(this.pill(t, "Next", "accent")));
+        .when(next, el => el.child(this.pill(t, "Next", "accent")));
     };
-    return h_flex().id(`st-model-${axis}-${tier.id}`).w_full().min_h(40).px(14).py(8).gap(12).items_start()
-      .child(v_flex().w(96).flex_none().gap(2)
-        .child(div().text_size(12.5).font_medium().text_color(t.foreground).child(TIER[tier.id]))
-        .child(div().text_size(11).text_color(color).child(stateOf(tier))))
-      .child(v_flex().flex_1().min_w(0).gap(4).text_size(12).children(tier.order.map(model)));
+    return h_flex().id(id).w_full().min_h(40).px(14).py(8).gap(12).items_start()
+      .child(v_flex().w(110).flex_none().gap(2)
+        .child(div().text_size(12.5).font_medium().text_color(t.foreground).child(TIER[tierId]))
+        .child(div().text_size(11).text_color(t.dim).child(TIER_JOB[tierId]))
+        .child(div().text_size(11).text_color(color).child(state)))
+      .child(v_flex().flex_1().min_w(0).gap(4).text_size(12).children(order.map(model)));
   },
 };

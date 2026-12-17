@@ -26,8 +26,8 @@ test("evidence covers the models this computer lists, and the delegation log's t
     log: ["2026-12-17 | codex/gpt-6-luna/low | 목록 뽑기 | 받아들임 | 빠르고 맞음"],
   })("claude");
   expect(text).toContain("## 근거 있는 강점");
-  expect(text).toContain("Codex gpt-6.1-terra · 가벼움 · 차트 · 스크린샷 같은 그림 해석");
-  expect(text).toContain("Claude fable · 무거움");
+  expect(text).toContain("Codex gpt-6.1-terra · 경량 · 차트 · 스크린샷 같은 그림 해석");
+  expect(text).toContain("Claude fable · 최상위");
   expect(text).toContain("Codex gpt-6.1-terra: 번역");
   expect(text).toContain("- Claude sonnet: 지능 55(가장 높은 설정) · 31(medium), 과제당 $10.02, 초당 146토큰, 코딩 Terminal-Bench 4.1 65.2% · FrontierCode 41.9%, 그림 MMMU-Pro 없음 · VIALS 60% · MKA 52%");
   expect(text).toContain("터미널 에이전트 코딩(Terminal-Bench 4.1)은 Gemini 4 Carbon(66.2%), Sonnet 5.5 · Gemini 4 Neon(65.2%)이");
@@ -41,7 +41,7 @@ test("evidence covers the models this computer lists, and the delegation log's t
 
 test("models this computer doesn't list are left out", () => {
   const text = guide({ at: Date.now(), agents: [{ kind: "claude", plan: null, usage: [], models: ["opus"].map(model) }], log: [] })("claude");
-  expect(text).toContain("Claude opus · 중간");
+  expect(text).toContain("Claude opus · 표준");
   expect(text).not.toContain("gpt-6.1-terra");
   expect(text).not.toContain("최근 맡긴 결과");
   expect(text).not.toContain("Codex gpt-6-luna: 지능");
@@ -57,8 +57,8 @@ test("Gemini, whose model list can't be read, gets every Gemini model in the tab
     log: [],
   })("claude");
   expect(text).toContain("Gemini 는 모델 목록 · 사용량을 읽지 못해, 아래 표의 모델 이름으로 띄웁니다(-m <모델>).");
-  expect(text).toContain("Gemini gemini-4-neon · 중간 · 복잡한 코딩");
-  expect(text).toContain("Gemini gemini-3.5-flash-lite · 제일 가벼움");
+  expect(text).toContain("Gemini gemini-4-neon · 표준 · 복잡한 코딩");
+  expect(text).toContain("Gemini gemini-3.5-flash-lite · 초경량");
   expect(text).toContain("- Gemini gemini-4-carbon: 지능 60(가장 높은 설정) · 58(medium)");
   expect(text).not.toContain("gpt-6.1-terra");
 });
