@@ -3512,6 +3512,19 @@ impl Window {
         self.platform_window.set_native_titlebar_visibility(visible);
     }
 
+    /// HERDR: G14 moves the window so its top-left corner is at `origin`, in the same
+    /// coordinates `WindowOptions::window_bounds` takes when no display is given.
+    #[cfg(target_os = "macos")]
+    pub fn set_origin(&self, origin: Point<Pixels>) {
+        self.platform_window.set_origin(origin);
+    }
+
+    /// HERDR: G14 lets mouse events pass through the window to whatever is below it.
+    #[cfg(target_os = "macos")]
+    pub fn set_ignores_mouse_events(&self, ignores: bool) {
+        self.platform_window.set_ignores_mouse_events(ignores);
+    }
+
     /// Sets the application identifier.
     pub fn set_app_id(&mut self, app_id: &str) {
         self.platform_window.set_app_id(app_id);

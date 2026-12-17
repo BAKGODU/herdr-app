@@ -1434,6 +1434,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn set_traffic_light_position(&self, _position: Point<Pixels>) {}
     #[cfg(target_os = "macos")]
     fn set_native_titlebar_visibility(&self, _visible: bool) {}
+    // HERDR: G14 moves an open window (same coordinates as `WindowOptions::window_bounds`) and lets
+    // the pointer pass through it, for a drag preview window that follows the pointer.
+    #[cfg(target_os = "macos")]
+    fn set_origin(&self, _origin: Point<Pixels>) {}
+    #[cfg(target_os = "macos")]
+    fn set_ignores_mouse_events(&self, _ignores: bool) {}
     fn show_character_palette(&self) {}
     fn titlebar_double_click(&self, _is_resizable: bool, _is_minimizable: bool) {}
     fn on_move_tab_to_new_window(&self, _callback: Box<dyn FnMut()>) {}
