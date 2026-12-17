@@ -2,6 +2,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import { agents, checking, hc, keys, layout, openOverlay, props, run, setBadge, setShared, settings, shared, spaces, startProcess, stopProcess, theme, updates, window } from "herdr";
 import { activityUnread } from "./activity.js";
+import { modelsView } from "./models.js";
 import { tick as automationTick } from "./automations.js";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
@@ -9,7 +10,7 @@ import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
 // HERDR 한국어 판: 왼쪽 메뉴 탭 줄(props {part: "switch"})이 바꿔 보는 레이아웃 panel-body 의 칸과 이름입니다. 이 순서로 놓습니다.
-const TABS = { spaces: "Spaces", files: "Files", changes: "Changes", sessions: "Chats", activity: "Activity" };
+const TABS = { spaces: "Spaces", files: "Files", changes: "Changes", sessions: "Chats", activity: "Activity", models: "Models" };
 // 활동 피드(chat mod 의 logActivity 가 적음)와 마지막으로 본 시각입니다. 안 읽은 수를 활동 탭 이름 옆과 Dock 배지에 보입니다.
 const ACTIVITY = "chat.activity";
 const ACTIVITY_SEEN = "chat.activity-seen";
@@ -134,7 +135,8 @@ export default class SheetSide extends View {
   // "Agents 12": the window has no status row to count them. Grouped by space, no
   // "Needs you" group says how many need you, so the heading does.
   agentsTitle(t) {
-    const list = agents();
+    // HERDR 한국어 판: 상태 순 보기는 쉬는 에이전트를 빼고 보이므로(agents.js), 수도 보이는 것만 셉니다.
+    const list = groupedBySpace() ? agents() : agents().filter(a => a.pinned || a.status !== "idle");
     const needs = groupedBySpace() ? list.filter(a => a.status === "blocked").length : 0;
     return h_flex().gap(6).items_center().child("Agents")
       .when(list.length > 0, el => el.child(div().text_color(t.dim).opacity(0.8).child(String(list.length))))
@@ -452,6 +454,8 @@ export default class SheetSide extends View {
         return this.switcher(t, narrow, window()?.platform === "macos", width, root);
       case "foot": return this.footer(t, narrow);
       case "activity": return this.activityList(t, root, cx);
+      // HERDR 한국어 판: 모델 탭입니다(축별 모델 순위 · 근거 · 내 사용 비중, models.js).
+      case "models": return modelsView(t);
       case "agents":
         this.node = partNode(root, "agents");
         return this.agents ? this.agentList(t, narrow, root) : div().size_full();

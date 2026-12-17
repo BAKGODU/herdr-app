@@ -380,7 +380,11 @@ export class Claude {
         return;
       case "stream_event": return this.stream(m.event ?? {});
       case "assistant":
-        if (m.message?.model) this.activeModel = m.message.model;
+        if (m.message?.model) {
+          this.activeModel = m.message.model;
+          // HERDR 한국어 판: 턴 기록에 이 턴이 실제로 쓴 모델을 알립니다.
+          if (this.turning) this.ui.turnModel?.(m.message.model);
+        }
         return this.assistant(m.message ?? {}, m.uuid);
       case "user": return this.results(m.message ?? {}, m.tool_use_result);
       case "result": return this.finish(m);
@@ -476,7 +480,16 @@ export class Claude {
     if (total !== null) this.costTotal = total;
     const u = m.usage;
     const input = u ? (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) : undefined;
-    this.ui.done({ ms: m.duration_ms, input, output: u?.output_tokens, cost });
+    // HERDR 한국어 판: 턴 기록(turnlog.js)에 쓸 캐시 읽기 · 쓰기(5분 · 1시간 따로)와 끝난 상태를 같이 넘깁니다.
+    // 사용량 한도 · 최대 턴 수 · 예산으로 멈춘 턴은 limit, 그 밖의 실패는 error 입니다.
+    const failed = m.is_error || (m.subtype && m.subtype !== "success");
+    const limited = failed && (this.limitReset !== undefined || /^error_max_/.test(m.subtype ?? "") || looksLimited([m.result, ...(m.errors ?? [])].filter(Boolean).join("\n")));
+    const hour = u?.cache_creation?.ephemeral_1h_input_tokens;
+    this.ui.done({ ms: m.duration_ms, input, output: u?.output_tokens, cost,
+      uncached: u?.input_tokens, cacheRead: u?.cache_read_input_tokens,
+      cacheWrite: typeof hour === "number" ? Math.max(0, (u?.cache_creation_input_tokens ?? 0) - hour) : u?.cache_creation_input_tokens,
+      cacheWrite1h: hour,
+      end: stopped ? "stopped" : limited ? "limit" : failed ? "error" : "ok" });
     this.ui.relayed(this.saved());
     this.contextLater();
   }

@@ -33,8 +33,11 @@ export class Codex {
     this.effortLevel = null;
     this.configEffort = null;
     this.shownEffort = null;
-    // 이 턴 동안 받은 요청별 토큰(thread/tokenUsage/updated 의 last)을 더한 값입니다. 턴이 끝나면 비웁니다.
+    // 이 턴의 토큰입니다(thread/tokenUsage/updated 의 누계 차이, 아래 알림 처리). 턴이 끝나면 비웁니다.
     this.turnTokens = null;
+    this.turnBase = null;
+    // HERDR 한국어 판: 한도로 실패한 턴 id 입니다(턴 기록의 끝 상태 limit).
+    this.limitTurns = new Set();
     // 중계 소켓(또는 중계 없이 띄운 codex)의 id 입니다. writeProcess · readProcess 로 씁니다.
     this.pid = null;
     // 중계 터미널 { name, sock, kind } 와 그 주소(t7)입니다.
@@ -315,7 +318,8 @@ export class Codex {
       this.turn = r.turn?.id ?? this.turn;
     } catch (e) {
       this.ui.notice(String(e?.message ?? e), "error");
-      this.ui.done("");
+      // HERDR 한국어 판: 턴을 시작하지 못했습니다. 턴 기록에는 오류로 남깁니다.
+      this.ui.done({ end: "error" });
     }
   }
 
@@ -362,6 +366,8 @@ export class Codex {
       case "turn/started":
         this.turn = p.turn?.id ?? this.turn;
         this.turnTokens = null;
+        // HERDR 한국어 판: 턴 기록용 턴을 엽니다(보낸 글로 이미 열었으면 그대로, turn/steer 가 늦어 새 턴으로 보낸 글이면 그 글로 엶).
+        this.ui.working?.();
         this.spawned = false;
         this.turnStarted = Date.now();
         return;
@@ -398,16 +404,30 @@ export class Codex {
         return;
       }
       case "turn/completed": {
-        if (p.turn?.id && p.turn.id === this.closed) return;
+        // HERDR 한국어 판: 이미 끝낸 턴(하위 에이전트를 띄운 턴)의 진짜 끝이 실패 · 멈춤이면 턴 기록의 끝 상태를 고칩니다.
+        if (p.turn?.id && p.turn.id === this.closed) {
+          if (p.turn.status === "failed") this.ui.amendTurn?.(this.limitTurns.has(p.turn.id) ? "limit" : "error", p.turn.id);
+          else if (p.turn.status === "interrupted") this.ui.amendTurn?.("stopped", p.turn.id);
+          return;
+        }
         return this.completeTurn(p.turn ?? {});
       }
+      // HERDR 한국어 판: 이 턴을 다른 모델이 맡았습니다. 턴 기록에는 실제로 돈 모델을 남깁니다.
+      case "model/rerouted":
+        if (!this.turn || p.turnId === this.turn) this.ui.turnModel?.(p.toModel);
+        return;
       case "error":
         if (!p.willRetry) {
           const text = p.error?.message ?? "error";
           this.ui.notice(text, "error");
           // HERDR 한국어 판: 한도에 걸려 멈췄으면 초기화 시각(오류 글 · 마지막 한도 알림)을 화면에 넘깁니다(그 뒤 자동으로 이어 함).
           const info = JSON.stringify(p.error?.codexErrorInfo ?? "");
-          if (/usageLimit|rateLimit/i.test(info) || looksLimited(text)) this.ui.limited?.(limitResetFromText(text) ?? this.limitReset ?? null);
+          if (/usageLimit|rateLimit/i.test(info) || looksLimited(text)) {
+            // HERDR 한국어 판: 한도로 실패한 턴입니다. 턴마다 두어, 늦게 온 끝 알림도 그 턴의 값으로 봅니다.
+            const id = p.turnId ?? this.turn;
+            if (id) this.limitTurns.add(id);
+            this.ui.limited?.(limitResetFromText(text) ?? this.limitReset ?? null);
+          }
         }
         return;
       // 한도 알림입니다. 다 쓴 한도의 초기화 시각(초)을 기억합니다.
@@ -424,9 +444,19 @@ export class Codex {
       case "thread/tokenUsage/updated": {
         // 마지막 요청이 쓴 토큰(입력 + 출력)을 모델의 문맥 창에 견줍니다.
         const u = p.tokenUsage ?? {};
-        if (u.last) {
-          const sum = this.turnTokens ?? { input: 0, output: 0 };
-          this.turnTokens = { input: sum.input + (u.last.inputTokens ?? 0), output: sum.output + (u.last.outputTokens ?? 0) };
+        // HERDR 한국어 판: 턴 기록(turnlog.js)에 쓸 이 턴의 토큰입니다. 알림마다 last 를 더하면 같은 알림이 다시 오거나
+        // 앞 턴의 알림이 늦게 올 때 부풀어, 그 턴의 첫 알림에서 (누계 - 그 요청분)을 기준으로 잡고 마지막 누계와의 차이로 셉니다.
+        // 다른 턴(turnId)의 알림은 셈에서 뺍니다.
+        // 누계가 줄어든 알림(늦게 다시 온 앞 알림)은 건너뜁니다. 숫자가 없는 알림은 모름으로 둡니다.
+        const counted = x => typeof x?.inputTokens === "number" && typeof x?.outputTokens === "number" && typeof x?.totalTokens === "number";
+        if (counted(u.total) && counted(u.last) && p.turnId && (!this.turn || p.turnId === this.turn)) {
+          const keys = ["inputTokens", "cachedInputTokens", "cacheWriteInputTokens", "outputTokens", "reasoningOutputTokens"];
+          if (this.turnBase?.turn !== p.turnId) this.turnBase = { turn: p.turnId, top: 0, ...Object.fromEntries(keys.map(k => [k, (u.total[k] ?? 0) - (u.last[k] ?? 0)])) };
+          if (u.total.totalTokens >= this.turnBase.top) {
+            this.turnBase.top = u.total.totalTokens;
+            const d = k => Math.max(0, (u.total[k] ?? 0) - this.turnBase[k]);
+            this.turnTokens = { input: d("inputTokens"), cached: d("cachedInputTokens"), cacheWrite: d("cacheWriteInputTokens"), output: d("outputTokens"), reasoning: d("reasoningOutputTokens") };
+          }
         }
         const used = u.last?.totalTokens, max = u.modelContextWindow;
         if (typeof used === "number" && max) this.ui.context({ percent: Math.round(used / max * 100), used, max });
@@ -444,7 +474,12 @@ export class Codex {
     this.turn = null;
     this.spawned = false;
     // codex 는 금액을 알리지 않아 시간과 토큰만 적습니다.
-    this.ui.done({ ms: turn.durationMs, input: this.turnTokens?.input, output: this.turnTokens?.output });
+    const tk = this.turnTokens;
+    // HERDR 한국어 판: 입력 토큰은 캐시 읽기 · 쓰기를 포함한 수라, 캐시 안 된 입력은 그 둘을 뺀 값입니다.
+    this.ui.done({ ms: turn.durationMs, input: tk?.input, output: tk?.output,
+      uncached: tk ? Math.max(0, tk.input - tk.cached - tk.cacheWrite) : undefined, cacheRead: tk?.cached, cacheWrite: tk?.cacheWrite, reasoning: tk?.reasoning,
+      end: turn.status === "failed" ? (this.limitTurns.has(turn.id) ? "limit" : "error") : turn.status === "interrupted" ? "stopped" : "ok",
+      agentTurn: turn.id ?? this.closed ?? null });
     this.turnTokens = null;
   }
 
@@ -496,6 +531,8 @@ export class Codex {
       }
       case "commandExecution": {
         const t = this.entry(item.id, () => tool("Run", firstLine(unwrap(item.command)), fence(unwrap(item.command), "bash")));
+        // HERDR 한국어 판: Codex 가 나눠 알려 준 명령 종류(read · listFiles · search · unknown)입니다. 턴 기록이 읽기 명령을 가려내는 데 씁니다.
+        if (Array.isArray(item.commandActions)) t.actions = item.commandActions.map(a => a?.type).filter(Boolean);
         if (completed) {
           if (item.aggregatedOutput) t.output = item.aggregatedOutput;
           t.status = status(item.status, item.exitCode);

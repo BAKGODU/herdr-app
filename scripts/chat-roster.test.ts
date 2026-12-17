@@ -1,21 +1,22 @@
-// HERDR 한국어 판: 대화 탭 에이전트 안내(defaults/mods/chat/roster.js 의 hcGuide)가 근거 있는 강점(strengths.js)과
-// 맡긴 결과 기록을, 이 컴퓨터의 모델 목록에 있는 모델만 골라 넣는지 봅니다.
+// HERDR 한국어 판: 대화 탭 에이전트 안내(defaults/mods/chat/roster.js 의 hcGuide)가 근거 있는 강점(strengths.js)을
+// 이 컴퓨터의 모델 목록에 있는 모델만 골라 넣고, 맡긴 결과 기록의 글은 넣지 않고 순위 파일을 가리키는지 봅니다.
 import { test, expect } from "bun:test";
 import { readFile } from "node:fs/promises";
 
 const strip = (s: string) => s.replace(/^import [\s\S]*?;\n/gm, "").replace(/^export /gm, "");
 const strengths = strip(await readFile(new URL("../defaults/mods/chat/strengths.js", import.meta.url), "utf8"));
+const turnlog = strip(await readFile(new URL("../defaults/mods/chat/turnlog.js", import.meta.url), "utf8"));
 const roster = strip(await readFile(new URL("../defaults/mods/chat/roster.js", import.meta.url), "utf8"));
 
 function guide(value: unknown) {
   const stub = () => { throw new Error("not in this test"); };
-  return new Function("exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount",
-    `${strengths}\n${roster}; return hcGuide;`)(stub, stub, stub, () => value, stub, stub, stub, stub);
+  return new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount",
+    `${strengths}\n${turnlog}\n${roster}; return hcGuide;`)(stub, stub, stub, stub, stub, () => value, stub, stub, stub, stub);
 }
 
 const model = (value: string) => ({ value, description: value, efforts: [] });
 
-test("evidence covers the models this computer lists, with the delegation log", () => {
+test("evidence covers the models this computer lists, and the delegation log's text stays out", () => {
   const text = guide({
     at: Date.now(),
     agents: [
@@ -32,8 +33,9 @@ test("evidence covers the models this computer lists, with the delegation log", 
   expect(text).toContain("터미널 에이전트 코딩(Terminal-Bench 4.1)은 Gemini 4 Carbon(66.2%), Sonnet 5.5 · Gemini 4 Neon(65.2%)이");
   // Gemini 를 깔지 않은 컴퓨터에는 Gemini 모델 줄이 없습니다.
   expect(text).not.toContain("Gemini gemini-4-neon");
-  expect(text).toContain("모델 고르는 순서: 사용자가 정한 모델 > 할 일이 근거 있는 강점과 맞는 모델");
-  expect(text).toContain("- 2026-12-17 | codex/gpt-6-luna/low | 목록 뽑기 | 받아들임 | 빠르고 맞음");
+  expect(text).toContain("모델 고르는 순서: 사용자가 정한 모델 > 순위 파일(`~/.config/herdr-core/model-ranking.md`)에서 그 축 · 등급의 \"다음\" 모델 > 할 일이 근거 있는 강점과 맞는 모델");
+  expect(text).not.toContain("빠르고 맞음");
+  expect(text).toContain("`날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 받아들임 · 고쳐 씀 · 버림 | 한 줄 이유`");
   expect(text).toContain("~/.config/herdr-core/delegations.log");
 });
 

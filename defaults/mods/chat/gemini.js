@@ -2,10 +2,10 @@
 // 한 줄에 JSON-RPC 2.0 한 건입니다. 진행은 session/update 알림이고, 턴의 끝은 session/prompt 요청의 답(stopReason · usage)입니다.
 // 승인은 에이전트가 보내는 session/request_permission 요청에, 고른 선택지의 optionId 로 답합니다.
 // gemini 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
-import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec } from "herdr";
-import { fence, relative, firstLine, diff } from "./common.js";
+import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, setShared } from "herdr";
+import { fence, relative, firstLine, diff, looksLimited } from "./common.js";
 import { launch, connect, end, moving } from "./relay.js";
-import { hcGuide } from "./roster.js";
+import { hcGuide, GEMINI_MODELS } from "./roster.js";
 
 // hc 안내를 싣는 내장 자료(embedded resource)의 주소입니다. gemini 는 글에 @주소 를 남기고 내용을 질문 끝에 붙입니다.
 const GUIDE_URI = "herdr://hc-guide";
@@ -211,6 +211,8 @@ export class Gemini {
     if (models.length) {
       this.models = models.map(m => ({ value: m.modelId, label: m.name ?? m.modelId, description: m.description ?? "" }));
       this.model = r.models.currentModelId ?? this.models[0].value;
+      // HERDR 한국어 판: 이 계정에서 쓸 수 있는 Gemini 모델 목록을 둡니다. 다른 대화 탭이 맡길 후보로 씁니다(roster.js 의 candidatesOf).
+      setShared(GEMINI_MODELS, { at: Date.now(), models: this.models });
     }
     if (wantMode && wantMode !== this.mode && this.modes.some(m => m.value === wantMode)) await this.setMode(wantMode);
     if (wantModel && wantModel !== this.model && this.models.some(m => m.value === wantModel)) await this.setModel(wantModel);
@@ -310,21 +312,25 @@ export class Gemini {
       if (this.caps.promptCapabilities?.image) for (const i of images) prompt.push({ type: "image", mimeType: i.mediaType, data: i.data });
       else this.ui.notice("Gemini did not accept pictures", "dim");
     }
-    if (!prompt.length) return;
+    // HERDR 한국어 판: 보낼 것이 없으면(그림을 받지 않는 세션에 그림만) 작업 중으로 남지 않게 턴을 닫습니다.
+    if (!prompt.length) return this.ui.done("");
     try {
       if (this.pid === null) await this.start(cx, this.session);
       await this.ready;
       if (!this.session) await this.open(null);
-      if (!this.session) return this.ui.done("");
+      if (!this.session) return this.ui.done({ end: "error" });
       prompt.push(...this.guide());
       if (this.turning) {
         this.queue.push(prompt);
+        // HERDR 한국어 판: 이 글은 지금 턴이 끝난 뒤 새 턴으로 보냅니다. 턴 기록이 그 턴에 붙이게 알립니다.
+        this.ui.deferred?.();
         return;
       }
       await this.prompt(prompt);
     } catch (e) {
       this.ui.notice(String(e?.message ?? e), "error");
-      this.ui.done("");
+      // HERDR 한국어 판: 턴을 시작하지 못했습니다. 턴 기록에는 오류로 남깁니다.
+      this.ui.done({ end: "error" });
     }
   }
 
@@ -366,8 +372,17 @@ export class Gemini {
     else if (r?.stopReason === "max_tokens") this.ui.notice("Stopped at the token limit", "dim");
     // 출력 토큰에는 생각에 쓴 토큰(thoughtTokens)을 더합니다. gemini 는 금액을 알리지 않습니다.
     const u = r?.usage;
+    // HERDR 한국어 판: 턴 기록(turnlog.js)에는 캐시 안 된 입력(입력 토큰은 캐시 읽기를 포함함)과 끝난 상태를 넘깁니다.
+    // 토큰 · 턴 요청 한도로 멈춘 턴은 limit, 거절은 refused 입니다.
+    // 토큰 수가 없는 사용량(usage: {})은 모름으로 둡니다. 사용량 한도 오류는 limit 입니다.
+    const stop = r?.stopReason;
+    const counted = typeof u?.inputTokens === "number" && typeof u?.outputTokens === "number";
     this.ui.done({ ms: this.turnStarted ? Date.now() - this.turnStarted : undefined,
-      input: u ? u.inputTokens ?? 0 : undefined, output: u ? (u.outputTokens ?? 0) + (u.thoughtTokens ?? 0) : undefined });
+      input: counted ? u.inputTokens : undefined, output: counted ? u.outputTokens + (u.thoughtTokens ?? 0) : undefined,
+      uncached: counted ? Math.max(0, u.inputTokens - (u.cachedReadTokens ?? 0)) : undefined,
+      cacheRead: counted ? u.cachedReadTokens : undefined, reasoning: counted ? u.thoughtTokens : undefined,
+      end: error ? (looksLimited(String(error.message ?? error)) ? "limit" : "error")
+        : stop === "cancelled" ? "stopped" : stop === "refusal" ? "refused" : stop === "max_tokens" || stop === "max_turn_requests" ? "limit" : "ok" });
     const next = this.queue.shift();
     if (next) {
       this.ui.working();
@@ -378,13 +393,20 @@ export class Gemini {
   interrupt() {
     if (!this.session || !this.turning) return;
     this.queue = [];
+    // HERDR 한국어 판: 대기열에 넣은 글을 버렸습니다. 턴 기록에서도 그 글을 다음 턴에 붙이지 않게 알립니다.
+    this.ui.dropDeferred?.();
     this.notify("session/cancel", { sessionId: this.session });
   }
 
   async setModel(value) {
+    const before = this.model;
     this.model = value;
     if (this.session && this.pid !== null) {
-      await this.call("session/set_model", { sessionId: this.session, modelId: value }).catch(e => this.ui.notice(`model: ${e?.message ?? e}`, "error"));
+      // HERDR 한국어 판: 바꾸지 못했으면 원래 모델로 되돌립니다(턴 기록이 실제로 쓰는 모델을 남기게).
+      await this.call("session/set_model", { sessionId: this.session, modelId: value }).catch(e => {
+        this.model = before;
+        this.ui.notice(`model: ${e?.message ?? e}`, "error");
+      });
     }
     this.ui.relayed(this.saved());
   }
@@ -477,6 +499,8 @@ export class Gemini {
     if (u.title) t.target = firstLine(u.title);
     else if (!t.target && u.locations?.length) t.target = u.locations.map(l => relative(l.path, this.folder)).join(", ");
     if (u.rawInput && !t.detail) t.detail = fence(JSON.stringify(u.rawInput, null, 2), "json");
+    // HERDR 한국어 판: 셸 도구는 실제 명령을 따로 둡니다(detail 은 JSON). 턴 기록이 읽기 · 고치기 명령을 가려내는 데 씁니다.
+    if (typeof u.rawInput?.command === "string") t.command = u.rawInput.command;
     for (const c of u.content ?? []) {
       if (c.type === "diff") {
         const path = relative(c.path ?? "", this.folder);

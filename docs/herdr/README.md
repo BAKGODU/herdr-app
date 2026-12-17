@@ -56,8 +56,9 @@
 <br>
 
 - **왼쪽 메뉴**
-  - 탭 줄(스페이스 · 파일 · 대화 · 활동), 스페이스 정렬 · 고정 · 거르기, 활동 거르기, 잠자기 막기가 있습니다.
+  - 탭 줄(스페이스 · 파일 · 대화 · 활동 · 모델), 스페이스 정렬 · 고정 · 거르기, 활동 거르기, 잠자기 막기가 있습니다.
   - 코드는 `defaults/mods/sheet-side/` 입니다.
+  - 모델 탭(`defaults/mods/sheet-side/models.js`)은 턴 기록 · 맡긴 결과(`defaults/mods/chat/turnlog.js`)와 공개 벤치마크로 축 · 등급마다 다음 모델을 골라 보이고, 설정 › 모델(`defaults/frame/settings/pages/models.js`)에서 축마다 먼저 쓸 회사를 고릅니다.
 
 <br>
 

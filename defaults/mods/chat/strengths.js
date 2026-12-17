@@ -28,20 +28,21 @@ export const STRENGTHS = [
 // 지능은 지능 지수의 가장 높은 추론 설정과 medium, 과제 · 속도는 가장 높은 설정의 지능 지수 과제당 비용 · 초당 출력 토큰입니다.
 // 가장 높은 설정은 Claude · OpenAI 는 max, Gemini 는 Neon · Hydrogen xhigh, Carbon · Argon high 입니다(Astra 의 코딩은 persistent).
 // 코딩은 Terminal-Bench 4.1(터미널 에이전트 코딩) · FrontierCode-AA 2.0, 그림은 MMMU-Pro · VIALS-AA(과학 그림 추론) · MKA(여러 매체 업무)입니다.
-// Gemini 의 MMMU-Pro 는 medium 값입니다. 페이지에 없는 값은 null 입니다.
+// Gemini 의 MMMU-Pro 는 medium 값입니다. 페이지에 없는 값은 null 입니다. model 은 CLI 목록의 값(Claude 는 별칭), id 는 정확한 모델 id 입니다.
+export const BENCH_CHECKED = "2026-12-17";
 export const BENCH = [
-  { kind: "claude", model: "fable", iq: [65, 56], task: 26.54, speed: 108, tb: 61.6, fc: 48.8, mmmu: null, vials: 67, mka: 57 },
-  { kind: "claude", model: "opus", iq: [59, 48], task: 10.04, speed: 113, tb: 59.1, fc: 46.9, mmmu: 88, vials: 61, mka: 53 },
-  { kind: "claude", model: "sonnet", iq: [55, 31], task: 10.02, speed: 146, tb: 65.2, fc: 41.9, mmmu: null, vials: 60, mka: 52 },
-  { kind: "claude", model: "haiku", iq: [37, 25], task: 1.87, speed: 255, tb: 33.3, fc: 34.9, mmmu: null, vials: 49, mka: 41 },
-  { kind: "codex", model: "gpt-6.3-astra", iq: [64, 57], task: 6.13, speed: 60, tb: 63.6, fc: 48.1, mmmu: 88, vials: null, mka: 56 },
-  { kind: "codex", model: "gpt-6.2-sol", iq: [57, 52], task: 1.01, speed: 67, tb: 60.1, fc: 44.4, mmmu: null, vials: 63, mka: null },
-  { kind: "codex", model: "gpt-6.1-terra", iq: [51, 38], task: 0.96, speed: 59, tb: 56.6, fc: 42.1, mmmu: 85, vials: 60, mka: 44 },
-  { kind: "codex", model: "gpt-6-luna", iq: [28, 18], task: 0.20, speed: 148, tb: 12.6, fc: 25.2, mmmu: 80, vials: 27, mka: 37 },
-  { kind: "gemini", model: "gemini-4-neon", iq: [62, 55], task: 6.44, speed: 119, tb: 65.2, fc: 44.4, mmmu: null, vials: null, mka: 56 },
-  { kind: "gemini", model: "gemini-4-carbon", iq: [60, 58], task: 7.76, speed: 84, tb: 66.2, fc: 40.6, mmmu: 89, vials: 64, mka: 54 },
-  { kind: "gemini", model: "gemini-4-hydrogen", iq: [54, 41], task: 3.16, speed: 195, tb: 55.1, fc: 39.0, mmmu: null, vials: null, mka: null },
-  { kind: "gemini", model: "gemini-4-argon", iq: [51, 48], task: 7.06, speed: 79, tb: 58.1, fc: 25.7, mmmu: 88, vials: 60, mka: 51 },
+  { kind: "claude", model: "fable", id: "claude-fable-5-2", iq: [65, 56], task: 26.54, speed: 108, tb: 61.6, fc: 48.8, mmmu: null, vials: 67, mka: 57 },
+  { kind: "claude", model: "opus", id: "claude-opus-5-5", iq: [59, 48], task: 10.04, speed: 113, tb: 59.1, fc: 46.9, mmmu: 88, vials: 61, mka: 53 },
+  { kind: "claude", model: "sonnet", id: "claude-sonnet-5-5", iq: [55, 31], task: 10.02, speed: 146, tb: 65.2, fc: 41.9, mmmu: null, vials: 60, mka: 52 },
+  { kind: "claude", model: "haiku", id: "claude-haiku-5-5", iq: [37, 25], task: 1.87, speed: 255, tb: 33.3, fc: 34.9, mmmu: null, vials: 49, mka: 41 },
+  { kind: "codex", model: "gpt-6.3-astra", id: "gpt-6.3-astra", iq: [64, 57], task: 6.13, speed: 60, tb: 63.6, fc: 48.1, mmmu: 88, vials: null, mka: 56 },
+  { kind: "codex", model: "gpt-6.2-sol", id: "gpt-6.2-sol", iq: [57, 52], task: 1.01, speed: 67, tb: 60.1, fc: 44.4, mmmu: null, vials: 63, mka: null },
+  { kind: "codex", model: "gpt-6.1-terra", id: "gpt-6.1-terra", iq: [51, 38], task: 0.96, speed: 59, tb: 56.6, fc: 42.1, mmmu: 85, vials: 60, mka: 44 },
+  { kind: "codex", model: "gpt-6-luna", id: "gpt-6-luna", iq: [28, 18], task: 0.20, speed: 148, tb: 12.6, fc: 25.2, mmmu: 80, vials: 27, mka: 37 },
+  { kind: "gemini", model: "gemini-4-neon", id: "gemini-4-neon", iq: [62, 55], task: 6.44, speed: 119, tb: 65.2, fc: 44.4, mmmu: null, vials: null, mka: 56 },
+  { kind: "gemini", model: "gemini-4-carbon", id: "gemini-4-carbon", iq: [60, 58], task: 7.76, speed: 84, tb: 66.2, fc: 40.6, mmmu: 89, vials: 64, mka: 54 },
+  { kind: "gemini", model: "gemini-4-hydrogen", id: "gemini-4-hydrogen", iq: [54, 41], task: 3.16, speed: 195, tb: 55.1, fc: 39.0, mmmu: null, vials: null, mka: null },
+  { kind: "gemini", model: "gemini-4-argon", id: "gemini-4-argon", iq: [51, 48], task: 7.06, speed: 79, tb: 58.1, fc: 25.7, mmmu: 88, vials: 60, mka: 51 },
 ];
 
 // 위 독립 수치와 회사 발표를 읽은 요약입니다. 수치가 바뀌면 같이 고칩니다.
@@ -54,6 +55,28 @@ export const FINDINGS = [
   "제일 가벼움: Haiku 5.5 가 GPT-6 Luna 보다 지능(37 대 28) · 코딩(33.3% 대 12.6%) · 속도(255 대 148) 모두 높고, Luna 는 과제당 비용이 약 9분의 1입니다.",
   "회사 발표(같은 조건이 아님): OpenAI 는 Terminal-Bench 4.1 에서 Astra 67.3%, Fable 5.2 · Opus 5.5 65.8% 라고 했고(openai.com/index/introducing-gpt-6-3-astra), Anthropic 은 OSWorld 2.1 일부 과제에서 Fable 5.2 89.3%, Opus 5.5 87.2% 라고 했습니다(anthropic.com/claude-fable-and-mythos-5-2).",
 ];
+
+// 정확한 모델 id 별 API 단가입니다(100만 토큰당 달러, 2026-12-17 각 회사 가격 문서에서 확인).
+// in · out: 입력 · 출력, read: 캐시 읽기, write: 캐시 쓰기(Claude 는 5분 캐시), write1h: Claude 1시간 캐시 쓰기.
+// 캐시 읽기 배율은 모델마다 다릅니다(Opus · Sonnet 5.5 는 0.05배, Fable 5.2 는 0.025배, Haiku 5.5 · GPT-6 Luna 는 0.1배, 그 밖은 0.05배).
+// OpenAI · Google 은 캐시 쓰기에 웃돈이 없어 write 를 입력 단가로 둡니다(Google 은 2027-01-12 부터 1.25배라고 적음).
+// Claude Haiku 5.5 의 10만 토큰 넘는 요청 단가 · Gemini 4 Argon 은 넣지 않았습니다(Argon 은 가격 문서에서 확인 못 함).
+// 턴 기록의 환산 금액(turnlog.js 의 costOf)을 볼 때 계산합니다. 앞으로 고를 모델을 견주는 값이라 지난 기록도 지금 단가로 다시 셉니다.
+// 출처: https://platform.claude.com/docs/en/about-claude/pricing, https://developers.openai.com/api/docs/pricing, https://aistudio.google.com/docs/pricing
+export const PRICES = {
+  "claude-fable-5-2": { in: 8, out: 40, read: 0.2, write: 10, write1h: 16 },
+  "claude-opus-5-5": { in: 4, out: 20, read: 0.2, write: 5, write1h: 8 },
+  "claude-sonnet-5-5": { in: 2, out: 10, read: 0.1, write: 2.5, write1h: 4 },
+  "claude-haiku-5-5": { in: 0.1, out: 0.5, read: 0.01, write: 0.125, write1h: 0.2 },
+  "gpt-6.3-astra": { in: 8, out: 40, read: 0.4, write: 8 },
+  "gpt-6.2-sol": { in: 2, out: 10, read: 0.1, write: 2 },
+  "gpt-6.1-terra": { in: 1, out: 5, read: 0.05, write: 1 },
+  "gpt-6-luna": { in: 0.1, out: 0.5, read: 0.01, write: 0.1 },
+  "gemini-4-carbon": { in: 4, out: 20, read: 0.2, write: 4 },
+  "gemini-4-neon": { in: 3, out: 15, read: 0.15, write: 3 },
+  "gemini-4-hydrogen": { in: 1.5, out: 7.5, read: 0.075, write: 1.5 },
+  "gemini-3.5-flash-lite": { in: 0.3, out: 2.5, read: 0.03, write: 0.3 },
+};
 
 // 우리가 같은 일을 시켜 본 실측입니다. 모델 · 일 · 결과 · 언제 · 어디서를 적습니다.
 export const MEASURED = [
@@ -68,5 +91,6 @@ export const ADVICE = [
   "같은 입력으로 두 설정을 견줘 품질을 채우는 가장 가벼운 설정을 남깁니다(OpenAI 모델 고르기 안내).",
 ];
 
-// 맡긴 결과를 한 줄씩 남기는 파일입니다. hcGuide 가 마지막 줄들을 안내에 넣어, 쓸수록 우리 일에 맞는 근거가 쌓입니다.
+// 맡긴 결과를 한 줄씩 남기는 파일입니다(`날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 결과 | 이유`).
+// turnlog.js 가 날짜 · 모델 · 축 · 결과만 읽어 축 · 등급마다 받아들임 비율로 씁니다. 맡긴 일 · 이유 글은 읽지 않습니다.
 export const DELEGATION_LOG = "~/.config/herdr-core/delegations.log";

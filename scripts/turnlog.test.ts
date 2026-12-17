@@ -1,0 +1,205 @@
+// HERDR 한국어 판: 턴 기록 · 맡긴 결과(defaults/mods/chat/turnlog.js)의 축 나누기 · 환산 금액 · 기록 검사 · 요약과,
+// 축 · 등급마다 다음 모델 고르기(rank, roster.js 의 candidatesOf · rankingText)를 봅니다.
+import { test, expect } from "bun:test";
+import { readFile } from "node:fs/promises";
+
+const strip = (s: string) => s.replace(/^import [\s\S]*?;\n/gm, "").replace(/^export /gm, "");
+const strengths = strip(await readFile(new URL("../defaults/mods/chat/strengths.js", import.meta.url), "utf8"));
+const turnlog = strip(await readFile(new URL("../defaults/mods/chat/turnlog.js", import.meta.url), "utf8"));
+const roster = strip(await readFile(new URL("../defaults/mods/chat/roster.js", import.meta.url), "utf8"));
+
+const stub = () => { throw new Error("not in this test"); };
+const api = new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount",
+  `${strengths}\n${turnlog}\n${roster}; return { signalsOf, axisOf, shellKind, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, rankingText, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, MIN_DELEGATIONS, EXPLORE_EVERY };`)(
+  stub, stub, stub, stub, stub, () => null, stub, stub, stub, stub);
+
+const DAY = 86400000;
+const NOW = Date.UTC(2026, 11, 17, 12);
+const ago = (days: number) => new Date(NOW - days * DAY).toISOString();
+let seq = 0;
+const turn = (model: string, axis: string, end = "ok", daysAgo = 1, kind = "claude", effort = "high") =>
+  ({ v: 2, id: `t${++seq}`, at: ago(daysAgo), kind, model, effort, axis, end, ms: 30000, wait: 10000, tokens: { uncached: 1000, cacheRead: 10000, cacheWrite: 0, output: 500 } });
+const del = (kind: string, model: string, axis: string, outcome: number, daysAgo = 1, effort = "high") => ({ at: ago(daysAgo), kind, model, effort, axis, outcome });
+const model = (value: string, resolved: string | null = null) => ({ value, description: value, efforts: [], resolved });
+const agents = [
+  { kind: "claude", models: ["default", "fable", "opus", "sonnet", "haiku"].map(v => model(v)) },
+  { kind: "codex", models: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"].map(v => model(v)) },
+  { kind: "gemini", models: [] },
+];
+
+test("only successful edits count, shell commands are read or edit by what they do, and pictures count only without edits", () => {
+  const run = (cmd: string, extra = {}) => ({ kind: "tool", verb: "Run", target: cmd.split("\n")[0], detail: "```bash\n" + cmd + "\n```", ...extra });
+  const edit = { kind: "tool", verb: "Edit" };
+  expect(api.axisOf(api.signalsOf([{ images: ["a.png"] }], [edit, run("bun test")]))).toBe("agent");
+  expect(api.axisOf(api.signalsOf([{ images: ["a.png"] }], [{ kind: "tool", verb: "Read" }]))).toBe("image");
+  expect(api.axisOf(api.signalsOf([], [edit]))).toBe("code");
+  // 실패 · 거부한 편집은 편집이 아닙니다.
+  expect(api.axisOf(api.signalsOf([], [{ ...edit, status: "error" }, { ...edit, status: "denied" }, { ...edit, status: "stopped" }]))).toBe("reason");
+  // Gemini 셸 도구는 detail 이 JSON 이라 어댑터가 준 command 로 봅니다.
+  expect(api.axisOf(api.signalsOf([], [edit, { kind: "tool", verb: "Run", detail: "```json\n{\"command\":\"cat a\"}\n```", command: "cat a" }]))).toBe("code");
+  // 읽기만 하는 셸 명령(Codex 의 sed -n · rg)은 읽기, 파일을 바꾸는 셸 명령은 편집입니다.
+  expect(api.shellKind("sed -n 1,20p a.js && rg foo | head")).toBe("read");
+  expect(api.shellKind("cargo test 2>&1 | tail -5")).toBe("run");
+  expect(api.shellKind("sed -i '' s/a/b/ x.js")).toBe("edit");
+  expect(api.shellKind("echo hi > notes.txt")).toBe("edit");
+  expect(api.shellKind("make 2>/dev/null")).toBe("run");
+  expect(api.shellKind("python3 x.py", ["read", "search"])).toBe("read");
+  expect(api.axisOf(api.signalsOf([], [run("sed -i '' s/a/b/ x.js"), run("bun test")]))).toBe("agent");
+  expect(api.axisOf(api.signalsOf([], [run("rg foo"), run("cat a.js")]))).toBe("reason");
+  expect(api.signalsOf([], [run("hc run --bg --name x codex")]).delegated).toBe(1);
+});
+
+test("model ids split into family and version, tiers follow the family, display names read well", () => {
+  expect(api.familyOf("claude-opus-5-5")).toEqual({ family: "opus", version: "5.5" });
+  expect(api.familyOf("gpt-6.2-sol")).toEqual({ family: "sol", version: "6.2" });
+  expect(api.familyOf("opus")).toEqual({ family: "opus", version: null });
+  expect(api.cleanModel("claude-opus-5-5-20261201")).toBe("claude-opus-5-5");
+  expect(api.cleanModel("claude-opus-5-5[1m]")).toBe("claude-opus-5-5");
+  expect(api.tierOf("codex", "gpt-6.4-sol")).toBe("medium");
+  expect(api.tierOf("claude", "claude-haiku-5-5")).toBe("lightest");
+  expect(api.tierOf("gemini", "gemini-3.5-flash-lite")).toBe("lightest");
+  expect(api.displayName("gpt-6.1-terra")).toBe("GPT-6.1 Terra");
+  expect(api.displayName("gemini-3.5-flash-lite")).toBe("Gemini 3.5 Flash Lite");
+});
+
+test("API-equivalent cost uses each model's own cache prices, and unknown tokens are unknown", () => {
+  // Opus 5.5: 입력 $4, 캐시 읽기 $0.20(0.05배), 출력 $20.
+  expect(api.costOf(turn("claude-opus-5-5", "agent"))).toBeCloseTo((1000 * 4 + 10000 * 0.2 + 500 * 20) / 1e6, 9);
+  // 캐시 안 된 입력이 없으면 입력에서 캐시 읽기를 뺀 값입니다(Gemini · Codex 의 입력은 캐시 읽기를 포함함).
+  expect(api.costOf({ model: "gemini-4-neon", tokens: { input: 11000, cacheRead: 10000, output: 500 } })).toBeCloseTo((1000 * 3 + 10000 * 0.15 + 500 * 15) / 1e6, 9);
+  expect(api.costOf({ model: "gpt-6.2-sol", tokens: { input: null, output: null } })).toBeNull();
+  expect(api.costOf(turn("claude-unknown-9-9", "agent"))).toBeNull();
+});
+
+test("records are checked before use: null lines, wrong shapes and future times are skipped", () => {
+  const good = JSON.stringify(turn("claude-opus-5-5", "agent"));
+  const future = JSON.stringify({ ...turn("claude-opus-5-5", "agent"), at: new Date(NOW + 3 * DAY).toISOString() });
+  const text = ["null", "[]", "{", good, future, JSON.stringify({ event: "rewind", at: ago(1), turn: "t1" }), JSON.stringify({ event: "rewind", at: ago(1) })].join("\n");
+  expect(api.parseLines(text, NOW).length).toBe(2);
+});
+
+test("delegation lines give date, model, axis and outcome only, old lines without an axis are kept without one", () => {
+  const d = api.parseDelegation("2026-12-17 | codex/gpt-6.1-terra/low | 그림 이해 | 스크린샷 읽기 | 받아들임 | 맞음");
+  // 날짜만 있으면 이 컴퓨터 시간대의 자정입니다.
+  expect(d).toEqual({ at: new Date(2026, 11, 17).toISOString(), kind: "codex", model: "gpt-6.1-terra", effort: "low", axis: "image", outcome: 1 });
+  // 맡긴 일에 | 가 들어가도 결과 칸을 찾습니다.
+  expect(api.parseDelegation("2026-12-17 | codex/gpt-6-luna/low | 코드 작성 | a | b 고치기 | 버림 | 틀림")?.outcome).toBe(0);
+  expect(api.parseDelegation("2026-12-17 | claude/sonnet/medium | 추론·판단 | 요약 | 고쳐 씀 | 일부")?.model).toBe("claude-sonnet-5-5");
+  expect(api.parseDelegation("2026-12-17 | claude/opus/high | 검토 | 버림 | 틀림", { "claude:opus": "claude-opus-5-6" })).toMatchObject({ model: "claude-opus-5-6", axis: null, outcome: 0 });
+  expect(api.parseDelegation("아무 글 | 무시")).toBeNull();
+});
+
+test("rewound turns count as failures for reliability, stopped turns are left out unless rewound, amended ends apply", () => {
+  const ts = Array.from({ length: 10 }, () => turn("claude-opus-5-5", "agent"));
+  const stopped = turn("claude-opus-5-5", "agent", "stopped"), rewoundStop = turn("claude-opus-5-5", "agent", "stopped");
+  const records = [...ts, stopped, rewoundStop,
+    { v: 2, event: "rewind", at: ago(1), turn: ts[0].id }, { v: 2, event: "rewind", at: ago(1), turn: rewoundStop.id },
+    { v: 2, event: "amend", at: ago(1), turn: ts[1].id, end: "error" }];
+  const s = api.summarize(records, [], NOW);
+  const opus = s.axes.find((a: any) => a.id === "agent").models[0];
+  expect(opus.turns).toBe(12);
+  expect(opus.judged).toBe(11);
+  expect(opus.relSum / opus.relN).toBeCloseTo(8 / 11, 9);
+  // 걸린 시간에서 기다린 시간을 뺍니다.
+  expect(opus.ms).toBe(20000);
+});
+
+test("each axis and tier explores every candidate until each has enough delegated results", () => {
+  const cands = api.candidatesOf(agents, null);
+  // Gemini 는 세션을 연 적이 없어(모델 목록 없음) 후보가 아니고, Claude 의 default 는 고정 모델이 아니라 뺍니다.
+  expect(cands.some((c: any) => c.kind === "gemini")).toBe(false);
+  expect(cands.some((c: any) => c.launch === "default")).toBe(false);
+  const dels = [
+    ...Array.from({ length: 5 }, () => del("claude", "claude-sonnet-5-5", "agent", 1)),
+    ...Array.from({ length: 2 }, () => del("codex", "gpt-6.1-terra", "agent", 1)),
+  ];
+  const r = api.rank(cands, api.summarize([], dels, NOW), {}, NOW);
+  const light = r.axes.find((a: any) => a.id === "agent").tiers.find((t: any) => t.id === "light");
+  expect(light.state).toBe("explore");
+  expect(light.order[0].launch).toBe("gpt-6.1-terra");
+  expect(light.order[0].delegations).toBe(2);
+});
+
+test("after exploring, accepted results decide, every tenth goes to the runner-up, and a pin wins", () => {
+  const cands = api.candidatesOf(agents, null);
+  const mk = (n: number, terraOk: number) => [
+    ...Array.from({ length: n }, () => del("claude", "claude-sonnet-5-5", "agent", 1)),
+    ...Array.from({ length: n }, (_, i) => del("codex", "gpt-6.1-terra", "agent", i < terraOk ? 1 : 0)),
+  ];
+  const light = (dels: any[], manual = {}) => api.rank(cands, api.summarize([], dels, NOW), manual, NOW).axes.find((a: any) => a.id === "agent").tiers.find((t: any) => t.id === "light");
+  const a = light(mk(6, 2));
+  expect(a.state).toBe("mine");
+  expect(a.order[0].launch).toBe("sonnet");
+  // 맡긴 결과가 모두 19건(10번째 차례)이면 2위를 확인합니다.
+  const b = light([...mk(9, 2), del("claude", "claude-sonnet-5-5", "agent", 1)]);
+  expect(b.state).toBe("check");
+  expect(b.order[0].launch).toBe("gpt-6.1-terra");
+  const c = light(mk(6, 2), { agent: "codex" });
+  expect(c.state).toBe("pinned");
+  expect(c.order[0].launch).toBe("gpt-6.1-terra");
+});
+
+test("a shifted model keeps its count and is judged by its recent results instead of falling back", () => {
+  const cands = api.candidatesOf(agents, null);
+  const dels = [
+    ...Array.from({ length: 6 }, () => del("codex", "gpt-6.1-terra", "agent", 1, 60)),
+    ...Array.from({ length: 6 }, () => del("codex", "gpt-6.1-terra", "agent", 0, 5)),
+    ...Array.from({ length: 12 }, () => del("claude", "claude-sonnet-5-5", "agent", 1, 5)),
+  ];
+  const light = api.rank(cands, api.summarize([], dels, NOW), {}, NOW).axes.find((a: any) => a.id === "agent").tiers.find((t: any) => t.id === "light");
+  const terra = light.order.find((m: any) => m.launch === "gpt-6.1-terra");
+  expect(terra.shifted).toBe(true);
+  expect(terra.delegations).toBe(12);
+  expect(terra.accepted).toBe(0);
+  expect(light.order[0].launch).toBe("sonnet");
+});
+
+test("a new version borrows its family's tier, numbers and earlier records for its rate, but still has to be explored itself", () => {
+  const cands = api.candidatesOf([{ kind: "codex", models: [model("gpt-6.4-sol")] }, { kind: "claude", models: [model("opus")] }], null);
+  expect(cands[0]).toMatchObject({ id: "gpt-6.4-sol", tier: "medium", benchOlder: true });
+  const dels = [...Array.from({ length: 5 }, () => del("codex", "gpt-6.2-sol", "reason", 1)), ...Array.from({ length: 5 }, () => del("claude", "claude-opus-5-5", "reason", 1))];
+  const medium = api.rank(cands, api.summarize([], dels, NOW), {}, NOW).axes.find((a: any) => a.id === "reason").tiers.find((t: any) => t.id === "medium");
+  const sol = medium.order.find((m: any) => m.id === "gpt-6.4-sol");
+  expect(sol.older).toBe(true);
+  expect(sol.delN).toBe(5);
+  expect(sol.delegations).toBe(0);
+  expect(medium.state).toBe("explore");
+  expect(medium.order[0].id).toBe("gpt-6.4-sol");
+  // 이전 판도 목록에 있으면(둘 다 후보) 이전 판 기록을 새 판에 더하지 않습니다.
+  const both = api.candidatesOf([{ kind: "codex", models: [model("gpt-6.4-sol"), model("gpt-6.2-sol")] }], null);
+  const tier = api.rank(both, api.summarize([], dels, NOW), {}, NOW).axes.find((a: any) => a.id === "reason").tiers.find((t: any) => t.id === "medium");
+  expect(tier.order.find((m: any) => m.id === "gpt-6.4-sol").delN).toBe(0);
+});
+
+test("the order does not depend on input order when only some candidates have a cost", () => {
+  const a = { id: "a", delegations: 0, judged: 0, cost: 0.1, public: 0.2 };
+  const b = { id: "b", delegations: 0, judged: 0, cost: null, public: 0.9 };
+  const c = { id: "c", delegations: 0, judged: 0, cost: 0.2, public: 0.5 };
+  const sorted = (xs: any[]) => [...xs].sort((x, y) => api.byMerit(x, y, xs.every(z => z.cost != null))).map(x => x.id).join("");
+  expect(sorted([a, b, c])).toBe(sorted([c, a, b]));
+  expect(sorted([a, b, c])).toBe("bca");
+});
+
+test("the runner-up check counts results outside the window so it keeps cycling", () => {
+  const cands = api.candidatesOf(agents, null);
+  const old = [...Array.from({ length: 5 }, () => del("claude", "claude-sonnet-5-5", "agent", 1, 200)), ...Array.from({ length: 5 }, () => del("codex", "gpt-6.1-terra", "agent", 1, 200))];
+  const recent = [...Array.from({ length: 5 }, () => del("claude", "claude-sonnet-5-5", "agent", 1)), ...Array.from({ length: 5 }, () => del("codex", "gpt-6.1-terra", "agent", 0))];
+  const light = api.rank(cands, api.summarize([], [...old, ...recent], NOW), {}, NOW).axes.find((a: any) => a.id === "agent").tiers.find((t: any) => t.id === "light");
+  // 창 안 10건이지만 누적 20건이라 2위 확인 차례가 아닙니다.
+  expect(light.state).toBe("mine");
+});
+
+test("image scores combine the image benchmarks so models without MMMU-Pro still get one", () => {
+  const image = api.AXES.find((a: any) => a.id === "image");
+  expect(api.publicScore(image, { mmmu: null, vials: 60, mka: 52 })).not.toBeNull();
+  expect(api.publicScore(image, { mmmu: null, vials: null, mka: null })).toBeNull();
+});
+
+test("the ranking file names the next model for each axis and tier with its reason", () => {
+  const cands = api.candidatesOf(agents, [{ value: "gemini-4-neon" }]);
+  const text = api.rankingText(api.rank(cands, api.summarize([], [], NOW), {}, NOW));
+  expect(text).toContain("## 에이전트 코딩(내 턴의 0%)");
+  expect(text).toMatch(/- 가벼움: 다음 (Claude sonnet|Codex gpt-6\.1-terra) \[탐색 중 0\/5\]/);
+  expect(text).toContain("Gemini gemini-4-neon");
+  expect(text).toContain("맡긴 결과 없음");
+});

@@ -319,7 +319,8 @@ export class AgentList {
       || this.changed[b.agent.address].at - this.changed[a.agent.address].at
       || b.agent.seq - a.agent.seq);
     const pinned = top.filter(item => item.agent.pinned);
-    const rest = top.filter(item => !item.agent.pinned);
+    // HERDR 한국어 판: 상태 순 보기는 쉬는 에이전트(대기 중)를 빼고 일하는 것(작업 중 · 입력 필요 · 끝남)만 보입니다. 고정한 것은 남깁니다.
+    const rest = top.filter(item => !item.agent.pinned && (!byPriority || (item.state ?? "idle") !== "idle"));
 
     const ordered = [...pinned, ...rest];
     setAgentOrder(ordered.map(({ agent }) => agent.address));
@@ -339,6 +340,18 @@ export class AgentList {
 
     const titles = labelsFor(ordered.map(({ agent }) => agent));
     const shown = focused()?.agent;
+    // HERDR 한국어 판: 상태 순 보기는 상태 머리(작업 중 · 대기 중 등) 없이 한 목록입니다. 상태는 줄마다 점으로 보입니다.
+    if (byPriority) {
+      if (!ordered.length) return list.length ? [div().px(8).py(4).text_size(12).text_color(t.dim).child("No agents working")] : [];
+      const choices = helperChoices();
+      return ordered.flatMap(({ agent: a }) => {
+        const kids = helpers.get(a.address);
+        const forced = kids.some(k => k.status === "blocked");
+        const folded = (choices[a.address] ?? layoutOptions().helpers === "folded") && !forced;
+        return [this.row(t, a, titles.get(a.address), kids, now, byPriority, folded, forced),
+          ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed, byPriority)))];
+      });
+    }
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", members: pinned }] : [];
     for (const item of rest) {
       const { agent, state } = item;

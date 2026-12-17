@@ -710,6 +710,33 @@ fn hover_only_controls_render(cx: &mut TestAppContext) {
     assert!(tree.contains("pin-t1"), "{tree}");
 }
 
+/// HERDR 한국어 판: 왼쪽 메뉴 모델 탭과 설정 › 모델이 축별 순위(chat.model-priority-auto)와 사람이 고른 모델(chat.model-priority)을 그립니다.
+#[gpui::test]
+fn model_priority_screens_render(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let auto = r#"herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 7, since: "2026-12-01", stale: true, axes: [
+      { id: "agent", name: "Agent coding", share: 0.6, turns: 24, pinned: "claude", tiers: [
+        { id: "light", state: "explore", order: [
+          { kind: "codex", launch: "gpt-6.1-terra", id: "gpt-6.1-terra", name: "GPT-6.1 Terra", delegations: 2, accepted: 1, judged: 12, reliable: 0.95, cost: 0.12, values: [["Terminal-Bench 4.1", 56.6]], shifted: true },
+          { kind: "claude", launch: "sonnet", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", delegations: 5, accepted: 0.8, judged: 0, values: [["Terminal-Bench 4.1", 65.2]] } ] },
+        { id: "heavy", state: "none", order: [] } ] },
+      { id: "image", name: "Image understanding", share: 0, turns: 0, pinned: null, tiers: [{ id: "light", state: "none", order: [] }] } ] });
+      herdr.setShared("chat.model-priority", { agent: "claude" });
+      herdr.setShared("chat.turnlog-error", { at: 1, message: "disk full" });"#;
+    let mut values = fixture(true, json!({"part":"models"}), updates("current", "current"));
+    values.insert("checking".into(), json!(true));
+    let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, Some(auto)).unwrap();
+    for text in ["GPT-6.1 Terra", "Exploring", "2/5", "Changed lately", "Pinned: Claude", "Then", "Claude Sonnet 5.5", "No usable model",
+        "Public benchmarks are over 60 days old", "Could not save a turn record: disk full"] {
+        assert!(tree.contains(text), "{text}: {tree}");
+    }
+    let settings = format!("{auto} this.selectSection(\"models\", cx);");
+    let tree = describe(cx, &staged, "frame/settings", true, json!({"section":"models"}), updates("current", "current"), Some(&settings)).unwrap();
+    assert!(tree.contains("st-turnlog") && tree.contains("Keep turn records"), "{tree}");
+    assert!(tree.contains("st-model-agent") && tree.contains("Model priority"), "{tree}");
+}
+
 /// A mod's localStorage write lands on the executor; one that lands after the
 /// staged folder's drop recreates it, and the folder outlives the test.
 #[gpui::test]

@@ -2,12 +2,25 @@
 // 이 컴퓨터에 설치 · 로그인된 Claude · Codex · Gemini 와, 각 CLI 가 알려 준 모델 목록(이름 · 설명 · 기본 표시), 남은 사용량을 넣습니다.
 // 모으는 데 몇 초 걸려 shared("chat.roster")에 두고 10분마다 다시 모읍니다(모두 모델을 부르지 않는 요청). 안내는 띄울 때 그 값으로 바로 만듭니다.
 // 다른 회사 모델은 등급으로 짝짓지 않고, 그 회사의 설명과 기본 표시로 고르게 합니다.
+// 축 · 등급마다 다음에 맡길 모델은 턴 기록 · 맡긴 결과(turnlog.js)로 고르고, 턴이 끝날 때마다 순위 파일(RANKING_FILE)에 다시 씁니다.
 // 부를 때 쓰는 역할 템플릿(~/.config/herdr-core/templates/<에이전트>-review · -work)도 설치된 에이전트마다 씁니다.
 import { exec, knownAgents, machines, shared, setShared } from "herdr";
 import { claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
 import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG } from "./strengths.js";
+import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_EVERY, cleanModel, familyOf, newer, rank, readDelegations, readRecords, resolveModel, summarize, tierOf } from "./turnlog.js";
 
 const KEY = "chat.roster";
+// HERDR 한국어 판: 축 · 등급마다 자동으로 고른 모델(turnlog.js 의 rank, 왼쪽 메뉴 모델 탭 · 설정 › 모델이 읽음)과,
+// 사람이 설정에서 축마다 고른 회사({ agent: "codex" })입니다.
+export const PRIORITY_AUTO = "chat.model-priority-auto";
+export const PRIORITY_MANUAL = "chat.model-priority";
+// HERDR 한국어 판: Gemini 대화 탭이 세션을 열 때 받은 모델 목록입니다(gemini.js). 받은 적이 있어야 Gemini 모델을 후보로 둡니다.
+export const GEMINI_MODELS = "chat.gemini-models";
+// HERDR 한국어 판: 턴 기록을 끄는 설정(설정 › 모델)과 마지막 저장 실패입니다.
+export const TURNLOG_OFF = "chat.turnlog-off";
+export const TURNLOG_ERROR = "chat.turnlog-error";
+// HERDR 한국어 판: 에이전트가 맡기기 직전에 읽는 순위 파일입니다. 턴이 끝날 때마다 다시 씁니다.
+export const RANKING_FILE = "~/.config/herdr-core/model-ranking.md";
 // 다시 모으는 간격(밀리초)입니다.
 const FRESH = 10 * 60 * 1000;
 const NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
@@ -65,14 +78,138 @@ export async function refreshRoster(force = false) {
     if (has("codex") && xAccount && !xAccount.none) agents.push({ kind: "codex", plan: xAccount.plan ?? null, usage: xAccount.usage ?? [], models: xAccount.models ?? [] });
     // Gemini 는 로그인 · 모델 목록을 묻는 길이 없어(ACP 세션을 열어야 함) 설치 여부만 봅니다.
     if (has("gemini")) agents.push({ kind: "gemini", plan: null, usage: [], models: [] });
-    // HERDR 한국어 판: 맡긴 결과 기록(strengths.js 의 DELEGATION_LOG)의 마지막 20줄입니다. 안내에 넣어 다음 고르기의 근거로 씁니다.
-    const log = await exec("sh", ["-c", 'tail -n 20 "$HOME/$1" 2>/dev/null', "sh", DELEGATION_LOG.replace(/^~\//, "")], { timeout: 5000 })
-      .then(r => r.stdout.split("\n").map(l => l.trim()).filter(Boolean), () => []);
-    setShared(KEY, { at: Date.now(), agents, log });
+    setShared(KEY, { at: Date.now(), agents });
     await writeTemplates(agents.map(a => a.kind));
   } finally {
     busy = false;
   }
+  await refreshRanking();
+}
+
+let ranking = false, rerank = false, rankedSign = null, rankedAt = 0;
+
+// HERDR 한국어 판: 턴 기록 · 맡긴 결과를 다시 읽어 축 · 등급마다 다음 모델을 고르고, 공유 값과 순위 파일에 씁니다.
+// 턴이 끝날 때 · 설정에서 회사를 고를 때 · 에이전트 목록을 다시 모을 때 부릅니다. 도는 중에 또 부르면 끝난 뒤 한 번 더 돕니다.
+export async function refreshRanking() {
+  if (ranking) { rerank = true; return; }
+  ranking = true;
+  try {
+    do {
+      rerank = false;
+      const agents = shared(KEY)?.agents ?? [];
+      const aliases = aliasesOf(agents);
+      const sign = await signature();
+      const [records, delegations] = await Promise.all([readRecords().catch(() => []), readDelegations(aliases).catch(() => [])]);
+      const manual = shared(PRIORITY_MANUAL) ?? {};
+      // Gemini 는 대화 탭에서 세션을 열었거나(받은 모델 목록) 받아들이거나 고쳐 쓴 맡긴 결과가 있으면 로그인 · 실행을 확인한 것으로 봅니다.
+      const geminiRan = delegations.some(d => d.kind === "gemini" && d.outcome > 0);
+      const auto = rank(candidatesOf(agents, shared(GEMINI_MODELS)?.models, geminiRan), summarize(records, delegations), manual);
+      await writeRankingFile(auto);
+      setShared(PRIORITY_AUTO, auto);
+      rankedSign = sign;
+      rankedAt = Date.now();
+    } while (rerank);
+  } finally {
+    ranking = false;
+  }
+}
+
+// HERDR 한국어 판: 순위에 들어가는 것 가운데 턴 기록 밖에서 바뀌는 것들의 표시입니다.
+// 설정에서 고른 회사 · Gemini 모델 목록 · 에이전트 목록 · 맡긴 결과 파일 크기(에이전트가 덧붙임)입니다.
+async function signature() {
+  const size = await exec("sh", ["-c", 'wc -c < "$HOME/$1" 2>/dev/null || echo 0', "sh", DELEGATION_LOG.replace(/^~\//, "")], { timeout: 5000 })
+    .then(r => r.stdout.trim(), () => "?");
+  return JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, shared(GEMINI_MODELS)?.at ?? null, shared(KEY)?.at ?? null, size]);
+}
+
+// HERDR 한국어 판: 이 창에서 아직 순위를 매기지 않았거나, 위 표시가 바뀌었거나, 한 시간이 지났는지입니다(대화 탭이 30초마다 봄).
+// 한 시간마다 다시 매기는 것은 오래된 기록이 판정 창에서 빠지고 보관 기한이 지난 파일을 지우려는 것입니다.
+export async function rankingStale() {
+  return rankedSign === null || Date.now() - rankedAt > 60 * 60 * 1000 || rankedSign !== await signature();
+}
+
+// 별칭(opus · sonnet)이 이 컴퓨터에서 가리키는 정확한 id 입니다({ "claude:opus": "claude-opus-5-5" }).
+function aliasesOf(agents) {
+  const out = {};
+  for (const a of agents) for (const m of a.models ?? []) if (m.resolved && familyOf(m.resolved).version) out[`${a.kind}:${m.value}`] = m.resolved;
+  return out;
+}
+
+// HERDR 한국어 판: 이 컴퓨터에서 쓸 수 있는 모델입니다: { kind, launch(띄울 때 -m 값), id(정확한 id), name, tier, bench(공개 수치 행), benchOlder }.
+// Claude · Codex 는 그 CLI 가 알려 준 모델 목록, Gemini 는 대화 탭에서 세션을 열 때 받은 목록(geminiModels)을 씁니다(로그인 · 권한을 확인한 것).
+// Gemini 목록이 없어도 받아들이거나 고쳐 쓴 맡긴 결과가 있으면(geminiRan) 실행을 확인한 것으로 보고 표의 Gemini 모델을 넣습니다.
+// 표에 없는 새 판은 같은 계열의 가장 새 판 수치를 쓰고 benchOlder 로 표시합니다. 계열을 몰라 등급을 정할 수 없는 모델은 넣지 않습니다.
+// default · auto 처럼 고정된 모델이 아닌 값은 넣지 않습니다.
+export function candidatesOf(agents, geminiModels, geminiRan = false) {
+  const out = [];
+  for (const a of agents ?? []) {
+    const ranList = geminiRan ? BENCH.filter(b => b.kind === "gemini").map(b => ({ value: b.model })) : [];
+    const list = a.kind === "gemini" ? (geminiModels?.length ? geminiModels : ranList) : a.models ?? [];
+    for (const m of list) {
+      if (!m?.value || m.value === "default" || /^auto/.test(m.value)) continue;
+      const id = cleanModel(m.resolved) ?? resolveModel(a.kind, m.value) ?? m.value;
+      const fam = familyOf(id), tier = tierOf(a.kind, id);
+      if (!fam.version || !tier || out.some(c => c.kind === a.kind && c.id === id)) continue;
+      const exact = BENCH.find(b => b.kind === a.kind && b.id === id);
+      const same = exact ?? BENCH.filter(b => b.kind === a.kind && familyOf(b.id).family === fam.family)
+        .sort((x, y) => (newer(familyOf(x.id).version, familyOf(y.id).version) ? -1 : 1))[0];
+      out.push({ kind: a.kind, launch: m.value, id, name: displayName(id), tier, bench: same ?? null, benchOlder: Boolean(same && !exact) });
+    }
+  }
+  return out;
+}
+
+const AXIS_KO = Object.fromEntries(AXES.map(a => [a.id, a.ko]));
+const TIER_KO = Object.fromEntries(TIERS.map(t => [t.id, t.ko]));
+const STATE_KO = { pinned: "사용자 지정", only: "후보 하나", explore: "탐색 중", mine: "내 기록으로 고름", check: "2위 확인 차례" };
+
+// 순위 한 모델의 근거입니다(맡긴 결과 · 턴 · 환산 금액 · 공개 수치).
+function basis(m) {
+  const pc = x => `${Math.round((x ?? 0) * 100)}%`;
+  const parts = [];
+  parts.push(m.delegations ? `맡긴 결과 ${m.delegations}건 · 받아들임 ${pc(m.accepted)}` : "맡긴 결과 없음");
+  if (m.judged) parts.push(`턴 ${m.judged}건 · 정상 ${pc(m.reliable)}`);
+  if (m.cost != null) parts.push(`턴당 $${m.cost.toFixed(3)}`);
+  if (m.values?.length) parts.push(`공개 ${m.values.map(([k, v]) => `${k} ${v}`).join(" · ")}${m.benchOlder ? "(이전 판 수치)" : ""}`);
+  else parts.push("공개 수치 없음");
+  if (m.shifted) parts.push("최근 달라짐");
+  if (m.older) parts.push("이전 판 기록 포함");
+  return parts.join(", ");
+}
+
+// HERDR 한국어 판: 순위 파일의 글입니다. 에이전트가 맡기기 직전에 읽습니다.
+export function rankingText(auto) {
+  const pc = x => `${Math.round((x ?? 0) * 100)}%`;
+  const who = m => `${NAMES[m.kind]} ${m.launch}`;
+  const lines = [
+    `# 축 · 등급별 다음 모델(${when(auto.at)} 기준)`,
+    "Herdr 가 턴이 끝날 때마다 다시 씁니다. 맡길 조각의 축과 등급을 정하고, 그 칸의 \"다음\" 모델에 맡깁니다.",
+    "그 회사가 한도이거나 쓸 수 없으면 같은 칸의 그다음 모델로 갑니다. 사용자가 모델을 정하면 그것을 따릅니다.",
+    `- 탐색 중: 칸의 모델마다 맡긴 결과가 ${MIN_DELEGATIONS}건이 될 때까지, 가장 적게 맡긴 모델이 다음입니다.`,
+    `- 내 기록으로 고름: 받아들임 비율(표본이 적으면 낮춰 봄)이 높은 모델이 다음이고, ${EXPLORE_EVERY}번에 한 번은 2위가 다음입니다(2위 확인 차례).`,
+    "- 축: 고치고 실행까지 하면 에이전트 코딩, 고치기만 하면 코드 작성, 고치지 않고 그림을 다루면 그림 이해, 그 밖은 추론 · 판단입니다.",
+    "- 등급: 무거움(막힌 원인 진단 · 어려운 설계 판단), 중간(겹치지 않는 고칠 일 · 위험한 변경의 diff 검토), 가벼움(정해진 반복 수정 · 여러 파일 정리 · 스크린샷 읽기), 제일 가벼움(찾기 · 짧은 요약 · 목록 뽑기).",
+  ];
+  if (auto.turns || auto.delegations) lines.push(`내 기록: ${auto.since ?? ""} 부터 턴 ${auto.turns}건 · 맡긴 결과 ${auto.delegations}건(최근 90일).`);
+  if (auto.stale) lines.push(`공개 수치를 확인한 지 60일이 지났습니다(${auto.checked} 확인). 사용자에게 다시 확인하자고 알립니다.`);
+  for (const a of auto.axes) {
+    lines.push("", `## ${AXIS_KO[a.id]}(내 턴의 ${pc(a.share)})`);
+    if (a.pinned) lines.push(`사용자가 ${NAMES[a.pinned] ?? a.pinned} 를 먼저 쓰라고 정했습니다.`);
+    for (const t of a.tiers) {
+      if (!t.order.length) continue;
+      const [next, ...rest] = t.order;
+      const state = t.state === "explore" ? `탐색 중 ${next.delegations}/${MIN_DELEGATIONS}` : STATE_KO[t.state];
+      lines.push(`- ${TIER_KO[t.id]}: 다음 ${who(next)} [${state}] (${basis(next)})`);
+      for (const m of rest) lines.push(`  - 그다음 ${who(m)} (${basis(m)})`);
+    }
+  }
+  return lines.join("\n") + "\n";
+}
+
+// 임시 파일에 쓴 뒤 이름을 바꿔, 에이전트가 쓰는 도중의 빈 · 반쪽 파일을 읽지 않게 합니다. 실패하면 오류를 던집니다(다음에 다시 매김).
+async function writeRankingFile(auto) {
+  const r = await exec("sh", ["-c", 'f="$HOME/$1"; mkdir -p "$(dirname "$f")" && printf "%s" "$2" > "$f.tmp" && mv -f "$f.tmp" "$f"', "sh", RANKING_FILE.replace(/^~\//, ""), rankingText(auto)], { timeout: 5000 });
+  if (r.code !== 0) throw new Error((r.stderr || "could not write the ranking file").trim());
 }
 
 // 설치된 에이전트마다 검토 · 작업 템플릿을 씁니다. 사람이 고친 템플릿(managed: herdr 줄을 지운 것)은 덮어쓰지 않습니다.
@@ -126,7 +263,7 @@ export function hcGuide(me) {
   ];
   if (me === "codex") lines.push("- hc 는 샌드박스 안에서 코어에 붙지 못합니다. hc 명령은 샌드박스 밖 실행을 요청해 돌리고, 다른 명령과 잇지 않고 hc 만 따로 돌립니다. 사용자가 \"이번 대화 동안 hc 허용\" 을 고르면 다음 hc 명령은 다시 묻지 않습니다.");
   lines.push("", "## 다른 모델에 맡기기");
-  const agents = roster?.agents ?? [];
+  const agents = withGemini(roster?.agents ?? []);
   if (agents.length) {
     lines.push(`이 컴퓨터에서 부를 수 있는 에이전트입니다(설치 · 로그인 기준, ${when(roster.at)} 확인).`);
     for (const a of agents) {
@@ -145,6 +282,7 @@ export function hcGuide(me) {
     lines.push("- 직접 띄울 때는 할 일 앞에 역할(읽기 전용인지, 고칠 범위, 결과는 마지막 답에)을 적습니다.");
     lines.push("- 추론 수준(<수준>)은 모델을 정했을 때만, 그 모델 줄의 [수준 …] 에 있는 값으로 넣습니다. 없거나 모르면 빼서 그 모델의 기본 수준으로 띄웁니다.");
     lines.push("- 고칠 일을 여럿에게 나눠 맡기거나 지금 고치는 파일과 겹칠 수 있으면 `<에이전트>-work-wt` 로 띄웁니다. 새 git worktree(브랜치 herdr/<주소>)에서 일하므로, 끝나면 그 브랜치의 커밋을 확인하고 합칩니다(git merge 또는 cherry-pick). 다 합치면 git worktree remove 로 정리합니다.");
+    lines.push("- `<에이전트>-work-wt` 는 그 CLI 의 기본 모델로 뜹니다. 모델을 정해 worktree 에서 일하게 할 때는 먼저 `git -C <레포> worktree add -b herdr/<이름> <레포 옆 .worktrees/<레포 이름>-<이름>> HEAD` 로 만들고, 그 폴더를 --cwd 로 해서 위 작업 명령을 직접 띄웁니다.");
   } else {
     lines.push("부를 수 있는 에이전트를 아직 모르면 `hc templates` 와 각 CLI 의 설치 여부를 보고 고릅니다.");
   }
@@ -156,8 +294,10 @@ export function hcGuide(me) {
     "- 중간(그 회사의 기본 모델): 서로 안 겹치는 고칠 일 하나를 `<에이전트>-work-wt` 로 맡기기, 위험한 변경의 diff 만 읽기 전용 검토(vendor 패치 · 저장된 상태를 바꾸는 코드 · 창 · 스레드를 넘나드는 처리 · 보안).",
     "- 가벼움(효율적이라고 한 모델): 정해진 반복 수정, 여러 파일 읽고 정리, 스크린샷 읽기 · 화면 견주기(그림 이해에 강하다고 한 모델).",
     "- 제일 가벼움(빠르다 · 쉬운 일에 싸다고 한 모델): 찾기 · 짧은 요약 · 목록 뽑기.",
-    "모델 고르는 순서: 사용자가 정한 모델 > 할 일이 근거 있는 강점과 맞는 모델 > 같은 등급에서 주간 사용량이 더 남은 회사.",
-    "- 같은 회사는 자기 하위 에이전트 기능(Claude 는 Agent 도구의 model, Codex 는 spawn_agent 의 model)으로, 다른 회사는 hc 로 부릅니다.",
+    `모델 고르는 순서: 사용자가 정한 모델 > 순위 파일(\`${RANKING_FILE}\`)에서 그 축 · 등급의 "다음" 모델 > 할 일이 근거 있는 강점과 맞는 모델 > 같은 등급에서 주간 사용량이 더 남은 회사.`,
+    "- 순위 파일은 Herdr 가 턴이 끝날 때마다 내 기록(맡긴 결과 · 턴)으로 다시 씁니다. 맡기기 직전에 읽고, 이 안내를 받은 때의 기억으로 고르지 않습니다.",
+    "- 처음에는 칸마다 모델을 돌아가며 맡겨(탐색) 기록을 쌓습니다. 탐색 중인 칸은 공개 수치가 낮은 모델이 \"다음\" 이어도 그대로 맡깁니다.",
+    "- 같은 회사는 자기 하위 에이전트 기능(Claude 는 Agent 도구의 model, Codex 는 spawn_agent 의 model)으로, 다른 회사는 hc 로 부릅니다. 하위 에이전트 기능이 없거나 확인되지 않은 에이전트(Gemini)는 같은 회사 모델도 hc 로 띄웁니다.",
     "- 한쪽만 주간 사용량이 70% 를 넘으면 70% 아래인 회사에 맡기고, 둘 다 넘으면 그래도 더 남은 회사에 맡깁니다.",
     "- 한도에 닿은 회사에는 풀릴 때까지 맡기지 않습니다.",
     "- 등급이 비슷해 보여도 다른 회사 모델을 같은 모델로 보지 않습니다.",
@@ -167,13 +307,22 @@ export function hcGuide(me) {
     "- 맡은 쪽은 그 일을 다른 모델에 다시 넘기지 않습니다. 시크릿 · 개인 정보는 넘기지 않습니다.",
     "- 받은 결과는 직접 확인하고 맞는 것만 씁니다. 보고에 누구에게 무엇을 맡겼고 무엇을 받아들였는지 적습니다.",
     "- 작은 수정 · 이미 확인한 것은 맡기지 않습니다. 사용자가 맡기라고 하면 이 기준보다 그 말을 따릅니다.",
-    `- 맡긴 결과를 받으면 \`${DELEGATION_LOG}\` 에 한 줄을 덧붙입니다: \`날짜 | 회사/모델/수준 | 맡긴 일 | 받아들임 · 고쳐 씀 · 버림 | 한 줄 이유\`. 시크릿 · 개인 정보는 적지 않습니다.`,
+    `- 맡긴 결과를 받으면 \`${DELEGATION_LOG}\` 에 한 줄을 덧붙입니다: \`날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 받아들임 · 고쳐 씀 · 버림 | 한 줄 이유\`.`,
+    "  - 축은 에이전트 코딩 · 코드 작성 · 그림 이해 · 추론 · 판단 가운데 맡길 때 정한 것입니다.",
+    "  - 모델은 결과에 보인 실제 id(claude-sonnet-5-5 처럼)를 적고, 모르면 띄울 때 쓴 값을 적습니다. 날짜는 YYYY-MM-DD 입니다.",
+    "  - 순위는 날짜 · 모델 · 축 · 결과만 읽습니다. 맡긴 일 · 이유에는 시크릿 · 개인 정보 · 고객 이름을 적지 않습니다.",
   );
-  lines.push(...evidence(roster));
+  lines.push(...evidence({ ...roster, agents }));
   return lines.join("\n");
 }
 
-// HERDR 한국어 판: 근거 있는 강점(strengths.js)과 맡긴 결과 기록을 안내 끝에 붙입니다. 이 컴퓨터의 목록에 있는 모델만 넣습니다.
+// HERDR 한국어 판: Gemini 대화 탭이 세션을 열 때 받은 모델 목록이 있으면 Gemini 줄에 넣습니다(roster 는 Gemini 모델 목록을 묻지 못함).
+function withGemini(agents) {
+  const models = shared(GEMINI_MODELS)?.models;
+  return Array.isArray(models) && models.length ? agents.map(a => (a.kind === "gemini" && !a.models?.length ? { ...a, models } : a)) : agents;
+}
+
+// HERDR 한국어 판: 근거 있는 강점(strengths.js)을 안내 끝에 붙입니다. 이 컴퓨터의 목록에 있는 모델만 넣습니다.
 // 모델 목록을 읽을 수 없는 에이전트(Gemini: 로그인 · 모델을 묻는 길이 없음)는 설치돼 있으면 표에 적은 그 회사 모델을 모두 넣습니다.
 function evidence(roster) {
   const agents = roster?.agents ?? [];
@@ -183,6 +332,7 @@ function evidence(roster) {
   const out = ["", "## 근거 있는 강점"];
   if (unlisted.size) {
     out.push(`${[...unlisted].map(k => NAMES[k]).join(" · ")} 는 모델 목록 · 사용량을 읽지 못해, 아래 표의 모델 이름으로 띄웁니다(-m <모델>). 사용량을 모르므로 근거가 분명히 나을 때나 다른 회사가 한도일 때 맡깁니다.`);
+    out.push("로그인 · 모델 접근을 확인하지 못한 회사는 순위 파일에 없습니다. 그 회사에 맡겨 실패하면 맡긴 결과에 버림으로 적고 다른 회사로 갑니다.");
   }
   const strengths = STRENGTHS.filter(has);
   if (strengths.length) {
@@ -207,7 +357,19 @@ function evidence(roster) {
     for (const x of measured) out.push(`- ${NAMES[x.kind]} ${x.model}: ${x.text}`);
   }
   out.push("고르는 요령:", ...ADVICE.map(a => `- ${a}`));
-  const log = roster?.log ?? [];
-  if (log.length) out.push(`최근 맡긴 결과(\`${DELEGATION_LOG}\` 의 마지막 ${log.length}줄):`, ...log.map(l => `- ${l}`));
   return out;
 }
+
+// HERDR 한국어 판: 정확한 모델 id 의 보이는 이름입니다(claude-sonnet-5-5 → Claude Sonnet 5.5, gpt-6.2-sol → GPT-6.2 Sol, gemini-4-neon → Gemini 4 Neon).
+export function displayName(id) {
+  const s = String(id ?? "");
+  const cap = w => w.split("-").map(x => x.charAt(0).toUpperCase() + x.slice(1)).join(" ");
+  let m = s.match(/^claude-([a-z]+)-(\d+)-(\d+)$/);
+  if (m) return `Claude ${cap(m[1])} ${m[2]}.${m[3]}`;
+  m = s.match(/^gpt-([\d.]+)-([a-z]+)$/);
+  if (m) return `GPT-${m[1]} ${cap(m[2])}`;
+  m = s.match(/^gemini-([\d.]+)-(.+)$/);
+  if (m) return `Gemini ${m[1]} ${cap(m[2])}`;
+  return s;
+}
+

@@ -12,8 +12,9 @@ import { fence, tail, raw, diffLines, tint, codeBlocks, FULL_OUTPUT_LINES } from
 import { saved, remember, alive, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft, rememberPrefs, sessionPrefs } from "./relay.js";
 import { SessionPanel } from "./panel.js";
 import { recordTurn, statsView } from "./stats.js";
+import { END, appendRecord, axisOf, cleanModel, signalsOf } from "./turnlog.js";
 import { chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv } from "./sessions.js";
-import { refreshRoster, coreReady } from "./roster.js";
+import { refreshRoster, refreshRanking, rankingStale, coreReady, TURNLOG_OFF, TURNLOG_ERROR } from "./roster.js";
 import { capture, changedSince, restore } from "./checkpoints.js";
 import { autoSwitch, nextAccount, activate } from "./accounts.js";
 
@@ -40,9 +41,15 @@ export default class Chat extends View {
   init(_props, cx) {
     const p = props() ?? {};
     // HERDR 한국어 판: 에이전트에게 붙일 '다른 모델에 맡기기' 안내의 재료(설치 · 로그인 · 모델 · 사용량)를 10분에 한 번 모읍니다(roster.js).
+    // 축 · 등급별 다음 모델(순위 파일)은 턴이 끝날 때마다 다시 매기고, 그 밖의 바뀜(설정에서 고른 회사 · 맡긴 결과 · 에이전트 목록)은 30초 안에,
+    // 그것도 없으면 한 시간마다 다시 매깁니다(roster.js 의 rankingStale). 에이전트 목록은 10분이 지나면 다시 모읍니다.
     cx.spawn(async cx => {
       while (!coreReady()) await cx.sleep(1000);
-      await refreshRoster().catch(() => {});
+      for (;;) {
+        await refreshRoster().catch(() => {});
+        if (await rankingStale().catch(() => false)) await refreshRanking().catch(() => {});
+        await cx.sleep(30000);
+      }
     });
     // 대화 목록(props {panel: "sessions"})과 사용량 칸(props {panel: "usage"})은 panel.js 가 그립니다.
     if (p.panel === "sessions" || p.panel === "usage") {
@@ -343,7 +350,48 @@ export default class Chat extends View {
   add(entry) {
     entry.key = ++this.keys;
     this.entries.push(entry);
+    // HERDR 한국어 판: 도는 턴에 생긴 항목을 턴 기록용으로 모읍니다(사용자 글은 보낸 곳에서 따로 붙임).
+    if (this.turn && entry.kind !== "user") this.turn.items.push(entry);
     return entry;
+  }
+
+  // HERDR 한국어 판: 턴 기록(turnlog.js)용으로 새 턴을 엽니다. user 는 그 턴을 시작한 사용자 글입니다.
+  // 모델 · 추론 수준은 시작할 때 값으로 둡니다(턴 중에 바꾼 값은 다음 턴 것). 에이전트가 실제로 돈 모델을 알리면(turnModel) 그 값을 씁니다.
+  // 보낸 글로 여는 턴(submit · received)은 남아 있던 미룬 글을 버립니다(쉬는 동안 남은 글은 에이전트가 처리하지 않은 것).
+  beginTurn(users = [], fresh = false) {
+    if (fresh) this.deferredUsers = [];
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    this.turn = { id, users: [...users], items: [], model: this.modelId(), effort: this.chat.shownEffort ?? this.chat.effortLevel ?? null, actual: null, wait: 0 };
+    for (const u of users) u.turnId ??= id;
+  }
+
+  // HERDR 한국어 판: 에이전트가 이 턴에 실제로 쓴 모델을 알렸습니다(Claude 의 응답 모델, Codex 의 모델 바꿈 알림).
+  turnModel(id) {
+    if (this.turn && id) this.turn.actual = id;
+  }
+
+  // HERDR 한국어 판: 턴 중에 보낸 글을 에이전트가 다음 턴으로 미뤘습니다(Gemini 대기열). 그 글은 그 글이 시작하는 턴(working)에 붙입니다.
+  deferred() {
+    const u = this.turn?.users.length > 1 ? this.turn.users.pop() : null;
+    if (u) (this.deferredUsers ??= []).push(u);
+  }
+
+  // HERDR 한국어 판: 에이전트가 미뤄 둔 글을 버렸습니다(Gemini 멈춤).
+  dropDeferred() {
+    this.deferredUsers = [];
+  }
+
+  // HERDR 한국어 판: 승인 · 질문 카드가 떠 있던 시간을 이 턴의 기다린 시간에 더합니다(걸린 시간에서 뺌).
+  waited(at) {
+    if (this.turn && typeof at === "number") this.turn.wait += Math.max(0, Date.now() - at);
+  }
+
+  // HERDR 한국어 판: 이미 남긴 턴의 끝 상태가 늦게 알려졌습니다(Codex 가 하위 에이전트를 띄운 턴의 진짜 끝).
+  // agentTurn 은 에이전트의 턴 id 이고, 그 턴을 남긴 기록 id(logTurn 의 agentTurns)로 한 줄 덧붙입니다.
+  amendTurn(end, agentTurn) {
+    const id = this.agentTurns?.get(agentTurn);
+    if (!id || !END.includes(end) || checking() || shared(TURNLOG_OFF)) return;
+    appendRecord({ v: 2, event: "amend", at: new Date().toISOString(), turn: id, end }).then(() => refreshRanking().catch(() => {}), () => {});
   }
 
   notice(text, tone = "dim") {
@@ -366,7 +414,9 @@ export default class Chat extends View {
 
   // 다른 에이전트가 hc send 로 이 대화에 넣은 글입니다.
   received(text) {
-    this.add({ kind: "user", text });
+    const e = this.add({ kind: "user", text });
+    if (!this.busy) this.beginTurn([e], true);
+    else this.turn?.users.push(e);
     this.busy = true;
     this.follow = true;
     if (this.title === this.chat.name) {
@@ -378,13 +428,16 @@ export default class Chat extends View {
   // 답이 안 온 승인 요청 · 질문은 턴이 끝나면 닫습니다.
   settle() {
     for (const e of this.entries) {
-      if (e.ask && !e.ask.picked) e.ask.picked = "expired";
-      if (e.form && !e.form.done) e.form.done = "expired";
+      if (e.ask && !e.ask.picked) { e.ask.picked = "expired"; this.waited(e.ask.at); }
+      if (e.form && !e.form.done) { e.form.done = "expired"; this.waited(e.form.at); }
     }
   }
 
   // 일하는 중에 보낸 글이 다음 턴으로 넘어가 새 턴이 시작됐습니다.
   working() {
+    // HERDR 한국어 판: 턴 기록용으로, 열린 턴이 없으면 새 턴을 엽니다(보낸 글로 이미 연 턴은 그대로).
+    // 미뤄 둔 글(앞 턴이 끝난 뒤 받은 글 · Gemini 대기열)의 첫 글이 이 턴을 시작한 글입니다.
+    if (!this.turn) this.beginTurn((this.deferredUsers ?? []).splice(0, 1));
     this.busy = true;
     this.follow = true;
   }
@@ -394,6 +447,7 @@ export default class Chat extends View {
     tool.form = {
       answer,
       done: null,
+      at: Date.now(),
       questions: questions.map(q => {
         const kind = q.kind ?? "choice";
         const value = kind === "number" ? String(q.defaultValue ?? q.min ?? 0) : "";
@@ -411,7 +465,7 @@ export default class Chat extends View {
     // 그리는 중에는 InputState 를 만들 수 없어(그리기가 실패해 승인 단추가 안 보임) 여기서 만듭니다.
     const why = InputState.new({ placeholder: `Or tell ${this.chat.name} what to do instead…` });
     why.on("submit", (_ev, cx) => { const said = String(why.value() ?? "").trim(); if (said) this.answer(tool, "deny", cx, said); });
-    tool.ask = { choices, reason, label, answer, picked: null, why };
+    tool.ask = { choices, reason, label, answer, picked: null, why, at: Date.now() };
     tool.open = true;
     this.follow = true;
     this.attention("ask");
@@ -446,8 +500,22 @@ export default class Chat extends View {
   // 턴이 끝났습니다. stats 는 그 턴만의 { ms(걸린 시간), input · output(토큰), cost(달러) } 이고, 없는 값은 빠집니다.
   done(stats) {
     this.busy = false;
-    // HERDR 한국어 판: 끝난 턴의 토큰 · 금액을 날짜 · 모델별 사용량 통계에 더합니다(stats.js).
-    if (stats && typeof stats === "object") recordTurn(this.chat.kind, this.chat.modelLabel ?? this.chat.model, stats);
+    // HERDR 한국어 판: 끝난 턴의 토큰 · 금액을 날짜 · 모델별 사용량 통계에 더합니다(stats.js). 요청이 시작도 못 한 턴({ end } 만 있음)은 빼고 셉니다.
+    const ran = stats && typeof stats === "object" && ["ms", "input", "output"].some(k => typeof stats[k] === "number");
+    if (ran) recordTurn(this.chat.kind, this.chat.modelLabel ?? this.chat.model, stats);
+    // HERDR 한국어 판: 턴 기록(turnlog.js)에 한 줄을 남깁니다. Claude · Codex · Gemini 모두 같은 모양입니다.
+    // HERDR 한국어 판: 이 턴의 마지막 항목 뒤에 보낸 글은 이 턴이 처리하지 못한 것이라 다음 턴(working)으로 넘깁니다(Claude · Codex 가 다음 턴으로 보냄).
+    const turn = this.turn;
+    if (turn) {
+      const last = turn.items.reduce((m, e) => Math.max(m, e.key ?? 0), 0);
+      const late = turn.users.filter((u, i) => i > 0 && (u.key ?? 0) > last);
+      if (late.length) {
+        turn.users = turn.users.filter(u => !late.includes(u));
+        (this.deferredUsers ??= []).push(...late);
+      }
+    }
+    if (stats && typeof stats === "object") this.logTurn(stats);
+    this.turn = null;
     // 턴 안에서 돈 작업(하위 에이전트 등)은 턴과 함께 끝납니다. 백그라운드 작업만 남깁니다.
     this.tasks = this.tasks.filter(x => x.background);
     const parts = typeof stats === "string" ? [stats].filter(Boolean) : turnParts(stats);
@@ -465,7 +533,54 @@ export default class Chat extends View {
     this.attention("done");
   }
 
+  // HERDR 한국어 판: 지금 쓰는 정확한 모델 id 입니다(Claude 는 claude 가 알린 실제 모델, 없으면 고른 값).
+  modelId() {
+    const c = this.chat;
+    return c.activeModel ?? c.models?.find(m => m.value === c.model)?.resolved ?? c.model ?? null;
+  }
+
+  // HERDR 한국어 판: 끝난 턴 하나를 턴 기록에 남깁니다. 글은 남기지 않고 모델 · 토큰 · 시간 · 끝난 상태 · 성능 축 신호만 남깁니다.
+  // 그 턴에 실제로 보낸 사용자 글과 그 턴에 생긴 항목으로 셉니다(beginTurn). 턴을 열지 못한 경우(다시 붙은 대화)는 마지막 사용자 글부터 셉니다.
+  // 저장에 실패하면 공유 값 chat.turnlog-error 에 남겨 왼쪽 메뉴 모델 탭이 알립니다. 저장하면 순위를 다시 매깁니다.
+  logTurn(stats) {
+    if (checking() || shared(TURNLOG_OFF)) return;
+    const turn = this.turn;
+    let users = turn?.users, items = turn?.items;
+    if (!turn) {
+      let i = this.entries.length - 1;
+      while (i >= 0 && this.entries[i].kind !== "user") i--;
+      users = i >= 0 ? [this.entries[i]] : [];
+      items = this.entries.slice(i + 1);
+    }
+    const signals = signalsOf(users, items);
+    const n = v => (typeof v === "number" ? v : null);
+    const id = turn?.id ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    for (const u of users) u.turnId ??= id;
+    // 에이전트의 턴 id → 기록 id 입니다. 늦게 알려진 끝 상태(amendTurn)를 그 턴에만 붙입니다. 최근 20개만 둡니다.
+    if (stats.agentTurn) {
+      this.agentTurns ??= new Map();
+      this.agentTurns.set(stats.agentTurn, id);
+      if (this.agentTurns.size > 20) this.agentTurns.delete(this.agentTurns.keys().next().value);
+    }
+    appendRecord({
+      v: 2, id, at: new Date().toISOString(), kind: this.chat.kind,
+      model: cleanModel(turn?.actual ?? turn?.model ?? this.modelId()) ?? "unknown",
+      effort: turn ? turn.effort : this.chat.shownEffort ?? this.chat.effortLevel ?? null,
+      tokens: {
+        input: n(stats.input), uncached: n(stats.uncached), cacheRead: n(stats.cacheRead), cacheWrite: n(stats.cacheWrite),
+        cacheWrite1h: n(stats.cacheWrite1h), output: n(stats.output), reasoning: n(stats.reasoning),
+      },
+      ms: n(stats.ms), wait: turn?.wait ?? 0, end: END.includes(stats.end) ? stats.end : "ok", axis: axisOf(signals), signals,
+    }).then(() => {
+      if (shared(TURNLOG_ERROR)) setShared(TURNLOG_ERROR, null);
+      refreshRanking().catch(() => {});
+    }, e => setShared(TURNLOG_ERROR, { at: Date.now(), message: String(e?.message ?? e) }));
+  }
+
   exited(errors, cx) {
+    // HERDR 한국어 판: 일하는 중에 프로세스가 끝났으면 그 턴을 끊김(exited)으로 남깁니다.
+    if (this.busy && this.turn) this.logTurn({ end: "exited" });
+    this.turn = null;
     this.busy = false;
     this.started = true;
     this.tasks = [];
@@ -510,6 +625,9 @@ export default class Chat extends View {
       return;
     }
     const asked = this.add({ kind: "user", text, images: images.map(i => i.path), files });
+    // HERDR 한국어 판: 턴 기록용으로, 쉬고 있었으면 새 턴을 열고 일하는 중이면 지금 턴에 보탠 글로 둡니다.
+    if (!this.busy) this.beginTurn([asked], true);
+    else this.turn?.users.push(asked);
     // HERDR 한국어 판: 새 턴을 열 때 작업 폴더 체크포인트를 찍어 이 질문에 붙입니다(되감기의 파일 되돌리기). 일하는 턴에 보태는 글은 찍지 않습니다.
     const checkpoint = !this.busy && this.canRewind();
     this.busy = true;
@@ -579,6 +697,7 @@ export default class Chat extends View {
   answerForm(e, skip, cx) {
     const f = e.form;
     if (!f || f.done) return;
+    this.waited(f.at);
     if (skip) {
       f.done = "skipped";
       f.answer(null);
@@ -607,6 +726,7 @@ export default class Chat extends View {
   answer(tool, choice, cx, reason = "") {
     if (!tool.ask || tool.ask.picked) return;
     tool.ask.picked = choice;
+    this.waited(tool.ask.at);
     const used = tool.ask.answer(choice, reason);
     if (choice === "deny") tool.status = "denied";
     if (choice === "deny" && reason) {
@@ -678,11 +798,19 @@ export default class Chat extends View {
       this.planSteps = [];
       this.queue = [];
       this.busy = false;
+      this.turn = null;
+      this.deferredUsers = [];
+      this.agentTurns = null;
       if (prev && id) await this.chat.resume(id, cx, true, prev.at);
       else await this.chat.start(cx);
       this.input.set_value(e.text ?? "");
       this.input.focus();
       this.save();
+      // HERDR 한국어 판: 되감기가 된 뒤, 이 질문으로 시작한 턴을 무른 것으로 남깁니다(그 턴의 모델 · 축의 실패로 셈).
+      // 이 창에서 보낸 질문만 턴 id 가 있습니다(다시 연 대화의 지난 질문은 남기지 않음).
+      if (e.turnId && !checking() && !shared(TURNLOG_OFF)) {
+        appendRecord({ v: 2, event: "rewind", at: new Date().toISOString(), turn: e.turnId }).then(() => refreshRanking().catch(() => {}), () => {});
+      }
     } catch (err) {
       this.notice(`Rewind: ${err?.message ?? err}`, "error");
     }

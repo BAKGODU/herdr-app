@@ -181,11 +181,32 @@ re:Attached files:\n\{\}
 새 git worktree 에서 일하는 작업자
 command: {}
 부를 수 있는 에이전트를 아직 모르면 `hc templates` 와 각 CLI 의 설치 여부를 보고 고릅니다.
+could not write the ranking file
+- 모델은 결과에 보인 실제 id(claude-sonnet-5-5 처럼)를 적고, 모르면 띄울 때 쓴 값을 적습니다. 날짜는 YYYY-MM-DD 입니다.
+Herdr 가 턴이 끝날 때마다 다시 씁니다. 맡길 조각의 축과 등급을 정하고, 그 칸의 "다음" 모델에 맡깁니다.
+- 등급: 무거움(막힌 원인 진단 · 어려운 설계 판단), 중간(겹치지 않는 고칠 일 · 위험한 변경의 diff 검토), 가벼움(정해진 반복 수정 · 여러 파일 정리 · 스크린샷 읽기), 제일 가벼움(찾기 · 짧은 요약 · 목록 뽑기).
+- `<에이전트>-work-wt` 는 그 CLI 의 기본 모델로 뜹니다. 모델을 정해 worktree 에서 일하게 할 때는 먼저 `git -C <레포> worktree add -b herdr/<이름> <레포 옆 .worktrees/<레포 이름>-<이름>> HEAD` 로 만들고, 그 폴더를 --cwd 로 해서 위 작업 명령을 직접 띄웁니다.
+- 순위 파일은 Herdr 가 턴이 끝날 때마다 내 기록(맡긴 결과 · 턴)으로 다시 씁니다. 맡기기 직전에 읽고, 이 안내를 받은 때의 기억으로 고르지 않습니다.
+- 축은 에이전트 코딩 · 코드 작성 · 그림 이해 · 추론 · 판단 가운데 맡길 때 정한 것이고, 모델은 띄울 때 쓴 값 그대로 적습니다(Claude 는 opus 같은 이름도 됨).
+- 같은 회사는 자기 하위 에이전트 기능(Claude 는 Agent 도구의 model, Codex 는 spawn_agent 의 model)으로, 다른 회사는 hc 로 부릅니다. 하위 에이전트 기능이 없거나 확인되지 않은 에이전트(Gemini)는 같은 회사 모델도 hc 로 띄웁니다.
 독립 기관(Artificial Analysis)이 같은 시험으로 잰 수치입니다(2026-12-17 확인, 그 모델의 가장 높은 추론 설정 기준).
 - {} {}: 지능 {}(가장 높은 설정) · {}(medium), 과제당 ${}, 초당 {}토큰,
 코딩 Terminal-Bench 4.1 {} · FrontierCode {}, 그림 MMMU-Pro {} · VIALS {} · MKA {}
 - 중간(그 회사의 기본 모델): 서로 안 겹치는 고칠 일 하나를 `<에이전트>-work-wt` 로 맡기기, 위험한 변경의 diff 만 읽기 전용 검토(vendor 패치 · 저장된 상태를 바꾸는 코드 · 창 · 스레드를 넘나드는 처리 · 보안).
 - 같은 회사는 자기 하위 에이전트 기능(Claude 는 Agent 도구의 model, Codex 는 spawn_agent 의 model)으로, 다른 회사는 hc 로 부릅니다.
+# 성능 축의 공개 지표 이름과 모델 이름 틀(defaults/mods/chat/turnlog.js · roster.js)입니다. 고유 이름이라 옮기지 않습니다
+Terminal-Bench 4.1
+FrontierCode
+MMMU-Pro
+VIALS
+MKA
+# 턴 기록 요약의 키 · 기록 저장 실패 코드(defaults/mods/chat/turnlog.js)입니다. 화면 글자가 아닙니다
+delN
+relN
+exit {}
+Claude {} {}.{}
+GPT-{} {}
+Gemini {} {}
 # 모델별 근거 있는 강점 표(defaults/mods/chat/strengths.js)입니다. 대화 탭 안내에만 들어가고 화면에 나오지 않습니다
 기본 생각 수준 medium(low · high 도 됨)
 터미널 에이전트 코딩(Terminal-Bench 4.1)은 Gemini 4 Carbon(66.2%), Sonnet 5.5 · Gemini 4 Neon(65.2%)이 가장 높습니다. 나눠 맡기는 코딩 조각은 이 셋 가운데 쓸 수 있는 모델을 먼저 봅니다.

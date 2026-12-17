@@ -181,7 +181,7 @@ export async function claudeUsage(id) {
 }
 
 // HERDR 한국어 판: Claude 의 사용량 한도와 모델 목록입니다. initialize 의 답에 모델 목록(이름 · 설명)이 옵니다(모델을 부르지 않음).
-// 돌려주는 것: { usage: [{ label, percent, resets }], models: [{ value, label, description, isDefault, efforts }] }
+// 돌려주는 것: { usage: [{ label, percent, resets }], models: [{ value, label, description, isDefault, efforts, resolved }] }
 export async function claudeFacts(id) {
   let models = [];
   const usage = await claudeLimits(list => { models = list; }, id);
@@ -205,6 +205,8 @@ async function claudeLimits(onModels, id) {
           value: x.value, label: x.displayName ?? x.value, description: x.description ?? "", isDefault: x.value === "default",
           // 그 모델이 받는 추론 수준입니다(--effort 값). 비어 있으면 수준을 고를 수 없는 모델입니다.
           efforts: x.supportedEffortLevels ?? [],
+          // HERDR 한국어 판: 그 이름이 지금 가리키는 정확한 모델 id 입니다(opus → claude-opus-5-5). 맡길 모델 고르기(roster.js)가 씁니다.
+          resolved: x.resolvedModel ?? null,
         })));
         continue;
       }

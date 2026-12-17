@@ -10,6 +10,7 @@ import { alertsPage } from "./pages/alerts.js";
 import { updatesPage } from "./pages/updates.js";
 import { privacyPage } from "./pages/privacy.js";
 import { shortcutsPage } from "./pages/shortcuts.js";
+import { modelsPage } from "./pages/models.js";
 
 const sections = () => [
   { id: "look", title: "Look", icon: "palette" },
@@ -18,6 +19,8 @@ const sections = () => [
   { id: "shortcuts", title: "Shortcuts", icon: "keyboard" },
   { id: "machines", title: herdEnabled() ? "Your herd" : "Machines", icon: "server" },
   { id: "alerts", title: "Alerts", icon: "bell" },
+  // HERDR 한국어 판: 성능 축마다 쓸 모델의 자동 순위와 고정(pages/models.js).
+  { id: "models", title: "Models", icon: "layers" },
   { id: "updates", title: "Updates", icon: "refresh" },
   { id: "privacy", title: "Privacy", icon: "shield" },
 ];
@@ -240,4 +243,4 @@ export default class Settings extends View {
   }
 }
 
-Object.assign(Settings.prototype, ui, store, lookPage, keyboardPage, herdPage, alertsPage, updatesPage, privacyPage, shortcutsPage);
+Object.assign(Settings.prototype, ui, store, lookPage, keyboardPage, herdPage, alertsPage, updatesPage, privacyPage, shortcutsPage, modelsPage);

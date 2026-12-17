@@ -277,6 +277,16 @@
                           "part": "activity"
                         }
                       }
+                    },
+                    {
+                      "id": "models",
+                      "type": "block",
+                      "content": {
+                        "mod": "sheet-side",
+                        "props": {
+                          "part": "models"
+                        }
+                      }
                     }
                   ]
                 }
