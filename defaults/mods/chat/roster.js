@@ -5,6 +5,7 @@
 // 부를 때 쓰는 역할 템플릿(~/.config/herdr-core/templates/<에이전트>-review · -work)도 설치된 에이전트마다 씁니다.
 import { exec, knownAgents, machines, shared, setShared } from "herdr";
 import { claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
+import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG } from "./strengths.js";
 
 const KEY = "chat.roster";
 // 다시 모으는 간격(밀리초)입니다.
@@ -64,7 +65,10 @@ export async function refreshRoster(force = false) {
     if (has("codex") && xAccount && !xAccount.none) agents.push({ kind: "codex", plan: xAccount.plan ?? null, usage: xAccount.usage ?? [], models: xAccount.models ?? [] });
     // Gemini 는 로그인 · 모델 목록을 묻는 길이 없어(ACP 세션을 열어야 함) 설치 여부만 봅니다.
     if (has("gemini")) agents.push({ kind: "gemini", plan: null, usage: [], models: [] });
-    setShared(KEY, { at: Date.now(), agents });
+    // HERDR 한국어 판: 맡긴 결과 기록(strengths.js 의 DELEGATION_LOG)의 마지막 20줄입니다. 안내에 넣어 다음 고르기의 근거로 씁니다.
+    const log = await exec("sh", ["-c", 'tail -n 20 "$HOME/$1" 2>/dev/null', "sh", DELEGATION_LOG.replace(/^~\//, "")], { timeout: 5000 })
+      .then(r => r.stdout.split("\n").map(l => l.trim()).filter(Boolean), () => []);
+    setShared(KEY, { at: Date.now(), agents, log });
     await writeTemplates(agents.map(a => a.kind));
   } finally {
     busy = false;
@@ -147,12 +151,12 @@ export function hcGuide(me) {
   lines.push(
     "",
     "본 작업(설계 · 고치기 · 시험 · 커밋 · 보고)은 지금 대화가 하고, 아래 조각만 등급에 맞는 모델에 나눠 맡깁니다.",
-    "등급은 각 회사가 모델에 붙인 설명과 (기본) 표시로 위 목록에서 고릅니다. 모델 이름을 외워 두지 않습니다.",
+    "등급과 강점은 아래 \"근거 있는 강점\" 을 먼저 보고, 거기 없는 모델만 위 목록의 설명과 (기본) 표시로 고릅니다.",
     "- 무거움(그 회사가 가장 뛰어나다고 한 모델): 막힌 원인 진단, 어려운 설계 판단. 첫 짐작이 틀렸거나 원인이 확실하지 않을 때만 쓰고, 증상만 주고 내 짐작은 주지 않습니다.",
     "- 중간(그 회사의 기본 모델): 서로 안 겹치는 고칠 일 하나를 `<에이전트>-work-wt` 로 맡기기, 위험한 변경의 diff 만 읽기 전용 검토(vendor 패치 · 저장된 상태를 바꾸는 코드 · 창 · 스레드를 넘나드는 처리 · 보안).",
     "- 가벼움(효율적이라고 한 모델): 정해진 반복 수정, 여러 파일 읽고 정리, 스크린샷 읽기 · 화면 견주기(그림 이해에 강하다고 한 모델).",
     "- 제일 가벼움(빠르다 · 쉬운 일에 싸다고 한 모델): 찾기 · 짧은 요약 · 목록 뽑기.",
-    "같은 등급이면 주간 사용량이 더 남은 회사에 맡깁니다.",
+    "모델 고르는 순서: 사용자가 정한 모델 > 할 일이 근거 있는 강점과 맞는 모델 > 같은 등급에서 주간 사용량이 더 남은 회사.",
     "- 같은 회사는 자기 하위 에이전트 기능(Claude 는 Agent 도구의 model, Codex 는 spawn_agent 의 model)으로, 다른 회사는 hc 로 부릅니다.",
     "- 한쪽만 주간 사용량이 70% 를 넘으면 70% 아래인 회사에 맡기고, 둘 다 넘으면 그래도 더 남은 회사에 맡깁니다.",
     "- 한도에 닿은 회사에는 풀릴 때까지 맡기지 않습니다.",
@@ -163,6 +167,41 @@ export function hcGuide(me) {
     "- 맡은 쪽은 그 일을 다른 모델에 다시 넘기지 않습니다. 시크릿 · 개인 정보는 넘기지 않습니다.",
     "- 받은 결과는 직접 확인하고 맞는 것만 씁니다. 보고에 누구에게 무엇을 맡겼고 무엇을 받아들였는지 적습니다.",
     "- 작은 수정 · 이미 확인한 것은 맡기지 않습니다. 사용자가 맡기라고 하면 이 기준보다 그 말을 따릅니다.",
+    `- 맡긴 결과를 받으면 \`${DELEGATION_LOG}\` 에 한 줄을 덧붙입니다: \`날짜 | 회사/모델/수준 | 맡긴 일 | 받아들임 · 고쳐 씀 · 버림 | 한 줄 이유\`. 시크릿 · 개인 정보는 적지 않습니다.`,
   );
+  lines.push(...evidence(roster));
   return lines.join("\n");
+}
+
+// HERDR 한국어 판: 근거 있는 강점(strengths.js)과 맡긴 결과 기록을 안내 끝에 붙입니다. 이 컴퓨터의 목록에 있는 모델만 넣습니다.
+function evidence(roster) {
+  const listed = new Set((roster?.agents ?? []).flatMap(a => (a.models ?? []).map(m => `${a.kind}:${m.value}`)));
+  const has = x => listed.has(`${x.kind}:${x.model}`);
+  const out = ["", "## 근거 있는 강점"];
+  const strengths = STRENGTHS.filter(has);
+  if (strengths.length) {
+    out.push("공식 자료에 적힌 것입니다(모델 · 등급 · 강점 · 참고 · 출처).");
+    for (const x of strengths) out.push(`- ${NAMES[x.kind]} ${x.model} · ${x.tier} · ${x.good} · ${x.note} · ${x.source}`);
+  } else {
+    out.push("이 컴퓨터의 모델 목록과 맞는 공식 자료가 아직 없습니다. 위 목록의 설명으로 고릅니다.");
+  }
+  const bench = BENCH.filter(has);
+  if (bench.length) {
+    const v = (x, unit = "") => (x == null ? "없음" : `${x}${unit}`);
+    out.push("독립 기관(Artificial Analysis)이 같은 시험으로 잰 수치입니다(2026-12-17 확인, max 추론 기준).");
+    for (const x of bench) {
+      out.push(`- ${NAMES[x.kind]} ${x.model}: 지능 ${x.iq[0]}(max) · ${x.iq[1]}(medium), 과제당 $${x.task}, 초당 ${x.speed}토큰, `
+        + `코딩 Terminal-Bench 4.1 ${v(x.tb, "%")} · FrontierCode ${v(x.fc, "%")}, 그림 MMMU-Pro ${v(x.mmmu, "%")} · VIALS ${v(x.vials, "%")} · MKA ${v(x.mka, "%")}`);
+    }
+    out.push("수치를 읽은 요약:", ...FINDINGS.map(f => `- ${f}`));
+  }
+  const measured = MEASURED.filter(has);
+  if (measured.length) {
+    out.push("우리가 같은 일을 시켜 본 실측입니다.");
+    for (const x of measured) out.push(`- ${NAMES[x.kind]} ${x.model}: ${x.text}`);
+  }
+  out.push("고르는 요령:", ...ADVICE.map(a => `- ${a}`));
+  const log = roster?.log ?? [];
+  if (log.length) out.push(`최근 맡긴 결과(\`${DELEGATION_LOG}\` 의 마지막 ${log.length}줄):`, ...log.map(l => `- ${l}`));
+  return out;
 }
