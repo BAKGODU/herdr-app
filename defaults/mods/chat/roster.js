@@ -103,7 +103,10 @@ export async function refreshRanking() {
       const manual = shared(PRIORITY_MANUAL) ?? {};
       // Gemini 는 대화 탭에서 세션을 열었거나(받은 모델 목록) 받아들이거나 고쳐 쓴 맡긴 결과가 있으면 로그인 · 실행을 확인한 것으로 봅니다.
       const geminiRan = delegations.some(d => d.kind === "gemini" && d.outcome > 0);
-      const auto = rank(candidatesOf(agents, shared(GEMINI_MODELS)?.models, geminiRan), summarize(records, delegations), manual);
+      const auto = {
+        ...rank(candidatesOf(agents, shared(GEMINI_MODELS)?.models, geminiRan), summarize(records, delegations), manual),
+        unknown: unknownModels(agents, shared(GEMINI_MODELS)?.models, geminiRan),
+      };
       await writeRankingFile(auto);
       setShared(PRIORITY_AUTO, auto);
       rankedSign = sign;
@@ -143,21 +146,35 @@ function aliasesOf(agents) {
 // default · auto 처럼 고정된 모델이 아닌 값은 넣지 않습니다.
 export function candidatesOf(agents, geminiModels, geminiRan = false) {
   const out = [];
+  for (const x of listedModels(agents, geminiModels, geminiRan)) {
+    if (!x.tier) continue;
+    const exact = BENCH.find(b => b.kind === x.kind && b.id === x.id);
+    const same = exact ?? BENCH.filter(b => b.kind === x.kind && familyOf(b.id).family === familyOf(x.id).family)
+      .sort((p, q) => (newer(familyOf(p.id).version, familyOf(q.id).version) ? -1 : 1))[0];
+    out.push({ ...x, bench: same ?? null, benchOther: same && !exact ? displayName(same.id) : null });
+  }
+  return out;
+}
+
+// HERDR 한국어 판: CLI 목록에 있지만 계열을 strengths.js 표에서 찾지 못해 등급을 정할 수 없는 모델입니다({ kind, launch, id, name }).
+// 순위에서는 빠지고, 모델 탭 · 설정 › 모델 · 순위 파일에 "등급 모름" 으로 알려 표에 넣게 합니다(넣으면 그때부터 후보).
+export function unknownModels(agents, geminiModels, geminiRan = false) {
+  return listedModels(agents, geminiModels, geminiRan).filter(x => !x.tier).map(({ kind, launch, id, name }) => ({ kind, launch, id, name }));
+}
+
+// 이 컴퓨터에서 쓸 수 있는 고정 모델(판이 있는 id)입니다. 같은 회사 · 같은 계열은 가장 새 판 하나만 남깁니다.
+function listedModels(agents, geminiModels, geminiRan) {
+  const out = [];
   for (const a of agents ?? []) {
     const ranList = geminiRan ? BENCH.filter(b => b.kind === "gemini").map(b => ({ value: b.model })) : [];
     const list = a.kind === "gemini" ? (geminiModels?.length ? geminiModels : ranList) : a.models ?? [];
     for (const m of list) {
       if (!m?.value || m.value === "default" || /^auto/.test(m.value)) continue;
       const id = cleanModel(m.resolved) ?? resolveModel(a.kind, m.value) ?? m.value;
-      const fam = familyOf(id), tier = tierOf(a.kind, id);
-      if (!fam.version || !tier || out.some(c => c.kind === a.kind && c.id === id)) continue;
-      const exact = BENCH.find(b => b.kind === a.kind && b.id === id);
-      const same = exact ?? BENCH.filter(b => b.kind === a.kind && familyOf(b.id).family === fam.family)
-        .sort((x, y) => (newer(familyOf(x.id).version, familyOf(y.id).version) ? -1 : 1))[0];
-      out.push({ kind: a.kind, launch: m.value, id, name: displayName(id), tier, bench: same ?? null, benchOther: same && !exact ? displayName(same.id) : null });
+      if (!familyOf(id).version || out.some(c => c.kind === a.kind && c.id === id)) continue;
+      out.push({ kind: a.kind, launch: m.value, id, name: displayName(id), tier: tierOf(a.kind, id) });
     }
   }
-  // 같은 회사 · 같은 계열은 가장 새 판 하나만 남깁니다.
   return out.filter(c => !out.some(o => o !== c && o.kind === c.kind && familyOf(o.id).family === familyOf(c.id).family && newer(familyOf(o.id).version, familyOf(c.id).version)));
 }
 
@@ -202,6 +219,7 @@ export function rankingText(auto) {
   if (exploring.length) lines.push(`탐색 중인 등급(${exploring.join(" · ")})에 맞는 조각이 생기면, 작은 일이라도 그 등급의 "다음" 모델에 맡겨 기록을 쌓습니다. 사용자가 서두르거나 맡기지 말라고 하면 그 말을 따릅니다.`);
   if (auto.unlogged) lines.push(`턴 기록에는 맡김(hc run · Agent 도구)이 ${auto.delegatedTurns}번 있는데 맡긴 결과가 ${auto.unlogged}건 덜 적혔습니다. 맡긴 결과를 받으면 꼭 한 줄 적습니다.`);
   if (auto.stale) lines.push(`공개 수치를 확인한 지 60일이 지났습니다(${auto.checked} 확인). 사용자에게 다시 확인하자고 알립니다.`);
+  if (auto.unknown?.length) lines.push(`등급을 몰라 순위에서 빠진 모델: ${auto.unknown.map(who).join(", ")}. defaults/mods/chat/strengths.js 의 STRENGTHS · BENCH 표에 넣어야 후보가 됩니다. 사용자에게 알립니다.`);
   for (const a of auto.axes) {
     lines.push("", `## ${AXIS_KO[a.id]}(내 턴의 ${pc(a.share)})`);
     if (a.pinned) lines.push(`사용자가 ${NAMES[a.pinned] ?? a.pinned} 를 먼저 쓰라고 정했습니다.`);
@@ -319,6 +337,8 @@ export function hcGuide(me) {
     "- 작은 수정 · 이미 확인한 것은 맡기지 않습니다. 다만 순위 파일에 탐색 중인 등급이 있으면, 그 등급에 맞는 조각(찾기 · 요약 · 목록 뽑기 · diff 검토 등)은 작은 일이라도 맡겨 기록을 쌓습니다.",
     "- 사용자가 맡기라고 하거나 맡기지 말라고 하면 이 기준보다 그 말을 따릅니다.",
     `- 맡긴 결과를 받으면 \`${DELEGATION_LOG}\` 에 한 줄을 덧붙입니다: \`날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 받아들임 · 고쳐 씀 · 버림 | 한 줄 이유\`.`,
+    "  - 결과는 받은 것을 직접 확인한 뒤 적습니다. 받아들임은 확인하고 그대로 쓴 것, 고쳐 씀은 일부를 고치거나 보태서 쓴 것, 버림은 틀렸거나 못 써서 내가 다시 한 것입니다.",
+    "  - 확인하지 않았거나 쓰지 않고 끝난 일(사용자가 멈춤 등)은 적지 않습니다.",
     "  - 축은 에이전트 코딩 · 코드 작성 · 그림 이해 · 추론 · 판단 가운데 맡길 때 정한 것입니다.",
     "  - 모델은 결과에 보인 실제 id(claude-sonnet-5-5 처럼)를 적고, 모르면 띄울 때 쓴 값을 적습니다. 날짜는 YYYY-MM-DD 입니다.",
     "  - 순위는 날짜 · 모델 · 축 · 결과만 읽습니다. 맡긴 일 · 이유에는 시크릿 · 개인 정보 · 고객 이름을 적지 않습니다.",

@@ -48,6 +48,8 @@ export const modelsPage = {
         h_flex().gap(6).text_size(12).text_color(t.muted).child(div().child(`${auto.turns} turns`)).child(div().child(`${auto.delegations} delegated`))),
       auto.unlogged ? this.row(t, "Results not logged", "Delegations (hc run or the Agent tool) seen in turns without a logged result. Agents are reminded through the ranking file.",
         this.figure(t, String(auto.unlogged))) : null,
+      auto.unknown?.length ? this.row(t, "Not ranked", "Listed by the CLI but missing from the strengths table (defaults/mods/chat/strengths.js), so its tier is unknown. Add it there to rank it.",
+        v_flex().items_end().gap(2).text_size(12).text_color(t.muted).children(auto.unknown.map(m => div().child(m.name)))) : null,
     ]);
     // 등급별 탐색입니다. 등급마다 이름 · 맡기는 일 · 상태와 후보별 진행(그 등급의 모든 축 기록)입니다.
     const per = perOf(auto);

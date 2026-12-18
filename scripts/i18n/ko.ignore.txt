@@ -181,6 +181,7 @@ re:Attached files:\n\{\}
 새 git worktree 에서 일하는 작업자
 command: {}
 부를 수 있는 에이전트를 아직 모르면 `hc templates` 와 각 CLI 의 설치 여부를 보고 고릅니다.
+등급을 몰라 순위에서 빠진 모델: {}. defaults/mods/chat/strengths.js 의 STRENGTHS · BENCH 표에 넣어야 후보가 됩니다. 사용자에게 알립니다.
 턴 기록에는 맡김(hc run · Agent 도구)이 {}번 있는데 맡긴 결과가 {}건 덜 적혔습니다. 맡긴 결과를 받으면 꼭 한 줄 적습니다.
 - 작은 수정 · 이미 확인한 것은 맡기지 않습니다. 다만 순위 파일에 탐색 중인 등급이 있으면, 그 등급에 맞는 조각(찾기 · 요약 · 목록 뽑기 · diff 검토 등)은 작은 일이라도 맡겨 기록을 쌓습니다.
 could not write the ranking file

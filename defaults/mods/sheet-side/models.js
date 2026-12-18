@@ -1,5 +1,5 @@
 // HERDR 한국어 판: 왼쪽 메뉴 모델 탭(props {part: "models"})입니다. 등급별 탐색 진행과 축 · 등급마다 다음에 맡길 모델을 그림으로 보입니다.
-// - 맨 위: 전체 탐색 진행 막대 · 백분율, 탐색을 마친 등급 수, 내 기록 건수, 결과가 적히지 않은 맡김 수
+// - 맨 위: 전체 탐색 진행 막대 · 백분율, 탐색을 마친 등급 수, 내 기록 건수, 결과가 적히지 않은 맡김 수, 등급을 몰라 빠진 모델
 // - 등급별 탐색: 등급(최상위 · 표준 · 경량 · 초경량)마다 맡길 일, 후보마다 맡긴 결과 진행(n/10) 또는 받아들임 비율 막대
 // - 칸 지도: 축(행) × 등급(열). 칸마다 다음 모델의 짧은 이름과 그 칸의 진행 막대입니다. 행을 누르면 그 축을 아래에 펼칩니다.
 // - 축별 판정: 고른 축에서 탐색을 마친 등급의 후보별 받아들임 비율(그 축 기록 또는 등급 전체 기록). 탐색 중인 등급은 등급별 탐색에만 보입니다.
@@ -82,7 +82,9 @@ function overview(t, auto, width) {
       .child(div().child(`Explored tiers ${settled}/${total}`))
       .child(div().child(`${auto.turns} turns`))
       .child(div().child(`${auto.delegations} delegated`)))
-    .when(Boolean(auto.unlogged), el => el.child(div().text_size(11).text_color(t.blocked).child(`${auto.unlogged} delegations have no result logged`)));
+    .when(Boolean(auto.unlogged), el => el.child(div().text_size(11).text_color(t.blocked).child(`${auto.unlogged} delegations have no result logged`)))
+    .when(Boolean(auto.unknown?.length), el => el.child(div().text_size(11).text_color(t.blocked)
+      .child(`Not ranked (no tier yet): ${auto.unknown.map(m => m.name).join(", ")}`)));
 }
 
 // 등급별 탐색입니다. 등급마다 이름 · 맡기는 일 · 상태 한 줄, 후보마다 진행 한 줄입니다.

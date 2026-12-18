@@ -1537,7 +1537,9 @@
     "Repetitive work": "반복 작업",
     "Quick lookups": "단순 조회",
     "By tier": "등급별 탐색",
-    "Explored": "탐색 끝"
+    "Explored": "탐색 끝",
+    "Not ranked": "등급을 몰라 빠진 모델",
+    "Listed by the CLI but missing from the strengths table (defaults/mods/chat/strengths.js), so its tier is unknown. Add it there to rank it.": "CLI 목록에는 있는데 강점 표(defaults/mods/chat/strengths.js)에 계열이 없어 등급을 모르는 모델입니다. 표에 넣으면 순위에 들어갑니다."
   },
   "pieces": {
     "left": "왼쪽",
@@ -1920,6 +1922,7 @@
     "Pinned: {}": "지정: {}",
     "Since {}": "{} 부터",
     "Explored tiers {}/{}": "탐색을 마친 등급 {}/{}",
-    "{} delegations have no result logged": "결과가 안 적힌 맡김 {}건"
+    "{} delegations have no result logged": "결과가 안 적힌 맡김 {}건",
+    "Not ranked (no tier yet): {}": "등급을 몰라 빠진 모델: {}"
   }
 }

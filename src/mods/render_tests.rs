@@ -720,6 +720,7 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
       const astra = { kind: "codex", launch: "gpt-6.3-astra", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", delegations: 6, accepted: 0.83, judged: 0 };
       const fable = { kind: "claude", launch: "fable", id: "claude-fable-5-2", name: "Claude Fable 5.2", delegations: 5, accepted: 0.6, judged: 0 };
       herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 7, since: "2026-12-01", stale: true, delegatedTurns: 10, unlogged: 3,
+      unknown: [{ kind: "codex", launch: "gpt-7-nova", id: "gpt-7-nova", name: "GPT-7 Nova" }],
       explore: { need: 20, got: 7, settled: 0, total: 1, per: 10 },
       tiers: [{ id: "light", exploring: true, needed: true, next: "gpt-6.1-terra", order: [terra, sonnet] }],
       axes: [
@@ -733,7 +734,7 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
     values.insert("checking".into(), json!(true));
     let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, Some(auto)).unwrap();
     // 전체 탐색 진행(백분율) · 결과가 빠진 맡김 · 등급별 탐색(n/10) · 칸 지도 · 많이 쓴 축(에이전트 코딩)의 탐색을 마친 등급 판정이 보입니다.
-    for text in ["Exploration", "35%", "Explored tiers 0/1", "3 delegations have no result logged", "By tier", "Light tier", "Repetitive work",
+    for text in ["Exploration", "35%", "Explored tiers 0/1", "3 delegations have no result logged", "Not ranked (no tier yet): GPT-7 Nova", "By tier", "Light tier", "Repetitive work",
         "2/10", "5/10", "models-row-agent", "models-cell-agent-light", "Terra", "Top tier", "By this axis", "83%", "GPT-6.3 Astra",
         "Changed lately", "Pinned: Claude", "Public benchmarks are over 60 days old", "Could not save a turn record: disk full"] {
         assert!(tree.contains(text), "{text}: {tree}");
@@ -742,7 +743,7 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
     let tree = describe(cx, &staged, "frame/settings", true, json!({"section":"models"}), updates("current", "current"), Some(&settings)).unwrap();
     assert!(tree.contains("st-turnlog") && tree.contains("Keep turn records"), "{tree}");
     // 칸마다 판정 상태(탐색 중 · 다음 모델 · 맡긴 결과 n/5)와 탐색을 마친 칸 수가 보입니다.
-    for text in ["st-tier-light", "st-model-agent-heavy", "Exploration", "35%", "Results not logged", "Exploring", "Next", "2/10", "5/10", "0/1",
+    for text in ["st-tier-light", "st-model-agent-heavy", "Exploration", "35%", "Results not logged", "Not ranked", "GPT-7 Nova", "Exploring", "Next", "2/10", "5/10", "0/1",
         "Use first", "ok 95%", "6 delegated", "By this axis", "Axis judgments appear once a tier finishes exploring."] {
         assert!(tree.contains(text), "{text}: {tree}");
     }

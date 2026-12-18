@@ -37,6 +37,8 @@ test("evidence covers the models this computer lists, and the delegation log's t
   expect(text).not.toContain("빠르고 맞음");
   expect(text).toContain("`날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 받아들임 · 고쳐 씀 · 버림 | 한 줄 이유`");
   expect(text).toContain("~/.config/herdr-core/delegations.log");
+  // 받아들임 · 고쳐 씀 · 버림의 기준을 적습니다.
+  expect(text).toContain("받아들임은 확인하고 그대로 쓴 것, 고쳐 씀은 일부를 고치거나 보태서 쓴 것, 버림은 틀렸거나 못 써서 내가 다시 한 것입니다.");
 });
 
 test("models this computer doesn't list are left out", () => {

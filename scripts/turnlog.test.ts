@@ -10,7 +10,7 @@ const roster = strip(await readFile(new URL("../defaults/mods/chat/roster.js", i
 
 const stub = () => { throw new Error("not in this test"); };
 const api = new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount",
-  `${strengths}\n${turnlog}\n${roster}; return { signalsOf, axisOf, shellKind, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, rankingText, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, MIN_DELEGATIONS, EXPLORE_EVERY };`)(
+  `${strengths}\n${turnlog}\n${roster}; return { signalsOf, axisOf, shellKind, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, MIN_DELEGATIONS, EXPLORE_EVERY };`)(
   stub, stub, stub, stub, stub, () => null, stub, stub, stub, stub);
 
 const DAY = 86400000;
@@ -247,4 +247,13 @@ test("delegations seen in turns but never logged are counted, and each tier show
   // 경량은 Terra 1건 · Sonnet 0건이라 다음은 Sonnet, 최상위는 둘 다 0건이라 축마다 갈려 표시하지 않습니다.
   expect(light.next).toBe("claude-sonnet-5-5");
   expect(r.tiers.find((t: any) => t.id === "heavy").next).toBeNull();
+});
+
+test("a model the CLI lists from a family the strengths table doesn't know is left out of the ranking and reported", () => {
+  const listed = [{ kind: "codex", models: [model("gpt-6.2-sol"), model("gpt-7-nova"), model("gpt-6.9-nova")] }];
+  expect(api.candidatesOf(listed, null).map((c: any) => c.id)).toEqual(["gpt-6.2-sol"]);
+  // 같은 계열은 가장 새 판만 알립니다.
+  expect(api.unknownModels(listed, null)).toEqual([{ kind: "codex", launch: "gpt-7-nova", id: "gpt-7-nova", name: "GPT-7 Nova" }]);
+  const auto = { ...api.rank(api.candidatesOf(listed, null), api.summarize([], [], NOW), {}, NOW), unknown: api.unknownModels(listed, null) };
+  expect(api.rankingText(auto)).toContain("등급을 몰라 순위에서 빠진 모델: Codex gpt-7-nova");
 });
