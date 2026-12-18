@@ -1549,6 +1549,7 @@
     "Rebuilding from this date. Click to use the earlier records again.": "이 날부터 다시 쌓는 중입니다. 누르면 지난 기록을 다시 씁니다.",
     "Rebuild this model's records from now, after it changes. Earlier records stay but are not used.": "모델이 바뀌었을 때 이 모델의 기록을 지금부터 다시 쌓습니다. 지난 기록은 남기고 쓰지 않습니다.",
     "Answer opened from Activity": "활동에서 연 답",
+    "Looking for that answer…": "그 답을 찾는 중입니다…",
     "Couldn't find that answer in this chat. Load earlier messages, then open it again from Activity.": "이 대화에서 그 답을 찾지 못했습니다. 앞 기록을 더 불러온 뒤 활동에서 다시 여세요.",
     "Show whole chat": "전체 대화 보기"
   },

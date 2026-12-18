@@ -716,6 +716,29 @@ fn an_answer_opened_from_activity_is_shown_with_a_way_back(cx: &mut TestAppConte
       this.revealing = { entry: null, check: "없는 답", scrolled: null, until: Date.now() - 1 };"#;
     let tree = describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(missed)).unwrap();
     assert!(tree.contains("Couldn't find that answer in this chat"), "{tree}");
+    // HERDR 한국어 판: 첫 줄이 같은 답이 여럿이면 끝에서 nth 번째를, 다시 불러와도 남는 id 가 있으면 그것을 고릅니다. 찾는 동안은 그 안내를 띄웁니다.
+    let same = r#"this.add({ kind: "user", text: "요약해 줘" });
+      const a1 = this.add({ kind: "assistant", text: "요약:\n하나" }), a2 = this.add({ kind: "assistant", text: "요약:\n둘" }), a3 = this.add({ kind: "assistant", text: "요약:\n셋" });
+      this.revealing = { entry: null, check: "요약:", nth: 1, scrolled: null, until: Date.now() + 20000 };
+      if (this.revealIndex() !== this.entries.indexOf(a2)) throw new Error("nth picks the wrong answer");
+      a1.message = "msg_1";
+      this.revealing.stable = "msg_1";
+      if (this.revealIndex() !== this.entries.indexOf(a1)) throw new Error("stable id picks the wrong answer");
+      this.revealing = { entry: null, check: "아직 없는 답", scrolled: null, until: Date.now() + 20000 };"#;
+    let tree = describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(same)).unwrap();
+    assert!(tree.contains("Looking for that answer"), "{tree}");
+    // 앱을 다시 켠 뒤 남아 있던 예전 요청(10초 넘음)은 다시 걸리지 않습니다.
+    let stale = r#"this.add({ kind: "assistant", text: "다른 답" });
+      herdr.setShared("chat.reveal", { pane: this.pane, check: "다른 답", nonce: Date.now() - 60000 });"#;
+    let tree = describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(stale)).unwrap();
+    assert!(!tree.contains("chat-reveal"), "{tree}");
+    // 오류로 끝난 턴의 활동 항목은 앞 턴의 답이 아니라 그 턴의 알림을 가리킵니다.
+    let error = r#"this.add({ kind: "user", text: "첫 질문" }); this.add({ kind: "assistant", text: "앞 턴 답" });
+      this.add({ kind: "user", text: "둘째 질문" }); this.add({ kind: "notice", text: "API Error: overloaded", tone: "error" });
+      this.logActivity("done", true);
+      const item = herdr.shared("chat.activity")[0];
+      if (item.kind !== "error" || item.check !== "API Error: overloaded") throw new Error(`activity points at ${item.kind} ${item.check}`);"#;
+    describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(error)).unwrap();
 }
 
 /// HERDR 한국어 판: 마우스를 올렸을 때만 그리는 단추(창 머리의 나누기 · 확대, 에이전트 줄의 고정)도 그리기 오류 없이 그려집니다.

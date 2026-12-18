@@ -220,7 +220,10 @@ export default class Chat extends View {
   async begin(cx) {
     const p = props() ?? {};
     // HERDR 한국어 판: 활동 탭에서 닫힌 대화를 다시 연 탭(props.reveal)은 불러오기가 끝나면 그 답을 보여 줍니다(sheet-side/activity.js 의 openActivity).
-    if (p.reveal && (p.reveal.entry != null || p.reveal.check)) this.revealing = { entry: null, check: p.reveal.check ?? null, scrolled: null, until: Date.now() + 20000 };
+    // 막 연 것(1분 안)만 씁니다. 레이아웃 · 닫은 탭 다시 열기로 되살아난 props 는 무시합니다.
+    if (p.reveal && Date.now() - (p.reveal.at ?? 0) < 60000 && (p.reveal.stable || p.reveal.check)) {
+      this.revealing = { entry: null, stable: p.reveal.stable ?? null, check: p.reveal.check ?? null, nth: p.reveal.nth ?? 0, scrolled: null, until: Date.now() + 20000 };
+    }
     const handed = saved(this.pane) ? null : p.attach ?? null;
     // HERDR 한국어 판: 닫은 탭을 다시 열면(같은 창 id) 닫을 때 남긴 정보로 그 대화를 이어 엽니다.
     const info = saved(this.pane) ?? handed ?? takeClosed(this.pane);
@@ -617,6 +620,12 @@ export default class Chat extends View {
     const images = item ? item.images ?? [] : given ? [] : this.images;
     const files = item ? item.files ?? [] : given ? [] : this.files;
     if ((!text && !images.length && !files.length) || !this.started || this.remote) return;
+    // HERDR 한국어 판: 활동에서 연 답을 보다가 보내면 전체 대화로 돌아가, 보낸 질문과 새 답이 보이게 합니다.
+    if (this.revealing) {
+      this.revealing = null;
+      this.follow = true;
+      this.stick = true;
+    }
     if (!given) {
       this.input.set_value("");
       this.images = [];
@@ -1077,28 +1086,35 @@ export default class Chat extends View {
   closeFind(cx) {
     this.finding = null;
     this.findFocused = false;
+    // HERDR 한국어 판: 활동에서 연 답을 보던 중이면 그 답으로 다시 스크롤합니다.
+    if (this.revealing) this.revealing.scrolled = null;
     this.follow = true;
     this.stick = true;
     this.input.focus();
     cx.notify();
   }
 
-  // HERDR 한국어 판: 활동 탭에서 누른 답의 위치(entries 안 번호)입니다. 못 찾으면 -1 입니다.
-  // 항목 번호(entry)가 맞고 그 항목에 첫 줄(check)이 들어 있으면 그것, 아니면 첫 줄이 든 마지막 답(다시 연 대화)입니다.
+  // HERDR 한국어 판: 활동 탭에서 누른 답의 위치(entries 안 번호)입니다. 못 찾으면 -1 입니다. 이 순서로 찾습니다.
+  // 1) 기록을 다시 불러와도 남는 id(stable: Claude 메시지 id · Codex 항목 id)
+  // 2) 같은 탭이면 항목 번호(entry, 탭을 다시 열면 바뀜)와 첫 줄(check)이 맞는 것
+  // 3) 첫 줄이 같은 답 가운데 끝에서 nth 번째(흔한 첫 줄이어도 그 뒤에 같은 첫 줄이 몇 개였는지로 가림)
   revealIndex() {
     const r = this.revealing;
     if (!r) return -1;
-    const has = e => !r.check || [e.text, e.target].some(x => typeof x === "string" && x.includes(r.check));
+    const same = e => !r.check || activityLine(e) === r.check;
+    if (r.stable) {
+      const ids = this.entries.map((e, i) => [e, i]).filter(([e]) => (e.item ?? e.message) === r.stable);
+      const hit = ids.find(([e]) => same(e)) ?? ids[0];
+      if (hit) return hit[1];
+    }
     if (r.entry != null) {
       const i = this.entries.findIndex(e => e.key === r.entry);
-      if (i >= 0 && has(this.entries[i])) return i;
+      if (i >= 0 && same(this.entries[i])) return i;
     }
     if (!r.check) return -1;
-    for (let i = this.entries.length - 1; i >= 0; i--) {
-      const e = this.entries[i];
-      if ((e.kind === "assistant" || e.kind === "tool") && has(e)) return i;
-    }
-    return -1;
+    const hits = [];
+    for (let i = this.entries.length - 1; i >= 0; i--) if (ACTIVITY_KINDS.has(this.entries[i].kind) && same(this.entries[i])) hits.push(i);
+    return hits.length ? hits[Math.min(r.nth ?? 0, hits.length - 1)] : -1;
   }
 
   closeReveal(cx) {
@@ -1108,8 +1124,14 @@ export default class Chat extends View {
     cx.notify();
   }
 
-  // 활동에서 연 답 줄입니다: 찾았으면 "활동에서 연 답 · 전체 대화 보기", 못 찾았으면 그 안내와 닫기.
+  // 활동에서 연 답 줄입니다: 찾았으면 "활동에서 연 답 · 전체 대화 보기", 찾는 중이면 그 안내, 못 찾았으면 그 안내와 닫기.
   revealBar(t, found) {
+    if (!found && !this.revealing?.missed) {
+      return h_flex().id("chat-reveal").flex_none().gap(6).px(12).py(6).items_center().border_b_1().border_color(t.border).text_size(12)
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child("Looking for that answer…"))
+        .child(h_flex().id("reveal-close").h(22).px(8).flex_none().items_center().rounded(5).cursor_pointer().text_color(t.dim)
+          .hover(st => st.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.closeReveal(cx)).child("Close"));
+    }
     const btn = (id, label, act) => h_flex().id(id).h(22).px(8).flex_none().items_center().rounded(5).cursor_pointer().text_color(t.dim)
       .hover(st => st.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => act(cx)).child(label);
     return h_flex().id("chat-reveal").flex_none().gap(6).px(12).py(6).items_center().border_b_1().border_color(t.border).text_size(12)
@@ -1180,6 +1202,8 @@ export default class Chat extends View {
     if (this.recall(e, cx)) { cx.stop_propagation(); return; }
     if (e.key !== "escape") return;
     if (this.menu) this.menu = null;
+    // HERDR 한국어 판: 활동에서 연 답을 보던 중이면 Esc 는 그것을 닫습니다(일하는 에이전트를 멈추지 않음).
+    else if (this.revealing) this.closeReveal(cx);
     else if (this.busy) this.chat.interrupt();
     else return;
     cx.stop_propagation();
@@ -1274,13 +1298,23 @@ export default class Chat extends View {
     for (let i = this.entries.length - 1; k === "done" && i >= 0 && this.entries[i].kind !== "user"; i--) {
       if (this.entries[i].kind === "notice" && this.entries[i].tone === "error") k = "error";
     }
-    const last = [...this.entries].reverse().find(e => (k === "ask" ? e.ask && !e.ask.picked : e.kind === "assistant" && e.text));
-    const preview = k === "ask" ? `${last?.verb ?? ""} ${last?.target ?? ""}`.trim() : String(last?.text ?? "").replace(/\s+/g, " ").slice(0, 160);
-    // 활동 탭에서 누르면 이 대화로 와서 그 답을 보여 주도록, 세션(닫힌 대화를 다시 열 때) · 항목 번호 · 답의 첫 줄을 같이 적습니다.
-    const check = String(k === "ask" ? last?.target ?? "" : String(last?.text ?? "").split("\n").find(l => l.trim()) ?? "").trim().slice(0, 80) || null;
+    // 이번 턴(마지막 사용자 글 뒤)에서 찾습니다. 답 글이 없는 턴(오류 · 도구만)은 그 턴의 알림이나 마지막 항목을 가리킵니다.
+    let from = this.entries.length - 1;
+    while (from >= 0 && this.entries[from].kind !== "user") from--;
+    const turn = this.entries.slice(from + 1).reverse();
+    const last = k === "ask"
+      ? [...this.entries].reverse().find(e => (e.ask && !e.ask.picked) || (e.form && !e.form.done))
+      : turn.find(e => e.kind === "assistant" && e.text) ?? turn.find(e => e.kind === "notice") ?? turn[0];
+    const preview = k === "ask" ? `${last?.verb ?? ""} ${last?.target ?? last?.form?.title ?? ""}`.trim() : String(last?.text ?? last?.target ?? "").replace(/\s+/g, " ").slice(0, 160);
+    // 활동 탭에서 누르면 이 대화로 와서 그 답을 보여 주도록, 세션(닫힌 대화를 다시 열 때) · 항목 번호 · 다시 불러와도 남는 id ·
+    // 답의 첫 줄 · 그 뒤에 첫 줄이 같은 답이 몇 개였는지를 같이 적습니다(main.js 의 revealIndex 가 이 순서로 찾음).
+    const check = last ? activityLine(last) || null : null;
+    const at = last ? this.entries.indexOf(last) : -1;
+    const nth = check && at >= 0 ? this.entries.slice(at + 1).filter(e => ACTIVITY_KINDS.has(e.kind) && activityLine(e) === check).length : 0;
     const item = {
       id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`, at: Date.now(), kind: k, title: this.title, preview, pane: this.pane, read,
       agent: this.chat.kind, session: this.chat.session ?? this.chat.thread ?? null, folder: this.folder ?? null, entry: last?.key ?? null, check,
+      stable: last?.item ?? last?.message ?? null, nth,
     };
     setShared("chat.activity", [item, ...(shared("chat.activity") ?? [])].slice(0, 60));
   }
@@ -1379,9 +1413,11 @@ export default class Chat extends View {
     // HERDR 한국어 판: 활동 탭에서 이 대화의 답을 눌렀으면(공유 값 chat.reveal) 그 답을 찾기처럼 보여 줍니다.
     // 다시 연 대화는 불러오기가 끝날 때까지(20초) 기다렸다가 찾고, 못 찾으면 안내 줄을 둡니다.
     const ask = shared("chat.reveal");
-    if (ask?.pane && ask.pane === this.pane && ask.nonce !== this.revealNonce) {
+    // 막 누른 것(10초 안)만 씁니다. 공유 값은 저장돼 남으므로, 앱을 다시 켠 뒤 예전 요청이 다시 걸리지 않게 합니다.
+    // 이미 열린 칸은 불러오기를 기다릴 것이 없어 3초 안에 못 찾으면 못 찾은 것으로 봅니다.
+    if (ask?.pane && ask.pane === this.pane && ask.nonce !== this.revealNonce && Date.now() - (ask.nonce ?? 0) < 10000) {
       this.revealNonce = ask.nonce;
-      this.revealing = { entry: ask.entry ?? null, check: ask.check ?? null, scrolled: null, until: Date.now() + 20000 };
+      this.revealing = { entry: ask.entry ?? null, stable: ask.stable ?? null, check: ask.check ?? null, nth: ask.nth ?? 0, scrolled: null, until: Date.now() + 3000 };
     }
     const revealAt = this.finding ? -1 : this.revealIndex();
     if (this.revealing && revealAt < 0 && !this.revealing.missed && Date.now() > this.revealing.until) this.revealing.missed = true;
@@ -1449,7 +1485,7 @@ export default class Chat extends View {
       // 창 제목(위 탭 이름 줄)과 대화를 선으로 나눕니다.
       .border_t_1().border_color(t.border)
       .when(Boolean(this.finding), el => el.child(this.findBar(t, matches)))
-      .when(!this.finding && Boolean(this.revealing) && (revealAt >= 0 || this.revealing?.missed), el => el.child(this.revealBar(t, revealAt >= 0)))
+      .when(!this.finding && Boolean(this.revealing), el => el.child(this.revealBar(t, revealAt >= 0)))
       .child(v_flex().id("chat-log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).px(16).py(12)
         .on_scroll_wheel((_e, cx) => this.touch(cx))
         .on_mouse_move((e, cx) => { if (e.pressed_button === "left") this.touch(cx); })
@@ -1988,4 +2024,11 @@ async function walkFiles(root, limit) {
     }
   }
   return out;
+}
+
+// HERDR 한국어 판: 활동 항목이 가리키는 항목 종류와 그 항목의 첫 줄(80자)입니다. 활동 항목을 적을 때와 찾을 때 같은 규칙을 씁니다.
+const ACTIVITY_KINDS = new Set(["assistant", "tool", "notice"]);
+function activityLine(e) {
+  const text = e.kind === "assistant" || e.kind === "notice" ? e.text : e.target ?? e.text ?? e.form?.title;
+  return String(text ?? "").split("\n").find(l => l.trim())?.trim().slice(0, 80) ?? "";
 }

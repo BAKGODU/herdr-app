@@ -486,7 +486,8 @@ export class Codex {
   entry(id, make) {
     let t = this.items.get(id);
     if (!t) {
-      t = this.ui.add(make());
+      // HERDR 한국어 판: Codex 항목 id 를 남깁니다. 기록을 다시 불러와도 같아, 활동 탭에서 그 답을 찾을 때 씁니다(main.js 의 revealIndex).
+      t = this.ui.add({ ...make(), item: id });
       this.items.set(id, t);
     }
     return t;

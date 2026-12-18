@@ -83,8 +83,22 @@ test("a chat whose pane changed is found by its session, and only the first line
 });
 
 test("a closed chat opens in a new tab like the chat list, showing that answer once loaded", () => {
-  const r = open({ pane: "gone", agent: "claude", session: "s3", folder: "/w", title: "Claude: herdr", entry: 4, check: "답 첫 줄" }, []);
-  expect(r.calls).toEqual([["tab.new", { mod: "chat", name: "Claude: herdr", props: { agent: "claude", folder: "/w", resume: "s3", title: "Claude: herdr", reveal: { entry: null, check: "답 첫 줄" } } }]]);
+  const r = open({ pane: "gone", agent: "claude", session: "s3", folder: "/w", title: "Claude: herdr", entry: 4, stable: "msg_1", check: "답 첫 줄", nth: 2 }, []);
+  expect(r.calls).toEqual([["tab.new", { mod: "chat", name: "Claude: herdr", props: { agent: "claude", folder: "/w", resume: "s3", title: "Claude: herdr",
+    reveal: { entry: null, stable: "msg_1", check: "답 첫 줄", nth: 2, at: expect.any(Number) } } }]]);
+});
+
+// HERDR 한국어 판: 빨리 두 번 눌러도 같은 세션을 탭 둘로 열지 않고, 세션이 바뀐 칸(되감기로 갈라짐)은 건너뜁니다.
+test("a closed chat clicked twice opens once, and a pane whose session changed is skipped", () => {
+  const calls: [string, unknown][] = [];
+  const store: Record<string, unknown> = {};
+  const deps = { panes: () => [], shared: (k: string) => store[k], setShared: (k: string, v: unknown) => { store[k] = v; }, run: (n: string, a: unknown) => calls.push([n, a]) };
+  const row = { pane: "gone", agent: "claude", session: "s4", check: "x" };
+  openActivity(row, deps);
+  openActivity(row, deps);
+  expect(calls.filter(([n]) => n === "tab.new").length).toBe(1);
+  const r = open({ pane: "p1", agent: "claude", session: "old", check: "x" }, ["p1", "p2"], { p1: { kind: "claude", session: "forked" }, p2: { kind: "claude", session: "old" } });
+  expect(r.calls).toEqual([["pane.focus", { pane: "p2" }]]);
 });
 
 test("an older row without a session only goes to a pane that is still open", () => {
