@@ -8,7 +8,7 @@ import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, se
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { Gemini } from "./gemini.js";
-import { fence, tail, raw, diffLines, tint, codeBlocks, FULL_OUTPUT_LINES } from "./common.js";
+import { fence, tail, raw, diffLines, tint, codeBlocks, plainText, FULL_OUTPUT_LINES } from "./common.js";
 import { saved, remember, alive, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft, rememberPrefs, sessionPrefs } from "./relay.js";
 import { SessionPanel } from "./panel.js";
 import { recordTurn, statsView } from "./stats.js";
@@ -1661,8 +1661,9 @@ export default class Chat extends View {
           .child(div().w_full().child(md("a", e.text)))
           .child(h_flex().h(18).gap(6).items_center()
             .when(this.hoverAnswer !== e.key, row => row.opacity(0))
-            .child(this.chip(t, `copy-${e.key}`, "Copy", cx => cx.write_to_clipboard(e.text)))
+            .child(this.chip(t, `copy-${e.key}`, "Copy", cx => cx.write_to_clipboard(plainText(e.text))))
             .when(code.length > 0, row => row.child(this.chip(t, `copy-code-${e.key}`, code.length > 1 ? `Copy code (${code.length})` : "Copy code", cx => cx.write_to_clipboard(code.join("\n\n")))))
+        // 복사는 마크다운 기호를 뺀 화면 글(plainText)이고, 코드 복사는 코드 블록 안 글만입니다.
             .when(forkable, row => row.child(this.chip(t, `fork-${e.key}`, "Fork from here", () => this.forkFrom(e)))));
       }
       case "thinking":

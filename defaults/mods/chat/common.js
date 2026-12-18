@@ -36,6 +36,50 @@ export function codeBlocks(text) {
   return out;
 }
 
+// HERDR 한국어 판: 답의 "복사" 가 쓰는 글입니다. 마크다운 기호를 빼고 화면에 보이는 글로 바꿉니다.
+// 링크는 글자만, 표는 칸을 탭으로 나눠(엑셀 · 노션에 표로 붙음) 두고, 코드 블록 안 글은 그대로 둡니다.
+export function plainText(text) {
+  const out = [];
+  let open = null;
+  for (const line of String(text ?? "").replace(/\r\n/g, "\n").split("\n")) {
+    const f = line.match(/^(\s*)(`{3,}|~{3,})/);
+    if (open) {
+      if (f && line.trim() === f[2] && f[2][0] === open.mark[0] && f[2].length >= open.mark.length) open = null;
+      else out.push(line.startsWith(open.indent) ? line.slice(open.indent.length) : line.trimStart());
+      continue;
+    }
+    if (f) { open = { indent: f[1], mark: f[2] }; continue; }
+    const s = line.trim();
+    if (/^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(s) && s.includes("-") && s.includes("|")) continue;
+    if (s.startsWith("|") && s.length > 1) {
+      const cells = s.replace(/\\\|/g, "\uE002").replace(/^\||\|$/g, "").split("|");
+      out.push(cells.map(c => inlineText(c.trim().replace(/\uE002/g, "\\|"))).join("\t"));
+      continue;
+    }
+    if (/^([-*_])(\s*\1){2,}$/.test(s)) continue;
+    const body = line.replace(/^\s{0,3}#{1,6}\s+/, "").replace(/\s+#+\s*$/, "").replace(/^(\s*)>\s?/, "$1");
+    out.push(...inlineText(body).split(/<br\s*\/?>/i).map(l => l.trimEnd()));
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+// 한 줄 안의 마크다운 기호를 뺍니다. 인라인 코드 · 백슬래시로 막은 글자는 먼저 떼어 두었다가 그대로 돌려놓습니다.
+function inlineText(s) {
+  const kept = [];
+  const keep = v => `\uE000${kept.push(v) - 1}\uE001`;
+  return String(s)
+    .replace(/(`+)([\s\S]*?[^`])\1(?!`)/g, (_, _t, code) => keep(code.trim()))
+    .replace(/\\([\\`*_{}\[\]()#+\-.!|~<>])/g, (_, c) => keep(c))
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<((?:https?|mailto):[^>\s]+)>/g, "$1")
+    .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "$1")
+    .replace(/(^|[^\w])__(?=\S)([\s\S]*?\S)__(?!\w)/g, "$1$2")
+    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1")
+    .replace(/(^|[^\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, "$1$2")
+    .replace(/\uE000(\d+)\uE001/g, (_, i) => kept[Number(i)]);
+}
+
 // HERDR 한국어 판: Claude 기록 파일에서 대화 제목을 정하는 줄입니다(대화 목록 · 이전 대화가 끝 부분에서 찾음).
 export const TITLE_LINES = ['"type":"custom-title"', '"type":"ai-title"', '"type":"last-prompt"'];
 

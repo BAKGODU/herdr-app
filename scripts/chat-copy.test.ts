@@ -1,0 +1,36 @@
+// HERDR 한국어 판: 대화 탭 답의 "복사" 가 마크다운 기호를 뺀 화면 글을 넘기는지 봅니다.
+// 대상은 defaults/mods/chat/common.js 의 plainText 입니다(main.js 의 답 복사 단추가 씀).
+import { test, expect } from "bun:test";
+import { plainText, codeBlocks } from "../defaults/mods/chat/common.js";
+
+test("링크는 글자만, 굵게 · 인라인 코드 기호는 뺍니다", () => {
+  const md = "12-01 에 돌린 8곳입니다.([노션 페이지](https://app.notion.com/p/abc) 결과 절, 파이프라인 [10027](https://x/-/pipelines/10027))\n"
+    + "- **네이버**: `naver.com` 의 로그 주소가 막혔습니다.";
+  expect(plainText(md)).toBe(
+    "12-01 에 돌린 8곳입니다.(노션 페이지 결과 절, 파이프라인 10027)\n"
+    + "- 네이버: naver.com 의 로그 주소가 막혔습니다.");
+});
+
+test("표는 구분 줄을 빼고 칸을 탭으로 나눕니다", () => {
+  const md = "| 사이트 | 페이지 | 결과 |\n|---|---|---|\n| 예시 회사 (example.com) | 1 | 통과 |\n| **다음** | 1 | 오류 1 \\| 글자 57% |";
+  expect(plainText(md)).toBe("사이트\t페이지\t결과\n예시 회사 (example.com)\t1\t통과\n다음\t1\t오류 1 | 글자 57%");
+});
+
+test("코드 블록은 울타리만 빼고 안의 글은 그대로 둡니다", () => {
+  const md = "이름을 넣습니다.\n\n```text\n- **그대로** [링크](u) `코드`\n```\n\n끝입니다.";
+  expect(plainText(md)).toBe("이름을 넣습니다.\n\n- **그대로** [링크](u) `코드`\n\n끝입니다.");
+});
+
+test("불릿 아래 들여 쓴 코드 블록은 들여쓰기를 뺍니다", () => {
+  const md = "- **실행**\n  ```bash\n  cd app && make\n    echo 안쪽\n  ```";
+  expect(plainText(md)).toBe("- 실행\ncd app && make\n  echo 안쪽");
+});
+
+test("제목 · 인용 · 가로줄 · 이스케이프 · 기울임을 정리합니다", () => {
+  const md = "## 결과\n> 인용입니다\n---\n2026-12 \\~ 진행 중, *기울임*, snake_case_name, 2 * 3 * 4";
+  expect(plainText(md)).toBe("결과\n인용입니다\n2026-12 ~ 진행 중, 기울임, snake_case_name, 2 * 3 * 4");
+});
+
+test("코드 복사(codeBlocks)는 그대로 코드 블록 안 글만 넘깁니다", () => {
+  expect(codeBlocks("앞\n```text\n- 한 줄\n```\n뒤")).toEqual(["- 한 줄"]);
+});
