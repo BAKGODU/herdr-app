@@ -25,8 +25,8 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
 | 대화 탭 에이전트 바로 띄우기 | 됨 | 12-16 빌드 |
 | 대화 탭 중계(herdr-core 터미널) | 됨 | 12-18 VM(가짜 에이전트) |
 | hc 로 다른 모델에 맡기기 | herdr-core 있으면 됨 | 실제 에이전트 확인 전 |
-| 턴 기록 · 모델 탭 | 됨(앱 파일 기능) | 12-18 시험 |
-| 순위 파일 · 맡긴 결과 읽기 | 됨(앱 파일 기능) | 12-18 시험 |
+| 턴 기록 · 모델 탭 | 됨(Git sh, 없으면 파일 기능) | 12-18 시험 |
+| 순위 파일 · 맡긴 결과 읽기 | 됨(Git sh, 없으면 파일 기능) | 12-18 시험 |
 | 대화 목록 · 이어 열기 · `@` 파일 · 되감기 | Git for Windows 가 있으면 됨 | Git 의 sh 를 씀 |
 | Codex 대화 목록 | sqlite3 가 있어야 함 | |
 | 다른 곳에서 열린 세션 표시 | 안 됨 | msys 의 ps 가 윈도우 프로세스를 못 봄 |
@@ -165,7 +165,7 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
 | 중계 프로그램 | 앱의 chat-host | herdr-chat-host.exe | `src/bin` |
 | 계정 env 앞머리 | env 프로그램 | 중계가 환경 변수로 | `chat_host.rs` |
 | herdr-core 설치 | 그대로 | ARM64 면 x64 판 | `src/core_bin.rs` |
-| 턴 기록 저장 | sh 덧붙이기 | 앱 파일 기능 | `turnlog.js` |
-| 순위 파일 쓰기 | sh(임시 파일 → 이름 바꿈) | 앱 파일 기능 | `roster.js` |
-| 지난 기록 지우기 | rm | cmd 의 del | `turnlog.js` |
+| 턴 기록 저장 | sh 덧붙이기 | Git sh(없으면 파일 기능) | `turnlog.js` |
+| 순위 파일 쓰기 | sh(임시 파일 → mv) | Git sh(없으면 파일 기능) | `roster.js` |
+| 지난 기록 지우기 | sh 의 rm | Git sh(없으면 cmd 의 del) | `turnlog.js` |
 | PDF 미리보기 | PDFKit | Windows.Data.Pdf | `defaults/mods/files` |

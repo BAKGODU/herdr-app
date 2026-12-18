@@ -524,7 +524,8 @@ export async function readRecords(now = Date.now()) {
   if (listing) {
     found = listing.stdout.split("\n").map(n => n.trim()).filter(n => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n)).map(n => n.slice(0, 10));
     const old = found.filter(d => d < drop);
-    if (old.length) await exec("rm", ["-f", ...old.map(d => `${dir()}/${d}.jsonl`)], { timeout: 5000 }).catch(() => null);
+    // 지우기 · 다시 읽기도 sh 안에서 합니다(윈도우는 Git 의 sh 만 찾아 쓰고, rm · cat 은 sh 밖의 PATH 에 없음).
+    if (old.length) await runShell('rm -f -- "$@"', old.map(d => `${dir()}/${d}.jsonl`));
   } else {
     found = [];
     for (let t = now - WINDOW_DAYS * DAY; dayOf(t) <= to; t += DAY) found.push(dayOf(t));
@@ -543,7 +544,7 @@ export async function readRecords(now = Date.now()) {
       // 파일 읽기는 1 MiB 까지라, 못 읽으면 셸로 다시 읽습니다. 읽은 것만 둡니다(못 읽은 날은 다음에 다시 읽음).
       const path = `${dir()}/${d}.jsonl`;
       let text = await readTextFile(path).catch(() => undefined);
-      if (text === undefined && listing) text = await exec("cat", [path], { timeout: 10000 }).then(r => (r.code === 0 ? r.stdout : undefined), () => undefined);
+      if (text === undefined && listing) text = await runShell('cat "$1"', [path], 10000).then(r => (r?.code === 0 ? r.stdout : undefined));
       if (text === undefined) continue;
       lines = parseLines(text, now);
       if (d < settled) days.set(d, lines);

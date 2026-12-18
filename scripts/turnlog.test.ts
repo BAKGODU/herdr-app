@@ -292,6 +292,40 @@ test("without a shell (Windows) turn records and delegation results go through t
   expect((await io.readDelegations()).map((d: any) => d.model)).toEqual(["gpt-6.1-terra"]);
 });
 
+test("with Git's sh but no rm or cat on PATH (Windows) old records are removed and big days are read inside sh", async () => {
+  const root = "C:/Users/me/AppData/herdr-app/data/chat/turns";
+  const at = (days: number) => `${root}/${new Date(NOW - days * DAY).toISOString().slice(0, 10)}.jsonl`;
+  const line = (days: number) => JSON.stringify(turn("claude-opus-5-5", "agent", "ok", days));
+  const files = new Map<string, string>([
+    [at(200), `${line(200)}\n`],
+    [at(2), `${line(2)}\n${"x".repeat(1024 * 1024)}\n`],
+    [at(1), `${line(1)}\n`],
+  ]);
+  // sh 만 있고(Git 의 sh), 셸 밖의 rm · cat 은 PATH 에 없습니다. 앱의 파일 읽기는 1 MiB 까지입니다.
+  const io = new Function("appHome", "readTextFile", "writeTextFile", "exec", "home", `${strengths}\n${turnlog}; return { readRecords };`)(
+    () => "C:/Users/me/AppData/herdr-app",
+    async (p: string) => {
+      const text = files.get(p);
+      if (text !== undefined && text.length > 1024 * 1024) throw new Error("Text file exceeds 1 MiB");
+      return text ?? null;
+    },
+    async () => {},
+    async (cmd: string, args: string[]) => {
+      if (cmd !== "sh") throw new Error(`cannot start ${cmd}: program not found`);
+      const [script, params] = [args[1], args.slice(3)];
+      if (script.startsWith("ls ")) return { code: 0, stdout: [...files.keys()].filter(p => p.startsWith(`${params[0]}/`)).map(p => p.slice(params[0].length + 1)).join("\n"), stderr: "" };
+      if (script.startsWith("rm ")) { for (const p of params) files.delete(p); return { code: 0, stdout: "", stderr: "" }; }
+      if (script.startsWith("cat ")) return files.has(params[0]) ? { code: 0, stdout: files.get(params[0]), stderr: "" } : { code: 1, stdout: "", stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    },
+    () => "C:/Users/me",
+  );
+  const records = await io.readRecords(NOW);
+  // 보관 기한(180일)이 지난 파일은 지워지고, 1 MiB 를 넘는 날도 sh 의 cat 으로 읽습니다.
+  expect(files.has(at(200))).toBe(false);
+  expect(records.map((r: any) => r.at).sort()).toEqual([ago(2), ago(1)]);
+});
+
 test("only a command that really launches an agent with hc run counts as a delegation", () => {
   expect(api.launchesAgent("hc run --bg --name r1 --cwd /w codex --no-daemon -m gpt-6.1-terra -s read-only -a never \"검토\"")).toBe(true);
   expect(api.launchesAgent("cd /w && hc run --bg --name r2 codex-review \"a; b\"")).toBe(true);
