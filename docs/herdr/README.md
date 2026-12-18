@@ -7,6 +7,7 @@
 | 한국어 판 브랜치 | `ko`(gitlab · repo26 두 원격) |
 | 커밋 기록 | [history.md](history.md) |
 | 참고한 다른 앱 | [Orca 비교](../orca/README.md) |
+| 구성도 | [architecture.png](architecture.png)(`gen_arch.py` 로 다시 뽑음) |
 
 <br>
 
