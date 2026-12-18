@@ -10,7 +10,7 @@ const roster = strip(await readFile(new URL("../defaults/mods/chat/roster.js", i
 
 const stub = () => { throw new Error("not in this test"); };
 const api = new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile",
-  `${strengths}\n${turnlog}\n${roster}; return { signalsOf, axisOf, shellKind, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, MIN_DELEGATIONS, EXPLORE_EVERY };`)(
+  `${strengths}\n${turnlog}\n${roster}; return { signalsOf, axisOf, shellKind, launchesAgent, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, MIN_DELEGATIONS, EXPLORE_EVERY };`)(
   stub, stub, stub, stub, stub, () => null, stub, stub, stub, stub, stub, stub);
 
 const DAY = 86400000;
@@ -235,9 +235,11 @@ test("an axis whose company is pinned is left out of exploration, and a tier lef
 
 test("delegations seen in turns but never logged are counted, and each tier shows its candidates with the next one when it is clear", () => {
   const cands = api.candidatesOf(agents, null);
-  const withHc = { ...turn("claude-opus-5-5", "agent"), signals: { delegated: 3 } };
+  const withHc = { ...turn("claude-opus-5-5", "agent"), v: 3, signals: { delegated: 3 } };
+  // v3 전 기록(글에 hc run 이 든 명령까지 셈)은 결과가 빠진 맡김 수에 넣지 않습니다.
+  const older = { ...turn("claude-opus-5-5", "agent"), signals: { delegated: 9 } };
   const dels = [del("codex", "gpt-6.1-terra", "agent", 1), del("codex", "gpt-6.2-sol", "reason", 1)];
-  const r = api.rank(cands, api.summarize([withHc, turn("claude-opus-5-5", "reason")], dels, NOW), {}, NOW);
+  const r = api.rank(cands, api.summarize([withHc, older, turn("claude-opus-5-5", "reason")], dels, NOW), {}, NOW);
   // 턴 기록의 맡김 3번 가운데 결과가 적힌 것은 2건이라 1건이 빠졌습니다.
   expect(r.delegatedTurns).toBe(3);
   expect(r.unlogged).toBe(1);
@@ -288,4 +290,19 @@ test("without a shell (Windows) turn records and delegation results go through t
   expect(calls.some(c => c === "cmd /c")).toBe(true);
   files.set("C:/Users/me/.config/herdr-core/delegations.log", "2026-12-17 | codex/gpt-6.1-terra/low | 그림 이해 | 스크린샷 | 받아들임 | 맞음\n");
   expect((await io.readDelegations()).map((d: any) => d.model)).toEqual(["gpt-6.1-terra"]);
+});
+
+test("only a command that really launches an agent with hc run counts as a delegation", () => {
+  expect(api.launchesAgent("hc run --bg --name r1 --cwd /w codex --no-daemon -m gpt-6.1-terra -s read-only -a never \"검토\"")).toBe(true);
+  expect(api.launchesAgent("cd /w && hc run --bg --name r2 codex-review \"a; b\"")).toBe(true);
+  expect(api.launchesAgent("C:\\x\\hc.exe run --bg --name r3 -- claude -p hi")).toBe(true);
+  expect(api.launchesAgent("hc run --bg --name w reviewer \"검토\"")).toBe(true);
+  // 도움말 · 에이전트가 아닌 프로그램 · 글 안에 hc run 이 든 명령은 맡김이 아닙니다.
+  expect(api.launchesAgent("hc run --help 2>&1 | head -40")).toBe(false);
+  expect(api.launchesAgent("hc run --bg --name srv -- npm start")).toBe(false);
+  expect(api.launchesAgent("cat > t.ps1 <<'EOF'\n& $hc run --bg --name x -- codex\nhc run --bg codex\nEOF\necho ok")).toBe(false);
+  expect(api.launchesAgent("python3 -I - <<'EOF'\ns = \"`hc run --bg` 로 띄웁니다\"\nEOF")).toBe(false);
+  expect(api.launchesAgent("git commit -m \"hc run 으로 codex 띄우기 설명\"")).toBe(false);
+  // 파일 내용 뒤에 이어지는 진짜 명령은 셉니다.
+  expect(api.launchesAgent("cat > a <<'EOF'\nx\nEOF\nhc run --bg --name r4 gemini -p hi")).toBe(true);
 });

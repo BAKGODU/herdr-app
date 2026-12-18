@@ -80,6 +80,29 @@ export function shellKind(command, actions = []) {
   return parts.length && parts.every(p => READ_CMD.test(p)) ? "read" : "run";
 }
 
+// 셸 명령이 실제로 다른 에이전트를 띄우는 `hc run` 인지 봅니다(맡김 수).
+// 파일 내용을 담은 부분(<<'EOF' 아래 · 같은 끝 표시 줄까지)은 빼고, 명령 조각(줄 · && · || · ; · | 로 나눔)의 맨 앞에서 hc run 을 부르며
+// 띄우는 것이 에이전트(claude · codex · gemini, 역할 템플릿 <에이전트>-review · -work · reviewer · worker)일 때만 셉니다. --help 는 빼고 셉니다.
+// 글 안에 "hc run" 이 들어 있을 뿐인 명령(파일 쓰기 · 문서 고치기 · 커밋 메시지)을 맡김으로 세지 않으려는 것입니다.
+export function launchesAgent(command) {
+  const lines = String(command ?? "").split("\n");
+  const kept = [];
+  let until = null;
+  for (const line of lines) {
+    if (until) {
+      if (line.trim() === until) until = null;
+      continue;
+    }
+    kept.push(line);
+    const m = line.match(/<<-?\s*(['"]?)([A-Za-z_][\w]*)\1/);
+    if (m) until = m[2];
+  }
+  return kept.join("\n").split(/&&|\|\||;|\||\n/).some(part => {
+    const m = part.trim().match(/^(?:\S*[\\/])?hc(?:\.exe)?\s+run\b(.*)$/);
+    return Boolean(m) && !/(^|\s)(--help|-h)(\s|$)/.test(m[1]) && /\b(claude|codex|gemini|reviewer|worker)\b|-(review|work|work-wt)\b/.test(m[1]);
+  });
+}
+
 // 도구 항목의 셸 명령 전문입니다. 어댑터가 command 를 주면 그 값(Gemini 는 detail 이 JSON), 없으면 ```bash 로 감싼 detail, 그것도 없으면 첫 줄입니다.
 const commandOf = e => String(e.command || e.detail || e.target || "").replace(/^```\w*\n?/, "").replace(/\n?```\s*$/, "");
 
@@ -95,7 +118,7 @@ export function signalsOf(users, items) {
     const failed = e.status === "error" || e.status === "stopped";
     if (e.verb === "Run") {
       const cmd = commandOf(e);
-      if (/\bhc\s+run\b/.test(cmd)) s.delegated += 1;
+      if (launchesAgent(cmd)) s.delegated += 1;
       else {
         const k = shellKind(cmd, e.actions ?? []);
         if (k === "read") s.reads += 1;
@@ -297,8 +320,10 @@ export function summarize(records, delegations = [], now = Date.now()) {
   const overall = [...pooled.values()].map(g => statsOf(g, now));
   const counted = delegations.filter(d => d && inWindow(d));
   // 턴 기록이 센 맡김(hc run · Agent 도구) 가운데 맡긴 결과가 적히지 않은 수입니다. 턴 기록이 있는 기간만 견줍니다.
-  const firstTurn = turns.reduce((m, t) => Math.min(m, Date.parse(t.at) || m), Infinity);
-  const delegatedTurns = turns.reduce((a, t) => a + (t.signals?.delegated ?? 0), 0);
+  // v3 기록부터 실제로 에이전트를 띄운 hc run 만 세므로(launchesAgent), 그 전 기록(글에 hc run 이 든 명령까지 셈)은 뺍니다.
+  const counting = turns.filter(t => (t.v ?? 0) >= 3);
+  const firstTurn = counting.reduce((m, t) => Math.min(m, Date.parse(t.at) || m), Infinity);
+  const delegatedTurns = counting.reduce((a, t) => a + (t.signals?.delegated ?? 0), 0);
   const loggedSince = counted.filter(d => Date.parse(d.at) >= firstTurn - DAY).length;
   const first = [...turns, ...counted].reduce((m, t) => Math.min(m, Date.parse(t.at) || m), Infinity);
   return {

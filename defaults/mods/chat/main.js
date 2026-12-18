@@ -565,7 +565,8 @@ export default class Chat extends View {
       if (this.agentTurns.size > 20) this.agentTurns.delete(this.agentTurns.keys().next().value);
     }
     appendRecord({
-      v: 2, id, at: new Date().toISOString(), kind: this.chat.kind,
+      // v3: 맡김 수(signals.delegated)를 실제로 에이전트를 띄운 hc run · Agent 도구만 셈(turnlog.js 의 launchesAgent).
+      v: 3, id, at: new Date().toISOString(), kind: this.chat.kind,
       model: cleanModel(turn?.actual ?? turn?.model ?? this.modelId()) ?? "unknown",
       effort: turn ? turn.effort : this.chat.shownEffort ?? this.chat.effortLevel ?? null,
       tokens: {
