@@ -5,9 +5,41 @@
 | 앱 | 터미널과 코딩 에이전트를 스페이스로 묶어 쓰는 데스크톱 앱 |
 | 본가 | [herdrdev/herdr-app](https://github.com/herdrdev/herdr-app) |
 | 화면 | 한국어(설정의 언어 칸) |
-| 추가한 기능 | 대화 탭(Claude · Codex · Gemini), 편집기 언어 서버 |
-| 설치 | macOS 는 소스에서 빌드해 `/Applications` 에 설치 |
+| 추가한 기능 | 대화 탭(Claude · Codex · Gemini), 모바일에서 보기, 언어 서버 |
+| 설치 | 릴리스의 맥 dmg · 윈도우 zip, 또는 소스에서 빌드 |
 | 본가 원문 | [README.en.md](README.en.md)(공식 배포판 설치 포함) |
+
+<br>
+<br>
+
+## 내려받기
+
+| 곳 | 주소 |
+|---|---|
+| gitlab.com | [example/herdr-app-ko 릴리스](https://gitlab.com/example/herdr-app-ko/-/releases) |
+| 사내 GitLab | [labs/herdr-app-ko 릴리스](https://gitlab.example.com/team/herdr-app-ko/-/releases) |
+
+<br>
+
+- **릴리스마다 맥 dmg · 윈도우 zip 을 올립니다.**
+  | 파일 | 설치 |
+  |---|---|
+  | `herdr-app-ko-<버전>-macos-arm64.dmg` | 열어서 Herdr 를 Applications 로 끕니다 |
+  | `herdr-app-ko-<버전>-windows-x86_64.zip` | 풀고 `install.cmd` 를 두 번 누릅니다 |
+  - 맥 판은 Apple Silicon 전용이고 자체 서명입니다.
+  - 처음 열 때 "확인되지 않은 개발자" 경고가 뜨면 시스템 설정 › 개인정보 보호 및 보안에서 그래도 열기를 누릅니다.
+  - 터미널을 실행하는 herdr-core(`hc`)가 없으면 앱이 설치를 돕습니다.
+- **릴리스 만들기**
+
+  ```sh
+  scripts/release-ko --dry-run   # 태그 · 파일 이름만 봅니다
+  scripts/release-ko             # 빌드 → dmg · zip → 태그 → 두 GitLab 릴리스
+  ```
+
+  - 두 원격(`gitlab` · `repo26`)의 `ko` 브랜치에 HEAD 를 올린 뒤 돌립니다.
+  - HEAD 를 레포 옆 `.worktrees/` 에 꺼내 빌드해, 커밋 안 한 변경은 들어가지 않습니다.
+  - 윈도우 zip 은 Parallels VM(`Windows 11`)에서 `scripts/windows/build-vm.sh` 로 만듭니다.
+  - 만든 파일은 `~/Downloads/herdr-releases/<태그>/` 에도 남습니다.
 
 <br>
 <br>
@@ -62,8 +94,8 @@
   - PowerShell 5.1 은 cargo 의 stderr 를 오류로 보므로 cmd 에서 돌립니다.
   - 실행 파일은 `target\x86_64-pc-windows-msvc\release\herdr-app.exe` 입니다.
 - **macOS 와 다른 점**
-  - 대화 탭은 중계 없이 에이전트를 바로 띄워, 다른 에이전트가 `hc send` 로 부를 수 없습니다.
-  - 대화 목록은 `sh` · `sqlite3` 를 써서 기본 동작만 합니다.
+  - 대화 탭 중계는 콘솔 프로그램 `herdr-chat-host.exe` 가 맡고, herdr-core 가 없으면 에이전트를 바로 띄웁니다.
+  - 기능별 상태는 [docs/windows/README.md](docs/windows/README.md) 에 있습니다.
 
 <br>
 <br>
@@ -116,6 +148,7 @@
 | 대화 탭(Claude · Codex · Gemini), 대화 목록 · 사용량 | [docs/chat-ko.md](docs/chat-ko.md) |
 | 언어 서버(정의 이동 · 오류 표시), 코드 색 | [docs/lsp-ko.md](docs/lsp-ko.md) |
 | 화면 번역(사전 · 점검 · 본가 따라잡기) | [docs/i18n-ko.md](docs/i18n-ko.md) |
+| 모바일에서 보기(같은 와이파이 · 핫스팟의 브라우저) | [docs/phone-ko.md](docs/phone-ko.md) |
 | 본가에서 바꾼 것 · 커밋 기록 | [docs/herdr/README.md](docs/herdr/README.md) |
 | Orca 에서 참고한 것 | [docs/orca/README.md](docs/orca/README.md) |
 | macOS 판 빌드 · 시험 · 폴더 | [docs/macos/README.md](docs/macos/README.md) |
@@ -257,6 +290,12 @@
 - **머신마다 스페이스 · 탭 · 분할을 자기 코어에 둡니다.**
   - 연결한 화면들은 이 구조와 실행 중인 터미널을 함께 보고, 초점과 확대는 각자 둡니다.
   - 원격 머신과 그 코어가 켜져 있으면, 로컬 창을 닫거나 노트북이 잠들어도 원격 작업은 계속됩니다.
+- **모바일에서 보기(한국어 판)**
+  - 사이드바 아래 `모바일(Mobile)` 팝업에서 켜고 QR 을 찍으면, 같은 와이파이 · 핫스팟의 기기 브라우저로 에이전트를 봅니다.
+  - 아이폰 · 안드로이드 폰은 한 칸, 태블릿 · 폴드 · 두 화면 기기는 목록 · 대화 두 칸으로 보입니다.
+  - PC 처럼 에이전트 · 대화 · 활동 · 모델 탭, 전체 대화 기록, 모델 · 추론 · 모드 바꾸기, 대기열, 첨부, 승인, 멈추기를 씁니다.
+  - 끝난 턴마다 PC 처럼 걸린 시간 · 토큰 · 금액을 붙입니다.
+  - 기기에 앱 · 키를 설치하지 않고, 주고받는 글은 암호화합니다([docs/phone-ko.md](docs/phone-ko.md)).
 
 <br>
 <br>
