@@ -666,7 +666,7 @@ No arguments.
 
 ## `app.settings`
 
-Open Settings. Sections are look, shortcuts, machines, alerts, models, updates, privacy, and keyboard (macOS only). The search box at the top left filters every section.
+Open Settings. Sections are look, shortcuts, machines, alerts, models, phone, updates, privacy, and keyboard (macOS only). The search box at the top left filters every section.
 
 | Argument | Required |
 |---|---|

@@ -11,6 +11,7 @@ import { updatesPage } from "./pages/updates.js";
 import { privacyPage } from "./pages/privacy.js";
 import { shortcutsPage } from "./pages/shortcuts.js";
 import { modelsPage } from "./pages/models.js";
+import { phonePage } from "./pages/phone.js";
 
 const sections = () => [
   { id: "look", title: "Look", icon: "palette" },
@@ -21,6 +22,8 @@ const sections = () => [
   { id: "alerts", title: "Alerts", icon: "bell" },
   // HERDR 한국어 판: 성능 축마다 쓸 모델의 자동 순위와 고정(pages/models.js).
   { id: "models", title: "Models", icon: "layers" },
+  // HERDR 한국어 판: 같은 네트워크의 폰 브라우저로 에이전트를 보고 시킵니다(pages/phone.js, src/phone.rs).
+  { id: "phone", title: "Mobile", icon: "smartphone" },
   { id: "updates", title: "Updates", icon: "refresh" },
   { id: "privacy", title: "Privacy", icon: "shield" },
 ];
@@ -40,6 +43,12 @@ export default class Settings extends View {
     this.search = InputState.new({ placeholder: "Search settings" });
     this.search.on("change", (_e, cx) => { this.query = this.search.value(); this.rootScroll?.release(); this.rootScroll = ScrollHandle.new(); cx.notify(); });
     this.selectSection(props()?.section ?? "look", cx);
+    // HERDR 한국어 판: 폰 화면을 보는 동안 3초마다 상태(짝 맺은 폰 · 코드를 썼는지)를 다시 읽습니다.
+    cx.timer.every(3000, cx => {
+      if (this.section !== "phone" || this.stack.length) return;
+      this.loadPhone();
+      cx.notify();
+    });
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
@@ -76,6 +85,7 @@ export default class Settings extends View {
       if (section === "machines") this.enterHerd(cx);
       // HERDR 한국어 판: 개인정보 화면은 직접 넣은 mod 와 그 권한을 함께 보입니다.
       if (section === "privacy") this.loadUserMods(cx);
+      if (section === "phone") this.openPhone(cx);
     }
     this.focus(cx);
     cx.notify();
@@ -243,4 +253,4 @@ export default class Settings extends View {
   }
 }
 
-Object.assign(Settings.prototype, ui, store, lookPage, keyboardPage, herdPage, alertsPage, updatesPage, privacyPage, shortcutsPage, modelsPage);
+Object.assign(Settings.prototype, ui, store, lookPage, keyboardPage, herdPage, alertsPage, updatesPage, privacyPage, shortcutsPage, modelsPage, phonePage);

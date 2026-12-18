@@ -1462,8 +1462,20 @@ fn exec_future(command: String, args: Vec<String>, cwd: Option<String>, on: Opti
 }
 
 fn settings_frame_declarations() -> String {
-    format!("{DECLARATIONS}\nexport function unavailableLayoutOptions(): unknown;")
+    format!("{DECLARATIONS}\nexport function unavailableLayoutOptions(): unknown;\n{PHONE_DECLARATIONS}")
 }
+
+/// HERDR 한국어 판: 폰에서 보기(src/phone.rs)는 설정 화면만 켜고 끄고 짝을 맺습니다.
+pub(crate) const PHONE_DECLARATIONS: &str = "export type PhoneStatus = { enabled: boolean; running: boolean; port: number; error: string | null; \
+addresses: { ip: string; name: string; virtual: boolean }[]; devices: { key: string; name: string; paired: number; seen: number; online: boolean }[] };
+/** Phone access: whether it is on, the port, this computer's LAN addresses and the paired phones. */
+export function phoneStatus(): PhoneStatus;
+/** Turns phone access on or off; it stays that way across restarts. */
+export function phoneSet(on: boolean): PhoneStatus;
+/** A one-time pairing link for this address (5 minutes, single use) and its QR modules (rows of 0/1). */
+export function phonePair(ip: string): { url: string; expires: number; qr: { size: number; rows: string[] } };
+/** Removes a paired phone; its connection ends. */
+export function phoneForget(key: string): PhoneStatus;";
 
 fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
     let reads = Rc::new(RefCell::new(LiveReads::default()));
@@ -1476,6 +1488,8 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
     let pane = slot.filter(|s| !s.contains([':', '#'])).map(str::to_owned);
     let feedback_frame = inst.name == "frame-feedback";
     let settings_frame = inst.name == "frame-settings";
+    // HERDR 한국어 판: 폰에서 보기 함수는 설정 화면과 사이드바(아래 바의 폰 팝업)에만 엽니다.
+    let phone_mod = inst.name == "sheet-side";
     let feedback_from = inst.props.get("from").and_then(Value::as_str).unwrap_or("person").to_owned();
     let feedback_layout = inst.props.get("layout").and_then(Value::as_str).unwrap_or("other").to_owned();
     let (cmd_tx, commands) = async_channel::unbounded::<String>();
@@ -1904,6 +1918,8 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
             set_shared(a.string(0)?.to_owned(), from_host(a.value(1)?));
             Ok(HostValue::Null)
         })
+        // HERDR 한국어 판: 윈도우의 잠자기 막기입니다(src/awake.rs). 다른 운영체제는 false 입니다.
+        .function("keepAwake", |a| Ok(HostValue::Bool(crate::awake::set(from_host(a.value(0)?) == Value::Bool(true)))))
         .cancellable_async_function("watchFolder", HostValue::Array(vec![]), |a| {
             let path = a.string(0)?.to_owned();
             let executor = if crate::wsl::active().is_some() {
@@ -1933,10 +1949,17 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
             })
         });
     let module = line_process::functions(module);
+    let phone = |m: HostModule| {
+        m.function("phoneStatus", |_| Ok(to_host(&crate::phone::status())))
+            .function("phoneSet", |a| Ok(to_host(&crate::phone::set_enabled(from_host(a.value(0)?) == Value::Bool(true)))))
+            .function("phonePair", |a| crate::phone::pair(a.string(0)?).map(|v| to_host(&v)).map_err(HostError::new))
+            .function("phoneForget", |a| Ok(to_host(&crate::phone::forget(a.string(0)?))))
+    };
     if settings_frame {
-        module
-            .function("unavailableLayoutOptions", reader(reads, "unavailableLayoutOptions", |s| &s.unavailable_layout_options))
+        phone(module.function("unavailableLayoutOptions", reader(reads, "unavailableLayoutOptions", |s| &s.unavailable_layout_options)))
             .declarations(settings_frame_declarations())
+    } else if phone_mod {
+        phone(module).declarations(format!("{DECLARATIONS}\n{PHONE_DECLARATIONS}"))
     } else {
         module.declarations(DECLARATIONS)
     }

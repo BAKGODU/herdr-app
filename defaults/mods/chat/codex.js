@@ -284,6 +284,17 @@ export class Codex {
       case "exited":
         this.exitErrors = h.stderr ?? "";
         return;
+      // HERDR 한국어 판: 일하는 중에 중계 터미널(폰 · hc send)로 온 글입니다. 턴이 끝나면 들어가고, 그때까지 대기 중으로 보입니다.
+      case "queued":
+        this.ui.queuedElsewhere?.(h.text ?? "");
+        return;
+      case "answered": {
+        // HERDR 한국어 판: 중계 터미널(폰 · hc send 의 /허용 · /거부)이 이 승인에 답했습니다. 카드를 답한 상태로 닫습니다.
+        const t = this.asked?.get(String(h.id));
+        this.asked?.delete(String(h.id));
+        if (t) this.ui.answeredElsewhere?.(t, Boolean(h.allow));
+        return;
+      }
     }
   }
 
@@ -612,6 +623,8 @@ export class Codex {
     }
     const choices = ["allow", ...(offered.includes("acceptForSession") || hcSession ? ["session"] : []), "deny"];
     const label = hcSession ? "Allow hc for this conversation" : "Allow for this conversation";
+    // 중계 터미널에서 답하면(answered) 이 카드를 찾아 닫습니다.
+    (this.asked ??= new Map()).set(String(m.id), t);
     this.ui.ask(t, choices, p.reason ?? "", label, choice => {
       if (hcSession && choice === "session") this.hcAllowed = true;
       this.write({ id: m.id, result: { decision: hcSession && choice === "session" ? "accept" : decide[choice] } });

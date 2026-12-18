@@ -194,7 +194,7 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
     values
 }
 
-fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostModule {
+fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>, phone_mod: bool) -> HostModule {
     let settings_frame = values.contains_key("unavailableLayoutOptions");
     let mut module = HostModule::new("herdr");
     for (name, value) in values {
@@ -251,6 +251,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     module = module.function("aliveProcesses", |_| Ok(HostValue::Array(vec![])));
     module = module.function("coreConfigDir", |_| Ok(HostValue::Str("/fixture/.config/herdr-core".into())));
     module = module.function("programPath", |_| Ok(HostValue::Str("/usr/bin:/bin".into())));
+    module = module.function("keepAwake", |_| Ok(HostValue::Bool(false)));
     module = module.function("appExecutable", |_| Ok(HostValue::Str("/Applications/Herdr.app/Contents/MacOS/herdr-app".into())));
     module = module.function("writeProcess", |_| Ok(HostValue::Bool(false)));
     module = module.async_function("readProcess", |_| Ok(async { Ok(HostValue::Null) }));
@@ -330,7 +331,22 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
             Ok(std::future::ready(result))
         });
     }
-    if settings_frame {
+    // HERDR 한국어 판: 폰에서 보기는 켜진 서버 · 주소 둘(하나는 가상 어댑터) · 짝 맺은 폰 하나(연결됨)로 답합니다(설정 화면 · 사이드바 팝업).
+    let status = json!({"enabled":true,"running":true,"port":6790,"error":null,
+        "addresses":[{"ip":"192.168.0.5","name":"en0","virtual":false},{"ip":"10.211.55.2","name":"bridge100","virtual":true}],
+        "devices":[{"key":"k1","name":"iPhone","paired":1700000000000i64,"seen":1700000000000i64,"online":true}]});
+    if settings_frame || phone_mod {
+        for name in ["phoneStatus", "phoneSet", "phoneForget"] {
+            let status = status.clone();
+            module = module.function(name, move |_| Ok(to_host(&status)));
+        }
+        module = module.function("phonePair", |_| {
+            Ok(to_host(&json!({"url":"http://192.168.0.5:6790/#p=x","expires":4102444800000i64,"qr":{"size":3,"rows":["101","010","101"]}})))
+        });
+    }
+    if phone_mod {
+        module.declarations(format!("{DECLARATIONS}\n{}", super::PHONE_DECLARATIONS))
+    } else if settings_frame {
         module.declarations(super::settings_frame_declarations())
     } else {
         module.declarations(DECLARATIONS)
@@ -422,7 +438,7 @@ fn changes_retries_when_the_files_copy_owning_its_git_scan_closes_or_reloads(cx:
             let reads = preview_reads.clone();
             let mut values = fixture(true, Value::Null, updates("current", "current"));
             values.insert("focused".into(), Value::Null);
-            let herdr = module(values, Rc::new(RefCell::new(Calls::default())))
+            let herdr = module(values, Rc::new(RefCell::new(Calls::default())), false)
                 .async_function("exec", move |a| {
                     let args = strings(a.get(1));
                     let (output, blocked) = if a.string(0)? == "sh" {
@@ -619,7 +635,7 @@ fn describe_with_values(
     let policy = Policy::new()
         .with_storage_path(staged.0.join(format!("store-{}.json", NEXT_STORE.fetch_add(1, Ordering::Relaxed))))
         .with_capabilities(Capabilities::new().storage(true).read_roots([staged.0.clone()]))
-        .with_host_module(module(values, calls.clone()))?;
+        .with_host_module(module(values, calls.clone(), entry == "mods/sheet-side"))?;
     let runtime = ShellRuntime::new_isolated()?;
     let root = setup.map(|s| staged.wrapper(entry, s)).unwrap_or_else(|| staged.0.join(entry));
     let window = cx.add_window(|_, _| Empty);
@@ -678,6 +694,12 @@ fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
         (json!({"part":"foot"}), "This computer"),
         (json!({"menu":"machines"}), "Manage machines"),
         (json!({"menu":"space","space":"s1"}), "Color"),
+        // HERDR 한국어 판: 아래 바의 폰 단추 · 폰 팝업(켜기 · 연결된 기기 · 네트워크 · QR · 새 코드 · 폰 설정).
+        (json!({"part":"foot"}), "sheet-phone"),
+        (json!({"menu":"phone"}), "Connected: iPhone"),
+        (json!({"menu":"phone"}), "Virtual adapters (1)"),
+        (json!({"menu":"phone"}), "phone-new-code"),
+        (json!({"menu":"phone"}), "Mobile settings"),
     ] {
         let mut values = fixture(true, props, updates("current", "current"));
         values.insert("checking".into(), json!(true));
@@ -1607,7 +1629,7 @@ fn machine_add_needing_input_keeps_the_picker_and_shows_instructions(cx: &mut Te
     cx.update(herdr_shell::init);
     let staged = Staged::new();
     let calls = Rc::new(RefCell::new(Calls::default()));
-    let policy = Policy::new().with_host_module(module(fixture(false, props(), updates("current", "current")), calls.clone())).unwrap();
+    let policy = Policy::new().with_host_module(module(fixture(false, props(), updates("current", "current")), calls.clone(), false)).unwrap();
     let root = staged.wrapper("mods/machine-add", "this.typed = 'host'; this.add('host', cx);");
     let window = cx.add_window(|_, _| Empty);
     let mut session = window.update(cx, |_, window, cx| {
@@ -1642,7 +1664,7 @@ fn palette_lists_the_entries_mods_declare_in_their_mod_json(cx: &mut TestAppCont
     let policy = Policy::new()
         .with_storage_path(staged.0.join("store-palette.json"))
         .with_capabilities(capabilities_at(home, staged.0.clone(), true))
-        .with_host_module(module(values, calls.clone())).unwrap();
+        .with_host_module(module(values, calls.clone(), false)).unwrap();
     let root = staged.wrapper("frame/palette", "this.query = 'zebra';");
     let window = cx.add_window(|_, _| Empty);
     let mut session = window.update(cx, |_, window, cx| {
@@ -1680,11 +1702,18 @@ fn settings_sections_and_updates(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let start = Instant::now();
     let staged = Staged::new();
-    for section in ["look", "alerts", "privacy", "updates"] {
+    for section in ["look", "alerts", "privacy", "updates", "phone"] {
         let mut p = props();
         p["section"] = json!(section);
         describe(cx, &staged, "frame/settings", true, p, updates("current", "current"), None).unwrap();
     }
+    // HERDR 한국어 판: 폰 화면은 짝 맺은 폰을 보이고, 코드를 누르면 QR 과 주소를 그립니다.
+    let mut p = props();
+    p["section"] = json!("phone");
+    let tree = describe(cx, &staged, "frame/settings", true, p, updates("current", "current"),
+        Some("this.selectSection(\"phone\", cx); this.showPhoneCode(\"192.168.0.5\", cx);")).unwrap();
+    assert!(tree.contains("st-phone-forget-0") && tree.contains("st-phone-code") && tree.contains("http://192.168.0.5:6790/"), "{tree}");
+    assert!(!tree.contains("#p=x"), "the one-time part of the link stays out of the page: {tree}");
     for app in ["source", "current", "ready"] {
         for core in ["current", "ready", "error", "managed", "updating"] {
             let mut p = props();
@@ -2134,7 +2163,7 @@ fn settings_machines_shows_wsl_distros_on_windows(cx: &mut TestAppContext) {
     values.insert("unavailableLayoutOptions".into(), json!({}));
     values.get_mut("window").unwrap()["platform"] = json!("windows");
     let calls = Rc::new(RefCell::new(Calls::default()));
-    let policy = Policy::new().with_host_module(module(values, calls.clone())).unwrap();
+    let policy = Policy::new().with_host_module(module(values, calls.clone(), false)).unwrap();
     let root = staged.wrapper(
         "frame/settings",
         "this.picking = 'wsl'; cx.spawn(async (cx) => { await this.loadMachines(); this.selectWsl('Debian', cx); });",
@@ -2167,7 +2196,7 @@ fn settings_machines_shows_wsl_distros_on_windows(cx: &mut TestAppContext) {
     values3.insert("unavailableLayoutOptions".into(), json!({}));
     values3.get_mut("window").unwrap()["platform"] = json!("windows");
     let calls3 = Rc::new(RefCell::new(Calls::default()));
-    let policy3 = Policy::new().with_host_module(module(values3, calls3.clone())).unwrap();
+    let policy3 = Policy::new().with_host_module(module(values3, calls3.clone(), false)).unwrap();
     let root3 = staged.wrapper("frame/settings", "this.picking = 'wsl';");
     let window3 = cx.add_window(|_, _| Empty);
     let mut session3 = window3

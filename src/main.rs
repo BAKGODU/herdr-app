@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod alert;
+mod awake;
 mod badge;
 mod diag;
 mod bench;
@@ -24,6 +25,7 @@ mod mirror;
 mod mirror_sync;
 mod place;
 mod persist;
+mod phone;
 #[cfg(any(target_os = "macos", test))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod macos;
@@ -223,6 +225,10 @@ fn main() {
     update::start();
     telemetry::start(settings::telemetry_setting(&person));
     bench::start();
+    // HERDR 한국어 판: 폰에서 보기를 켜 두었으면 다시 엽니다(src/phone.rs).
+    if core.is_ok() {
+        phone::start_if_enabled();
+    }
     if let Err(e) = mods::write_workspace() {
         eprintln!("herdr-app: cannot write {}: {e}", mods::app_dir().display());
     }

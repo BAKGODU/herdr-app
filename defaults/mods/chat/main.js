@@ -4,7 +4,7 @@
 // 이 파일은 항목을 그립니다. 탭을 닫으면 중계를 끝내고, 앱을 끄면 중계를 두었다가 다시 켤 때 다시 붙습니다.
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle, InputState, Input, NumberInput } from "gpui-base";
-import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, droppedFiles, commands, translate, listDir } from "herdr";
+import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, droppedFiles, commands, translate, listDir, readTextFile, appHome } from "herdr";
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { Gemini } from "./gemini.js";
@@ -98,6 +98,9 @@ export default class Chat extends View {
         }
         // HERDR 한국어 판: 이 대화가 hc 로 맡긴 일(하위 터미널)이 승인을 기다리거나 끝나면 대화에 알립니다.
         if (this.watchChildren()) cx.notify();
+        // HERDR 한국어 판: 폰에서 보기(src/phone.rs)용입니다. 이 탭의 상태를 내보내고, 폰이 바꾼 모델 · 추론 수준 · 권한 모드를 적용합니다.
+        this.publishLive();
+        if (await this.applyRemote(cx)) cx.notify();
         // HERDR 한국어 판: 일하는 중인지가 바뀌면 저장해 둡니다. 앱이 꺼진 사이 중계가 사라지면 다시 열 때 끊긴 턴을 알립니다.
         if (this.started && this.busy !== this.savedBusy) {
           this.savedBusy = this.busy;
@@ -334,6 +337,9 @@ export default class Chat extends View {
       this.chat.end();
     }
     remember(this.pane, null);
+    // HERDR 한국어 판: 폰에서 보기용 상태(chat.live)에서 이 창을 뺍니다.
+    const live = { ...(shared("chat.live") ?? {}) };
+    if (this.pane in live) { delete live[this.pane]; setShared("chat.live", live); }
     this.retitleRest();
   }
 
@@ -784,6 +790,88 @@ export default class Chat extends View {
     this.retitle();
     this.input.focus();
     cx.notify();
+  }
+
+  // HERDR 한국어 판: 폰에서 보기용으로 이 탭의 상태를 공유 값 chat.live 에 창 id 로 둡니다(바뀌었을 때만, 닫히면 지움).
+  // { name: 중계 터미널 이름, kind, model · modelLabel · models, effort · efforts, mode · modes, context: %, busy, title, at }
+  publishLive() {
+    if (!this.pane || !this.started) return;
+    const info = this.chat.saved?.();
+    const live = {
+      name: info?.name ?? null, kind: this.chat.kind, title: this.title,
+      model: this.chat.model ?? null, modelLabel: this.chat.modelLabel ?? this.chat.models.find(m => m.value === this.chat.model)?.label ?? this.chat.model ?? null,
+      models: this.chat.models.map(m => ({ value: m.value, label: m.label })),
+      effort: this.chat.shownEffort ?? this.chat.effortLevel ?? null, efforts: (this.chat.efforts ?? []).map(e => ({ value: e.value, label: e.label })),
+      mode: this.chat.mode ?? null, modes: this.chat.modes.map(m => ({ value: m.value, label: m.label })),
+      context: typeof this.ctx?.percent === "number" ? Math.round(this.ctx.percent) : null, busy: this.busy,
+      // 일하기 시작한 때(폰이 "작업 중 4:14" 로 셈)와 백그라운드 작업(명령 · 하위 에이전트, 폰에서 중지 가능)입니다.
+      busySince: this.busy ? (this.busySince ??= Date.now()) : null,
+      tasks: this.tasks.map(x => ({ id: x.id, kind: x.kind ?? null, description: x.description || x.agent || x.id, started: x.started, stopping: Boolean(x.stopping) })),
+      // 보낼 차례를 기다리는 글(대기열)입니다. 폰도 PC 처럼 지금 턴에 보내기 · 빼기 · 모두 하나로 보내기를 합니다.
+      queue: this.queue.map(q => ({ id: q.id, text: q.text ?? "", files: (q.files ?? []).length + (q.images ?? []).length })), queuePaused: Boolean(this.queuePaused),
+    };
+    const text = JSON.stringify(live);
+    if (text === this.liveText) return;
+    this.liveText = text;
+    setShared("chat.live", { ...(shared("chat.live") ?? {}), [this.pane]: { ...live, at: Date.now() } });
+  }
+
+  // 폰이 넘긴 요청입니다(src/phone.rs 가 <앱 폴더>/data/phone/remote.json 에 { requests: [{ seq, at, pane, model, effort, mode, stopTask, queue }] } 로 쌓음).
+  // 이 창 것 가운데 처음 보는 seq 를 차례로 적용합니다(60초 지난 것은 버림).
+  async applyRemote(cx) {
+    if (!this.pane || !this.started) return false;
+    const text = await readTextFile(`${appHome()}/data/phone/remote.json`).catch(() => null);
+    if (!text || text === this.remoteText) return false;
+    this.remoteText = text;
+    let all;
+    try { all = JSON.parse(text)?.requests ?? []; } catch { return false; }
+    const mine = all.filter(r => r?.pane === this.pane && r.seq > (this.remoteSeq ?? 0) && Date.now() - (r.at ?? 0) <= 60000).sort((a, b) => a.seq - b.seq);
+    for (const r of mine) {
+      this.remoteSeq = r.seq;
+      this.applyRemoteOne(r, cx);
+    }
+    if (mine.length) this.save();
+    return mine.length > 0;
+  }
+
+  applyRemoteOne(r, cx) {
+    // 메뉴로 고를 때(pick)와 같은 어댑터 함수를 부르되, PC 의 입력 칸 초점은 건드리지 않습니다.
+    if (r.model && this.chat.models.some(m => m.value === r.model)) this.chat.setModel(r.model);
+    if (r.effort && (this.chat.efforts ?? []).some(e => e.value === r.effort)) this.chat.setEffort?.(r.effort);
+    if (r.mode && this.chat.modes.some(m => m.value === r.mode)) this.chat.setMode(r.mode);
+    // 폰에서 누른 백그라운드 작업 중지입니다(PC 작업 목록의 Stop 과 같음).
+    const task = r.stopTask ? this.tasks.find(x => x.id === r.stopTask) : null;
+    if (task && !task.stopping) { this.chat.stopTask?.(task.id); task.stopping = true; }
+    // 폰에서 누른 대기열 동작입니다(PC 대기열의 Steer now · Edit · ✕ · Send all as one · Resume 과 같음).
+    // add 는 폰에서 보낸 글을 이 탭의 대기열에 넣습니다. 쉬는 중이면 1초 반복이 바로 보냅니다.
+    const q = r.queue ?? {};
+    const item = q.id != null ? this.queue.find(x => x.id === q.id) : null;
+    if (q.action === "add" && q.text) this.queue.push({ id: ++this.queueSeq, text: q.text, images: [], files: [] });
+    else if (q.action === "edit" && item && typeof q.text === "string") item.text = q.text;
+    else if (q.action === "steer" && item && this.busy) { this.queue = this.queue.filter(x => x !== item); this.submit(cx, item, true); }
+    else if (q.action === "drop" && item) this.queue = this.queue.filter(x => x !== item);
+    else if (q.action === "all" && this.queue.length > 1) {
+      const all = this.queue;
+      this.queue = [{ id: ++this.queueSeq, text: all.map(x => x.text).filter(Boolean).join("\n\n"), images: all.flatMap(x => x.images ?? []), files: all.flatMap(x => x.files ?? []) }];
+    } else if (q.action === "resume") this.queuePaused = false;
+    if (!this.queue.length) this.queuePaused = false;
+  }
+
+  // HERDR 한국어 판: 일하는 중에 중계 터미널(폰 · hc send)로 온 글입니다. 이 탭의 대기열에 넣어, 지금 턴에 보내기 · 고치기 · 빼기를 여기서(폰에서도) 할 수 있습니다.
+  queuedElsewhere(text) {
+    if (!text) return;
+    this.queue.push({ id: ++this.queueSeq, text, images: [], files: [] });
+    this.follow = true;
+  }
+
+  // HERDR 한국어 판: 중계 터미널(폰 · hc send 의 /허용 · /거부)에서 답한 승인입니다. 카드를 그 답으로 닫고 다시 답하지 않습니다.
+  answeredElsewhere(tool, allow) {
+    if (!tool?.ask || tool.ask.picked) return;
+    tool.ask.picked = allow ? "allow" : "deny";
+    tool.ask.elsewhere = true;
+    this.waited(tool.ask.at);
+    if (!allow) tool.status = "denied";
+    this.retitle();
   }
 
   openMenu(name, cx) {

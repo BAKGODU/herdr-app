@@ -648,6 +648,10 @@ export function shared(key: string): unknown;
 /** Sets a shared value; the copies that read that key re-render so they can react. */
 export function setShared(key: string, value: unknown): null;
 
+/** Keeps the system from sleeping while on (the display may still turn off) and lets it sleep again when off.
+ *  Windows only (returns false elsewhere; on macOS run `caffeinate -i` with `startProcess`). Ends with the app. */
+export function keepAwake(on: boolean): boolean;
+
 /**
  * Waits for the next key command for this mod ("alt-s": "<mod>:<command>" in keys.json).
  * With "focusable": true in mod.json, pane.go can move onto this copy and send "focus".

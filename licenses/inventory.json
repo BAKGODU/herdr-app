@@ -210,6 +210,13 @@
       "files": [
         "licenses/two-face-syntaxes.txt"
       ]
+    },
+    {
+      "name": "TweetNaCl.js 1.0.3 (phone page encryption, src/phone/nacl-fast.min.js)",
+      "source": "https://registry.npmjs.org/tweetnacl/-/tweetnacl-1.0.3.tgz",
+      "files": [
+        "licenses/tweetnacl-LICENSE.txt"
+      ]
     }
   ]
 }

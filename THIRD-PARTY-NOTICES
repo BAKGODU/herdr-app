@@ -2,8 +2,8 @@ Herdr third-party notices
 =========================
 Regenerate with just notices. See licenses/README.md.
 
-Input-SHA256: 11f7715405cabe2f93ebd0082bfa3ddbd293d9e8868ff9b354dc54e27d4f9730 Cargo.lock
-Input-SHA256: 279b970de7fae56b1dbd6a98b8ef382dffb94d7c68315dd7c2c1acaa3ad7b565 Cargo.toml
+Input-SHA256: 00e728653396d7698dfd2e7e2e4344dec997821104b3040f4a4432abe3622540 Cargo.lock
+Input-SHA256: 743744077c09e16e828356677d176f425d7d354c2f5622a9e3449a1709f494ac Cargo.toml
 Input-SHA256: c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4 LICENSE
 Input-SHA256: e58cb0de2dde300bcda769ca993fde2737f42c0274082f038621ab22975a49e2 about.toml
 Input-SHA256: 84a7a98c82140fb12c37fe42b93805baa16024cb3e5acc599b7ffe612c55d847 assets/fonts/LICENSE-SymbolsNerdFont.txt
@@ -33,10 +33,11 @@ Input-SHA256: f8ac2c75e7f629a87565c80d61ff9fe5aa15cdea0bda997d52a4dc13fdbd19cb l
 Input-SHA256: 5c537d6853e005298a285d508cff9ac7192cea23576c840d485b2b586a7ff177 licenses/Zig.txt
 Input-SHA256: d25e82e26acd42ca3ccc9993622631163425b869b9e16284226d534cff6470f2 licenses/highway-BSD3.txt
 Input-SHA256: 43070e2d4e532684de521b885f385d0841030efa2b1a20bafb76133a5e1379c1 licenses/highway.txt
-Input-SHA256: ae41f75cda0cdb48c3f55d49ca99d0eb933cca351c60a6a1834c0f193e405ef0 licenses/inventory.json
+Input-SHA256: 3cef0eff7d4b683fad75723288565db10ca1ce5021bcc218747ba328caee0cf5 licenses/inventory.json
 Input-SHA256: f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af licenses/musl.txt
 Input-SHA256: 204bbed08ddeeecb362b4da36d3479a0167b7356a9d6024a24f9833affbe228a licenses/simdutf-TH.txt
 Input-SHA256: fc8dbc04e03ad4efc08a647ffe7f995b811a95bc04c0e85a56d5277c6593fa5f licenses/simdutf.txt
+Input-SHA256: 88d9b4eb60579c191ec391ca04c16130572d7eedc4a86daa58bf28c6e14c9bcd licenses/tweetnacl-LICENSE.txt
 Input-SHA256: cd9763518aa97179dd2f86dfef5c94425e36147793e06391da2921410d05c1b1 licenses/two-face-syntaxes.txt
 Input-SHA256: de219cece932aad5a817bf763393d8d149d378a15d2ad5320e3331eac07626dd licenses/uucode-LICENSE_Bjoern_Hoehrmann.txt
 Input-SHA256: 1eda5a3b026870c737b22e8bcd4954338612c790db688242e003f41a4fa95175 licenses/uucode-LICENSE_unicode.txt
@@ -710,6 +711,7 @@ Apache License 2.0 (Apache-2.0)
   halfbrown 0.4.0 — https://github.com/Licenser/halfbrown
   kurbo 0.13.1 — https://github.com/linebender/kurbo
   polycool 0.4.0 — https://github.com/linebender/kurbo
+  qrcode 0.14.1 — https://github.com/kennytm/qrcode-rust
   raw-window-metal 1.1.0 — https://github.com/rust-windowing/raw-window-metal
   simd-json 0.18.1 — https://github.com/simd-lite/simd-json
   static_assertions 1.1.0 — https://github.com/nvzqz/static-assertions-rs
@@ -8807,6 +8809,8 @@ Apache License 2.0 (Apache-2.0)
   crypto-bigint 0.7.11 — https://github.com/RustCrypto/crypto-bigint
   crypto-common 0.1.7 — https://github.com/RustCrypto/traits
   crypto-common 0.2.2 — https://github.com/RustCrypto/traits
+  crypto_box 0.9.1 — https://github.com/RustCrypto/nacl-compat/tree/master/crypto_box
+  crypto_secretbox 0.1.1 — https://github.com/RustCrypto/nacl-compat/tree/master/crypto_secretbox
   ctr 0.10.1 — https://github.com/RustCrypto/block-modes
   der 0.8.1 — https://github.com/RustCrypto/formats
   der_derive 0.8.0 — https://github.com/RustCrypto/formats
@@ -8821,6 +8825,7 @@ Apache License 2.0 (Apache-2.0)
   inout 0.2.2 — https://github.com/RustCrypto/utils
   md-5 0.10.6 — https://github.com/RustCrypto/hashes
   md-5 0.11.0 — https://github.com/RustCrypto/hashes
+  opaque-debug 0.3.1 — https://github.com/RustCrypto/utils
   p256 0.14.0 — https://github.com/RustCrypto/elliptic-curves
   p384 0.14.0 — https://github.com/RustCrypto/elliptic-curves
   p521 0.14.1 — https://github.com/RustCrypto/elliptic-curves
@@ -8829,9 +8834,11 @@ Apache License 2.0 (Apache-2.0)
   pem-rfc7468 1.0.0 — https://github.com/RustCrypto/formats
   pkcs1 0.8.0-rc.4 — https://github.com/RustCrypto/formats
   pkcs8 0.11.0 — https://github.com/RustCrypto/formats
+  poly1305 0.8.0 — https://github.com/RustCrypto/universal-hashes
   polyval 0.7.3 — https://github.com/RustCrypto/universal-hashes
   primefield 0.14.0 — https://github.com/RustCrypto/elliptic-curves
   primeorder 0.14.0 — https://github.com/RustCrypto/elliptic-curves
+  salsa20 0.10.2 — https://github.com/RustCrypto/stream-ciphers
   sec1 0.8.1 — https://github.com/RustCrypto/formats
   sha1 0.10.7 — https://github.com/RustCrypto/hashes
   sha1 0.11.0 — https://github.com/RustCrypto/hashes
@@ -8839,6 +8846,7 @@ Apache License 2.0 (Apache-2.0)
   sha2 0.11.0 — https://github.com/RustCrypto/hashes
   signature 3.0.0 — https://github.com/RustCrypto/traits
   spki 0.8.0 — https://github.com/RustCrypto/formats
+  universal-hash 0.5.1 — https://github.com/RustCrypto/traits
   universal-hash 0.6.1 — https://github.com/RustCrypto/traits
   wnaf 0.14.1 — https://github.com/RustCrypto/elliptic-curves
 
@@ -9047,6 +9055,7 @@ limitations under the License.
 
 ----------------------------------------------------------------------
 Apache License 2.0 (Apache-2.0)
+  aead 0.5.2 — https://github.com/RustCrypto/traits
   aead 0.6.1 — https://github.com/RustCrypto/traits
 
                               Apache License
@@ -12423,6 +12432,7 @@ Apache License 2.0 (Apache-2.0)
   enumn 0.1.14 — https://github.com/dtolnay/enumn
   etagere 0.2.15 — https://github.com/nical/etagere
   fdeflate 0.3.7 — https://github.com/image-rs/fdeflate
+  fiat-crypto 0.2.9 — https://github.com/mit-plv/fiat-crypto
   fiat-crypto 0.3.0 — https://github.com/mit-plv/fiat-crypto
   gl_generator 0.14.0 — https://github.com/brendanzab/gl-rs/
   half 2.7.1 — https://github.com/VoidStarKat/half-rs
@@ -13806,6 +13816,7 @@ USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ----------------------------------------------------------------------
 BSD 3-Clause &quot;New&quot; or &quot;Revised&quot; License (BSD-3-Clause)
   alloc-stdlib 0.2.4 — https://github.com/dropbox/rust-alloc-no-stdlib
+  curve25519-dalek 4.1.3 — https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek
   exr 1.74.2 — https://github.com/johannesvollmer/exrs
   sha1_smol 1.0.1 — https://github.com/mitsuhiko/sha1-smol
 
@@ -16454,6 +16465,20 @@ MIT License (MIT)
   synstructure 0.14.0 — https://github.com/mystor/synstructure
 
 Copyright 2016 Nika Layzell
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+
+----------------------------------------------------------------------
+MIT License (MIT)
+  if-addrs 0.13.4 — https://github.com/messense/if-addrs
+
+Copyright 2018 MaidSafe.net limited.
+Copyright 2020 messense
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
@@ -25990,4 +26015,35 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+----------------------------------------------------------------------
+TweetNaCl.js 1.0.3 (phone page encryption, src/phone/nacl-fast.min.js)
+https://registry.npmjs.org/tweetnacl/-/tweetnacl-1.0.3.tgz
+
+--- licenses/tweetnacl-LICENSE.txt ---
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <http://unlicense.org>
 

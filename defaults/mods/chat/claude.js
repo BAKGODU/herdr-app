@@ -276,6 +276,17 @@ export class Claude {
       case "exited":
         this.exitErrors = h.stderr ?? "";
         return;
+      // HERDR 한국어 판: 일하는 중에 중계 터미널(폰 · hc send)로 온 글입니다. 턴이 끝나면 들어가고, 그때까지 대기 중으로 보입니다.
+      case "queued":
+        this.ui.queuedElsewhere?.(h.text ?? "");
+        return;
+      case "answered": {
+        // HERDR 한국어 판: 중계 터미널(폰 · hc send 의 /허용 · /거부)이 이 승인에 답했습니다. 카드를 답한 상태로 닫습니다.
+        const t = this.asked?.get(String(h.id));
+        this.asked?.delete(String(h.id));
+        if (t) this.ui.answeredElsewhere?.(t, Boolean(h.allow));
+        return;
+      }
     }
   }
 
@@ -532,6 +543,8 @@ export class Claude {
     // 편집 모드 제안은 편집 전체를, 규칙 제안은 그 요청(같은 명령 · 같은 파일)만 다시 묻지 않습니다.
     const label = rules.some(s => s.type === "setMode") ? "Allow edits for this conversation" : "Don't ask again for this in this conversation";
     // HERDR 한국어 판: 거부하며 쓴 말(reason)은 거부 응답에 넣어 모델이 바로 읽습니다. 넣었으면 true 를 돌려줍니다.
+    // 중계 터미널에서 답하면(answered) 이 카드를 찾아 닫습니다.
+    (this.asked ??= new Map()).set(String(m.request_id), t);
     this.ui.ask(t, choices, r.decision_reason ?? r.description ?? "", label, (choice, reason) => {
       if (choice === "deny") {
         this.reply(m.request_id, { behavior: "deny", message: reason ? `The user declined this tool use and said: ${reason}` : "The user declined this tool use." });

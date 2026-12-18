@@ -1,11 +1,12 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle, InputState, Input } from "gpui-base";
-import { agents, checking, hc, keys, layout, openOverlay, panes, props, run, setBadge, setShared, settings, shared, spaces, startProcess, stopProcess, theme, updates, window } from "herdr";
+import { agents, checking, hc, keepAwake, keys, layout, openOverlay, panes, props, run, setBadge, setShared, settings, shared, spaces, startProcess, stopProcess, theme, updates, window } from "herdr";
 import { activityUnread, openActivity } from "./activity.js";
 import { modelsView } from "./models.js";
 import { tick as automationTick } from "./automations.js";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
+import { PhonePopup } from "./phone.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
@@ -30,18 +31,22 @@ const BEFORE_RAIL = "sheet-side.tab-before-rail";
 // 에이전트 목록의 간략히 보기(아이콘 · 상태 점을 가로로 줄지음)와, 간략히로 바꾸기 전 칸 크기입니다. 앱을 다시 켜도 남습니다.
 const AGENTS_COMPACT = "sheet-side.agents-compact";
 const AGENTS_SIZE = "sheet-side.agents-size";
-// 잠자기 막기입니다: "agents"(에이전트가 일하는 동안, 기본) · "on"(늘) · "off". 맥에서 caffeinate -i 를 띄워 막습니다.
+// 잠자기 막기입니다: "agents"(에이전트가 일하는 동안, 기본) · "on"(늘) · "off". 맥은 caffeinate -i 를 띄우고, 윈도우는 앱의 keepAwake(src/awake.rs)로 막습니다.
 const KEEP_AWAKE = "sheet-side.keep-awake";
 const AWAKE_MODES = ["agents", "on", "off"];
 const AWAKE_LABELS = { agents: "Keep awake: while agents work", on: "Keep awake: always", off: "Keep awake: off" };
 
+// 잠자기 막기를 하는 운영체제입니다.
+const awakePlatform = () => ["macos", "windows"].includes(window()?.platform);
+
 export default class SheetSide extends View {
   init(_props, cx) {
     const options = props();
+    if (options?.menu === "phone") { this.menu = new PhonePopup(options, cx); return; }
     if (options?.menu) { this.menu = new SidebarMenu(options, cx); return; }
     this.part = options?.part ?? "spaces";
-    // HERDR 한국어 판: 맨 아래 줄이 잠자기 막기를 맡습니다. 5초마다 에이전트 상태를 보고 caffeinate 를 띄우거나 끕니다.
-    if (this.part === "foot" && !checking() && window()?.platform === "macos") {
+    // HERDR 한국어 판: 맨 아래 줄이 잠자기 막기를 맡습니다. 5초마다 에이전트 상태를 보고 막거나 풉니다.
+    if (this.part === "foot" && !checking() && awakePlatform()) {
       this.keepAwake(cx);
       cx.timer.every(5000, cx => this.keepAwake(cx));
     }
@@ -148,19 +153,23 @@ export default class SheetSide extends View {
       .text_size(11.5).font_medium().text_color(t.dim).child(title);
   }
 
-  // 일하는 에이전트(대화 탭 안 하위 에이전트 포함)가 있으면 caffeinate -i 로 시스템 잠자기를 막습니다. 이 mod 가 사라지면 함께 끝납니다.
+  // 일하는 에이전트(대화 탭 안 하위 에이전트 포함)가 있으면 시스템 잠자기를 막습니다. 맥은 caffeinate -i 를 띄우고(이 mod 가 사라지면 함께 끝남),
+  // 윈도우는 앱이 막습니다(keepAwake, 앱이 끝나면 풀림). this.caffeine 이 null 이 아니면 막는 중입니다.
   keepAwake(cx) {
     const mode = shared(KEEP_AWAKE) ?? "agents";
     const busy = agents().some(a => a.status === "working") || Object.keys(shared("chat.subagents") ?? {}).length > 0;
     const need = mode === "on" || (mode === "agents" && busy);
-    if (need && this.caffeine == null) {
+    if (need === (this.caffeine != null)) return;
+    if (window()?.platform === "windows") {
+      if (need) this.caffeine = keepAwake(true) ? "windows" : null;
+      else { keepAwake(false); this.caffeine = null; }
+    } else if (need) {
       try { this.caffeine = startProcess("caffeinate", ["-i"]); } catch { this.caffeine = null; }
-      cx.notify();
-    } else if (!need && this.caffeine != null) {
+    } else {
       stopProcess(this.caffeine);
       this.caffeine = null;
-      cx.notify();
     }
+    cx.notify();
   }
 
   awakeButton(t) {
@@ -182,19 +191,29 @@ export default class SheetSide extends View {
     const openMachines = () => openOverlay({ mod: "sheet-side", kind: "popup", width: 220, height: 320,
       props: { menu: "machines" } });
     const { app, mode } = updates();
+    // HERDR 한국어 판: 폰에서 보기 팝업(phone.js)을 엽니다. 머신 메뉴처럼 바로 켜기 · 네트워크 · QR · 연결된 기기를 봅니다.
+    const openPhone = () => openOverlay({ mod: "sheet-side", kind: "popup", width: 300, height: 560, props: { menu: "phone" } });
+    const phone = (id, wide) => h_flex().id(id).h(28).flex_none().px(wide ? 8 : 0).gap(7).items_center().justify_center().rounded(7)
+      .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip("Mobile access")
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(openPhone)
+      .child(svg("frame/settings/smartphone.svg").size(15).flex_none())
+      .when(wide, el => el.child(div().child("Mobile")).child(icon("chevron-down", 13)));
     const settings = this.button(t, "sheet-settings", "settings", "Settings", () => run("app.settings"))
       .relative().when(Boolean(app.ready || (app.available && !(mode === "auto" && app.downloading))), el => el.child(div().absolute().top(3).right(3).size(5).rounded_full().bg(t.accent)));
     if (narrow) return h_flex().size_full().items_center().justify_center()
       .child(this.button(t, "sheet-machines", machine ? "server" : "monitor", label, openMachines).w(22))
+      .child(phone("sheet-phone", false).w(22))
       .child(settings.w(22));
 
     // A hairline like the one over Agents: a long list ends here instead of running into the footer.
     return h_flex().size_full().px(8).items_center().justify_between().border_t(1).border_color(t.border)
-      .child(h_flex().id("sheet-machines").h(28).min_w(0).px(8).gap(9).items_center().rounded(7)
-        .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(openMachines)
-        .child(icon(machine ? "server" : "monitor", 15))
-        .child(div().min_w(0).truncate().child(label)).child(icon("chevron-down", 13)))
-      .child(h_flex().flex_none().gap(2).items_center().when(window()?.platform === "macos", el => el.child(this.awakeButton(t))).child(settings));
+      .child(h_flex().min_w(0).gap(2).items_center()
+        .child(h_flex().id("sheet-machines").h(28).min_w(0).px(8).gap(9).items_center().rounded(7)
+          .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(openMachines)
+          .child(icon(machine ? "server" : "monitor", 15))
+          .child(div().min_w(0).truncate().child(label)).child(icon("chevron-down", 13)))
+        .child(phone("sheet-phone", true)))
+      .child(h_flex().flex_none().gap(2).items_center().when(awakePlatform(), el => el.child(this.awakeButton(t))).child(settings));
   }
 
   revealSpace() {

@@ -176,7 +176,48 @@ export class SessionPanel {
     const [live, relays] = await Promise.all([claudeElsewhere(), relayStatus()]);
     this.live = live;
     this.relays = relays;
+    this.publishIndex();
     cx.notify();
+  }
+
+  // HERDR 한국어 판: 폰에서 보기(src/phone.rs)가 PC 와 같은 대화 목록을 보이도록, 이 목록을 공유 값 chat.index 로 둡니다(바뀌었을 때만).
+  // { folder, at, sections: [{ kind, groups: [{ name, archived, items: [{ id, title, at, unread }] }] }] }. 묶음 나누기는 claudeRows · codexRows 와 같습니다.
+  publishIndex() {
+    const sections = [];
+    if (this.claude) {
+      const { vs, list } = this.claude;
+      const hidden = this.claudeHidden();
+      const { names, of } = this.groupsOf("claude", vs.groups.map(g => g.name), this.claudeBase());
+      const row = x => ({ id: x.id, title: x.title, at: x.at * 1000, unread: vs.unread.includes(x.id) });
+      const byId = new Map(list.map(x => [x.id, x]));
+      const used = new Set();
+      const groups = [];
+      for (const name of names) {
+        const g = vs.groups.find(x => x.name === name);
+        const ids = [...new Set([...(g?.sessionIds ?? []), ...list.map(x => x.id)])].filter(id => of(id) === name && byId.has(id) && !hidden.has(id));
+        ids.forEach(id => used.add(id));
+        if (ids.length) groups.push({ name, archived: false, items: ids.map(id => row(byId.get(id))) });
+      }
+      groups.push({ name: null, archived: false, items: list.filter(x => !used.has(x.id) && !hidden.has(x.id)).map(row) });
+      groups.push({ name: null, archived: true, items: list.filter(x => hidden.has(x.id)).map(row) });
+      sections.push({ kind: "claude", groups: groups.filter(g => g.items.length) });
+    }
+    if (this.codex) {
+      const { threads, sections: secs } = this.codex;
+      const live = threads.filter(x => !x.archived);
+      const { names, of } = this.groupsOf("codex", secs.map(sec => sec.name), this.codexBase());
+      const row = x => ({ id: x.id, title: x.title, at: (x.at ?? 0) * 1000, unread: false });
+      const groups = [{ name: "Pinned", archived: false, items: live.filter(x => x.pinned).map(row) }];
+      for (const name of names) groups.push({ name, archived: false, items: live.filter(x => !x.pinned && of(x.id) === name).map(row) });
+      groups.push({ name: null, archived: false, items: live.filter(x => !x.pinned && !of(x.id)).map(row) });
+      groups.push({ name: null, archived: true, items: threads.filter(x => x.archived).map(row) });
+      sections.push({ kind: "codex", groups: groups.filter(g => g.items.length) });
+    }
+    const index = { folder: this.folder, sections };
+    const text = JSON.stringify(index);
+    if (text === this.indexText) return;
+    this.indexText = text;
+    setShared("chat.index", { ...index, at: Date.now() });
   }
 
   // ---- 누르면 ----

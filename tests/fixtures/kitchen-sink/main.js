@@ -108,6 +108,7 @@ import {
   aliveProcesses,
   coreConfigDir,
   programPath,
+  keepAwake,
   copyFile,
   linkPath,
   knownAgents,
@@ -525,6 +526,7 @@ export default class KitchenSink extends View {
       aliveProcesses([1]);
       coreConfigDir();
       programPath();
+      keepAwake(false);
       await copyFile("/fixture/app/a.txt", "/fixture/app/b.txt");
       await linkPath("/fixture/app/a", "/fixture/app/b");
       await knownAgents();

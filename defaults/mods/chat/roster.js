@@ -6,7 +6,7 @@
 // 부를 때 쓰는 역할 템플릿(~/.config/herdr-core/templates/<에이전트>-review · -work)도 설치된 에이전트마다 씁니다.
 import { coreConfigDir, knownAgents, listDir, machines, readTextFile, shared, setShared, writeTextFile, window } from "herdr";
 import { claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
-import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG } from "./strengths.js";
+import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES } from "./strengths.js";
 import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_DELEGATIONS, EXPLORE_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, resolveModel, summarize, tierOf } from "./turnlog.js";
 
 const KEY = "chat.roster";
@@ -22,6 +22,8 @@ export const TURNLOG_ERROR = "chat.turnlog-error";
 // HERDR 한국어 판: 다시 쌓기를 누른 모델입니다({ "kind:id": { at(누른 시각 ms), line(그때 맡긴 결과 기록의 줄 수, 순위를 매길 때 채움) } }).
 // 모델 탭 · 설정 › 모델의 ↻ 가 씁니다. 그 모델은 그 뒤의 턴 · 맡긴 결과만으로 다시 탐색합니다(지난 기록은 지우지 않음).
 export const MODEL_RESET = "chat.model-reset";
+// HERDR 한국어 판: 모델 단가(100만 토큰당 달러, strengths.js 의 PRICES)입니다. 모바일에서 보기(src/phone.rs)가 턴 금액을 PC 처럼 셀 때 읽습니다.
+export const PRICES_KEY = "chat.prices";
 // HERDR 한국어 판: 에이전트가 맡기기 직전에 읽는 순위 파일입니다. 턴이 끝날 때마다 다시 씁니다.
 export const RANKING_FILE = "~/.config/herdr-core/model-ranking.md";
 // HERDR 한국어 판: 등급별 다음 모델을 담은 파일입니다. 대화 탭 claude 의 Agent 훅(src/chat_host.rs 의 agent_model_refusal)이 읽습니다.
@@ -117,6 +119,7 @@ let ranking = false, rerank = false, rankedSign = null, rankedAt = 0;
 export async function refreshRanking() {
   if (ranking) { rerank = true; return; }
   ranking = true;
+  if (JSON.stringify(shared(PRICES_KEY) ?? null) !== JSON.stringify(PRICES)) setShared(PRICES_KEY, PRICES);
   try {
     do {
       rerank = false;

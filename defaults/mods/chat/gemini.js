@@ -298,6 +298,17 @@ export class Gemini {
       case "exited":
         this.exitErrors = h.stderr ?? "";
         return;
+      // HERDR 한국어 판: 일하는 중에 중계 터미널(폰 · hc send)로 온 글입니다. 턴이 끝나면 들어가고, 그때까지 대기 중으로 보입니다.
+      case "queued":
+        this.ui.queuedElsewhere?.(h.text ?? "");
+        return;
+      case "answered": {
+        // HERDR 한국어 판: 중계 터미널(폰 · hc send 의 /허용 · /거부)이 이 승인에 답했습니다. 카드를 답한 상태로 닫습니다.
+        const t = this.asked?.get(String(h.id));
+        this.asked?.delete(String(h.id));
+        if (t) this.ui.answeredElsewhere?.(t, Boolean(h.allow));
+        return;
+      }
     }
   }
 
@@ -542,6 +553,8 @@ export class Gemini {
     const pick = kind => options.find(o => o.kind === kind);
     const map = { allow: pick("allow_once"), session: pick("allow_always"), deny: pick("reject_once") ?? pick("reject_always") };
     const choices = ["allow", ...(map.session ? ["session"] : []), "deny"];
+    // 중계 터미널에서 답하면(answered) 이 카드를 찾아 닫습니다.
+    (this.asked ??= new Map()).set(String(m.id), t);
     this.ui.ask(t, choices, "", "Allow for this conversation", choice => {
       const o = map[choice];
       this.write({ id: m.id, result: { outcome: o ? { outcome: "selected", optionId: o.optionId } : { outcome: "cancelled" } } });

@@ -1644,6 +1644,8 @@ All of it is in `herdr.d.ts`. In short:
 - This copy: `props()`, `shared(key)` / `setShared(key, value)` (every mod
   sees it; setting re-renders the copies that read that key), `nextCommand()` (key commands for this
   mod: `cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); …; cx.notify(); } })`).
+- `keepAwake(on)` keeps a Windows PC from sleeping (returns false elsewhere; on macOS run `caffeinate -i`
+  with `startProcess`).
 
 Mods are trusted code: commands and network access (including `fetch`) are unrestricted,
 unless the mod's `mod.json` lists `"permissions"` (see above).

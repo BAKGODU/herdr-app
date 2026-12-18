@@ -106,6 +106,55 @@ fn lock(host: &Mutex<Host>) -> MutexGuard<'_, Host> {
     host.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// HERDR 한국어 판: 화면에 쓴 내용을 종류별로 한 줄씩 남깁니다. 폰에서 보기(src/phone.rs)가 이것으로 대화를 채팅 모양으로 그립니다.
+/// 소켓 옆 `<이름>.events.jsonl` 에 { k: user · answer · tool · wait · error · end · note, t: 글, at: 밀리초 } 를 씁니다.
+/// 4MB 를 넘으면 뒤 절반만 남기고, 중계가 뜰 때 14일 지난 기록은 지웁니다.
+static EVENTS: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+const EVENTS_MAX: u64 = 4 * 1024 * 1024;
+const EVENT_TEXT_MAX: usize = 100_000;
+
+pub fn events_path(sock: &str) -> std::path::PathBuf {
+    std::path::Path::new(sock).with_extension("events.jsonl")
+}
+
+fn record(kind: &str, text: &str) {
+    let Ok(slot) = EVENTS.lock() else { return };
+    let Some(path) = slot.as_ref() else { return };
+    let line = format!("{}\n", json!({ "k": kind, "t": clip(text.trim(), EVENT_TEXT_MAX), "at": now_ms() }));
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    if let Ok(mut file) = options.open(path) {
+        let _ = file.write_all(line.as_bytes());
+    }
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > EVENTS_MAX)
+        && let Ok(all) = std::fs::read(path)
+    {
+        let half = all.len() / 2;
+        let start = all[half..].iter().position(|b| *b == b'\n').map_or(all.len(), |i| half + i + 1);
+        let tmp = path.with_extension("jsonl.tmp");
+        if std::fs::write(&tmp, &all[start..]).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+}
+
+/// 14일 넘게 바뀌지 않은 대화 기록(<이름>.events.jsonl)을 지웁니다.
+fn sweep_events(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let old = std::time::SystemTime::now() - Duration::from_secs(14 * 24 * 3600);
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.to_string_lossy().ends_with(".events.jsonl") && entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| t < old) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// 터미널 화면에 씁니다(줄 끝은 터미널이 \r\n 으로 바꿉니다).
 fn show(text: &str) {
     let mut out = std::io::stdout().lock();
@@ -246,6 +295,7 @@ impl Host {
                 let id = key(&v["request_id"]);
                 self.pending.push((id, v.to_string()));
                 let r = &v["request"];
+                record("wait", &format!("{} {}", r["tool_name"].as_str().unwrap_or(""), summary(&r["input"])));
                 show(&format!("  ⏸ 승인 대기: {} {}\n", r["tool_name"].as_str().unwrap_or(""), summary(&r["input"])));
                 self.report(State::Blocked);
             }
@@ -262,8 +312,14 @@ impl Host {
             "assistant" if v["parent_tool_use_id"].is_null() => {
                 for block in v["message"]["content"].as_array().into_iter().flatten() {
                     match block["type"].as_str().unwrap_or("") {
-                        "text" => show(&format!("\n{}\n", clip(block["text"].as_str().unwrap_or("").trim(), SHOW_MAX))),
-                        "tool_use" => show(&format!("  ▸ {} {}\n", block["name"].as_str().unwrap_or(""), summary(&block["input"]))),
+                        "text" => {
+                            record("answer", block["text"].as_str().unwrap_or(""));
+                            show(&format!("\n{}\n", clip(block["text"].as_str().unwrap_or("").trim(), SHOW_MAX)));
+                        }
+                        "tool_use" => {
+                            record("tool", &format!("{} {}", block["name"].as_str().unwrap_or(""), summary(&block["input"])));
+                            show(&format!("  ▸ {} {}\n", block["name"].as_str().unwrap_or(""), summary(&block["input"])));
+                        }
                         _ => {}
                     }
                 }
@@ -289,6 +345,7 @@ impl Host {
                 if method.ends_with("requestApproval") {
                     let p = &v["params"];
                     let what = p["command"].as_str().map(first_line).or_else(|| p["reason"].as_str().map(first_line)).unwrap_or_default();
+                    record("wait", &what);
                     show(&format!("  ⏸ 승인 대기: {what}\n"));
                     self.report(State::Blocked);
                 }
@@ -297,6 +354,7 @@ impl Host {
             // 답: 중계가 보낸 요청의 답은 대화 탭에 넘기지 않습니다.
             if id.starts_with("relay-") {
                 if let Some(message) = v["error"]["message"].as_str() {
+                    record("error", message);
                     show(&format!("  ! {}\n", first_line(message)));
                 }
                 return false;
@@ -343,6 +401,7 @@ impl Host {
             }
             "turn/completed" if self.closed.is_some() && p["turn"]["id"].as_str() == self.closed.as_deref() => {}
             "thread/status/changed" if self.spawned && p["status"]["type"] == "idle" && self.state == State::Working => {
+                record("end", "");
                 show("  ─ 끝\n\n");
                 self.closed = self.turn.take();
                 self.spawned = false;
@@ -359,21 +418,30 @@ impl Host {
             "item/started" if p["item"]["type"] == "subAgentActivity" => {
                 self.spawned = true;
                 let item = &p["item"];
+                record("tool", &format!("하위 에이전트 {} {}", item["agentPath"].as_str().unwrap_or(""), item["model"].as_str().unwrap_or("")));
                 show(&format!("  ▸ 하위 에이전트 {} {}\n", item["agentPath"].as_str().unwrap_or(""), item["model"].as_str().unwrap_or("")));
             }
             "item/completed" => {
                 let item = &p["item"];
                 match item["type"].as_str().unwrap_or("") {
-                    "agentMessage" => show(&format!("\n{}\n", clip(item["text"].as_str().unwrap_or("").trim(), SHOW_MAX))),
-                    "commandExecution" => show(&format!("  ▸ 명령 {}\n", first_line(item["command"].as_str().unwrap_or("")))),
+                    "agentMessage" => {
+                        record("answer", item["text"].as_str().unwrap_or(""));
+                        show(&format!("\n{}\n", clip(item["text"].as_str().unwrap_or("").trim(), SHOW_MAX)));
+                    }
+                    "commandExecution" => {
+                        record("tool", &format!("명령 {}", first_line(item["command"].as_str().unwrap_or(""))));
+                        show(&format!("  ▸ 명령 {}\n", first_line(item["command"].as_str().unwrap_or(""))));
+                    }
                     "fileChange" => {
                         let paths: Vec<&str> = item["changes"].as_array().into_iter().flatten().filter_map(|c| c["path"].as_str()).collect();
+                        record("tool", &format!("파일 수정 {}", paths.join(", ")));
                         show(&format!("  ▸ 파일 수정 {}\n", paths.join(", ")));
                     }
                     _ => {}
                 }
             }
             "error" if p["willRetry"] != true => {
+                record("error", p["error"]["message"].as_str().unwrap_or(""));
                 show(&format!("  ! {}\n", first_line(p["error"]["message"].as_str().unwrap_or(""))));
             }
             _ => {}
@@ -392,6 +460,7 @@ impl Host {
                 self.pending.push((id, v.to_string()));
                 if method == "session/request_permission" {
                     let title = v["params"]["toolCall"]["title"].as_str().map(first_line).unwrap_or_default();
+                    record("wait", &title);
                     show(&format!("  ⏸ 승인 대기: {title}\n"));
                     self.report(State::Blocked);
                 }
@@ -414,9 +483,11 @@ impl Host {
                     let failed = v.get("error").is_some() || v["result"]["stopReason"] == "refusal";
                     let text = std::mem::take(&mut self.said);
                     if !text.trim().is_empty() {
+                        record("answer", &text);
                         show(&format!("\n{}\n", clip(text.trim(), SHOW_MAX)));
                     }
                     if let Some(message) = v["error"]["message"].as_str() {
+                        record("error", message);
                         show(&format!("  ! {}\n", first_line(message)));
                     }
                     show(if failed { "  ─ 실패\n\n" } else { "  ─ 끝\n\n" });
@@ -442,8 +513,10 @@ impl Host {
                 "tool_call" => {
                     let text = std::mem::take(&mut self.said);
                     if !text.trim().is_empty() {
+                        record("answer", &text);
                         show(&format!("\n{}\n", clip(text.trim(), SHOW_MAX)));
                     }
+                    record("tool", u["title"].as_str().unwrap_or(""));
                     show(&format!("  ▸ {}\n", first_line(u["title"].as_str().unwrap_or(""))));
                 }
                 _ => {}
@@ -480,6 +553,7 @@ impl Host {
                         Some(text) => text.to_owned(),
                         None => content.as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n"),
                     };
+                    record("user", &text);
                     show(&format!("\n> {}\n", clip(text.trim(), SHOW_MAX)));
                     self.report(State::Working);
                 }
@@ -494,6 +568,7 @@ impl Host {
                         if method == "turn/start" {
                             let mut turn = v["params"].as_object().cloned().unwrap_or_default();
                             let text = turn.get("input").and_then(Value::as_array).into_iter().flatten().filter_map(|i| i["text"].as_str()).collect::<Vec<_>>().join("\n");
+                            record("user", &text);
                             show(&format!("\n> {}\n", clip(text.trim(), SHOW_MAX)));
                             turn.remove("input");
                             turn.remove("threadId");
@@ -513,6 +588,7 @@ impl Host {
                         match method {
                             "session/prompt" => {
                                 let text = v["params"]["prompt"].as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n");
+                                record("user", &text);
                                 show(&format!("\n> {}\n", clip(text.trim(), SHOW_MAX)));
                                 self.said.clear();
                                 self.report(State::Working);
@@ -529,6 +605,24 @@ impl Host {
         self.send_agent(&v);
     }
 
+    /// HERDR 한국어 판: 기다리는 첫 승인 요청에 이 중계가 직접 답합니다(터미널의 /허용 · /거부).
+    /// 질문(AskUserQuestion)처럼 고를 답이 있는 요청은 건너뜁니다. 붙은 대화 탭에는 answered 로 알려 카드를 닫게 합니다.
+    fn answer_pending(&mut self, allow: bool) {
+        let found = self.pending.iter().find_map(|(id, line)| {
+            let v: Value = serde_json::from_str(line).ok()?;
+            approval_reply(self.kind, &v, allow).map(|(reply, original)| (id.clone(), reply, original))
+        });
+        let Some((id, reply, original)) = found else {
+            show("  (답을 기다리는 승인이 없습니다)\n");
+            return;
+        };
+        self.send_agent(&reply);
+        record("note", if allow { "허용했습니다" } else { "거부했습니다" });
+        show(if allow { "  ✓ 허용했습니다\n" } else { "  ✗ 거부했습니다\n" });
+        self.host_line(json!({ "type": "answered", "id": original, "allow": allow }));
+        self.answered(&id);
+    }
+
     /// 승인 요청에 답이 갔습니다.
     fn answered(&mut self, id: &str) {
         let before = self.pending.len();
@@ -539,15 +633,30 @@ impl Host {
     }
 
     /// 터미널(`hc send`) 또는 대화 탭이 넘긴 글: 쉬는 중이면 바로, 일하는 중이면 턴이 끝난 뒤 넣습니다.
+    /// HERDR 한국어 판: 터미널에서 온 `/허용`(`/allow`) · `/거부`(`/deny`)는 글이 아니라 기다리는 승인에 답합니다(폰 · hc send 용).
     fn submit(&mut self, text: String, from_terminal: bool) {
         let text = text.trim().to_owned();
         if text.is_empty() {
             return;
         }
+        if from_terminal && let Some(allow) = approval_command(&text) {
+            self.answer_pending(allow);
+            return;
+        }
         let busy = matches!(self.state, State::Working | State::Blocked);
         if busy || (self.kind != Kind::Claude && self.session.is_none()) {
             if from_terminal {
+                // HERDR 한국어 판: 대화 탭이 붙어 있으면 이 글을 탭의 대기열로 넘깁니다. 탭에서 지금 턴에 보내기 · 고치기 · 빼기를 할 수 있고(폰에서도), 턴이 끝나면 탭이 보냅니다.
+                // 탭이 없으면 예전처럼 중계가 쥐고 있다가 턴이 끝나면 넣습니다.
+                record("queued", &text);
                 show("  (지금 턴이 끝나면 보냅니다)\n");
+                if self.client.is_some() {
+                    self.host_line(json!({ "type": "queued", "text": text }));
+                    // 보내다 탭이 끊겼으면(send_client 가 client 를 비움) 글을 잃지 않게 중계가 쥡니다.
+                    if self.client.is_some() {
+                        return;
+                    }
+                }
             }
             self.queue.push(text);
             return;
@@ -556,6 +665,7 @@ impl Host {
     }
 
     fn inject(&mut self, text: String) {
+        record("user", &text);
         show(&format!("\n> {}\n", clip(&text, SHOW_MAX)));
         self.host_line(json!({ "type": "input", "text": text }));
         match self.kind {
@@ -610,6 +720,7 @@ impl Host {
         }
         // 대화 탭이 실패가 아니라 "멈춤" 으로 적게 알립니다.
         self.host_line(json!({ "type": "interrupt" }));
+        record("note", "중지했습니다");
         show("  (중지)\n");
     }
 }
@@ -927,6 +1038,57 @@ fn authorized(first: &str, token: &str) -> bool {
     serde_json::from_str::<Value>(first.trim_end()).is_ok_and(|v| v["herdr"] == "auth" && v["token"] == token)
 }
 
+/// 터미널 글이 승인 답 명령이면 허용(true) · 거부(false) 입니다.
+fn approval_command(text: &str) -> Option<bool> {
+    match text.trim() {
+        "/허용" | "/allow" => Some(true),
+        "/거부" | "/deny" => Some(false),
+        _ => None,
+    }
+}
+
+/// 승인 요청 한 줄(에이전트가 보낸 원래 줄)에 보낼 답과, 대화 탭이 그 요청을 알아볼 원래 id 입니다. 승인이 아닌 요청이면 None 입니다.
+/// - Claude: can_use_tool(질문 도구 AskUserQuestion 은 뺌) → control_response 의 allow(받은 입력 그대로) · deny
+/// - Codex: item/*/requestApproval → decision accept · decline(없으면 cancel)
+/// - Gemini: session/request_permission → allow_once · reject_once(없으면 reject_always, 그것도 없으면 cancelled)
+fn approval_reply(kind: Kind, v: &Value, allow: bool) -> Option<(Value, Value)> {
+    match kind {
+        Kind::Claude => {
+            let r = &v["request"];
+            if v["type"] != "control_request" || r["subtype"] != "can_use_tool" || r["tool_name"] == "AskUserQuestion" {
+                return None;
+            }
+            let answer = if allow {
+                json!({ "behavior": "allow", "updatedInput": r["input"].clone() })
+            } else {
+                json!({ "behavior": "deny", "message": "The user declined this tool use." })
+            };
+            let id = v["request_id"].clone();
+            Some((json!({ "type": "control_response", "response": { "subtype": "success", "request_id": id, "response": answer } }), id))
+        }
+        Kind::Codex => {
+            if !v["method"].as_str().is_some_and(|m| m.ends_with("requestApproval")) {
+                return None;
+            }
+            let offered = |d: &str| v["params"]["availableDecisions"].as_array().is_none_or(|a| a.iter().any(|x| x == d));
+            let decision = if allow { "accept" } else if offered("decline") { "decline" } else { "cancel" };
+            let id = v["id"].clone();
+            Some((json!({ "id": id, "result": { "decision": decision } }), id))
+        }
+        Kind::Gemini => {
+            if v["method"] != "session/request_permission" {
+                return None;
+            }
+            let options = v["params"]["options"].as_array().cloned().unwrap_or_default();
+            let pick = |kind: &str| options.iter().find(|o| o["kind"] == kind).and_then(|o| o["optionId"].as_str()).map(str::to_owned);
+            let option = if allow { pick("allow_once") } else { pick("reject_once").or_else(|| pick("reject_always")) };
+            let outcome = option.map_or(json!({ "outcome": "cancelled" }), |id| json!({ "outcome": "selected", "optionId": id }));
+            let id = v["id"].clone();
+            Some((json!({ "id": id, "result": { "outcome": outcome } }), id))
+        }
+    }
+}
+
 /// 한 줄씩 f 에 넘깁니다. UTF-8 이 아닌 줄은 바꿔 읽고 화면에 알립니다(예전에는 그 뒤 줄을 모두 읽지 않음).
 fn each_line(source: impl Read, from: &str, mut f: impl FnMut(&str)) {
     let mut reader = BufReader::new(source);
@@ -1187,6 +1349,12 @@ pub fn main(args: &[String]) -> i32 {
         }
         let _ = std::fs::create_dir_all(dir);
     }
+    if let Ok(mut slot) = EVENTS.lock() {
+        *slot = Some(events_path(&sock));
+    }
+    if let Some(dir) = std::path::Path::new(&sock).parent() {
+        sweep_events(dir);
+    }
     let listener = match UnixListener::bind(&sock) {
         Ok(listener) => listener,
         Err(e) => {
@@ -1376,6 +1544,7 @@ pub fn main(args: &[String]) -> i32 {
     {
         let mut h = lock(&host);
         let errors = h.stderr.lock().map(|t| t.clone()).unwrap_or_default();
+        record("error", &format!("에이전트가 끝났습니다(코드 {code})"));
         show(&format!("\n에이전트가 끝났습니다(코드 {code}).\n"));
         if code != 0 && !errors.trim().is_empty() {
             show(&format!("{}\n", clip(errors.trim(), SHOW_MAX)));
@@ -1507,6 +1676,53 @@ mod tests {
         // 하위 에이전트 기록은 보지 않습니다.
         let side = line("2026-12-18T10:10:00.000Z", json!({ "type": "assistant", "isSidechain": true, "message": { "content": [{ "type": "tool_use", "id": "s1", "name": "Bash", "input": { "command": "echo \"2026-12-18 | x | y | z | 받아들임 | w\" >> delegations.log" } }] } }));
         assert_eq!(delegation_counts(std::io::Cursor::new(format!("{transcript}\n{side}")), "2026-12-18T09:30:00"), (3, 1));
+    }
+
+    /// 터미널의 /허용 · /거부 가 에이전트마다 맞는 승인 답이 됩니다. 질문 도구와 승인 아닌 요청은 건너뜁니다.
+    /// 화면에 쓴 내용이 종류별 한 줄로 남고(폰에서 보기가 읽음), 4MB 를 넘으면 뒤 절반만 남는지 봅니다.
+    /// EVENTS 는 프로세스 하나에 하나라, 다른 시험이 같이 쓴 줄이 섞여도 되도록 들어 있는지만 봅니다.
+    #[test]
+    fn shown_lines_are_kept_by_kind_for_the_phone() {
+        let dir = std::env::temp_dir().join(format!("herdr-events-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("claude-abc123.sock");
+        let path = events_path(&sock.to_string_lossy());
+        assert_eq!(path.file_name().unwrap(), "claude-abc123.events.jsonl");
+        *EVENTS.lock().unwrap() = Some(path.clone());
+        record("user", "  안녕  ");
+        record("answer", "네");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<Value> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        assert!(lines.iter().any(|l| l["k"] == "user" && l["t"] == "안녕" && l["at"].as_u64().is_some()), "{text}");
+        assert!(lines.iter().any(|l| l["k"] == "answer" && l["t"] == "네"), "{text}");
+        // 넘치면 뒤 절반만, 온전한 줄로 남깁니다.
+        std::fs::write(&path, "x".repeat(EVENTS_MAX as usize + 10) + "\n").unwrap();
+        record("end", "");
+        let kept = std::fs::read_to_string(&path).unwrap();
+        assert!((kept.len() as u64) < EVENTS_MAX && kept.lines().all(|l| serde_json::from_str::<Value>(l).is_ok()), "{}", kept.len());
+        *EVENTS.lock().unwrap() = None;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn terminal_approval_commands_answer_each_agent() {
+        assert_eq!(approval_command(" /허용 "), Some(true));
+        assert_eq!(approval_command("/deny"), Some(false));
+        assert_eq!(approval_command("허용"), None);
+        let claude = json!({ "type": "control_request", "request_id": "r1", "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": { "command": "ls" } } });
+        let (reply, id) = approval_reply(Kind::Claude, &claude, true).unwrap();
+        assert_eq!(id, json!("r1"));
+        assert_eq!(reply["response"]["response"], json!({ "behavior": "allow", "updatedInput": { "command": "ls" } }));
+        assert_eq!(approval_reply(Kind::Claude, &claude, false).unwrap().0["response"]["response"]["behavior"], "deny");
+        let question = json!({ "type": "control_request", "request_id": "r2", "request": { "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": {} } });
+        assert!(approval_reply(Kind::Claude, &question, true).is_none());
+        let codex = json!({ "id": 7, "method": "item/commandExecution/requestApproval", "params": { "availableDecisions": ["accept", "cancel"] } });
+        assert_eq!(approval_reply(Kind::Codex, &codex, true).unwrap().0, json!({ "id": 7, "result": { "decision": "accept" } }));
+        assert_eq!(approval_reply(Kind::Codex, &codex, false).unwrap().0["result"]["decision"], "cancel");
+        assert!(approval_reply(Kind::Codex, &json!({ "id": 8, "method": "item/tool/call" }), true).is_none());
+        let gemini = json!({ "id": 3, "method": "session/request_permission", "params": { "options": [{ "kind": "allow_once", "optionId": "a" }, { "kind": "reject_always", "optionId": "r" }] } });
+        assert_eq!(approval_reply(Kind::Gemini, &gemini, true).unwrap().0["result"]["outcome"], json!({ "outcome": "selected", "optionId": "a" }));
+        assert_eq!(approval_reply(Kind::Gemini, &gemini, false).unwrap().0["result"]["outcome"]["optionId"], "r");
     }
 
     /// 대화 탭은 붙을 때 첫 줄로 확인 값을 보내야 합니다. 값이 다르거나 다른 줄이면 붙이지 않습니다.
