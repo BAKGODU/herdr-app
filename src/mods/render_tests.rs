@@ -771,6 +771,24 @@ fn the_chat_list_menu_archives_and_deletes_on_a_second_click(cx: &mut TestAppCon
     assert!(tree.contains("보관한 대화") && !tree.contains("열린 대화"), "{tree}");
 }
 
+/// HERDR 한국어 판: 계정 메뉴의 "한도에 닿으면 다음 계정으로" 는 켜짐 · 꺼짐이 보이는 스위치입니다(켜지면 동그라미가 오른쪽, 강조색).
+#[gpui::test]
+fn the_account_menu_shows_auto_switch_as_a_switch(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let mut panel = props();
+    panel["panel"] = json!("sessions");
+    let menu = |on: bool| format!(r#"const p = this.panel; p.folder = "/w"; p.claude = {{ vs: {{ groups: [], hidden: [], unread: [] }}, list: [] }}; p.codex = {{ threads: [], sections: [] }};
+      p.accounts.claude = {{ email: "me@example.com", plan: "Max" }}; p.menu = "acct:claude"; herdr.setShared("chat.accounts.auto", {on});"#);
+    let tree = describe(cx, &staged, "mods/chat", true, panel.clone(), updates("current", "current"), Some(&menu(true))).unwrap();
+    let at = tree.find("acct-auto-switch-claude").unwrap_or_else(|| panic!("{tree}"));
+    let near = &tree[at..tree.len().min(at + 600)];
+    assert!(near.contains("justify_end") && !tree.contains('☑') && !tree.contains('☐'), "{near}");
+    let tree = describe(cx, &staged, "mods/chat", true, panel, updates("current", "current"), Some(&menu(false))).unwrap();
+    let at = tree.find("acct-auto-switch-claude").unwrap_or_else(|| panic!("{tree}"));
+    assert!(!tree[at..tree.len().min(at + 600)].contains("justify_end"), "{tree}");
+}
+
 /// HERDR 한국어 판: 턴 기록의 세부입니다. 겹쳐 뜬 승인 카드의 기다린 시간은 한 번만 세고, 끝나며 붙은 알림 뒤에도 늦게 보탠 글을 다음 턴으로 넘기고,
 /// 시작 글 없이 연 턴에 보탠 글도 미룰 수 있고, 보내지 못한 보탠 글은 그 턴에서 뺍니다.
 #[gpui::test]

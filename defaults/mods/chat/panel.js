@@ -691,7 +691,8 @@ export class SessionPanel {
         });
       }))
       .child(item(`acct-relogin-${kind}`, "Log in again", cx => { this.menu = null; this.switchAccount(kind, cx); }))
-      .child(item(`acct-auto-${kind}`, "Switch accounts at limits", cx => { setAutoSwitch(!autoSwitch()); cx.notify(); }, div().flex_none().child(raw(autoSwitch() ? "☑" : "☐"))));
+      // HERDR 한국어 판: 켜짐 · 꺼짐이 한눈에 보이게 설정 화면과 같은 모양의 스위치로 보입니다(☑ · ☐ 글자는 작아서 구분이 어려움).
+      .child(item(`acct-auto-${kind}`, "Switch accounts at limits", cx => { setAutoSwitch(!autoSwitch()); cx.notify(); }, toggleView(t, `acct-auto-switch-${kind}`, autoSwitch())));
   }
 
   // 계정 메뉴를 열 때 계정마다 이메일 · 요금제를 읽습니다(모델을 부르지 않음).
@@ -841,6 +842,12 @@ export class SessionPanel {
     if (rows.length === 1) rows.push(div().px(12).py(4).text_size(11.5).text_color(t.dim).child("No previous conversations in this folder"));
     return rows;
   }
+}
+
+// HERDR 한국어 판: 켜기 · 끄기 스위치입니다(설정 화면 defaults/frame/settings/ui.js 의 toggle 과 같은 모양, 조금 작게). 누르기는 줄이 받습니다.
+function toggleView(t, id, on) {
+  return div().id(id).flex_none().w(30).h(16).rounded_full().p(2).flex().bg(on ? t.accent : t.border).when(on, el => el.justify_end())
+    .child(div().size(12).rounded_full().bg(on ? t.accent_foreground : "#ffffff"));
 }
 
 // 계정 · 요금제 한 줄입니다. 아직 못 읽었거나 읽기에 실패했으면 null 입니다.
