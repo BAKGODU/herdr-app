@@ -43,11 +43,15 @@ export default class Chat extends View {
     // HERDR 한국어 판: 에이전트에게 붙일 '다른 모델에 맡기기' 안내의 재료(설치 · 로그인 · 모델 · 사용량)를 10분에 한 번 모읍니다(roster.js).
     // 축 · 등급별 다음 모델(순위 파일)은 턴이 끝날 때마다 다시 매기고, 그 밖의 바뀜(설정에서 고른 회사 · 맡긴 결과 · 에이전트 목록)은 30초 안에,
     // 그것도 없으면 한 시간마다 다시 매깁니다(roster.js 의 rankingStale). 에이전트 목록은 10분이 지나면 다시 모읍니다.
+    // 화면(대화 탭 · 대화 목록 · 사용량 · 통계)마다 이 고리가 돌지만, 다른 화면이 25초 안에 돌았으면 건너뜁니다(모듈 값 rosterLoopAt).
     cx.spawn(async cx => {
       while (!coreReady()) await cx.sleep(1000);
       for (;;) {
-        await refreshRoster().catch(() => {});
-        if (await rankingStale().catch(() => false)) await refreshRanking().catch(() => {});
+        if (Date.now() - rosterLoopAt >= 25000) {
+          rosterLoopAt = Date.now();
+          await refreshRoster().catch(() => {});
+          if (await rankingStale().catch(() => false)) await refreshRanking().catch(() => {});
+        }
         await cx.sleep(30000);
       }
     });
@@ -124,7 +128,10 @@ export default class Chat extends View {
           continue;
         }
         // 턴이 끝났고 승인 · 질문을 기다리지 않으면 대기열의 맨 앞 글을 보냅니다.
-        if (this.queue.length && !this.busy && !this.queuePaused && this.started && !this.waiting()) {
+        // HERDR 한국어 판: 턴 중에 보탠 글이 다음 턴으로 미뤄졌으면(deferredUsers) 에이전트가 그 글로 새 턴을 여는 동안(5초) 기다립니다.
+        // 바로 보내면 새 턴이 대기열 글로 기록되고, 미룬 글의 턴이 남의 글로 기록됩니다.
+        const pending = this.deferredUsers?.length && Date.now() - (this.deferredAt ?? 0) < 5000;
+        if (this.queue.length && !this.busy && !this.queuePaused && this.started && !this.waiting() && !pending) {
           this.submit(cx, this.queue.shift());
           continue;
         }
@@ -366,7 +373,9 @@ export default class Chat extends View {
   beginTurn(users = [], fresh = false) {
     if (fresh) this.deferredUsers = [];
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-    this.turn = { id, users: [...users], items: [], model: this.modelId(), effort: this.chat.shownEffort ?? this.chat.effortLevel ?? null, actual: null, wait: 0 };
+    // starters: 이 턴을 시작한 글 수(그 뒤 users 는 턴 중에 보탠 글), waits: 승인 · 질문 카드가 떠 있던 구간들(겹친 곳은 한 번만 셈).
+    this.turn = { id, users: [...users], items: [], model: this.modelId(), effort: this.chat.shownEffort ?? this.chat.effortLevel ?? null, actual: null,
+      starters: users.length, start: Date.now(), waits: [] };
     for (const u of users) u.turnId ??= id;
   }
 
@@ -376,9 +385,23 @@ export default class Chat extends View {
   }
 
   // HERDR 한국어 판: 턴 중에 보낸 글을 에이전트가 다음 턴으로 미뤘습니다(Gemini 대기열). 그 글은 그 글이 시작하는 턴(working)에 붙입니다.
+  // 시작한 글(starters)은 꺼내지 않습니다(시작 글 없이 연 턴에 보탠 글도 꺼냄).
   deferred() {
-    const u = this.turn?.users.length > 1 ? this.turn.users.pop() : null;
-    if (u) (this.deferredUsers ??= []).push(u);
+    const u = this.turn && this.turn.users.length > (this.turn.starters ?? 1) ? this.turn.users.pop() : null;
+    if (u) {
+      (this.deferredUsers ??= []).push(u);
+      this.deferredAt = Date.now();
+    }
+  }
+
+  // HERDR 한국어 판: 이 턴에 승인 · 질문 카드가 떠 있던 시간(ms, 겹친 구간은 한 번)입니다.
+  turnWait(turn) {
+    return waitedMs(turn);
+  }
+
+  // HERDR 한국어 판: 일하는 중에 보탠 글을 에이전트가 보내지 않았습니다(그림을 받지 않는 Gemini 세션에 그림만). 그 글은 이 턴의 글에서 뺍니다.
+  unsent() {
+    if (this.turn && this.turn.users.length > (this.turn.starters ?? 1)) this.turn.users.pop();
   }
 
   // HERDR 한국어 판: 에이전트가 미뤄 둔 글을 버렸습니다(Gemini 멈춤).
@@ -386,9 +409,10 @@ export default class Chat extends View {
     this.deferredUsers = [];
   }
 
-  // HERDR 한국어 판: 승인 · 질문 카드가 떠 있던 시간을 이 턴의 기다린 시간에 더합니다(걸린 시간에서 뺌).
+  // HERDR 한국어 판: 승인 · 질문 카드가 떠 있던 구간을 이 턴의 기다린 시간으로 모읍니다(걸린 시간에서 뺌).
+  // 카드 둘이 함께 떠 있던 구간은 한 번만 세고(waitedMs), 앞 턴에 열린 카드는 이 턴이 시작한 뒤만 셉니다.
   waited(at) {
-    if (this.turn && typeof at === "number") this.turn.wait += Math.max(0, Date.now() - at);
+    if (this.turn && typeof at === "number") this.turn.waits.push([Math.max(at, this.turn.start ?? at), Date.now()]);
   }
 
   // HERDR 한국어 판: 이미 남긴 턴의 끝 상태가 늦게 알려졌습니다(Codex 가 하위 에이전트를 띄운 턴의 진짜 끝).
@@ -512,11 +536,13 @@ export default class Chat extends View {
     // HERDR 한국어 판: 이 턴의 마지막 항목 뒤에 보낸 글은 이 턴이 처리하지 못한 것이라 다음 턴(working)으로 넘깁니다(Claude · Codex 가 다음 턴으로 보냄).
     const turn = this.turn;
     if (turn) {
-      const last = turn.items.reduce((m, e) => Math.max(m, e.key ?? 0), 0);
+      // 어댑터가 끝나며 붙인 알림(멈춤 · 오류 · 한도)은 에이전트가 처리한 항목이 아니라 빼고 봅니다.
+      const last = turn.items.filter(e => e.kind !== "notice").reduce((m, e) => Math.max(m, e.key ?? 0), 0);
       const late = turn.users.filter((u, i) => i > 0 && (u.key ?? 0) > last);
       if (late.length) {
         turn.users = turn.users.filter(u => !late.includes(u));
         (this.deferredUsers ??= []).push(...late);
+        this.deferredAt = Date.now();
       }
     }
     // HERDR 한국어 판: 어댑터가 턴을 시작하지 못했다고 알린 오류(started: false)는 모델의 실패가 아니라 턴 기록에 남기지 않습니다.
@@ -577,7 +603,7 @@ export default class Chat extends View {
         input: n(stats.input), uncached: n(stats.uncached), cacheRead: n(stats.cacheRead), cacheWrite: n(stats.cacheWrite),
         cacheWrite1h: n(stats.cacheWrite1h), output: n(stats.output), reasoning: n(stats.reasoning),
       },
-      ms: n(stats.ms), wait: turn?.wait ?? 0, end: END.includes(stats.end) ? stats.end : "ok", axis: axisOf(signals), signals,
+      ms: n(stats.ms), wait: this.turnWait(turn), end: END.includes(stats.end) ? stats.end : "ok", axis: axisOf(signals), signals,
     }).then(() => {
       if (shared(TURNLOG_ERROR)) setShared(TURNLOG_ERROR, null);
       refreshRanking().catch(() => {});
@@ -586,7 +612,8 @@ export default class Chat extends View {
 
   exited(errors, cx) {
     // HERDR 한국어 판: 일하는 중에 프로세스가 끝났으면 그 턴을 끊김(exited)으로 남깁니다.
-    if (this.busy && this.turn) this.logTurn({ end: "exited" });
+    // 다시 붙은 대화처럼 열린 턴이 없어도 일하던 중이면 남깁니다(logTurn 이 마지막 사용자 글부터 셈).
+    if (this.busy) this.logTurn({ end: "exited" });
     this.turn = null;
     this.busy = false;
     this.started = true;
@@ -1422,8 +1449,11 @@ export default class Chat extends View {
     const revealAt = this.finding ? -1 : this.revealIndex();
     if (this.revealing && revealAt < 0 && !this.revealing.missed && Date.now() > this.revealing.until) this.revealing.missed = true;
     if (this.revealing && revealAt < 0 && !this.revealing.missed && !this.revealTick) {
-      this.revealTick = true;
-      cx?.timer.after(1000, cx => { this.revealTick = false; cx.notify(); });
+      // cx 가 없는 그리기(시험 등)에서는 타이머를 못 걸어, 다음 그리기에서 다시 걸 수 있게 표시하지 않습니다.
+      if (cx) {
+        this.revealTick = true;
+        cx.timer.after(1000, cx => { this.revealTick = false; cx.notify(); });
+      }
     }
     // HERDR 한국어 판: 찾는 중이면 지금 일치 항목의 앞뒤만 대화 줄 상자의 바로 아래 자식으로 그려, 그 항목으로 스크롤합니다.
     // 활동에서 연 답도 같은 방식입니다.
@@ -2031,4 +2061,19 @@ const ACTIVITY_KINDS = new Set(["assistant", "tool", "notice"]);
 function activityLine(e) {
   const text = e.kind === "assistant" || e.kind === "notice" ? e.text : e.target ?? e.text ?? e.form?.title;
   return String(text ?? "").split("\n").find(l => l.trim())?.trim().slice(0, 80) ?? "";
+}
+
+// HERDR 한국어 판: 순위 고리를 마지막으로 돈 시각입니다(화면마다 고리가 있어도 25초에 한 번만 돌게, init 참고).
+let rosterLoopAt = 0;
+
+// HERDR 한국어 판: 이 턴에 승인 · 질문 카드가 떠 있던 시간(ms)입니다. 겹친 구간(카드 둘이 함께 뜸)은 한 번만 셉니다.
+function waitedMs(turn) {
+  const spans = [...(turn?.waits ?? [])].sort((a, b) => a[0] - b[0]);
+  let total = 0, end = -Infinity;
+  for (const [from, to] of spans) {
+    if (to <= end) continue;
+    total += to - Math.max(from, end);
+    end = to;
+  }
+  return total;
 }

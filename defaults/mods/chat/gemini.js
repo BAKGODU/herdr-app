@@ -313,8 +313,9 @@ export class Gemini {
       if (this.caps.promptCapabilities?.image) for (const i of images) prompt.push({ type: "image", mimeType: i.mediaType, data: i.data });
       else this.ui.notice("Gemini did not accept pictures", "dim");
     }
-    // HERDR 한국어 판: 보낼 것이 없으면(그림을 받지 않는 세션에 그림만) 작업 중으로 남지 않게 턴을 닫습니다.
-    if (!prompt.length) return this.ui.done("");
+    // HERDR 한국어 판: 보낼 것이 없으면(그림을 받지 않는 세션에 그림만) 쉬는 중이면 턴을 닫고,
+    // 일하는 중에 보탠 것이면 지금 턴은 그대로 두고 그 글만 이 턴의 글에서 뺍니다.
+    if (!prompt.length) return this.turning ? this.ui.unsent?.() : this.ui.done("");
     try {
       if (this.pid === null) await this.start(cx, this.session);
       await this.ready;

@@ -741,6 +741,36 @@ fn an_answer_opened_from_activity_is_shown_with_a_way_back(cx: &mut TestAppConte
     describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(error)).unwrap();
 }
 
+/// HERDR 한국어 판: 턴 기록의 세부입니다. 겹쳐 뜬 승인 카드의 기다린 시간은 한 번만 세고, 끝나며 붙은 알림 뒤에도 늦게 보탠 글을 다음 턴으로 넘기고,
+/// 시작 글 없이 연 턴에 보탠 글도 미룰 수 있고, 보내지 못한 보탠 글은 그 턴에서 뺍니다.
+#[gpui::test]
+fn turn_records_count_waits_once_and_keep_late_messages_apart(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let script = r#"this.beginTurn([this.add({ kind: "user", text: "질문" })], true);
+      const t0 = this.turn.start;
+      this.turn.waits = [[t0, t0 + 1000], [t0 + 500, t0 + 1500], [t0 + 3000, t0 + 3500]];
+      if (this.turnWait(this.turn) !== 2000) throw new Error(`wait ${this.turnWait(this.turn)}`);
+      this.turn.items.push(this.add({ kind: "assistant", text: "답" }));
+      const late = this.add({ kind: "user", text: "보탬" });
+      this.turn.users.push(late);
+      this.add({ kind: "notice", text: "Stopped", tone: "dim" });
+      this.done({ end: "stopped", ms: 10 });
+      if (!(this.deferredUsers ?? []).includes(late)) throw new Error("a late message after a stop notice was not moved to the next turn");
+      this.deferredUsers = [];
+      this.beginTurn([]);
+      const steer = this.add({ kind: "user", text: "보탬 둘" });
+      this.turn.users.push(steer);
+      this.deferred();
+      if (!this.deferredUsers.includes(steer)) throw new Error("a turn opened without a first message could not defer");
+      this.beginTurn([this.add({ kind: "user", text: "첫 글" })], true);
+      const unsent = this.add({ kind: "user", text: "그림만" });
+      this.turn.users.push(unsent);
+      this.unsent();
+      if (this.turn.users.includes(unsent)) throw new Error("an unsent message stayed in the turn");"#;
+    describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(script)).unwrap();
+}
+
 /// HERDR 한국어 판: 마우스를 올렸을 때만 그리는 단추(창 머리의 나누기 · 확대, 에이전트 줄의 고정)도 그리기 오류 없이 그려집니다.
 /// 이 단추들은 줄 위에 겹쳐 떠서 줄 안의 다른 글을 밀지 않습니다.
 #[gpui::test]

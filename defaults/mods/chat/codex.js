@@ -479,7 +479,8 @@ export class Codex {
     this.ui.done({ ms: turn.durationMs, input: tk?.input, output: tk?.output,
       uncached: tk ? Math.max(0, tk.input - tk.cached - tk.cacheWrite) : undefined, cacheRead: tk?.cached, cacheWrite: tk?.cacheWrite, reasoning: tk?.reasoning,
       end: turn.status === "failed" ? (this.limitTurns.has(turn.id) ? "limit" : "error") : turn.status === "interrupted" ? "stopped" : "ok",
-      agentTurn: turn.id ?? this.closed ?? null });
+      // HERDR 한국어 판: 턴 id 가 없는 끝 알림은 늦게 오는 끝 상태(amend)를 붙일 턴이 없어 비웁니다(예전 턴에 잘못 붙지 않게).
+      agentTurn: turn.id ?? null });
     this.turnTokens = null;
   }
 
