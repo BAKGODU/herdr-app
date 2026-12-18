@@ -49,11 +49,18 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
       files.set(path, { text: (files.get(path)?.text ?? "") + text, modified: 9000 });
       return null;
     },
+    removeFile: async (path: string, o: { folder?: boolean } = {}) => {
+      calls.push(`removeFile ${path}${o.folder ? " (folder)" : ""}`);
+      const gone = [...files.keys()].filter(k => k === path || (o.folder && k.startsWith(`${path}/`)));
+      if (!gone.length) throw new Error(`no such file: ${path}`);
+      for (const k of gone) files.delete(k);
+      return null;
+    },
   };
   Object.assign(herdr, extra);
-  const names = ["exec", "hc", "home", "appHome", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "writeTextFile", "aliveProcesses", "withAccount", "splitEnv"];
+  const names = ["exec", "hc", "home", "appHome", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "writeTextFile", "removeFile", "aliveProcesses", "withAccount", "splitEnv"];
   const values = names.map(n => herdr[n] ?? (() => { throw new Error(`${n} is not in this test`); }));
-  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere };`)(...values);
+  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex };`)(...values);
   return { api, calls };
 }
 
@@ -223,4 +230,45 @@ test("Codex threads come from codex app-server and live Claude sessions from pro
   const live = await api.claudeElsewhere();
   expect([...live.entries()]).toEqual([["s-term", { where: "Terminal", status: "working", pid: 111, cwd: undefined }]]);
   expect(calls.filter(c => c !== "pwd")).toEqual(["codex app-server"]);
+});
+
+test("deleting a Claude chat removes its record file and folder with the app's file functions", async () => {
+  const files = sessionFiles();
+  const { api, calls } = machine(files);
+  // 폴더(정한 이름 · 하위 에이전트 기록)가 있으면 같이 지우고, 없으면 기록 파일만 지웁니다.
+  await api.deleteChat("claude", "C:/work/app", "bbbbbbbb-2222");
+  await api.deleteChat("claude", "C:/work/app", "cccccccc-3333");
+  expect([...files.keys()]).toEqual([`${DIR}/aaaaaaaa-1111.jsonl`]);
+  expect(calls.filter(c => c !== "pwd")).toEqual([
+    `removeFile ${DIR}/bbbbbbbb-2222.jsonl`, `removeFile ${DIR}/bbbbbbbb-2222 (folder)`, `removeFile ${DIR}/cccccccc-3333.jsonl`,
+  ]);
+  // 세션 id 모양이 아니면 경로를 만들지 않습니다.
+  await expect(api.deleteChat("claude", "C:/work/app", "../x")).rejects.toThrow("not a session id");
+});
+
+test("deleting and archiving a Codex chat go through codex app-server, and a refusal is an error", async () => {
+  const sent: any[] = [];
+  let replies: string[] = [];
+  let refuse = false;
+  const { api } = machine(new Map(), {
+    withAccount: (_kind: string, argv: string[]) => argv,
+    splitEnv: (argv: string[]) => ({ command: argv[0], args: argv.slice(1), env: {} }),
+    startProcess: () => 1,
+    writeProcess: (_pid: number, line: string) => {
+      const m = JSON.parse(line);
+      if (!m.method?.startsWith("thread/")) return true;
+      sent.push([m.method, m.params]);
+      replies.push(JSON.stringify(refuse ? { id: m.id, error: { message: "no thread" } } : { id: m.id, result: {} }));
+      return true;
+    },
+    readProcess: async () => replies.shift() ?? null,
+    stopProcess: () => null,
+  });
+  await api.deleteChat("codex", "C:/work/app", "t1");
+  await api.archiveCodex("t2", true);
+  await api.archiveCodex("t3", false);
+  expect(sent).toEqual([["thread/delete", { threadId: "t1" }], ["thread/archive", { threadId: "t2" }], ["thread/unarchive", { threadId: "t3" }]]);
+  refuse = true;
+  await expect(api.deleteChat("codex", "C:/work/app", "t4")).rejects.toThrow("Codex did not delete it");
+  await expect(api.archiveCodex("t5", true)).rejects.toThrow("Codex did not archive it");
 });

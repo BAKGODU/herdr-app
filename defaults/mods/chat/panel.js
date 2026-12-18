@@ -9,7 +9,7 @@ import { when, raw } from "./common.js";
 import { saved, markMoving } from "./relay.js";
 import { coreReady } from "./roster.js";
 import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAccount, activate, autoSwitch, setAutoSwitch } from "./accounts.js";
-import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeUsage, claudeLogin, codexLogin, renameClaude, renameCodex, chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv } from "./sessions.js";
+import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeUsage, claudeLogin, codexLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv } from "./sessions.js";
 
 // 목록은 30초, 상태(점)는 4초마다 다시 읽습니다. 패널이 보일 때만 읽습니다.
 const LIST_MS = 30000;
@@ -56,6 +56,9 @@ export class SessionPanel {
     this.renaming = null;
     this.titles = new Map();
     this.notice = null;
+    // HERDR 한국어 판: 지우기를 한 번 누른 줄(다시 눌러야 지움)과, 지운 뒤 목록을 다시 읽기 전까지 숨기는 줄입니다.
+    this.confirmDelete = null;
+    this.gone = new Set();
     cx.spawn(async cx => {
       for (;;) {
         if (this.shown()) {
@@ -280,15 +283,96 @@ export class SessionPanel {
   menuView(t, item, key, title) {
     const entry = (id, label, action) => h_flex().id(id).h(28).px(10).items_center().rounded(6).cursor_pointer().text_size(12.5)
       .hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(label);
+    const archived = this.isArchived(item);
+    const sure = this.confirmDelete === key;
     return v_flex().id(`menu-${key}`).w(180).p(4).rounded(8).border_1().border_color(t.border).bg(t.popover).text_color(t.foreground)
-      .on_mouse_down_out((_e, cx) => { if (this.menu === key) { this.menu = null; cx.notify(); } })
+      .on_mouse_down_out((_e, cx) => { if (this.menu === key) { this.menu = null; this.confirmDelete = null; cx.notify(); } })
       .child(entry(`menu-rename-${key}`, "Rename", cx => this.startRename(item, key, title, cx)))
       .child(entry(`menu-open-${key}`, "Open chat", cx => { this.menu = null; this.open(item, false); cx.notify(); }))
       .child(entry(`menu-duplicate-${key}`, "Duplicate", cx => this.duplicate(item, cx)))
       .child(entry(`menu-terminal-${key}`, "Continue in terminal", cx => this.toTerminal(item, cx)))
       .child(entry(`menu-group-${key}`, "Move to group…", cx => { this.groupPick = this.groupPick === key ? null : key; cx.notify(); }))
       .when(this.groupPick === key, el => el.child(this.groupPicker(t, item, key)))
-      .children(chatTargets(item.kind).map(k => entry(`menu-handoff-${k}-${key}`, CONTINUE_IN[k], cx => this.handOff(item, k, cx))));
+      .children(chatTargets(item.kind).map(k => entry(`menu-handoff-${k}-${key}`, CONTINUE_IN[k], cx => this.handOff(item, k, cx))))
+      // HERDR 한국어 판: 보관 · 보관 풀기 · 지우기입니다. 지우기는 한 번 더 눌러야 지웁니다.
+      .child(div().my(4).h(1).bg(t.border))
+      .child(entry(`menu-archive-${key}`, archived ? "Unarchive" : "Archive", cx => this.archive(item, !archived, cx)))
+      .child(entry(`menu-delete-${key}`, sure ? "Click again to delete" : "Delete", cx => this.remove(item, key, cx))
+        .when(sure, el => el.text_color(t.ansi1)));
+  }
+
+  // ---- 보관 · 지우기 ----
+
+  // Claude 의 보관 목록입니다. VS Code 확장이 보관한 것(hiddenSessionIds)에 Herdr 에서 보관 · 보관 풀기 한 것(chat.groups 의 archived)을 덮습니다.
+  claudeHidden() {
+    const over = shared(GROUPS)?.archived ?? {};
+    const hidden = new Set((this.claude?.vs?.hidden ?? []).filter(id => over[`claude:${id}`] !== false));
+    for (const [k, on] of Object.entries(over)) if (on && k.startsWith("claude:")) hidden.add(k.slice("claude:".length));
+    return hidden;
+  }
+
+  isArchived(item) {
+    return item.kind === "claude" ? this.claudeHidden().has(item.id) : Boolean(item.archived);
+  }
+
+  // 보관(on) · 보관 풀기입니다. Codex 는 app-server 로 바꿔 Codex 앱과 같이 바뀌고,
+  // Claude 는 VS Code 상태 파일을 고치지 않고 Herdr 쪽(chat.groups 의 archived)에만 적습니다.
+  archive(item, on, cx) {
+    this.menu = null;
+    this.confirmDelete = null;
+    if (item.kind === "claude") {
+      this.saveGroups(store => { (store.archived ??= {})[`claude:${item.id}`] = on; });
+      return cx.notify();
+    }
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        await archiveCodex(item.id, on);
+        await this.refresh(cx, true);
+      } catch (e) {
+        await this.flash(`Could not change the archive: ${e?.message ?? e}`, cx);
+      }
+    });
+  }
+
+  // 지우기입니다. 처음 누르면 글이 "한 번 더 누르면 지웁니다" 로 바뀌고, 다시 눌러야 지웁니다.
+  // 탭 · VS Code · 터미널에 열린 대화는 지우지 않습니다. 쓰는 중인 기록을 지우면 그쪽 대화가 깨집니다.
+  remove(item, key, cx) {
+    if (this.confirmDelete !== key) {
+      this.confirmDelete = key;
+      return cx.notify();
+    }
+    this.menu = null;
+    this.confirmDelete = null;
+    const tab = openInHerdr().has(key);
+    const where = item.kind === "claude" ? this.live.get(item.id)?.where ?? null : null;
+    if (tab || where) {
+      cx.spawn(cx => this.flash(tab ? "It is open in a tab. Close the tab, then delete it." : `It is open in ${where}. Close it there, then delete it.`, cx));
+      return cx.notify();
+    }
+    this.gone.add(key);
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        await deleteChat(item.kind, this.folder, item.id);
+        // 지운 대화의 Herdr 묶음 소속 · 보관 표시도 지웁니다.
+        this.saveGroups(store => { delete store.assign[key]; if (store.archived) delete store.archived[key]; });
+        await this.refresh(cx, true);
+        this.gone.delete(key);
+      } catch (e) {
+        this.gone.delete(key);
+        await this.flash(`Could not delete: ${e?.message ?? e}`, cx);
+      }
+    });
+  }
+
+  // 목록 위에 알림을 8초 보입니다.
+  async flash(text, cx) {
+    this.notice = text;
+    cx.notify();
+    await cx.sleep(8000);
+    if (this.notice === text) this.notice = null;
+    cx.notify();
   }
 
   // 묶음으로 옮기기의 고르는 칸입니다: 다른 묶음들 · 새 묶음 · 묶음에서 빼기.
@@ -647,6 +731,7 @@ export class SessionPanel {
 
   // herdr 는 Herdr 에서 만든 묶음의 에이전트(claude · codex)입니다. 그 묶음은 비어도 보이고, 머리를 오른쪽 클릭해 이름 바꾸기 · 지우기를 합니다.
   group(t, key, label, items, collapsed, raw_label = false, herdr = null) {
+    items = items.filter(x => !this.gone.has(`${x.kind}:${x.id}`));
     if (!items.length && !herdr) return [];
     const closed = this.collapsed.get(key) ?? collapsed;
     if (this.naming?.key === `group:${key}`) {
@@ -691,6 +776,7 @@ export class SessionPanel {
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
         this.menu = key;
+        this.confirmDelete = null;
         cx.notify();
         cx.spawn(async cx => { await checkTargets(); cx.notify(); });
       })
@@ -720,7 +806,7 @@ export class SessionPanel {
   claudeRows(t) {
     const { vs, list } = this.claude;
     const byId = new Map(list.map(x => [x.id, { ...x, unread: vs.unread.includes(x.id) }]));
-    const hidden = new Set(vs.hidden);
+    const hidden = this.claudeHidden();
     const grouped = new Set();
     const rows = [this.heading(t, "claude", this.accounts.claude), ...this.usageRows(t, "claude")];
     // VS Code 묶음 뒤에 Herdr 묶음을 둡니다. Herdr 에서 옮긴 대화는 그 묶음에 보입니다(VS Code 화면에는 그대로).

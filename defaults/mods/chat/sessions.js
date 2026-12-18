@@ -7,7 +7,7 @@
 // - 사용량: claude 의 get_usage 제어 요청, codex app-server 의 account/rateLimits/read(둘 다 모델을 부르지 않습니다)
 // - 다른 에이전트로 이어 하기(handOff): 세션의 기록 파일을 찾아, 받는 에이전트의 새 대화 탭 첫 질문에 경로를 넣습니다
 // 계정 바꾸기(claudeLogin · codexLogin)만 로그인을 씁니다. 로그아웃하지 않고 새 로그인으로 덮어써서, 취소하면 지금 계정이 남습니다.
-import { exec, hc, home, appHome, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors, appendTextFile, listDir, readLines, readTextFile, writeTextFile, aliveProcesses } from "herdr";
+import { exec, hc, home, appHome, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors, appendTextFile, listDir, readLines, readTextFile, writeTextFile, removeFile, aliveProcesses } from "herdr";
 import { firstLine, TITLE_LINES } from "./common.js";
 import { splitEnv, withAccount } from "./accounts.js";
 
@@ -409,6 +409,27 @@ export async function renameClaude(folder, id, name) {
     if (old === undefined || old === title) break;
     if (await writeTextFile(titleFile, title, old).then(() => true, () => false)) break;
   }
+}
+
+// HERDR 한국어 판: 대화 목록의 지우기입니다. 되돌릴 수 없습니다.
+// Claude 는 기록 파일(~/.claude/projects/<폴더>/<id>.jsonl)과 같은 이름의 폴더(하위 에이전트 기록 · 정한 이름)를 지웁니다.
+// Codex 는 app-server 의 thread/delete 로 지웁니다(Codex 앱 목록에서도 사라짐).
+export async function deleteChat(kind, folder, id) {
+  if (kind === "codex") {
+    const [r] = await codexAsk([{ method: "thread/delete", params: { threadId: id } }]);
+    if (!r) throw new Error("Codex did not delete it");
+    return;
+  }
+  if (!/^[0-9a-f-]{8,}$/i.test(id)) throw new Error(`not a session id: ${id}`);
+  const dir = await claudeDir(folder);
+  await removeFile(`${dir}/${id}.jsonl`);
+  if (await listDir(`${dir}/${id}`).catch(() => null)) await removeFile(`${dir}/${id}`, { folder: true });
+}
+
+// HERDR 한국어 판: Codex 스레드를 보관하거나(on) 보관을 풉니다. app-server 의 thread/archive · thread/unarchive 라 Codex 앱과 같이 바뀝니다.
+export async function archiveCodex(id, on) {
+  const [r] = await codexAsk([{ method: on ? "thread/archive" : "thread/unarchive", params: { threadId: id } }]);
+  if (!r) throw new Error(on ? "Codex did not archive it" : "Codex did not unarchive it");
 }
 
 // HERDR 한국어 판: Codex 스레드 이름을 바꿉니다. codex app-server 의 thread/name/set 이 상태 DB(threads.name)를 바꿉니다.

@@ -93,7 +93,7 @@
 |---|---|---|
 | 묶음 | VS Code Claude 확장의 묶음 | 고정 · Codex 의 묶음 |
 | 묶이지 않음 | 묶음에 없는 최근 40개 | 묶음에 없는 최근 60개 |
-| 보관됨 | VS Code 에서 보관한 것(접힘) | 보관한 스레드(접힘) |
+| 보관됨 | VS Code · Herdr 에서 보관한 것(접힘) | 보관한 스레드(접힘) |
 
 <br>
 
@@ -125,7 +125,7 @@
   - 이미 떠 있는 다른 Codex(터미널 · hc)는 다시 띄울 때까지 예전 계정 로그인을 씁니다(`defaults/mods/chat/accounts.js`).
 - **Gemini 대화는 목록에 나오지 않습니다.**
   - 새 Gemini 대화는 새 메뉴 · 명령 팔레트로 엽니다.
-- **줄을 오른쪽 클릭하면 이름 바꾸기 · 대화 열기 · 복제 · 터미널에서 이어 하기 · 묶음으로 옮기기 · 다른 에이전트로 이어 하기 메뉴가 열립니다.**
+- **줄을 오른쪽 클릭하면 이름 바꾸기 · 대화 열기 · 복제 · 터미널에서 이어 하기 · 묶음으로 옮기기 · 다른 에이전트로 이어 하기 · 보관 · 삭제 메뉴가 열립니다.**
   - 터미널에서 이어 하기는 같은 기록의 사본을 터미널 CLI 로 엽니다(Claude `--resume <id> --fork-session`, Codex `codex fork <id>`).
   - 대화 열기는 줄을 누를 때와 같이, 열려 있으면 그 탭으로 가고 아니면 새 탭으로 엽니다.
   - 복제는 같은 기록을 가진 새 대화를 새 탭(이름 끝에 `(복제)`)으로 엽니다.
@@ -138,6 +138,16 @@
   - Codex 는 `codex app-server` 를 잠깐 띄워 `thread/name/set` 으로 바꿉니다.
   - 그 대화가 Herdr 탭에 열려 있으면 탭 · 창 이름도 따라 바뀝니다(`shared.json` 의 `chat.renamed`).
   - Claude 이름 바꾸기는 앱의 파일 기능(`appendTextFile`)으로 기록 파일에 줄을 붙여, 윈도우에서도 `sh` 없이 됩니다.
+- **보관 · 삭제**
+  | 메뉴 | Claude | Codex |
+  |---|---|---|
+  | 보관 · 보관 풀기 | Herdr 쪽에만 적음(`chat.groups` 의 `archived`) | `thread/archive` · `thread/unarchive` |
+  | 삭제 | 기록 파일 `<id>.jsonl` 과 `<id>` 폴더를 지움 | `thread/delete` |
+  - 삭제는 한 번 누르면 `한 번 더 누르면 지웁니다` 로 바뀌고, 다시 눌러야 지웁니다.
+  - 지운 대화는 되돌릴 수 없습니다.
+  - Herdr 탭 · VS Code · 터미널에 열린 대화는 지우지 않고, 먼저 닫으라는 알림을 띄웁니다.
+  - Claude 보관은 VS Code 상태 파일을 고치지 않아 VS Code 목록에는 그대로 보입니다.
+  - Codex 보관 · 삭제는 Codex 앱 목록에도 같이 반영됩니다.
 - **옆에 열기 · 옆으로 옮기기**
   - 줄에 마우스를 올리면 나오는 `옆에 열기` 는 지금 창 오른쪽에 나눠 엽니다.
   - 그 줄의 창 너비는 VS Code 의 옆에 열기처럼 같게 맞춥니다(`pane.split` 의 `even`).
@@ -157,11 +167,12 @@
   | `●` | 승인 대기 |
   | `✓` | 끝남 |
   - Herdr 탭은 중계 터미널의 상태(`hc ls`)를, 다른 곳은 세션 파일의 `status` 를 씁니다.
-- **읽기만 합니다.**
+- **목록을 읽는 곳**
   - VS Code 상태는 `~/Library/Application Support/Code/User/globalStorage/state.vscdb` 의 `Anthropic.claude-code` 값입니다.
   - Codex 는 `codex app-server` 를 잠깐 띄워 `thread/list` · `threadSection/list` 로 읽습니다(sqlite3 없이 macOS · 윈도우가 같음).
   - VS Code 상태와 Codex 의 고정(pinned) 표시는 `sqlite3 -readonly` 로 읽어, sqlite3 가 없으면 그 표시만 빠집니다.
-  - 묶음 · 보관은 VS Code · Codex 에서 바꿉니다.
+  - VS Code 상태 파일은 읽기만 합니다.
+  - Herdr 에서 만든 묶음 · Claude 보관은 Herdr 쪽(`chat.groups`)에 적습니다.
 - **다시 읽는 때**
   - 패널이 보일 때만 읽고, 상태는 4초, 목록은 30초마다 다시 읽습니다.
   - 스페이스를 바꾸거나 `↻` 를 누르면 바로 다시 읽습니다.

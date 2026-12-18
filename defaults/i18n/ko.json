@@ -1551,7 +1551,14 @@
     "Answer opened from Activity": "활동에서 연 답",
     "Looking for that answer…": "그 답을 찾는 중입니다…",
     "Couldn't find that answer in this chat. Load earlier messages, then open it again from Activity.": "이 대화에서 그 답을 찾지 못했습니다. 앞 기록을 더 불러온 뒤 활동에서 다시 여세요.",
-    "Show whole chat": "전체 대화 보기"
+    "Show whole chat": "전체 대화 보기",
+    "Archive": "보관",
+    "Unarchive": "보관 풀기",
+    "Click again to delete": "한 번 더 누르면 지웁니다",
+    "It is open in a tab. Close the tab, then delete it.": "탭에 열린 대화는 지우지 않습니다. 탭을 닫은 뒤 지워 주세요.",
+    "Codex did not delete it": "Codex 가 지우지 못했습니다",
+    "Codex did not archive it": "Codex 가 보관하지 못했습니다",
+    "Codex did not unarchive it": "Codex 가 보관을 풀지 못했습니다"
   },
   "pieces": {
     "left": "왼쪽",
@@ -1937,6 +1944,10 @@
     "Since {}": "{} 부터",
     "Explored tiers {}/{}": "탐색을 마친 등급 {}/{}",
     "{} delegations have no result logged": "결과가 안 적힌 맡김 {}건",
-    "Not ranked (no tier yet): {}": "등급을 몰라 빠진 모델: {}"
+    "Not ranked (no tier yet): {}": "등급을 몰라 빠진 모델: {}",
+    "It is open in {}. Close it there, then delete it.": "{}에 열린 대화는 지우지 않습니다. 거기서 닫은 뒤 지워 주세요.",
+    "Could not delete: {}": "지우지 못했습니다: {}",
+    "Could not change the archive: {}": "보관을 바꾸지 못했습니다: {}",
+    "not a session id: {}": "세션 id 가 아닙니다: {}"
   }
 }

@@ -741,6 +741,35 @@ fn an_answer_opened_from_activity_is_shown_with_a_way_back(cx: &mut TestAppConte
     describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(error)).unwrap();
 }
 
+/// HERDR 한국어 판: 대화 목록 줄의 오른쪽 클릭 메뉴에 보관 · 보관 풀기 · 지우기가 있고, 지우기는 한 번 더 눌러야 지웁니다.
+/// Claude 의 보관은 VS Code 쪽 보관 목록에 Herdr 쪽 보관 · 보관 풀기를 덮어 봅니다.
+#[gpui::test]
+fn the_chat_list_menu_archives_and_deletes_on_a_second_click(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let mut panel = props();
+    panel["panel"] = json!("sessions");
+    let list = r#"const p = this.panel; p.folder = "/w"; p.collapsed.set("claude-archived", false);
+      p.claude = { vs: { groups: [], hidden: ["bbbbbbbb-2222"], unread: [] }, list: [
+        { kind: "claude", id: "aaaaaaaa-1111", at: 1, title: "열린 대화" }, { kind: "claude", id: "bbbbbbbb-2222", at: 1, title: "보관한 대화" }] };
+      p.codex = { threads: [], sections: [] };"#;
+    let menu = |extra: &str| format!("{list} {extra}");
+    let tree = describe(cx, &staged, "mods/chat", true, panel.clone(), updates("current", "current"), Some(&menu(r#"this.panel.menu = "claude:aaaaaaaa-1111";"#))).unwrap();
+    assert!(tree.contains("menu-archive-claude:aaaaaaaa-1111") && tree.contains("\"Archive\"") && tree.contains("\"Delete\""), "{tree}");
+    let tree = describe(cx, &staged, "mods/chat", true, panel.clone(), updates("current", "current"),
+        Some(&menu(r#"this.panel.menu = "claude:aaaaaaaa-1111"; this.panel.confirmDelete = "claude:aaaaaaaa-1111";"#))).unwrap();
+    assert!(tree.contains("Click again to delete"), "{tree}");
+    let tree = describe(cx, &staged, "mods/chat", true, panel.clone(), updates("current", "current"), Some(&menu(r#"this.panel.menu = "claude:bbbbbbbb-2222";"#))).unwrap();
+    assert!(tree.contains("Unarchive"), "{tree}");
+    // Herdr 에서 보관을 풀면 VS Code 가 보관한 대화도 목록에 돌아오고, Herdr 에서 보관하면 보관됨으로 갑니다. 지우는 중인 줄은 숨깁니다.
+    let over = r#"herdr.setShared("chat.groups", { archived: { "claude:bbbbbbbb-2222": false, "claude:aaaaaaaa-1111": true } });
+      const h = this.panel.claudeHidden();
+      if (h.has("bbbbbbbb-2222") || !h.has("aaaaaaaa-1111")) throw new Error(`archived: ${[...h]}`);
+      this.panel.gone.add("claude:aaaaaaaa-1111");"#;
+    let tree = describe(cx, &staged, "mods/chat", true, panel, updates("current", "current"), Some(&menu(over))).unwrap();
+    assert!(tree.contains("보관한 대화") && !tree.contains("열린 대화"), "{tree}");
+}
+
 /// HERDR 한국어 판: 턴 기록의 세부입니다. 겹쳐 뜬 승인 카드의 기다린 시간은 한 번만 세고, 끝나며 붙은 알림 뒤에도 늦게 보탠 글을 다음 턴으로 넘기고,
 /// 시작 글 없이 연 턴에 보탠 글도 미룰 수 있고, 보내지 못한 보탠 글은 그 턴에서 뺍니다.
 #[gpui::test]
