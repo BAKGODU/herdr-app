@@ -39,6 +39,7 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
 | 역할 템플릿 쓰기 | work-wt 빼고 됨 | %APPDATA%\herdr-core 에 씀 |
 | 계정 여러 개 | 됨(폴더는 정션) | 파일은 개발자 모드 없으면 복사 |
 | WSL 코어에서 대화 탭 | 안 됨(탭에 알림) | 중계 · 바로 띄우기가 윈도우 쪽 |
+| model 없는 Agent 호출 되돌리기 | 됨(코드) | 실제 claude 로 미시험 |
 
 - **앱 기능**: 대화 탭은 sh 대신 앱이 주는 기능으로 읽고 씁니다(`src/mod_files.rs` · `src/mods.rs`).
   - 파일은 `listDir` · `readLines` · `appendTextFile` · `removeFile` · `copyFile` · `linkPath` 입니다.

@@ -950,7 +950,49 @@ fn each_line(source: impl Read, from: &str, mut f: impl FnMut(&str)) {
     }
 }
 
+/// HERDR 한국어 판: 대화 탭의 claude 가 도구를 쓰기 전에 부르는 훅입니다(Claude Code 의 PreToolUse, claude.js 가 --settings 로 넘김).
+/// `hook agent-model`: model 을 비운 Agent 도구 호출을 되돌려, 일의 등급에 맞는 model 을 적어 다시 부르게 합니다.
+/// 비우면 하위 에이전트가 이 대화의 모델(Opus 등)을 그대로 물려받습니다. fork 는 늘 지금 모델로 돌아 예외입니다.
+/// 입력을 못 읽거나 다른 도구면 아무것도 쓰지 않고 0 으로 끝나 호출을 막지 않습니다.
+fn hook(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) != Some("agent-model") {
+        eprintln!("usage: chat-host hook agent-model < <PreToolUse input JSON>");
+        return 2;
+    }
+    let mut input = String::new();
+    if std::io::stdin().read_to_string(&mut input).is_err() {
+        return 0;
+    }
+    if let Some(reason) = agent_model_refusal(&input) {
+        println!("{}", json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason } }));
+    }
+    0
+}
+
+/// model 을 비운 Agent 호출이면 되돌리는 까닭을, 아니면 None 을 돌려줍니다.
+fn agent_model_refusal(input: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(input).ok()?;
+    if !matches!(v["tool_name"].as_str(), Some("Agent" | "Task")) {
+        return None;
+    }
+    let tool = &v["tool_input"];
+    let model = tool["model"].as_str().map(str::trim).unwrap_or("");
+    if !model.is_empty() || tool["subagent_type"].as_str() == Some("fork") {
+        return None;
+    }
+    Some(
+        "Herdr: 하위 에이전트의 model 을 비우면 이 대화의 모델을 그대로 물려받습니다. \
+         일의 등급에 맞는 model 을 적어 다시 불러 주세요: 최상위 fable · 표준 opus · 경량 sonnet · 초경량 haiku. \
+         등급별 다음 모델은 모델 순위 파일(herdr-core 설정 폴더의 model-ranking.md)에 있고, 다른 회사 모델이 다음이면 hc 로 띄웁니다. \
+         지금 모델이 맞는 일이면 그 모델 이름을 적습니다. fork 는 model 을 적지 않아도 됩니다."
+            .to_owned(),
+    )
+}
+
 pub fn main(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some("hook") {
+        return hook(&args[1..]);
+    }
     let mut kind = None;
     let mut sock = None;
     // HERDR 한국어 판: 대화 탭이 붙을 때 첫 줄로 보내야 하는 값입니다. 없으면(옛 대화 탭) 묻지 않습니다.
@@ -1247,6 +1289,19 @@ mod tests {
     #[test]
     fn backspace_removes_a_whole_character() {
         assert_eq!(events("가나\x7f\r".as_bytes()), vec!["submit:가"]);
+    }
+
+    /// model 을 비운 Agent 호출만 되돌리고, model 을 적었거나 fork · 다른 도구 · 깨진 입력은 그대로 둡니다.
+    #[test]
+    fn only_agent_calls_without_a_model_are_refused() {
+        let call = |input: serde_json::Value| agent_model_refusal(&input.to_string());
+        let refused = call(json!({ "tool_name": "Agent", "tool_input": { "description": "판정", "prompt": "…", "subagent_type": "general-purpose" } }));
+        assert!(refused.as_deref().is_some_and(|r| r.contains("sonnet") && r.contains("model-ranking.md")), "{refused:?}");
+        assert!(call(json!({ "tool_name": "Task", "tool_input": { "prompt": "…", "model": "  " } })).is_some());
+        assert_eq!(call(json!({ "tool_name": "Agent", "tool_input": { "prompt": "…", "model": "sonnet" } })), None);
+        assert_eq!(call(json!({ "tool_name": "Agent", "tool_input": { "prompt": "…", "subagent_type": "fork" } })), None);
+        assert_eq!(call(json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } })), None);
+        assert_eq!(agent_model_refusal("not json"), None);
     }
 
     /// 대화 탭은 붙을 때 첫 줄로 확인 값을 보내야 합니다. 값이 다르거나 다른 줄이면 붙이지 않습니다.

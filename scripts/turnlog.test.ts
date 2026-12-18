@@ -447,3 +447,18 @@ test("result and axis cells are read with trailing notes, table or list shapes a
   expect(p("- 2026-12-17 | codex/gpt-6.2-sol | 코딩 | 수정 | discard | 틀림")).toMatchObject({ axis: "code", outcome: 0 });
   expect(p("2026-12-17 | codex/gpt-6.2-sol | 추론 | 받아들임")).toMatchObject({ axis: "reason", outcome: 1 });
 });
+
+test("subagents started without a model are counted as running on the chat's own model, and the ranking file says so", () => {
+  const agent = (o: Record<string, unknown> = {}) => ({ kind: "tool", verb: "Agent", status: "done", ...o });
+  // model 없이 띄운 것만 셉니다. 실패 · 되돌아온 호출(훅이 막음)은 맡김으로도 물려받음으로도 세지 않습니다.
+  const s = api.signalsOf([], [agent({ inherited: true }), agent({ inherited: false, model: "Sonnet" }), agent({ inherited: true, status: "error" }), agent({ inherited: true, status: "denied" })]);
+  expect(s.delegated).toBe(2);
+  expect(s.inherited).toBe(1);
+  const t1 = { ...turn("claude-opus-5-5", "reason"), v: 3, signals: { delegated: 6, inherited: 6 } };
+  const t2 = { ...turn("claude-opus-5-5", "reason"), v: 3, signals: { delegated: 1 } };
+  const r = api.rank(api.candidatesOf(agents, null), api.summarize([t1, t2], [], NOW), {}, NOW);
+  expect(r.inherited).toBe(6);
+  expect(api.rankingText(r)).toContain("하위 에이전트를 model 없이 띄워 대화의 모델을 그대로 물려받은 것이 6번 있습니다");
+  // 없으면 그 줄을 쓰지 않습니다.
+  expect(api.rankingText(api.rank(api.candidatesOf(agents, null), api.summarize([t2], [], NOW), {}, NOW))).not.toContain("물려받은");
+});

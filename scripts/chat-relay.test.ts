@@ -11,7 +11,7 @@ const NAMES = ["hc", "home", "appHome", "appExecutable", "programPath", "connect
 function relay(given: Record<string, unknown>) {
   const stub = (name: string) => () => { throw new Error(`${name} is not in this test`); };
   const values = NAMES.map(n => given[n] ?? stub(n));
-  return new Function(...NAMES, `${source}; return { socketPath, utf8Bytes, connect, launch, helloLine };`)(...values);
+  return new Function(...NAMES, `${source}; return { socketPath, utf8Bytes, connect, launch, helloLine, agentModelHook };`)(...values);
 }
 
 const cx = { sleep: async () => {} };
@@ -98,4 +98,13 @@ test("a relay that connects but never says hello is closed after the wait", asyn
   const later = { sleep: () => new Promise<void>(resolve => { wake = resolve; }) };
   expect(await quick.helloLine(3, later, 10)).toContain("hello");
   wake();
+});
+
+test("claude gets a PreToolUse hook that sends Agent calls without a model back, run by the relay program", () => {
+  const mac = relay({ appExecutable: () => "/Applications/Herdr.app/Contents/MacOS/Herdr", window: () => ({ platform: "macos" }) });
+  const hook = JSON.parse(mac.agentModelHook());
+  expect(hook.hooks.PreToolUse).toEqual([{ matcher: "Agent|Task", hooks: [{ type: "command", command: '"/Applications/Herdr.app/Contents/MacOS/Herdr" chat-host hook agent-model' }] }]);
+  // 윈도우는 앱 옆의 herdr-chat-host.exe 가 훅을 맡습니다(경로에 빈칸이 있어도 되게 따옴표).
+  const win = relay({ appExecutable: () => "C:\\Users\\한 웅\\AppData\\Local\\Programs\\herdr-app\\herdr-app.exe", window: () => ({ platform: "windows" }) });
+  expect(JSON.parse(win.agentModelHook()).hooks.PreToolUse[0].hooks[0].command).toBe('"C:\\Users\\한 웅\\AppData\\Local\\Programs\\herdr-app\\herdr-chat-host.exe" hook agent-model');
 });

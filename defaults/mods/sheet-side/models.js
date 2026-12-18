@@ -106,6 +106,7 @@ function overview(t, auto, width) {
       .child(div().child(`${auto.turns} turns`))
       .child(div().child(`${auto.delegations} delegated`)))
     .when(Boolean(auto.unlogged), el => el.child(div().text_size(11).text_color(t.blocked).child(`${auto.unlogged} delegations have no result logged`)))
+    .when(Boolean(auto.inherited), el => el.child(div().text_size(11).text_color(t.blocked).child(`${auto.inherited} subagents ran on the chat's own model (no model given)`)))
     .when(Boolean(auto.unparsed), el => el.child(div().text_size(11).text_color(t.blocked).child(`${auto.unparsed} lines of the results log could not be read`)))
     .when(Boolean(auto.unknown?.length), el => el.child(div().text_size(11).text_color(t.blocked)
       .child(`Not ranked (no tier yet): ${auto.unknown.map(m => m.name).join(", ")}`)));

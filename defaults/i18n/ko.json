@@ -1560,7 +1560,9 @@
     "Codex did not archive it": "Codex 가 보관하지 못했습니다",
     "Codex did not unarchive it": "Codex 가 보관을 풀지 못했습니다",
     "Chat tabs don't work while Herdr uses WSL. Run the agent in a terminal tab instead.": "Herdr 가 WSL 을 쓰는 동안은 대화 탭이 동작하지 않습니다. 에이전트는 터미널 탭에서 실행해 주세요.",
-    "the chat relay ended before it opened its socket": "대화 중계가 소켓을 열기 전에 끝났습니다"
+    "the chat relay ended before it opened its socket": "대화 중계가 소켓을 열기 전에 끝났습니다",
+    "Subagents without a model": "모델 없이 띄운 하위 에이전트",
+    "Subagents started without a model run on the chat's own model, so the tier was skipped. Chat tabs now send such Claude calls back; agents are reminded through the ranking file.": "모델을 적지 않고 띄운 하위 에이전트는 대화의 모델로 돌아 등급을 건너뜁니다. 대화 탭은 이런 Claude 호출을 되돌리고, 에이전트에게는 순위 파일로 알립니다."
   },
   "pieces": {
     "left": "왼쪽",
@@ -1952,6 +1954,7 @@
     "Could not change the archive: {}": "보관을 바꾸지 못했습니다: {}",
     "not a session id: {}": "세션 id 가 아닙니다: {}",
     "the chat socket path is too long ({} bytes): {}": "대화 중계 소켓 경로가 너무 깁니다({}바이트): {}",
-    "the chat relay did not open its socket: {}": "대화 중계가 소켓을 열지 않았습니다: {}"
+    "the chat relay did not open its socket: {}": "대화 중계가 소켓을 열지 않았습니다: {}",
+    "{} subagents ran on the chat's own model (no model given)": "모델 없이 띄워 대화 모델로 돈 하위 에이전트 {}개"
   }
 }

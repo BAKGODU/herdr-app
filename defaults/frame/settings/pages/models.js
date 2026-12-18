@@ -51,6 +51,8 @@ export const modelsPage = {
         h_flex().gap(6).text_size(12).text_color(t.muted).child(div().child(`${auto.turns} turns`)).child(div().child(`${auto.delegations} delegated`))),
       auto.unlogged ? this.row(t, "Results not logged", "Delegations (hc run or the Agent tool) seen in turns without a logged result. Agents are reminded through the ranking file.",
         this.figure(t, String(auto.unlogged))) : null,
+      auto.inherited ? this.row(t, "Subagents without a model", "Subagents started without a model run on the chat's own model, so the tier was skipped. Chat tabs now send such Claude calls back; agents are reminded through the ranking file.",
+        this.figure(t, String(auto.inherited))) : null,
       auto.unparsed ? this.row(t, "Unreadable result lines", "Lines in the delegation results log that don't follow its format. Agents are reminded through the ranking file.",
         this.figure(t, String(auto.unparsed))) : null,
       auto.unknown?.length ? this.row(t, "Not ranked", "Listed by the CLI but missing from the strengths table (defaults/mods/chat/strengths.js), so its tier is unknown. Add it there to rank it.",

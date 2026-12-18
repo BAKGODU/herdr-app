@@ -824,7 +824,7 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
       const sonnet = { kind: "claude", launch: "sonnet", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", delegations: 5, accepted: 0.8, judged: 0, values: [["Terminal-Bench 4.1", 65.2]] };
       const astra = { kind: "codex", launch: "gpt-6.3-astra", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", delegations: 6, accepted: 0.83, judged: 0 };
       const fable = { kind: "claude", launch: "fable", id: "claude-fable-5-2", name: "Claude Fable 5.2", delegations: 5, accepted: 0.6, judged: 0 };
-      herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 7, since: "2026-12-01", stale: true, delegatedTurns: 10, unlogged: 3, unparsed: 2,
+      herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 7, since: "2026-12-01", stale: true, delegatedTurns: 10, unlogged: 3, inherited: 6, unparsed: 2,
       unknown: [{ kind: "codex", launch: "gpt-7-nova", id: "gpt-7-nova", name: "GPT-7 Nova" }],
       explore: { need: 20, got: 7, settled: 0, total: 1, per: 10 },
       tiers: [{ id: "light", exploring: true, needed: true, next: "gpt-6.1-terra", order: [terra, sonnet] }],
@@ -844,7 +844,9 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
         "2/10", "5/10", "models-row-agent", "models-cell-agent-light", "Terra", "Top tier", "By this axis", "83%", "GPT-6.3 Astra",
         "Changed lately", "Chosen by you: Claude", "Public benchmarks are over 60 days old", "Could not save a turn record: disk full",
         // HERDR 한국어 판: 다시 쌓기(↻ · 누른 날), 못 읽은 결과 줄, 점 · 칸 · 막대의 뜻을 적은 줄입니다.
-        "↻", "Since 12-18", "2 lines of the results log could not be read", "is the model to delegate to next", "Each cell is the model to delegate to next"] {
+        "↻", "Since 12-18", "2 lines of the results log could not be read", "is the model to delegate to next", "Each cell is the model to delegate to next",
+        // HERDR 한국어 판: model 없이 띄워 대화 모델로 돈 하위 에이전트 수입니다.
+        "6 subagents ran on the chat's own model (no model given)"] {
         assert!(tree.contains(text), "{text}: {tree}");
     }
     let settings = format!("{auto} this.selectSection(\"models\", cx);");

@@ -4,7 +4,7 @@
 // claude 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, home, listDir, readLines, readTextFile } from "herdr";
 import { fence, relative, firstLine, diff, language, limitResetFromText, looksLimited, TITLE_LINES } from "./common.js";
-import { launch, connect, end, moving, relayError, helloLine } from "./relay.js";
+import { launch, connect, end, moving, relayError, helloLine, agentModelHook } from "./relay.js";
 import { hcGuide } from "./roster.js";
 import { splitEnv, withAccount, activeAccount } from "./accounts.js";
 
@@ -55,6 +55,8 @@ export class Claude {
     const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"];
     if (relayed) args.push("--append-system-prompt", hcGuide("claude"));
+    // HERDR 한국어 판: model 을 비운 Agent 도구 호출을 되돌리는 훅입니다(relay.js 의 agentModelHook). 바로 띄울 때도 같습니다.
+    args.push("--settings", agentModelHook());
     if (this.model !== "default") args.push("--model", this.model);
     if (this.mode !== "default") args.push("--permission-mode", this.mode);
     if (this.effortLevel) args.push("--effort", this.effortLevel);
@@ -650,6 +652,8 @@ export class Claude {
         t.detail = input.prompt ?? "";
         // HERDR 한국어 판: 띄울 때 고른 모델(sonnet · fable 등)을 먼저 붙이고, 끝나면 실제로 쓴 모델(resolvedModel)로 바꿉니다.
         if (input.model && !t.model) t.model = `${input.model[0].toUpperCase()}${input.model.slice(1)}`;
+        // model 을 비워 대화의 모델을 물려받은 호출입니다(fork 는 늘 대화 모델이라 뺌). 턴 기록의 signals.inherited 로 셉니다.
+        t.inherited = !String(input.model ?? "").trim() && input.subagent_type !== "fork";
         return;
       case "TodoWrite":
         t.verb = "Plan";

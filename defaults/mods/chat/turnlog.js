@@ -173,7 +173,8 @@ const commandOf = e => String(e.command || e.detail || e.target || "").replace(/
 // 거부된 도구는 세지 않고, 실패 · 중간에 멈춘 편집 · 맡김은 세지 않습니다. 읽기만 하는 셸 명령은 읽기, 파일을 바꾸는 셸 명령은 편집으로 셉니다.
 // 맡기기 · 결과 적기 같은 장부 일(hc 명령 · 맡긴 결과 기록)은 축 신호에 넣지 않습니다(맡기기만 한 턴이 코딩으로 잡히지 않게).
 export function signalsOf(users, items) {
-  const s = { shell: 0, edits: 0, reads: 0, web: 0, images: 0, delegated: 0 };
+  // inherited: 하위 에이전트를 model 없이 띄워 대화의 모델을 물려받은 수입니다(Claude Agent · Codex spawn_agent).
+  const s = { shell: 0, edits: 0, reads: 0, web: 0, images: 0, delegated: 0, inherited: 0 };
   for (const u of users ?? []) {
     s.images += (u?.images?.length ?? 0) + (u?.pictures ?? 0) + (u?.files ?? []).filter(f => IMAGE.test(f?.path ?? f ?? "")).length;
   }
@@ -197,7 +198,10 @@ export function signalsOf(users, items) {
     }
     else if (READ.has(e.verb)) s.reads += 1;
     else if (WEB.has(e.verb)) s.web += 1;
-    else if (e.verb === "Agent") s.delegated += failed ? 0 : 1;
+    else if (e.verb === "Agent") {
+      s.delegated += failed ? 0 : 1;
+      if (e.inherited && !failed) s.inherited += 1;
+    }
   }
   return s;
 }
@@ -422,12 +426,14 @@ export function summarize(records, delegations = [], now = Date.now(), resets = 
   const counting = turns.filter(t => (t.v ?? 0) >= 3);
   const firstTurn = counting.reduce((m, t) => Math.min(m, Date.parse(t.at) || m), Infinity);
   const delegatedTurns = counting.reduce((a, t) => a + (t.signals?.delegated ?? 0), 0);
+  // 하위 에이전트를 model 없이 띄워 대화의 모델을 물려받은 수입니다(이 값을 세기 전 기록은 0 으로 셈).
+  const inherited = counting.reduce((a, t) => a + (t.signals?.inherited ?? 0), 0);
   const settledTurns = counting.filter(t => Date.parse(t.at) < now - HOUR).reduce((a, t) => a + (t.signals?.delegated ?? 0), 0);
   const loggedSince = counted.filter(d => Date.parse(d.at) >= firstTurn - DAY).length;
   const first = [...turns, ...counted].reduce((m, t) => Math.min(m, Date.parse(t.at) || m), Infinity);
   return {
     at: now, turns: turns.length, delegations: counted.length, since: Number.isFinite(first) ? localDay(first) : null,
-    delegatedTurns, unlogged: Math.max(0, settledTurns - loggedSince), unparsed, axes, overall,
+    delegatedTurns, unlogged: Math.max(0, settledTurns - loggedSince), inherited, unparsed, axes, overall,
   };
 }
 
@@ -584,7 +590,7 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {})
   };
   return {
     at: now, turns: summary?.turns ?? 0, delegations: summary?.delegations ?? 0, since: summary?.since ?? null,
-    stale: publicStale(now), checked: BENCH_CHECKED, explore, delegatedTurns: summary?.delegatedTurns ?? 0, unlogged: summary?.unlogged ?? 0, unparsed: summary?.unparsed ?? 0,
+    stale: publicStale(now), checked: BENCH_CHECKED, explore, delegatedTurns: summary?.delegatedTurns ?? 0, unlogged: summary?.unlogged ?? 0, inherited: summary?.inherited ?? 0, unparsed: summary?.unparsed ?? 0,
     tiers: tierView, axes,
   };
 }

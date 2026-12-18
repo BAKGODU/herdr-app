@@ -515,11 +515,15 @@ export class Codex {
         const id = item.agentThreadId ?? item.id;
         let t = this.agents.get(id);
         if (!t) {
-          t = this.ui.add({ ...tool("Agent", (item.agentPath ?? "").split("/").pop() || "", ""), name: "agent", thread: id });
+          // HERDR 한국어 판: spawn_agent 에 model 을 적지 않으면 대화의 모델을 물려받습니다(inherited, 턴 기록이 셈). 모델이 오면 풉니다.
+          t = this.ui.add({ ...tool("Agent", (item.agentPath ?? "").split("/").pop() || "", ""), name: "agent", thread: id, inherited: !item.model });
           this.agents.set(id, t);
         }
         this.spawned = true;
-        if (item.model) t.model = this.models.find(x => x.value === item.model)?.label ?? item.model;
+        if (item.model) {
+          t.model = this.models.find(x => x.value === item.model)?.label ?? item.model;
+          t.inherited = false;
+        }
         if (item.kind === "completed") t.status = "done";
         else if (item.kind === "interrupted") t.status = "stopped";
         return;

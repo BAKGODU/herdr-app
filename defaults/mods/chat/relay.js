@@ -155,13 +155,25 @@ export async function launch(kind, argv, folder) {
   // 윈도우는 넘기지 않고, 중계가 레지스트리의 사용자 · 시스템 PATH 를 더해 찾습니다(src/launch.rs).
   const path = windows ? "" : programPath();
   const env = path ? ["/usr/bin/env", `PATH=${path}`] : [];
-  // 윈도우는 앱 옆의 콘솔 프로그램 herdr-chat-host.exe 로 띄웁니다(창 프로그램인 앱은 터미널에 붙지 못함, src/bin/herdr-chat-host.rs).
-  const host = windows ? [`${appExecutable().replace(/[\\/][^\\/]*$/, "")}\\herdr-chat-host.exe`] : [appExecutable(), "chat-host"];
+  const host = hostArgv(windows);
   const r = await hc(["run", "--bg", "--json", "--rm", "--no-parent", "--name", name, "--cwd", folder,
     "--label", `herdr.chat=${kind}`, "--",
     ...env, ...host, "--kind", kind, "--sock", sock, "--token", token, "--", ...argv]);
   if (r.code !== 0) throw new Error(`hc run: ${(r.stderr || r.stdout).trim()}`);
   return { name, sock, kind, token };
+}
+
+// 중계 프로그램을 띄우는 명령 앞부분입니다. macOS 는 앱의 chat-host, 윈도우는 앱 옆의 콘솔 프로그램 herdr-chat-host.exe 입니다
+// (창 프로그램인 앱은 터미널에 붙지 못함, src/bin/herdr-chat-host.rs).
+export function hostArgv(windows = window()?.platform === "windows") {
+  return windows ? [`${appExecutable().replace(/[\\/][^\\/]*$/, "")}\\herdr-chat-host.exe`] : [appExecutable(), "chat-host"];
+}
+
+// HERDR 한국어 판: claude 의 --settings 로 넘기는 훅입니다. model 을 비운 Agent 도구 호출을 중계 프로그램의 `hook agent-model` 이 되돌립니다
+// (src/chat_host.rs). 비우면 하위 에이전트가 대화의 모델을 물려받아 등급별 모델 고르기가 새기 때문입니다. 권한 모드와 상관없이 걸립니다.
+export function agentModelHook(windows = window()?.platform === "windows") {
+  const command = [...hostArgv(windows), "hook", "agent-model"].map((a, i) => (i === 0 ? `"${a}"` : a)).join(" ");
+  return JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Agent|Task", hooks: [{ type: "command", command }] }] } });
 }
 
 // 중계 소켓에 붙고, 확인 값(token)이 있으면 첫 줄로 보냅니다. 막 띄운 중계는 소켓을 열 때까지 5초까지 기다리고,

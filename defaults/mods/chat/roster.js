@@ -235,6 +235,7 @@ export function rankingText(auto) {
   const exploring = (auto.tiers ?? []).filter(t => t.exploring).map(t => TIER_KO[t.id]);
   if (exploring.length) lines.push(`탐색 중인 등급(${exploring.join(" · ")})에 맞는 조각이 생기면, 작은 일이라도 그 등급의 "다음" 모델에 맡겨 기록을 쌓습니다. 사용자가 서두르거나 맡기지 말라고 하면 그 말을 따릅니다.`);
   if (auto.unparsed) lines.push(`맡긴 결과 기록에 읽지 못한 줄이 ${auto.unparsed}개 있습니다. 형식(날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 결과 | 이유)에 맞춰 적습니다.`);
+  if (auto.inherited) lines.push(`하위 에이전트를 model 없이 띄워 대화의 모델을 그대로 물려받은 것이 ${auto.inherited}번 있습니다(최근 90일). 하위 에이전트에는 등급에 맞는 model 을 꼭 적습니다.`);
   if (auto.unlogged) lines.push(`턴 기록에는 맡김(hc run · Agent 도구)이 ${auto.delegatedTurns}번 있는데 맡긴 결과가 ${auto.unlogged}건 덜 적혔습니다. 맡긴 결과를 받으면 꼭 한 줄 적습니다.`);
   if (auto.stale) lines.push(`공개 수치를 확인한 지 60일이 지났습니다(${auto.checked} 확인). 사용자에게 다시 확인하자고 알립니다.`);
   if (auto.unknown?.length) lines.push(`등급을 몰라 순위에서 빠진 모델: ${auto.unknown.map(who).join(", ")}. defaults/mods/chat/strengths.js 의 STRENGTHS · BENCH 표에 넣어야 후보가 됩니다. 사용자에게 알립니다.`);
@@ -359,6 +360,8 @@ export function hcGuide(me) {
     "- 순위 파일은 Herdr 가 턴이 끝날 때마다 내 기록(맡긴 결과 · 턴)으로 다시 씁니다. 맡기기 직전에 읽고, 이 안내를 받은 때의 기억으로 고르지 않습니다.",
     "- 처음에는 등급마다 모델을 돌아가며 맡겨(탐색) 기록을 쌓습니다. 탐색 중인 칸은 공개 수치가 낮은 모델이 \"다음\" 이어도 그대로 맡깁니다.",
     "- 같은 회사는 자기 하위 에이전트 기능(Claude 는 Agent 도구의 model, Codex 는 spawn_agent 의 model)으로, 다른 회사는 hc 로 부릅니다. 하위 에이전트 기능이 없거나 확인되지 않은 에이전트(Gemini)는 같은 회사 모델도 hc 로 띄웁니다.",
+    "- 하위 에이전트의 model 은 비우지 않습니다. 비우면 이 대화의 모델(Opus · Sol 등)을 그대로 물려받아 등급이 무시됩니다. 지금 모델이 맞는 일도 그 이름을 적습니다(fork 는 예외).",
+    "  - Herdr 대화 탭의 Claude 는 model 을 비운 Agent 호출이 되돌아오니, 등급에 맞는 model(fable · opus · sonnet · haiku)을 적어 다시 부릅니다.",
     "- 한쪽만 주간 사용량이 70% 를 넘으면 70% 아래인 회사에 맡기고, 둘 다 넘으면 그래도 더 남은 회사에 맡깁니다.",
     "- 한도에 닿은 회사에는 풀릴 때까지 맡기지 않습니다.",
     "- 등급이 비슷해 보여도 다른 회사 모델을 같은 모델로 보지 않습니다.",
