@@ -1104,6 +1104,61 @@ fn opt_str(v: Option<&HostValue>, key: &str) -> Option<String> {
     v.and_then(|o| o.get(key)).and_then(HostValue::as_str).map(str::to_owned)
 }
 
+// HERDR 한국어 판: herdr-core 가 설정 · 역할 템플릿을 두는 폴더입니다.
+// 윈도우는 %APPDATA%\herdr-core(코어가 실제로 읽는 곳을 VM 에서 확인), 그 밖은 $XDG_CONFIG_HOME 이나 ~/.config 아래 herdr-core 입니다.
+fn core_config_dir() -> Option<PathBuf> {
+    if crate::wsl::active().is_some() {
+        return None;
+    }
+    if cfg!(windows) {
+        return std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("herdr-core"));
+    }
+    let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home().join(".config"));
+    Some(base.join("herdr-core"))
+}
+
+// HERDR 한국어 판: 이 기계에서 그 프로세스가 아직 살아 있는지입니다(남의 프로세스라 못 여는 것은 유닉스는 살아 있음, 윈도우는 아님).
+#[cfg(unix)]
+fn pid_alive(pid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pid) else { return false };
+    let sent = unsafe { libc::kill(pid, 0) } == 0;
+    sent || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(windows)]
+fn pid_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION};
+    // 기다릴 수 있는 권한(SYNCHRONIZE)과, 아직 끝나지 않아 기다림이 시간 초과로 끝난 값(WAIT_TIMEOUT)입니다.
+    // 종료 코드(259)로 보면 그 값으로 끝난 프로세스를 살아 있다고 볼 수 있어, 끝났는지를 직접 봅니다.
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const WAIT_TIMEOUT: u32 = 0x0000_0102;
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let running = WaitForSingleObject(handle, 0) == WAIT_TIMEOUT;
+        CloseHandle(handle);
+        running
+    }
+}
+
+// HERDR 한국어 판: exec · startProcess 의 env 옵션({ 이름: 값 })입니다. sh 의 `env 이름=값 명령` 대신 씁니다(윈도우에는 env 프로그램이 없음).
+pub(crate) fn opt_env(v: Option<&HostValue>) -> Result<Vec<(String, String)>, HostError> {
+    match v.and_then(|o| o.get("env")) {
+        None | Some(HostValue::Null) => Ok(Vec::new()),
+        Some(HostValue::Object(pairs)) => pairs
+            .iter()
+            .map(|(k, v)| match v {
+                HostValue::Str(s) if !k.is_empty() && !k.contains('=') => Ok((k.clone(), s.clone())),
+                _ => Err(HostError::new("env must map names to strings")),
+            })
+            .collect(),
+        Some(_) => Err(HostError::new("env must map names to strings")),
+    }
+}
+
 // HERDR 한국어 판: 0 이상의 정수 옵션입니다(readLines 의 count · bytes · maxLine · cut). 없거나 undefined 면 None 입니다.
 fn opt_count(v: Option<&HostValue>, key: &str) -> Result<Option<usize>, HostError> {
     match v.and_then(|o| o.get(key)) {
@@ -1141,6 +1196,11 @@ fn exec_output(bytes: &[u8], wsl_list: bool) -> String {
 }
 
 pub(crate) fn run_blocking(command: &str, args: &[String], cwd: Option<String>, limit: Duration) -> Result<(i32, String, String), String> {
+    run_blocking_env(command, args, cwd, limit, &[])
+}
+
+/// HERDR 한국어 판: run_blocking 에 환경 변수를 더합니다(mod 의 exec · env 옵션). WSL 안의 프로그램에는 env 인자로 넘깁니다.
+pub(crate) fn run_blocking_env(command: &str, args: &[String], cwd: Option<String>, limit: Duration, env: &[(String, String)]) -> Result<(i32, String, String), String> {
     use std::io::Read;
     let wsl_host = cfg!(windows) && (command.eq_ignore_ascii_case("wsl.exe") || command.eq_ignore_ascii_case("wsl"));
     // The core may have no `hc` link beside it (a Windows zip has only herdr-core.exe).
@@ -1149,7 +1209,7 @@ pub(crate) fn run_blocking(command: &str, args: &[String], cwd: Option<String>, 
         wsl_host_command(args, cwd.as_deref())?
     } else if crate::wsl::active().is_some() {
         let program = if command == "hc" { program } else { PathBuf::from(command) };
-        let mut c = crate::wsl::command(program, cwd.as_deref());
+        let mut c = crate::wsl::command_env(program, cwd.as_deref(), env);
         c.args(args);
         c
     } else {
@@ -1161,6 +1221,10 @@ pub(crate) fn run_blocking(command: &str, args: &[String], cwd: Option<String>, 
     // Only distro listings use wsl.exe's legacy UTF-16 output. Guest programs
     // return their own bytes, including legitimate UTF-8 NULs and CRLFs.
     let wsl_list = wsl_host && args.first().is_some_and(|a| a == "--list" || a == "-l");
+    // WSL 안의 프로그램은 위에서 env 인자로 받았습니다(호스트 변수는 WSL 로 넘어가지 않음).
+    if crate::wsl::active().is_none() || wsl_host {
+        cmd.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    }
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1370,12 +1434,13 @@ fn read_remote_with(
     Ok(Some(String::from_utf8_lossy(&out).into_owned()))
 }
 
-fn exec_future(command: String, args: Vec<String>, cwd: Option<String>, on: Option<String>, limit: Duration) -> impl std::future::Future<Output = Result<HostValue, HostError>> + Send {
+fn exec_future(command: String, args: Vec<String>, cwd: Option<String>, on: Option<String>, limit: Duration, env: Vec<(String, String)>) -> impl std::future::Future<Output = Result<HostValue, HostError>> + Send {
     let (tx, rx) = async_channel::bounded(1);
     let run = move || {
         let r = match on {
+            Some(_) if !env.is_empty() => Err("exec's env option works on this machine only".to_owned()),
             Some(m) => run_remote_with_limit(&m, &command, &args, cwd, limit).map(|(c, o, e)| (c, String::from_utf8_lossy(&o).into_owned(), String::from_utf8_lossy(&e).into_owned())),
-            None => run_blocking(&command, &args, cwd, limit),
+            None => run_blocking_env(&command, &args, cwd, limit, &env),
         };
         let _ = tx.send_blocking(r);
     };
@@ -1422,7 +1487,7 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
             if declared.is_some_and(|d| !d.exec) { return Err(undeclared("exec")); }
             let command = a.string(0)?.to_owned();
             if checking() { tracing::warn!("check: mod exec'd `{command}`; the child runs for real"); }
-            Ok(exec_future(command, strings(a.get(1)), opt_str(a.get(2), "cwd"), opt_str(a.get(2), "on"), exec_limit(a.get(2))?))
+            Ok(exec_future(command, strings(a.get(1)), opt_str(a.get(2), "cwd"), opt_str(a.get(2), "on"), exec_limit(a.get(2))?, opt_env(a.get(2))?))
         })
         .async_function("readTextFile", |a| {
             let path = a.string(0)?.to_owned();
@@ -1492,16 +1557,52 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
         .async_function("removeFile", move |a| {
             if declared.is_some_and(|d| !d.files) { return Err(undeclared("files")); }
             let path = a.string(0)?.to_owned();
+            let folder = matches!(a.get(1).and_then(|o| o.get("folder")), Some(HostValue::Bool(true)));
             if checking() { tracing::warn!("check: mod removed `{path}`; the removal is real"); }
+            let home = home();
             Ok(crate::mod_files::off_thread(
-                move || crate::mod_files::remove(&crate::wsl::host_path_if_active(Path::new(&path))?),
+                move || {
+                    let path = crate::wsl::host_path_if_active(Path::new(&path))?;
+                    if folder { crate::mod_files::remove_folder(&path, &crate::wsl::host_path_if_active(&home)?) } else { crate::mod_files::remove(&path) }
+                },
                 HostValue::Bool,
+            ))
+        })
+        .async_function("copyFile", move |a| {
+            if declared.is_some_and(|d| !d.files) { return Err(undeclared("files")); }
+            let (from, to) = (a.string(0)?.to_owned(), a.string(1)?.to_owned());
+            if checking() { tracing::warn!("check: mod copied to `{to}`; the copy is real"); }
+            Ok(crate::mod_files::off_thread(
+                move || crate::mod_files::copy(&crate::wsl::host_path_if_active(Path::new(&from))?, &crate::wsl::host_path_if_active(Path::new(&to))?),
+                |()| HostValue::Null,
+            ))
+        })
+        .async_function("linkPath", move |a| {
+            if declared.is_some_and(|d| !d.files) { return Err(undeclared("files")); }
+            let (target, link) = (a.string(0)?.to_owned(), a.string(1)?.to_owned());
+            if checking() { tracing::warn!("check: mod linked `{link}`; the link is real"); }
+            Ok(crate::mod_files::off_thread(
+                move || crate::mod_files::link(&crate::wsl::host_path_if_active(Path::new(&target))?, &crate::wsl::host_path_if_active(Path::new(&link))?),
+                |()| HostValue::Null,
+            ))
+        })
+        // HERDR 한국어 판: herdr-core 의 설정 폴더입니다(역할 템플릿 · config.toml). WSL 이면 null(그 안의 ~/.config/herdr-core).
+        .function("coreConfigDir", |_| Ok(core_config_dir().map_or(HostValue::Null, |p| p.to_string_lossy().into_owned().into())))
+        // HERDR 한국어 판: 이 기계에서 아직 살아 있는 프로세스 번호만 돌려줍니다(kill -0 · ps 대신).
+        .function("aliveProcesses", |a| {
+            let pids = a.get(0).and_then(HostValue::as_array).ok_or_else(|| HostError::new("aliveProcesses takes an array of process ids"))?;
+            Ok(HostValue::Array(
+                pids.iter()
+                    .filter_map(|p| match p { HostValue::Number(n) if n.fract() == 0.0 && *n > 0.0 && *n <= u32::MAX as f64 => Some(*n as u32), _ => None })
+                    .filter(|&pid| pid_alive(pid))
+                    .map(|pid| HostValue::Number(pid as f64))
+                    .collect(),
             ))
         })
         .async_function("hc", move |a| {
             if declared.is_some_and(|d| !d.exec) { return Err(undeclared("exec")); }
             if checking() { tracing::warn!("check: mod called hc; it runs for real"); }
-            Ok(exec_future("hc".into(), strings(a.get(0)), None, None, EXEC_LIMIT))
+            Ok(exec_future("hc".into(), strings(a.get(0)), None, None, EXEC_LIMIT, Vec::new()))
         })
         .function("checking", |_| Ok(HostValue::Bool(checking())))
         .function("home", |_| Ok(home().to_string_lossy().into_owned().into()))
@@ -1874,7 +1975,7 @@ pub struct Declared {
     pub exec: bool,
     /// fetch 같은 네트워크 접근.
     pub network: bool,
-    /// writeTextFile · appendTextFile · removeFile 로 아무 파일이나 씀(앱 홈 안의 자기 데이터는 늘 씀).
+    /// writeTextFile · appendTextFile · removeFile · copyFile · linkPath 로 아무 파일이나 씀(앱 홈 안의 자기 데이터는 늘 씀).
     pub files: bool,
     /// 클립보드 읽기 · 쓰기.
     pub clipboard: bool,
@@ -2402,13 +2503,17 @@ mod tests {
     #[cfg(unix)]
     #[gpui::test]
     async fn exec_returns_real_output_and_errors_under_the_test_scheduler(_cx: &mut gpui::TestAppContext) {
-        let result = exec_future("sh".into(), vec!["-c".into(), "printf out; printf err >&2; exit 7".into()], None, None, EXEC_LIMIT).await.unwrap();
+        let result = exec_future("sh".into(), vec!["-c".into(), "printf out; printf err >&2; exit 7".into()], None, None, EXEC_LIMIT, Vec::new()).await.unwrap();
         assert!(matches!(result.get("code"), Some(HostValue::Number(7.0))));
         assert!(matches!(result.get("stdout"), Some(HostValue::Str(s)) if s == "out"));
         assert!(matches!(result.get("stderr"), Some(HostValue::Str(s)) if s == "err"));
-        assert!(exec_future("herdr_test_missing_command_638".into(), vec![], None, None, EXEC_LIMIT).await.is_err());
-        let error = exec_future("sh".into(), vec!["-c".into(), "sleep 0.15; printf late".into()], None, None, Duration::from_millis(30)).await.unwrap_err();
+        assert!(exec_future("herdr_test_missing_command_638".into(), vec![], None, None, EXEC_LIMIT, Vec::new()).await.is_err());
+        let error = exec_future("sh".into(), vec!["-c".into(), "sleep 0.15; printf late".into()], None, None, Duration::from_millis(30), Vec::new()).await.unwrap_err();
         assert!(error.to_string().contains("0.03 s"), "{error}");
+        // HERDR 한국어 판: env 옵션은 그 프로그램에만 환경 변수를 더합니다.
+        let env = vec![("HERDR_ENV_TEST".to_owned(), "값 1".to_owned())];
+        let result = exec_future("sh".into(), vec!["-c".into(), "printf %s \"$HERDR_ENV_TEST\"".into()], None, None, EXEC_LIMIT, env).await.unwrap();
+        assert!(matches!(result.get("stdout"), Some(HostValue::Str(s)) if s == "값 1"));
     }
 
     #[test]
@@ -2561,6 +2666,16 @@ mod tests {
         assert!(hidden.is_empty());
         COMMANDS.with_borrow_mut(Vec::clear);
         set_shown_copies(Default::default());
+    }
+
+    // HERDR 한국어 판: aliveProcesses 는 이 프로세스를 살아 있다고, 끝난 자식은 아니라고 봅니다.
+    #[test]
+    fn alive_processes_sees_this_one_and_not_a_finished_child() {
+        assert!(pid_alive(std::process::id()));
+        let mut child = if cfg!(windows) { std::process::Command::new("cmd").args(["/c", "exit"]).spawn() } else { std::process::Command::new("true").spawn() }.unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        assert!(!pid_alive(pid));
     }
 
     #[cfg(unix)]

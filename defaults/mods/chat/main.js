@@ -4,7 +4,7 @@
 // 이 파일은 항목을 그립니다. 탭을 닫으면 중계를 끝내고, 앱을 끄면 중계를 두었다가 다시 켤 때 다시 붙습니다.
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle, InputState, Input, NumberInput } from "gpui-base";
-import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, droppedFiles, commands, translate } from "herdr";
+import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, droppedFiles, commands, translate, listDir } from "herdr";
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { Gemini } from "./gemini.js";
@@ -516,7 +516,8 @@ export default class Chat extends View {
         (this.deferredUsers ??= []).push(...late);
       }
     }
-    if (stats && typeof stats === "object") this.logTurn(stats);
+    // HERDR 한국어 판: 어댑터가 턴을 시작하지 못했다고 알린 오류(started: false)는 모델의 실패가 아니라 턴 기록에 남기지 않습니다.
+    if (stats && typeof stats === "object" && stats.started !== false) this.logTurn(stats);
     this.turn = null;
     // 턴 안에서 돈 작업(하위 에이전트 등)은 턴과 함께 끝납니다. 백그라운드 작업만 남깁니다.
     this.tasks = this.tasks.filter(x => x.background);
@@ -873,18 +874,16 @@ export default class Chat extends View {
       .map(c => ({ label: `${c.prefix}${c.name}${c.hint ? ` ${c.hint}` : ""}`, detail: c.description, insert: `${c.prefix}${c.name}` }));
   }
 
-  // 대화 폴더의 파일 · 폴더입니다(git 이 추적하는 파일과 무시되지 않은 새 파일, git 이 아니면 find). 1분 동안 기억합니다.
+  // 대화 폴더의 파일 · 폴더입니다(git 이 추적하는 파일과 무시되지 않은 새 파일, git 이 아니면 폴더를 훑음). 1분 동안 기억합니다.
+  // git 은 sh 없이 바로 부르고, 폴더는 앱의 listDir 로 훑어 macOS · 윈도우가 같습니다.
   fileItems(query, cx) {
     const cache = this.fileIndex;
     if ((!cache || cache.folder !== this.folder || Date.now() - cache.at > 60000) && !this.fileIndexing) {
       this.fileIndexing = true;
       cx.spawn(async cx => {
-        const git = await exec("sh", ["-c", "git ls-files -co --exclude-standard 2>/dev/null | head -20000"], { cwd: this.folder }).catch(() => null);
-        let list = (git?.stdout ?? "").split("\n").filter(Boolean);
-        if (!list.length) {
-          const found = await exec("sh", ["-c", "find . -type f -not -path '*/.git/*' -not -path '*/node_modules/*' 2>/dev/null | sed 's|^\\./||' | head -20000"], { cwd: this.folder }).catch(() => null);
-          list = (found?.stdout ?? "").split("\n").filter(Boolean);
-        }
+        const git = await exec("git", ["ls-files", "-co", "--exclude-standard"], { cwd: this.folder }).catch(() => null);
+        let list = git?.code === 0 ? git.stdout.split("\n").filter(Boolean).slice(0, 20000) : [];
+        if (!list.length) list = await walkFiles(this.folder, 20000);
         const dirs = new Set();
         for (const p of list) {
           const parts = p.split("/");
@@ -1973,4 +1972,20 @@ function fileChip(t, id, file, remove) {
 // 지금 초점이 있는 대화 창입니다. 탭을 새로 열거나 입력할 때는 이 탭의 창입니다.
 function mine() {
   return panes().find(x => x.focused && x.mod === "chat");
+}
+
+// HERDR 한국어 판: 폴더 아래 파일을 가까운 것부터 limit 개까지 찾습니다(find 대신 앱의 listDir).
+// .git · node_modules 와 링크된 폴더는 들어가지 않고(find 처럼), 훑는 폴더 수도 5000 개까지입니다.
+async function walkFiles(root, limit) {
+  const out = [], queue = [""];
+  for (let seen = 0; queue.length && out.length < limit && seen < 5000; seen++) {
+    const rel = queue.shift();
+    for (const e of (await listDir(rel ? `${root}/${rel}` : root).catch(() => null)) ?? []) {
+      const path = rel ? `${rel}/${e.name}` : e.name;
+      if (!e.dir) {
+        if (out.length < limit) out.push(path);
+      } else if (!e.link && e.name !== ".git" && e.name !== "node_modules") queue.push(path);
+    }
+  }
+  return out;
 }

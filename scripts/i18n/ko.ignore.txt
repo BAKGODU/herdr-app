@@ -542,3 +542,10 @@ MR
 {}\herdr-chat-host.exe
 # 대화 탭이 Claude 기록 파일에서 기록 줄만 고르는 머리(defaults/mods/chat/claude.js 의 readLines)입니다. 화면 글자가 아닙니다
 {"parentUuid
+# 대화 탭이 git · codex app-server · Codex 상태 DB 에 넘기는 인자입니다(defaults/mods/chat/checkpoints.js · sessions.js). 화면 글자가 아닙니다
+herdr checkpoint
+{}^{tree}
+select id from threads where is_pinned = 1;
+threadSection/list
+# 대화 탭이 에이전트에게 붙이는 맡긴 결과 예시(defaults/mods/chat/roster.js)입니다. 화면에 나오지 않습니다
+- 회사는 claude · codex · gemini 로 적습니다. 예: `2026-12-18 | codex/gpt-6.2-sol/medium | 추론 · 판단 | diff 검토 | 받아들임 | 찾은 문제가 맞음`

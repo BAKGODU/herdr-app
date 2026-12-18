@@ -2,7 +2,7 @@
 // 한 줄에 JSON-RPC 2.0 한 건입니다. 진행은 session/update 알림이고, 턴의 끝은 session/prompt 요청의 답(stopReason · usage)입니다.
 // 승인은 에이전트가 보내는 session/request_permission 요청에, 고른 선택지의 optionId 로 답합니다.
 // gemini 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
-import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, setShared } from "herdr";
+import { startProcess, writeProcess, readProcess, processErrors, stopProcess, knownAgents, setShared } from "herdr";
 import { fence, relative, firstLine, diff, looksLimited } from "./common.js";
 import { launch, connect, end, moving } from "./relay.js";
 import { hcGuide, GEMINI_MODELS } from "./roster.js";
@@ -67,8 +67,9 @@ export class Gemini {
   async start(cx, session = null) {
     this.end();
     const token = this.token = {};
-    // 중계는 프로그램을 못 찾으면 까닭을 남기지 않고 끝나므로, 띄우기 전에 PATH 에 있는지 봅니다(sh 가 없으면 보지 않음).
-    const found = await exec("sh", ["-c", "command -v gemini"]).then(r => r.code === 0, () => true);
+    // 중계는 프로그램을 못 찾으면 까닭을 남기지 않고 끝나므로, 띄우기 전에 설치됐는지 봅니다.
+    // 앱의 knownAgents 가 macOS 는 로그인 셸, 윈도우는 코어의 PowerShell 로 PATH 를 찾습니다(못 물으면 띄워 봄).
+    const found = await knownAgents({}).then(list => list.some(a => a.run?.[0] === "gemini" && a.installed), () => true);
     if (token !== this.token) return;
     if (!found) {
       this.ui.notice("Gemini CLI is not installed. Install it, run gemini once in a terminal to sign in, then open a new chat.", "error");
@@ -318,7 +319,8 @@ export class Gemini {
       if (this.pid === null) await this.start(cx, this.session);
       await this.ready;
       if (!this.session) await this.open(null);
-      if (!this.session) return this.ui.done({ end: "error" });
+      // HERDR 한국어 판: 세션을 열지 못해 턴을 시작하지 못했습니다(턴 기록에는 남기지 않음).
+      if (!this.session) return this.ui.done({ end: "error", started: false });
       prompt.push(...this.guide());
       if (this.turning) {
         this.queue.push(prompt);

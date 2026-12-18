@@ -165,7 +165,7 @@ export class SessionPanel {
       const vs = await vscodeClaude(folder);
       const [claude, codex] = await Promise.all([
         claudeSessions(folder, vs.groups.flatMap(g => g.sessionIds ?? [])).catch(() => []),
-        codexSessions(folder).catch(() => ({ threads: [], sections: [] })),
+        codexSessions(folder, 60, cx).catch(() => ({ threads: [], sections: [] })),
       ]);
       this.claude = { vs, list: claude };
       this.codex = codex;

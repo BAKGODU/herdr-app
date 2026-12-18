@@ -10,15 +10,16 @@ export interface ExecResult {
 /** Runs a program with the user's real environment (HOME, PATH, auth). 8 MiB output.
  *  `timeout`: milliseconds, defaults to 30,000, capped at 600,000 (10 minutes).
  *  `on`: on that machine (a space's `machine`) through herdr-core, its home by default.
+ *  `env`: extra environment variables for that program (this machine only; inside WSL, passed to the guest program).
  *  Rejects when it can't start (not installed, no such folder, the machine is unreachable). */
-export function exec(command: string, args?: string[], options?: { cwd?: string; on?: string | null; timeout?: number }): Promise<ExecResult>;
+export function exec(command: string, args?: string[], options?: { cwd?: string; on?: string | null; timeout?: number; env?: Record<string, string> }): Promise<ExecResult>;
 
 /** Starts a program that stays running and talks in lines, on this computer only
  *  (`claude -p --input-format stream-json`, `codex app-server`). Returns its id.
  *  It runs with the user's environment, in `cwd` (default: home), in its own process
  *  group: stopProcess, or this mod going away, closes its stdin and, if it is still
- *  running after 2 s, ends it and its children. Throws when it can't start. */
-export function startProcess(command: string, args?: string[], options?: { cwd?: string }): number;
+ *  running after 2 s, ends it and its children. `env` adds environment variables. Throws when it can't start. */
+export function startProcess(command: string, args?: string[], options?: { cwd?: string; env?: Record<string, string> }): number;
 /** Connects to a Unix socket that talks in lines (a chat relay, `herdr-app chat-host`), on this
  *  computer only. Returns an id for writeProcess, readProcess and stopProcess (which closes it).
  *  Throws when nothing listens there. */
@@ -51,8 +52,9 @@ export function readTextFile(path: string, options?: { on?: string | null }): Pr
 /** Writes UTF-8 text only if it still matches expected (null creates a new file).
  * Rejects on a stale snapshot; existing files are replaced atomically. */
 export function writeTextFile(path: string, text: string, expected: string | null): Promise<null>;
-/** A folder's entries here (links followed; at most 100000), or null if absent: `modified` is ms since the epoch. */
-export function listDir(path: string): Promise<{ name: string; dir: boolean; size: number; modified: number }[] | null>;
+/** A folder's entries here (links followed; at most 100000), or null if absent: `modified` is ms since the epoch,
+ *  `link` is true for a symlink (or a Windows junction). */
+export function listDir(path: string): Promise<{ name: string; dir: boolean; link: boolean; size: number; modified: number }[] | null>;
 /** Picks lines of a file here without loading it whole, or null if absent (`count: 0` only checks it exists).
  *  `from: "end"` keeps the last `count`, reading back from the end; `bytes` reads only that many bytes from
  *  that end (a cut line there is dropped); otherwise the whole file is streamed. `prefix` and `contains` (any of)
@@ -61,8 +63,21 @@ export function listDir(path: string): Promise<{ name: string; dir: boolean; siz
 export function readLines(path: string, options?: { from?: "start" | "end"; count?: number; bytes?: number; prefix?: string; contains?: string[]; maxLine?: number; cut?: number }): Promise<string[] | null>;
 /** Appends UTF-8 text here in one write (up to 1 MiB), creating the file and its folders. */
 export function appendTextFile(path: string, text: string): Promise<null>;
-/** Removes a file here: true if it was removed, false if it was absent. Rejects on folders. */
-export function removeFile(path: string): Promise<boolean>;
+/** Removes a file here: true if it was removed, false if it was absent. Rejects on folders unless
+ *  `folder: true`, which removes a real folder (absolute path, not a link) and everything in it: links
+ *  inside are removed, not followed; it rejects the home folder or one above it, however the path is spelled. */
+export function removeFile(path: string, options?: { folder?: boolean }): Promise<boolean>;
+/** Copies a file here (binary too), creating folders and replacing what was there. */
+export function copyFile(from: string, to: string): Promise<null>;
+/** Makes `link` point at `target` here: a symlink on macOS and Linux; on Windows a junction for a
+ *  folder (no admin needed) and a symlink for a file (needs Developer Mode, else it rejects).
+ *  Rejects if `link` exists, or on Windows if a path has % or !. */
+export function linkPath(target: string, link: string): Promise<null>;
+/** The given process ids that are still running here. */
+export function aliveProcesses(pids: number[]): number[];
+/** herdr-core's settings folder here (templates, config.toml): `%APPDATA%\herdr-core` on Windows,
+ *  `$XDG_CONFIG_HOME/herdr-core` or `~/.config/herdr-core` elsewhere; null inside WSL (use `~/.config/herdr-core` there). */
+export function coreConfigDir(): string | null;
 
 /** The agents people can start from a menu (entries with `run` in programs.json), most picked
  *  first, and whether each is installed: asked of the shell agents start in (on another machine,

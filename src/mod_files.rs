@@ -157,8 +157,8 @@ pub fn write_text(
 // HERDR 한국어 판: mod 가 sh · OS 도구 없이 macOS · 윈도우에서 같은 코드로 파일을 다루는 기능입니다
 // (listDir · readLines · appendTextFile · removeFile). 모두 이 기계의 파일만 다룹니다.
 
-/// 폴더 안 항목입니다: 이름 · 폴더인지 · 크기(바이트) · 고친 시각(ms). 폴더가 없으면 None 입니다.
-/// 링크는 가리키는 것의 정보를 씁니다(끊긴 링크는 링크 자체).
+/// 폴더 안 항목입니다: 이름 · 폴더인지 · 링크인지 · 크기(바이트) · 고친 시각(ms). 폴더가 없으면 None 입니다.
+/// 링크는 가리키는 것의 정보를 씁니다(끊긴 링크는 링크 자체). 윈도우의 정션도 링크입니다.
 pub fn list_dir(path: &Path) -> Result<Option<Vec<serde_json::Value>>, String> {
     let entries = match std::fs::read_dir(path) {
         Ok(entries) => entries,
@@ -176,6 +176,7 @@ pub fn list_dir(path: &Path) -> Result<Option<Vec<serde_json::Value>>, String> {
         out.push(serde_json::json!({
             "name": entry.file_name().to_string_lossy(),
             "dir": meta.is_dir(),
+            "link": entry.file_type().is_ok_and(|t| t.is_symlink()),
             "size": meta.len(),
             "modified": modified,
         }));
@@ -362,6 +363,115 @@ pub fn remove(path: &Path) -> Result<bool, String> {
     }
 }
 
+/// 폴더를 안의 것과 함께 지웁니다(안의 링크는 따라가지 않고 링크만 지움). 지웠으면 true, 없었으면 false 입니다.
+/// 절대 경로의 진짜 폴더만 받고(링크는 거절), 실제 경로로 풀어 home 이나 그 위 폴더면 거절합니다(.. · 대소문자 · 링크로 돌아가도).
+pub fn remove_folder(path: &Path, home: &Path) -> Result<bool, String> {
+    // 상대 경로(. · foo)는 받지 않습니다. 윈도우의 \foo 처럼 드라이브 없이 루트에서 시작하는 경로는 아래에서 실제 경로로 풀어 견줍니다.
+    if !path.has_root() {
+        return Err("Removing a folder needs an absolute path".into());
+    }
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.to_string()),
+        Ok(m) if m.file_type().is_symlink() || !m.is_dir() => return Err("Not a folder".into()),
+        Ok(_) => {}
+    }
+    let real = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+    let home = canonical_lenient(home);
+    // macOS · 윈도우 파일 시스템은 대소문자를 가리지 않아, 작은 글자로 맞춰 견줍니다.
+    let fold = |p: &Path| if cfg!(target_os = "linux") { p.to_string_lossy().into_owned() } else { p.to_string_lossy().to_lowercase() };
+    if Path::new(&fold(&home)).starts_with(fold(&real)) || real.parent().is_none() {
+        return Err("Refusing to remove the home folder or one above it".into());
+    }
+    std::fs::remove_dir_all(&real).map(|()| true).map_err(|e| e.to_string())
+}
+
+/// 파일을 복사합니다(없는 폴더는 만듦, 있던 파일은 덮어씀). 이진 파일도 그대로 옮깁니다.
+pub fn copy(from: &Path, to: &Path) -> Result<(), String> {
+    let _guard = WRITES.lock().map_err(|e| e.to_string())?;
+    if !std::fs::metadata(from).map_err(|e| e.to_string())?.is_file() {
+        return Err("Not a regular file".into());
+    }
+    // 같은 파일(하드 링크 포함)로 복사하면 대상을 비우면서 원본도 사라집니다.
+    if let (Ok(a), Ok(b)) = (std::fs::canonicalize(from), std::fs::canonicalize(to))
+        && (a == b || same_file(&a, &b))
+    {
+        return Err("Copying a file onto itself".into());
+    }
+    std::fs::create_dir_all(to.parent().ok_or("File needs a parent directory")?).map_err(|e| e.to_string())?;
+    std::fs::copy(from, to).map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// 있는 데까지 실제 경로로 풀고 나머지 이름을 붙입니다(아직 없는 home 도 /tmp → /private/tmp 같은 링크를 풀어 견주게).
+fn canonical_lenient(path: &Path) -> std::path::PathBuf {
+    let (mut cur, mut rest) = (path.to_path_buf(), Vec::new());
+    loop {
+        if let Ok(mut real) = std::fs::canonicalize(&cur) {
+            real.extend(rest.iter().rev());
+            return real;
+        }
+        match (cur.file_name().map(|n| n.to_owned()), cur.parent().map(Path::to_path_buf)) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                cur = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+/// 두 경로가 같은 파일인지입니다(하드 링크). 유닉스는 장치 · inode 로 보고, 윈도우는 canonicalize 결과로만 봅니다.
+fn same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        matches!((std::fs::metadata(a), std::fs::metadata(b)), (Ok(x), Ok(y)) if x.dev() == y.dev() && x.ino() == y.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        a == b
+    }
+}
+
+/// link 에 target 을 가리키는 링크를 만듭니다(없는 폴더는 만듦, 이미 있으면 거절).
+/// macOS · 리눅스는 심볼릭 링크, 윈도우는 폴더면 정션(관리자 권한 없이 됨), 파일이면 심볼릭 링크입니다.
+/// 윈도우에서 파일 심볼릭 링크는 개발자 모드 · 관리자 권한이 있어야 해, 없으면 거절합니다(하드 링크는 이름 바꿔 쓰기에 조용히 끊겨 쓰지 않음).
+pub fn link(target: &Path, link: &Path) -> Result<(), String> {
+    if std::fs::symlink_metadata(link).is_ok() {
+        return Err("Something is already there".into());
+    }
+    std::fs::create_dir_all(link.parent().ok_or("Link needs a parent directory")?).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).map_err(|e| e.to_string())
+    }
+    #[cfg(windows)]
+    {
+        // 심볼릭 링크 대상에 / 가 섞이면 윈도우가 따라가지 못해, 경로를 \ 로 맞춥니다(mod 는 / 로 이어 씀).
+        let native = |p: &Path| std::path::PathBuf::from(p.to_string_lossy().replace('/', "\\"));
+        let (target, link) = (native(target), native(link));
+        if std::fs::metadata(&target).map_err(|e| e.to_string())?.is_dir() {
+            use std::os::windows::process::CommandExt;
+            // cmd 는 큰따옴표 안에서도 %이름% · !이름! 을 펼쳐, 그런 글자가 든 경로는 거절합니다(윈도우 경로에 큰따옴표는 없음).
+            if [&target, &link].iter().any(|p| p.to_string_lossy().contains(['%', '!'])) {
+                return Err("Cannot link a path with % or !".into());
+            }
+            // 창 프로그램이 콘솔 창을 띄우지 않게 spawn::command 로 부르고, 오류 글은 UTF-8 로 받습니다.
+            let out = crate::spawn::command("cmd")
+                .raw_arg(format!("/d /v:off /c chcp 65001 >nul & mklink /J \"{}\" \"{}\"", link.display(), target.display()))
+                .output()
+                .map_err(|e| e.to_string())?;
+            if out.status.success() {
+                Ok(())
+            } else {
+                Err(format!("mklink: {} {}", String::from_utf8_lossy(&out.stdout).trim(), String::from_utf8_lossy(&out.stderr).trim()).trim().to_owned())
+            }
+        } else {
+            std::os::windows::fs::symlink_file(&target, &link).map_err(|e| format!("Linking a file needs Developer Mode on Windows: {e}"))
+        }
+    }
+}
+
 /// 화면 스레드 밖에서 돌리고 결과를 HostValue 로 돌려줍니다.
 pub fn off_thread<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
@@ -447,6 +557,33 @@ mod tests {
         assert_eq!(list_dir(&root.join("none")).unwrap(), None);
         assert!(list_dir(&log).is_err());
         assert!(remove(&root.join("deep")).is_err());
+        // 복사 · 링크(폴더 · 파일) · 폴더 지우기.
+        copy(&log, &root.join("copy/log.jsonl")).unwrap();
+        assert_eq!(std::fs::read(root.join("copy/log.jsonl")).unwrap(), std::fs::read(&log).unwrap());
+        link(&root.join("deep"), &root.join("links/deep")).unwrap();
+        assert_eq!(list_dir(&root.join("links/deep")).unwrap().unwrap()[0]["name"], "log.jsonl");
+        let links = list_dir(&root.join("links")).unwrap().unwrap();
+        assert_eq!((links[0]["dir"].clone(), links[0]["link"].clone()), (serde_json::json!(true), serde_json::json!(true)));
+        assert_eq!(list_dir(&root).unwrap().unwrap().iter().find(|e| e["name"] == "deep").unwrap()["link"], false);
+        link(&log, &root.join("links/log.jsonl")).unwrap();
+        assert_eq!(read_lines(&root.join("links/log.jsonl"), &LineOptions::default()).unwrap().unwrap().len(), 5);
+        assert!(link(&log, &root.join("links/log.jsonl")).is_err());
+        // 링크가 든 폴더를 지워도 링크가 가리키던 것은 남습니다. home 과 그 위는 거절합니다.
+        assert!(remove_folder(&root.join("links"), &root.join("home")).unwrap());
+        assert!(!remove_folder(&root.join("links"), &root.join("home")).unwrap());
+        assert!(std::fs::metadata(&log).is_ok());
+        assert!(remove_folder(&root, &root.join("home")).is_err());
+        assert!(remove_folder(&log, &root.join("home")).is_err());
+        // .. · 대소문자로 돌아가도 home 위는 거절하고, 상대 경로와 링크 폴더는 받지 않습니다.
+        std::fs::create_dir_all(root.join("home/inner")).unwrap();
+        assert!(remove_folder(&root.join("home/inner/.."), &root.join("home")).is_err());
+        if !cfg!(target_os = "linux") {
+            assert!(remove_folder(Path::new(&root.join("HOME").to_string_lossy().into_owned()), &root.join("home")).is_err());
+        }
+        assert!(remove_folder(Path::new("relative-folder"), &root.join("home")).is_err());
+        link(&root.join("home"), &root.join("home-link")).unwrap();
+        assert!(remove_folder(&root.join("home-link"), &root.join("other")).is_err());
+        assert!(copy(&log, &log).is_err());
         assert!(remove(&log).unwrap());
         assert_eq!(list_dir(&root.join("deep")).unwrap().unwrap().len(), 0);
         std::fs::remove_dir_all(root).unwrap();

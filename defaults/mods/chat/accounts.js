@@ -3,7 +3,7 @@
 // Codex: ~/.codex 하나를 그대로 쓰고 로그인 파일(auth.json)만 바꿔 끼웁니다. 상태 DB(SQLite)를 계정끼리 나누면 기록이 어긋나기 때문입니다.
 //   로그인은 그 계정 폴더를 CODEX_HOME 으로 잠깐 써서 하고, 바꿀 때 지금 auth.json 을 지금 계정 쪽에 되돌려 둔 뒤 새 계정 것을 넣습니다.
 // 기본 계정(null)은 원래 폴더 · 로그인 그대로입니다.
-import { appHome, exec, home, shared, setShared, window } from "herdr";
+import { appHome, copyFile, home, linkPath, listDir, readLines, readTextFile, removeFile, shared, setShared, writeTextFile } from "herdr";
 
 // 추가한 계정: { claude: [{ id }], codex: [{ id }] }. 지금 계정: { claude: id | null, codex: id | null }.
 const SAVED = "chat.accounts.saved";
@@ -38,20 +38,38 @@ export function withAccount(kind, argv, id = activeAccount(kind)) {
   return id ? ["env", `${VAR[kind]}=${accountDir(kind, id)}`, ...argv] : argv;
 }
 
+// HERDR 한국어 판: 계정 앞머리(["env", "이름=값", …])를 떼어 startProcess · exec 의 env 옵션으로 넘길 꼴로 바꿉니다(윈도우에는 env 프로그램이 없음).
+export function splitEnv(argv) {
+  const env = {};
+  let i = argv[0] === "env" ? 1 : 0;
+  for (; i > 0 && i < argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[i]); i++) {
+    const at = argv[i].indexOf("=");
+    env[argv[i].slice(0, at)] = argv[i].slice(at + 1);
+  }
+  return { command: argv[i], args: argv.slice(i + 1), env };
+}
+
+// 그 파일이 있는지입니다(readLines 의 count 0).
+const exists = path => readLines(path, { count: 0 }).then(Boolean, () => false);
+
 // 지금 계정을 바꿉니다. Codex 는 로그인 파일을 바꿔 끼웁니다(지금 것은 지금 계정 쪽에 되돌려 둠, 기본 계정은 accounts/codex/default).
+// 앱의 파일 기능으로 하므로 sh 없이 macOS · 윈도우가 같습니다. 맡겨 두는 사본은 copyFile 로 권한(0600)째 옮기고,
+// ~/.codex/auth.json 은 writeTextFile 로 임시 파일에 쓴 뒤 바꿔(권한 유지) 도는 Codex 가 반쪽 파일을 읽지 않게 합니다.
 export async function activate(kind, id) {
   if ((activeAccount(kind) ?? null) === (id ?? null)) return;
   if (kind === "codex") {
     const store = x => `${appHome()}/accounts/codex/${x ?? "default"}`;
-    const script = [
-      'set -e',
-      'mkdir -p "$2"',
-      '[ -f "$HOME/.codex/auth.json" ] && cp -p "$HOME/.codex/auth.json" "$2/auth.json"',
-      '[ -f "$3/auth.json" ] || { echo "no login in $3" >&2; exit 2; }',
-      'cp -p "$3/auth.json" "$HOME/.codex/auth.json.herdr-new" && mv -f "$HOME/.codex/auth.json.herdr-new" "$HOME/.codex/auth.json"',
-    ].join("\n");
-    const r = await exec("sh", ["-c", script, "sh", "", store(activeAccount("codex")), store(id)], { timeout: 20000 });
-    if (r.code !== 0) throw new Error((r.stderr || "could not switch the Codex login").trim());
+    const auth = `${home()}/.codex/auth.json`, next = `${store(id)}/auth.json`;
+    if (!(await exists(next))) throw new Error(`no login in ${store(id)}`);
+    // 맡겨 둘 사본을 만든 뒤 다시 읽어, 그사이 Codex 가 토큰을 새로 고쳤으면 처음부터 다시 합니다.
+    for (let i = 0; ; i++) {
+      if (i === 3) throw new Error("The Codex login changed while switching accounts. Try again.");
+      const now = await readTextFile(auth).catch(() => null);
+      if (now !== null) await copyFile(auth, `${store(activeAccount("codex"))}/auth.json`);
+      if ((await readTextFile(auth).catch(() => null)) !== now) continue;
+      const done = now === null ? copyFile(next, auth) : writeTextFile(auth, await readTextFile(next), now);
+      if (await done.then(() => true, () => false)) break;
+    }
   }
   setShared(ACTIVE, { ...(shared(ACTIVE) ?? {}), [kind]: id });
 }
@@ -60,19 +78,21 @@ export const autoSwitch = () => shared(AUTO) !== false;
 export const setAutoSwitch = on => setShared(AUTO, Boolean(on));
 
 // 계정 폴더를 만들고 기본 폴더의 기록 · 설정을 링크합니다. Claude 는 전역 설정 파일(.claude.json)을 복사해 둡니다(로그인하면 그 계정으로 바뀜).
+// 앱의 linkPath 가 macOS 는 심볼릭 링크, 윈도우는 폴더면 정션 · 파일이면 심볼릭(안 되면 하드) 링크를 만들어 sh 없이 같습니다.
 export async function createAccount(kind) {
-  // 윈도우의 Git sh 는 ln -s 가 링크 대신 복사를 해서, 기록 · 설정을 같이 쓸 수 없습니다.
-  if (window()?.platform === "windows") throw new Error("Adding accounts is not supported on Windows yet");
   const id = `a${Date.now().toString(36)}`;
-  const dir = accountDir(kind, id);
-  const script = [
-    'mkdir -p "$1" || exit 1',
-    'for n in $3; do [ -e "$2/$n" ] && [ ! -e "$1/$n" ] && ln -s "$2/$n" "$1/$n"; done',
-    '[ "$4" = claude ] && [ -f "$HOME/.claude.json" ] && [ ! -e "$1/.claude.json" ] && cp "$HOME/.claude.json" "$1/.claude.json"',
-    "exit 0",
-  ].join("\n");
-  const r = await exec("sh", ["-c", script, "sh", dir, `${home()}/${BASE[kind]}`, SHARE[kind].join(" "), kind], { timeout: 20000 });
-  if (r.code !== 0) throw new Error((r.stderr || "could not make the account folder").trim());
+  const dir = accountDir(kind, id), base = `${home()}/${BASE[kind]}`;
+  // 계정 폴더를 만듭니다(로그인이 그 폴더를 씀).
+  await writeTextFile(`${dir}/.herdr-account`, `${kind} ${id}\n`, null);
+  const have = new Map(((await listDir(base).catch(() => null)) ?? []).map(e => [e.name, e]));
+  const there = new Set(((await listDir(dir).catch(() => null)) ?? []).map(e => e.name));
+  // 링크 하나가 안 돼도 계정은 만듭니다(예전 ln 처럼). 윈도우에서 개발자 모드가 아니면 파일은 링크가 안 돼 복사합니다(계정마다 따로 바뀜).
+  for (const name of SHARE[kind].filter(n => have.has(n) && !there.has(n))) {
+    await linkPath(`${base}/${name}`, `${dir}/${name}`).catch(() => (have.get(name).dir ? null : copyFile(`${base}/${name}`, `${dir}/${name}`).catch(() => null)));
+  }
+  if (kind === "claude" && (await exists(`${home()}/.claude.json`)) && !(await exists(`${dir}/.claude.json`))) {
+    await copyFile(`${home()}/.claude.json`, `${dir}/.claude.json`);
+  }
   return id;
 }
 
@@ -90,7 +110,7 @@ export async function removeAccount(kind, id) {
   all[kind] = (all[kind] ?? []).filter(a => a.id !== id);
   setShared(SAVED, all);
   const dir = accountDir(kind, id);
-  if (dir.startsWith(`${appHome()}/accounts/`)) await exec("rm", ["-rf", "--", dir], { timeout: 20000 }).catch(() => {});
+  if (dir.startsWith(`${appHome()}/accounts/`)) await removeFile(dir, { folder: true }).catch(() => {});
 }
 
 // 한도에 걸렸을 때 옮겨 갈 다음 계정입니다(기본 계정 → 추가한 순서로 돌아감). 다른 계정이 없으면 undefined 입니다.

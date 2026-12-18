@@ -15,8 +15,11 @@ const AXIS = { agent: "Agent coding", code: "Code writing", image: "Image unders
 const TIER = { heavy: "Top tier", medium: "Standard tier", light: "Light tier", lightest: "Mini tier" };
 const TIER_JOB = { heavy: "Hard calls", medium: "Everyday work", light: "Repetitive work", lightest: "Quick lookups" };
 // 칸의 판정 상태입니다(turnlog.js 의 rank). 기록으로 고른 칸은 그 축 기록인지 등급 전체 기록인지 나눕니다(왼쪽 메뉴 모델 탭과 같은 글자).
-const STATE = { explore: "Exploring", check: "Checking 2nd", pinned: "Pinned", only: "Only candidate" };
+const STATE = { explore: "Exploring", refill: "Refilling records", check: "Checking others", pinned: "Chosen by you", only: "Only candidate" };
 const stateOf = tier => (tier.state === "mine" ? (tier.basis === "axis" ? "By this axis" : "By the whole tier") : STATE[tier.state] ?? tier.state);
+// HERDR 한국어 판: 다시 쌓기를 누른 모델입니다(왼쪽 메뉴 모델 탭과 같은 값, mods/chat/roster.js 의 MODEL_RESET).
+const RESET = "chat.model-reset";
+const day = ms => { const d = new Date(ms); return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 // 등급 탐색을 마치는 모델별 맡긴 결과 수입니다. 순위 값의 explore.per(mods/chat/turnlog.js 의 EXPLORE_DELEGATIONS)를 쓰고, 없으면 10입니다.
 const perOf = auto => auto?.explore?.per ?? 10;
 
@@ -41,20 +44,23 @@ export const modelsPage = {
     }
     const { need = 0, got = 0, settled = 0, total = 0 } = auto.explore ?? {};
     const summary = this.group(t, "Model priority", [
-      this.row(t, "Exploration", "Each model gets 10 delegated results per tier, on any axis. Then each axis picks the model whose results were accepted most, using that axis's records once every model has 5 there and the whole tier's records until then. Every tenth goes to the runner-up.",
+      this.row(t, "Exploration", "Each model gets 10 delegated results per tier, on any axis. Then each axis picks the model whose results were accepted most, using that axis's records once every model has 5 there and the whole tier's records until then. A model with fewer than 5 results in the last 90 days gets the next ones, and every tenth goes to the others in turn.",
         h_flex().gap(10).items_center().child(this.meter(t, need ? got / need : 1, 140)).child(this.figure(t, pct(need ? got / need : 1)))),
       this.row(t, "Explored tiers", null, this.figure(t, `${settled}/${total}`)),
       this.row(t, "Your records", auto.since ? `Since ${auto.since}` : "None yet",
         h_flex().gap(6).text_size(12).text_color(t.muted).child(div().child(`${auto.turns} turns`)).child(div().child(`${auto.delegations} delegated`))),
       auto.unlogged ? this.row(t, "Results not logged", "Delegations (hc run or the Agent tool) seen in turns without a logged result. Agents are reminded through the ranking file.",
         this.figure(t, String(auto.unlogged))) : null,
+      auto.unparsed ? this.row(t, "Unreadable result lines", "Lines in the delegation results log that don't follow its format. Agents are reminded through the ranking file.",
+        this.figure(t, String(auto.unparsed))) : null,
       auto.unknown?.length ? this.row(t, "Not ranked", "Listed by the CLI but missing from the strengths table (defaults/mods/chat/strengths.js), so its tier is unknown. Add it there to rank it.",
         v_flex().items_end().gap(2).text_size(12).text_color(t.muted).children(auto.unknown.map(m => div().child(m.name)))) : null,
     ]);
     // 등급별 탐색입니다. 등급마다 이름 · 맡기는 일 · 상태와 후보별 진행(그 등급의 모든 축 기록)입니다.
     const per = perOf(auto);
     const tiers = this.group(t, "By tier", (auto.tiers ?? []).map(x => this.tierRow(t, `st-tier-${x.id}`, x.id,
-      x.exploring ? "Exploring" : x.order.length > 1 ? "Explored" : "Only candidate", t.muted, x.order, m => m.id === x.next, x.exploring, per)));
+      x.exploring ? "Exploring" : x.needed === false && x.order.length > 1 ? "Chosen by you" : x.order.length > 1 ? "Explored" : "Only candidate", t.muted, x.order, m => m.id === x.next, x.exploring, per)),
+      "Next marks the model to delegate to next in that tier. Squares count results; 10 ends exploring. ↻ rebuilds a model's records from now after it changes (earlier records stay but are not used).");
     // 고를 수 있는 회사는 순위에 모델이 하나라도 있는 회사이고, 이미 고른 회사가 빠졌으면 "쓸 수 없음" 으로 둡니다.
     const present = new Set(auto.axes.flatMap(a => a.tiers.flatMap(x => x.order.map(m => m.kind))));
     const axes = auto.axes.map(a => {
@@ -98,18 +104,36 @@ export const modelsPage = {
   // 한 등급(또는 축 · 등급 칸)의 줄입니다. 왼쪽은 등급 이름 · 맡기는 일 · 상태, 오른쪽은 후보마다 이름 · 진행 · 숫자 한 줄이고, "다음" 표시가 붙은 후보가 다음에 맡길 모델입니다.
   // 진행은 탐색 중이면 맡긴 결과 칸(n/10), 탐색을 마쳤으면 받아들임 비율 막대(건수)입니다. 턴 기록이 있으면 정상 비율을 덧붙입니다.
   // 조각마다 따로 그려야 번역표가 맞습니다.
+  // 줄 끝의 ↻ 는 그 모델의 기록을 지금부터 다시 쌓습니다(다시 누르면 취소). 누른 날은 이름 옆에 적습니다.
   tierRow(t, id, tierId, state, color, order, isNext, exploring, per) {
     const model = m => {
       const next = isNext(m);
       const judged = !exploring && (m.delegations ?? 0) > 0;
+      const done = Math.min(m.explored ?? m.delegations ?? 0, per);
+      const key = `${m.kind}:${m.id}`;
+      // 다시 쌓기 표시는 공유 값을 바로 따릅니다(순위는 30초 안에 다시 매겨짐).
+      const reset = shared(RESET)?.[key]?.at ?? null;
       return h_flex().gap(8).items_center()
         .child(div().w(150).flex_none().truncate().text_color(next ? t.foreground : t.muted).when(next, el => el.font_medium()).child(m.name))
-        .child(judged ? this.meter(t, m.accepted, 69) : this.steps(t, Math.min(m.delegations ?? 0, per), per))
-        .child(div().w(40).flex_none().text_color(t.dim).child(judged ? pct(m.accepted) : `${m.delegations ?? 0}/${per}`))
+        .child(judged ? this.meter(t, m.accepted, 69) : this.steps(t, done, per))
+        .child(div().w(40).flex_none().text_color(t.dim).child(judged ? pct(m.accepted) : `${done}/${per}`))
+        .when(Boolean(reset), el => el.child(div().flex_none().text_color(t.dim).child(`Since ${day(reset)}`)))
         .when(judged, el => el.child(div().flex_none().text_color(t.dim).child(`${m.delegations} delegated`)))
         .when(Boolean(m.judged), el => el.child(div().flex_none().text_color(t.dim).child(`ok ${pct(m.reliable)}`)))
         .when(Boolean(m.shifted), el => el.child(div().flex_none().text_color(t.blocked).child("Changed lately")))
-        .when(next, el => el.child(this.pill(t, "Next", "accent")));
+        .when(next, el => el.child(this.pill(t, "Next", "accent")))
+        .child(div().flex_1())
+        .child(div().id(`${id}-reset-${key.replace(/[^\w-]/g, "-")}`).flex_none().px(4).rounded(4).text_size(13)
+          .text_color(reset ? t.accent : t.dim).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+          .tooltip(reset ? "Rebuilding from this date. Click to use the earlier records again." : "Rebuild this model's records from now, after it changes. Earlier records stay but are not used.")
+          .on_click((_e, cx) => {
+            const all = { ...(shared(RESET) ?? {}) };
+            if (all[key]) delete all[key];
+            else all[key] = { at: Date.now() };
+            setShared(RESET, Object.keys(all).length ? all : null);
+            cx.notify();
+          })
+          .child("↻"));
     };
     return h_flex().id(id).w_full().min_h(40).px(14).py(8).gap(12).items_start()
       .child(v_flex().w(110).flex_none().gap(2)

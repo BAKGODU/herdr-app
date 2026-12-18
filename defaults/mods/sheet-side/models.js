@@ -4,11 +4,13 @@
 // - 칸 지도: 축(행) × 등급(열). 칸마다 다음 모델의 짧은 이름과 그 칸의 진행 막대입니다. 행을 누르면 그 축을 아래에 펼칩니다.
 // - 축별 판정: 고른 축에서 탐색을 마친 등급의 후보별 받아들임 비율(그 축 기록 또는 등급 전체 기록). 탐색 중인 등급은 등급별 탐색에만 보입니다.
 // 점이 붙은 후보가 다음에 맡길 모델입니다. 색은 강조색 하나만 씁니다(찬 칸은 강조색, 빈 칸은 같은 색의 옅은 단계). 글자는 글자 색만 씁니다.
+// 후보 줄 끝의 ↻ 는 그 모델의 기록을 지금부터 다시 쌓습니다(공유 값 chat.model-reset, 다시 누르면 취소). 모델이 같은 이름으로 바뀌었을 때 씁니다.
+// 묶음마다 점 · 칸 · 막대 · 글자 모양의 뜻을 한 줄로 적습니다(설정 › 모델과 같은 글자).
 // 값은 대화 탭이 턴이 끝날 때마다 턴 기록 · 맡긴 결과(chat/turnlog.js)로 골라 공유 값 chat.model-priority-auto 에 둡니다.
 // 설정 › 모델에서 축마다 고른 회사(chat.model-priority)는 그 축의 모든 등급에서 먼저 쓰고 "지정" 으로 보입니다.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { run, shared } from "herdr";
+import { run, setShared, shared } from "herdr";
 
 const AUTO = "chat.model-priority-auto";
 const ERROR = "chat.turnlog-error";
@@ -22,8 +24,20 @@ const AXIS = { agent: "Agent coding", code: "Code writing", image: "Image unders
 // 칸 지도의 행 머리(짧은 축 이름)입니다.
 const AXIS_SHORT = { agent: "Agent", code: "Code", image: "Image", reason: "Reason" };
 // 칸의 판정 상태입니다(chat/turnlog.js 의 rank, 설정 › 모델과 같은 글자). 기록으로 고른 칸은 그 축 기록인지 등급 전체 기록인지 나눕니다.
-const STATE = { explore: "Exploring", check: "Checking 2nd", pinned: "Pinned", only: "Only candidate" };
+const STATE = { explore: "Exploring", refill: "Refilling records", check: "Checking others", pinned: "Chosen by you", only: "Only candidate" };
 const stateOf = tier => (tier.state === "mine" ? (tier.basis === "axis" ? "By this axis" : "By the whole tier") : STATE[tier.state] ?? tier.state);
+const RESET = "chat.model-reset";
+// 다시 쌓기를 누른 날(MM-DD)입니다.
+const day = ms => { const d = new Date(ms); return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+
+// 그 모델의 다시 쌓기를 켜고 끕니다(설정 › 모델과 같은 값).
+export function toggleReset(m) {
+  const key = `${m.kind}:${m.id}`, all = { ...(shared(RESET) ?? {}) };
+  if (all[key]) delete all[key];
+  else all[key] = { at: Date.now() };
+  setShared(RESET, Object.keys(all).length ? all : null);
+}
+
 // 등급 탐색을 마치는 모델별 맡긴 결과 수입니다. 순위 값의 explore.per(chat/turnlog.js 의 EXPLORE_DELEGATIONS)를 쓰고, 없으면 10입니다.
 const perOf = auto => auto?.explore?.per ?? 10;
 
@@ -42,7 +56,7 @@ function short(m) {
 // 한 칸의 탐색 진행입니다: 후보마다 per 건까지 센 그 등급의 맡긴 결과 / 필요한 수. 탐색을 마친 칸(또는 견줄 필요가 없는 칸)은 다 찬 것으로 봅니다.
 function progress(tier, per) {
   const need = tier.order.length > 1 ? tier.order.length * per : 0;
-  const got = tier.order.reduce((a, m) => a + Math.min(m.delegations ?? 0, per), 0);
+  const got = tier.order.reduce((a, m) => a + Math.min(m.explored ?? m.delegations ?? 0, per), 0);
   return { need, got, ratio: tier.state === "explore" && need ? got / need : 1 };
 }
 
@@ -59,15 +73,24 @@ function steps(t, n, per) {
     div().w(5).h(6).rounded(1).bg(i < n ? t.accent : pale(t))));
 }
 
-// 후보 한 줄입니다: 다음 모델 점 · 이름 · 진행(탐색 중이면 n/per 칸, 마쳤으면 받아들임 비율 막대) · 숫자.
-function candidate(t, m, next, exploring, per) {
+// 후보 한 줄입니다: 다음 모델 점 · 이름 · 진행(탐색 중이면 누적 n/per 칸, 마쳤으면 받아들임 비율 막대) · 숫자 · 다시 쌓기(↻).
+function candidate(t, m, next, exploring, per, where) {
   const judged = !exploring && (m.delegations ?? 0) > 0;
+  const done = Math.min(m.explored ?? m.delegations ?? 0, per);
+  // 다시 쌓기 표시는 공유 값을 바로 따릅니다(순위는 30초 안에 다시 매겨져, 그사이 다시 눌러 취소되지 않게).
+  const reset = shared(RESET)?.[`${m.kind}:${m.id}`]?.at ?? null;
   return h_flex().gap(6).items_center().text_size(12)
     .child(div().size(5).flex_none().rounded_full().when(next, el => el.bg(t.accent)))
     .child(div().flex_1().min_w(0).truncate().text_color(next ? t.foreground : t.muted).when(next, el => el.font_medium()).child(m.name))
+    .when(Boolean(reset), el => el.child(div().flex_none().text_size(10).text_color(t.dim).child(`Since ${day(reset)}`)))
     .when(Boolean(m.shifted), el => el.child(div().flex_none().text_size(10).text_color(t.blocked).child("Changed lately")))
-    .child(judged ? bar(t, m.accepted, 59, 6) : steps(t, Math.min(m.delegations ?? 0, per), per))
-    .child(div().w(34).flex_none().text_size(11).text_color(t.dim).child(judged ? pct(m.accepted) : `${m.delegations ?? 0}/${per}`));
+    .child(judged ? bar(t, m.accepted, 59, 6) : steps(t, done, per))
+    .child(div().w(34).flex_none().text_size(11).text_color(t.dim).child(judged ? pct(m.accepted) : `${done}/${per}`))
+    .child(div().id(`models-reset-${where}-${`${m.kind}-${m.id}`.replace(/[^\w-]/g, "-")}`).w(14).flex_none().text_size(12)
+      .text_color(reset ? t.accent : t.dim).cursor_pointer().hover(s => s.text_color(t.foreground))
+      .tooltip(reset ? "Rebuilding from this date. Click to use the earlier records again." : "Rebuild this model's records from now, after it changes. Earlier records stay but are not used.")
+      .on_click((_e, cx) => { toggleReset(m); cx.notify(); })
+      .child("↻"));
 }
 
 // 맨 위 요약입니다: 전체 탐색 진행 막대 · 백분율(탐색은 등급 단위), 탐색을 마친 등급 수, 내 기록, 결과가 적히지 않은 맡김.
@@ -83,6 +106,7 @@ function overview(t, auto, width) {
       .child(div().child(`${auto.turns} turns`))
       .child(div().child(`${auto.delegations} delegated`)))
     .when(Boolean(auto.unlogged), el => el.child(div().text_size(11).text_color(t.blocked).child(`${auto.unlogged} delegations have no result logged`)))
+    .when(Boolean(auto.unparsed), el => el.child(div().text_size(11).text_color(t.blocked).child(`${auto.unparsed} lines of the results log could not be read`)))
     .when(Boolean(auto.unknown?.length), el => el.child(div().text_size(11).text_color(t.blocked)
       .child(`Not ranked (no tier yet): ${auto.unknown.map(m => m.name).join(", ")}`)));
 }
@@ -91,14 +115,16 @@ function overview(t, auto, width) {
 function tierCard(t, auto) {
   const per = perOf(auto);
   return v_flex().flex_none().mx(10).mb(8).px(10).py(8).gap(8).rounded(7).bg(t.raised)
-    .child(div().text_size(12).font_medium().text_color(t.foreground).child("By tier"))
+    .child(v_flex().gap(2)
+      .child(div().text_size(12).font_medium().text_color(t.foreground).child("By tier"))
+      .child(div().text_size(10.5).text_color(t.dim).child("● is the model to delegate to next. Squares count results; 10 ends exploring. ↻ rebuilds a model after it changes.")))
     .children((auto.tiers ?? []).map(tier => v_flex().gap(3)
       .child(h_flex().gap(6).items_center().text_size(11)
         .child(div().flex_none().text_color(t.foreground).child(TIER[tier.id]))
         .child(div().flex_none().text_color(t.dim).child(TIER_JOB[tier.id]))
         .child(div().flex_1())
-        .child(div().flex_none().text_color(t.dim).child(tier.exploring ? "Exploring" : tier.order.length > 1 ? "Explored" : "Only candidate")))
-      .children(tier.order.map(m => candidate(t, m, m.id === tier.next, tier.exploring, per)))));
+        .child(div().flex_none().text_color(t.dim).child(tier.exploring ? "Exploring" : tier.needed === false && tier.order.length > 1 ? "Chosen by you" : tier.order.length > 1 ? "Explored" : "Only candidate")))
+      .children(tier.order.map(m => candidate(t, m, m.id === tier.next, tier.exploring, per, `tier-${tier.id}`)))));
 }
 
 // 칸 지도입니다. 행은 축, 열은 등급이고, 칸마다 다음 모델의 짧은 이름과 진행 막대입니다. 행을 누르면 그 축을 아래에 펼칩니다.
@@ -128,7 +154,9 @@ function grid(t, auto, selected, view, width) {
           .child(bar(t, p.ratio, cellW - 6, 3, tier.state === "mine" && !own ? `${t.accent}99` : t.accent));
       }));
   });
-  return v_flex().flex_none().mx(10).mb(8).px(6).py(6).gap(2).rounded(7).bg(t.raised).child(header).children(rows);
+  return v_flex().flex_none().mx(10).mb(8).px(6).py(6).gap(2).rounded(7).bg(t.raised).child(header).children(rows)
+    .child(div().pt(4).px(4).text_size(10.5).text_color(t.dim)
+      .child("Each cell is the model to delegate to next for that kind of work and tier. The bar is that tier's exploration. Dim: exploring, bold: judged by this kind of work."));
 }
 
 // 고른 축의 판정입니다. 탐색을 마친 등급만, 등급마다 상태 한 줄과 후보마다 받아들임 비율 한 줄입니다.
@@ -140,13 +168,13 @@ function detail(t, a, per) {
       .child(h_flex().gap(6).items_center().text_size(11)
         .child(div().flex_none().text_color(t.muted).child(TIER[tier.id]))
         .child(div().flex_none().text_color(tier.state === "pinned" ? t.accent : t.dim).child(stateOf(tier))))
-      .children(tier.order.map(m => candidate(t, m, m === next, false, per)));
+      .children(tier.order.map(m => candidate(t, m, m === next, false, per, `${a.id}-${tier.id}`)));
   });
   return v_flex().flex_none().gap(8).px(10).py(8).rounded(7).bg(t.raised)
     .child(h_flex().items_center().justify_between().text_size(12).font_medium()
       .child(div().text_color(t.foreground).child(AXIS[a.id] ?? a.name))
       .child(div().text_size(11).text_color(t.dim).child(`${pct(a.share)} of turns`)))
-    .when(Boolean(a.pinned), el => el.child(div().text_size(11).text_color(t.accent).child(`Pinned: ${COMPANY[a.pinned] ?? a.pinned}`)))
+    .when(Boolean(a.pinned), el => el.child(div().text_size(11).text_color(t.accent).child(`Chosen by you: ${COMPANY[a.pinned] ?? a.pinned}`)))
     .children(rows.length ? rows : [div().text_size(11).text_color(t.dim).child("Axis judgments appear once a tier finishes exploring.")]);
 }
 

@@ -17,11 +17,14 @@
 //   축 × 등급 칸마다 따로 채우면 16칸 × 후보 × 건수가 필요해 드문 칸은 끝나지 않아, 탐색은 등급 단위(4등급 × 후보 × 건수)로 셉니다.
 // - 그 뒤 축 칸마다: 그 칸의 후보가 모두 그 축 결과 MIN_DELEGATIONS 건 이상이면 그 축 기록(basis "axis"), 아니면 그 등급의 모든 축 기록(basis "tier")으로
 //   받아들임 비율(표본이 적으면 낮춰 봄) > 턴 안정성 > 환산 금액 > 그 축의 공개 수치 > 걸린 시간 순입니다.
-//   EXPLORE_EVERY 번에 한 번은 2위에 맡겨, 판이 바뀌거나 패치로 달라진 것을 봅니다.
+//   EXPLORE_EVERY 번에 한 번은 2위 아래에 차례로 맡겨, 판이 바뀌거나 패치로 달라진 것을 봅니다. 창 안 결과가 모자란 후보는 먼저 채웁니다.
 import { appendTextFile, appHome, home, listDir, readLines, removeFile } from "herdr";
 import { BENCH, BENCH_CHECKED, DELEGATION_LOG, PRICES, STRENGTHS } from "./strengths.js";
 
 const DAY = 86400000;
+const HOUR = 3600000;
+// 이 컴퓨터 시간대의 날짜(YYYY-MM-DD)입니다. 맡긴 결과의 날짜도 이 시간대로 읽습니다.
+const localDay = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
 // 성능 축입니다. metrics 는 그 축의 공개 지표(strengths.js 의 BENCH 열)이고, 여럿이면 맞춰 합칩니다(publicScore).
 export const AXES = [
@@ -50,7 +53,7 @@ export const MIN_DELEGATIONS = 5;
 export const EXPLORE_DELEGATIONS = 10;
 // 턴 안정성은 판정한 턴이 이만큼 있어야 봅니다.
 export const MIN_TURNS = 10;
-// 탐색을 마친 칸에서 이만큼 맡길 때마다 한 번은 2위에 맡깁니다.
+// 탐색을 마친 칸에서 이만큼 맡길 때마다 한 번은 2위 아래에 차례로 맡깁니다.
 export const EXPLORE_EVERY = 10;
 // 공개 수치가 이만큼 지나면 다시 확인하라고 알립니다(일).
 export const STALE_DAYS = 60;
@@ -71,43 +74,104 @@ const READ_CMD = /^(?:cd\s+\S+$|cat|head|tail|less|ls|find|fd|rg|grep|ag|wc|tree
 // 파일을 바꾸는 셸 명령입니다(제자리 고치기 · apply_patch · tee · 파일로 내보내기, /dev/ · &숫자 로 보내는 것은 뺌).
 const WRITE_CMD = /\b(?:sed|perl)\s+-[a-zA-Z]*i|\bapply_patch\b|\btee\s|(?:^|[^0-9&>])>>?\s*(?!&|\/dev\/)[\w.~/-]/;
 
+// 따옴표 안의 글을 비웁니다. 그 안의 > · | 를 리다이렉트 · 파이프로 보지 않으려는 것입니다(rg "a => b" 는 읽기).
+const unquoted = cmd => String(cmd ?? "").replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""');
+
 // 셸 명령 하나가 읽기 · 고치기 · 실행 가운데 무엇인지입니다. actions 는 Codex 가 나눠 알려 준 종류(read · listFiles · search · unknown)입니다.
 export function shellKind(command, actions = []) {
-  const cmd = String(command ?? "");
+  const cmd = unquoted(command);
   if (WRITE_CMD.test(cmd)) return "edit";
   if (actions.length && actions.every(a => a === "read" || a === "listFiles" || a === "search")) return "read";
   const parts = cmd.split(/&&|\|\||;|\||\n/).map(s => s.trim()).filter(Boolean);
   return parts.length && parts.every(p => READ_CMD.test(p)) ? "read" : "run";
 }
 
-// 셸 명령이 실제로 다른 에이전트를 띄우는 `hc run` 인지 봅니다(맡김 수).
-// 파일 내용을 담은 부분(<<'EOF' 아래 · 같은 끝 표시 줄까지)은 빼고, 명령 조각(줄 · && · || · ; · | 로 나눔)의 맨 앞에서 hc run 을 부르며
-// 띄우는 것이 에이전트(claude · codex · gemini, 역할 템플릿 <에이전트>-review · -work · reviewer · worker)일 때만 셉니다. --help 는 빼고 셉니다.
-// 글 안에 "hc run" 이 들어 있을 뿐인 명령(파일 쓰기 · 문서 고치기 · 커밋 메시지)을 맡김으로 세지 않으려는 것입니다.
-export function launchesAgent(command) {
-  const lines = String(command ?? "").split("\n");
+// hc run 에서 값을 받는 옵션입니다(`hc run --help`).
+const HC_RUN_VALUE = new Set(["--name", "--cwd", "--on", "--label", "--parent", "--timeout"]);
+// 띄우는 것이 에이전트인지입니다: claude · codex · gemini 프로그램, 역할 템플릿 <에이전트>-review · -work · -work-wt · reviewer · worker.
+const AGENT_PROGRAM = /^(?:claude|codex|gemini)(?:\.exe|\.cmd)?$|^(?:claude|codex|gemini)-(?:review|work|work-wt)$|^(?:reviewer|worker)$/;
+
+// 명령 조각을 낱말로 나눕니다(따옴표 안의 빈칸은 나누지 않고 따옴표는 벗김).
+function words(part) {
+  const out = [], re = /"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g;
+  for (let m; (m = re.exec(part)); ) out.push(m[1] ?? m[2] ?? m[3]);
+  return out;
+}
+
+// 파일 내용을 담은 부분(<<'EOF' 아래 · 같은 끝 표시 줄까지)을 뺍니다. <<< 는 heredoc 이 아닙니다.
+function withoutHeredocs(command) {
   const kept = [];
   let until = null;
-  for (const line of lines) {
+  for (const line of String(command ?? "").split("\n")) {
     if (until) {
       if (line.trim() === until) until = null;
       continue;
     }
     kept.push(line);
-    const m = line.match(/<<-?\s*(['"]?)([A-Za-z_][\w]*)\1/);
+    const m = line.match(/(?<!<)<<(?!<)-?\s*(['"]?)([A-Za-z_][\w]*)\1/);
     if (m) until = m[2];
   }
-  return kept.join("\n").split(/&&|\|\||;|\||\n/).some(part => {
-    const m = part.trim().match(/^(?:\S*[\\/])?hc(?:\.exe)?\s+run\b(.*)$/);
-    return Boolean(m) && !/(^|\s)(--help|-h)(\s|$)/.test(m[1]) && /\b(claude|codex|gemini|reviewer|worker)\b|-(review|work|work-wt)\b/.test(m[1]);
-  });
+  return kept.join("\n");
+}
+
+// 명령을 조각(줄 · && · || · ; · | 로 나눔)으로 나눕니다. 따옴표 안의 구분자 · 줄바꿈은 나누지 않습니다(커밋 메시지 · echo 글).
+function splitCommands(text) {
+  const parts = [];
+  let cur = "", quote = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      cur += ch;
+      if (ch === "\\" && quote === '"') cur += text[++i] ?? "";
+      else if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+    } else if (ch === "\n" || ch === ";" || ch === "|" || (ch === "&" && text[i + 1] === "&")) {
+      parts.push(cur);
+      cur = "";
+      if ((ch === "|" && text[i + 1] === "|") || ch === "&") i++;
+    } else cur += ch;
+  }
+  return [...parts, cur];
+}
+
+// 셸 명령이 실제로 다른 에이전트를 띄우는 `hc run` 몇 번인지 셉니다(맡김 수).
+// 파일 내용(heredoc)은 빼고, 따옴표 밖 구분자로 나눈 조각마다 앞의 변수 지정(HC_X=1) · $( 를 떼고 hc run 인지 보고,
+// 옵션을 건너뛴 첫 인자(띄우는 프로그램 · 템플릿)가 에이전트일 때만 셉니다. 그 뒤가 --help · -h 뿐이면 세지 않습니다.
+// 글 안에 "hc run" 이 들어 있을 뿐인 명령, 이름 · 폴더에 claude 가 든 명령(--name codex-build -- make)은 세지 않습니다.
+export function agentLaunches(command) {
+  const program = w => AGENT_PROGRAM.test(String(w ?? "").split(/[\\/]/).pop());
+  const help = rest => rest.length > 0 && rest.every(a => a === "--help" || a === "-h");
+  return splitCommands(withoutHeredocs(command)).filter(part => {
+    const w = words(part.replace(/\$\(|`/g, " "));
+    while (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) w.shift();
+    if (!/^(?:\S*[\\/])?hc(?:\.exe)?$/.test(w[0] ?? "") || w[1] !== "run") return false;
+    for (let i = 2; i < w.length; i++) {
+      if (w[i] === "--") return program(w[i + 1]) && !help(w.slice(i + 2));
+      if (w[i] === "-h" || w[i] === "--help") return false;
+      if (HC_RUN_VALUE.has(w[i])) i++;
+      else if (!w[i].startsWith("-")) return program(w[i]) && !help(w.slice(i + 1));
+    }
+    return false;
+  }).length;
+}
+export const launchesAgent = command => agentLaunches(command) > 0;
+
+// 맡기기 · 결과 적기 같은 장부 일인지입니다. 축 신호에 넣지 않습니다.
+// 맡긴 에이전트를 다루는 hc 명령(read · ls · wait · kill 등)과 맡긴 결과 기록을 쓰거나 읽는 조각만입니다(hc exec · hc file 은 실제 일이라 뺌).
+const HC_BOOK = /^(?:\S*[\\/])?hc(?:\.exe)?\s+(?:read|ls|get|wait|kill|rm|label|templates|interrupt|send|status)\b/;
+function bookkeeping(command) {
+  const parts = splitCommands(withoutHeredocs(command)).map(x => unquoted(x).trim()).filter(Boolean);
+  return parts.length > 0 && parts.every(p => HC_BOOK.test(p) || /delegations\.log/.test(p));
 }
 
 // 도구 항목의 셸 명령 전문입니다. 어댑터가 command 를 주면 그 값(Gemini 는 detail 이 JSON), 없으면 ```bash 로 감싼 detail, 그것도 없으면 첫 줄입니다.
 const commandOf = e => String(e.command || e.detail || e.target || "").replace(/^```\w*\n?/, "").replace(/\n?```\s*$/, "");
 
 // 한 턴의 신호를 셉니다. users: 그 턴에 실제로 보낸 사용자 글(시작한 글과 턴 중에 보탠 글), items: 그 턴에 생긴 항목.
-// 거부된 도구는 세지 않고, 실패 · 중간에 멈춘 편집은 편집으로 세지 않습니다. 읽기만 하는 셸 명령은 읽기, 파일을 바꾸는 셸 명령은 편집으로 셉니다.
+// 거부된 도구는 세지 않고, 실패 · 중간에 멈춘 편집 · 맡김은 세지 않습니다. 읽기만 하는 셸 명령은 읽기, 파일을 바꾸는 셸 명령은 편집으로 셉니다.
+// 맡기기 · 결과 적기 같은 장부 일(hc 명령 · 맡긴 결과 기록)은 축 신호에 넣지 않습니다(맡기기만 한 턴이 코딩으로 잡히지 않게).
 export function signalsOf(users, items) {
   const s = { shell: 0, edits: 0, reads: 0, web: 0, images: 0, delegated: 0 };
   for (const u of users ?? []) {
@@ -118,17 +182,22 @@ export function signalsOf(users, items) {
     const failed = e.status === "error" || e.status === "stopped";
     if (e.verb === "Run") {
       const cmd = commandOf(e);
-      if (launchesAgent(cmd)) s.delegated += 1;
+      const launched = agentLaunches(cmd);
+      if (launched) s.delegated += failed ? 0 : launched;
+      else if (bookkeeping(cmd)) continue;
       else {
         const k = shellKind(cmd, e.actions ?? []);
         if (k === "read") s.reads += 1;
         else if (k === "edit") s.edits += failed ? 0 : 1;
         else s.shell += 1;
       }
-    } else if (EDIT.has(e.verb)) s.edits += failed ? 0 : 1;
+    } else if (EDIT.has(e.verb)) {
+      // 맡긴 결과 기록을 고치는 것은 장부 일입니다.
+      if (!/delegations\.log/.test(String(e.target ?? "") + String(e.path ?? ""))) s.edits += failed ? 0 : 1;
+    }
     else if (READ.has(e.verb)) s.reads += 1;
     else if (WEB.has(e.verb)) s.web += 1;
-    else if (e.verb === "Agent") s.delegated += 1;
+    else if (e.verb === "Agent") s.delegated += failed ? 0 : 1;
   }
   return s;
 }
@@ -147,7 +216,8 @@ export function familyOf(id) {
   const s = String(id ?? "");
   let m = s.match(/^claude-([a-z]+)-(\d+(?:-\d+)?)/);
   if (m) return { family: m[1], version: m[2].replace("-", ".") };
-  m = s.match(/^gpt-([\d.]+)-([a-z]+)/);
+  // 뒷부분 전체가 계열입니다(gpt-6.2-sol-mini 는 sol 과 다른 계열이라 등급 모름으로 알림).
+  m = s.match(/^gpt-([\d.]+)-([a-z][a-z0-9-]*)$/);
   if (m) return { family: m[2], version: m[1] };
   m = s.match(/^gemini-([\d.]+)-(.+)$/);
   if (m) return { family: m[2], version: m[1] };
@@ -221,27 +291,37 @@ export function parseLines(text, now = Date.now()) {
   return out;
 }
 
-const axisIdOf = s => {
-  const k = String(s ?? "").replace(/[\s·]/g, "");
-  return AXES.find(a => k === a.id || k === a.ko.replace(/[\s·]/g, ""))?.id ?? null;
+// 맡긴 결과 줄의 표기를 너그럽게 읽습니다(대소문자 · 띄어쓰기 · 가운뎃점 · 별칭). 에이전트마다 조금씩 다르게 적기 때문입니다.
+const squash = x => String(x ?? "").toLowerCase().replace(/[\s·・_\-/]/g, "");
+const COMPANY_ALIAS = { claude: "claude", anthropic: "claude", codex: "codex", openai: "codex", gpt: "codex", gemini: "gemini", google: "gemini" };
+const AXIS_ALIAS = {
+  agent: "agent", 에이전트: "agent", 에이전트코딩: "agent", agentcoding: "agent", agentic: "agent",
+  code: "code", 코드: "code", 코드작성: "code", 코딩: "code", codewriting: "code", coding: "code",
+  image: "image", 그림: "image", 그림이해: "image", 이미지: "image", imageunderstanding: "image", vision: "image",
+  reason: "reason", 추론: "reason", 판단: "reason", 추론판단: "reason", reasoning: "reason",
 };
-const outcomeOf = s => OUTCOMES.find(([w]) => String(s ?? "").trim().startsWith(w))?.[1] ?? null;
+const OUTCOME_ALIAS = { 받아들임: 1, 수락: 1, accepted: 1, accept: 1, 고쳐씀: 0.5, 고쳐서씀: 0.5, 일부고쳐씀: 0.5, revised: 0.5, 버림: 0, rejected: 0, reject: 0, discarded: 0, discard: 0 };
+const axisIdOf = x => AXIS_ALIAS[squash(x)] ?? null;
+// 결과 칸 끝의 괄호 · 문장 부호는 떼고 봅니다(받아들임(확인함) · 받아들임.).
+const outcomeOf = x => OUTCOME_ALIAS[squash(String(x ?? "").replace(/\([^)]*\)\s*$/, "").replace(/[.!。]+\s*$/, ""))] ?? null;
 
 // 맡긴 결과 한 줄을 읽습니다. 축 칸이 없는 예전 줄(`날짜 | 회사/모델/수준 | 맡긴 일 | 결과 | 이유`)은 축이 null 입니다.
-// 맡긴 일에 | 가 들어가도 읽게, 결과는 축(없으면 모델) 칸 뒤에서 처음 나오는 결과 낱말 칸으로 찾습니다.
-// 날짜만 있으면 이 컴퓨터 시간대의 자정으로 봅니다.
+// 결과는 그 칸이 결과 낱말과 같은 칸만 봅니다(이유 · 맡긴 일에 "버림" 이 들어 있어도 결과로 보지 않음). 맡긴 일에 | 가 있어도 읽습니다.
+// 날짜만 있으면 이 컴퓨터 시간대의 자정으로 봅니다. 줄 모양이 아니면 null, 줄 모양인데 못 읽으면 { bad: true } 입니다.
 export function parseDelegation(line, aliases = {}) {
-  const f = String(line ?? "").split("|").map(s => s.trim());
-  if (f.length < 5) return null;
+  // md 표 · 목록 모양(| … | · - …)으로 적은 줄도 읽습니다.
+  const f = String(line ?? "").trim().replace(/^[-*]\s+/, "").replace(/^\|\s*/, "").replace(/\s*\|$/, "").split("|").map(x => x.trim());
+  if (f.length < 4 || !/^\d{4}-\d{2}-\d{2}/.test(f[0])) return null;
   const day = f[0].match(/^(\d{4})-(\d{2})-(\d{2})$/);
   const at = day ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])).getTime() : Date.parse(f[0]);
-  const [kind, raw, effort] = f[1].split("/").map(s => s.trim());
-  if (!Number.isFinite(at) || !["claude", "codex", "gemini"].includes(kind)) return null;
-  const axis = axisIdOf(f[2]);
-  const outcome = f.slice(axis ? 4 : 3).map(outcomeOf).find(x => x !== null) ?? null;
-  const model = resolveModel(kind, raw, aliases);
-  if (outcome === null || !model) return null;
-  return { at: new Date(at).toISOString(), kind, model, effort: effort || null, axis, outcome };
+  const [company, raw, effort] = f[1].split("/").map(x => x.trim());
+  const kind = COMPANY_ALIAS[squash(company)];
+  const k = f.findIndex((x, i) => i >= 2 && outcomeOf(x) !== null);
+  const model = kind ? resolveModel(kind, raw, aliases) : null;
+  if (!Number.isFinite(at) || !kind || k < 0 || !model) return { bad: true, at: Number.isFinite(at) ? new Date(at).toISOString() : null };
+  // 맡긴 일 칸이 없는 4칸 줄(날짜 | 모델 | 축 | 결과)도 축을 읽습니다.
+  const axis = k >= 4 || (k === 3 && axisIdOf(f[2])) ? axisIdOf(f[2]) : null;
+  return { at: new Date(at).toISOString(), kind, model, effort: effort || null, axis, outcome: outcomeOf(f[k]) };
 }
 
 // 최근 RECENT_DAYS 와 그 전을 추론 수준마다 견줘(양쪽 모두 min 건 이상인 수준만) 하나라도 크게 달라졌으면 최근 것만으로 비율을 냅니다.
@@ -280,8 +360,20 @@ function statsOf(g, now) {
 
 // 턴 기록과 맡긴 결과를 축 · 모델(정확한 id)별로 요약합니다. 최근 WINDOW_DAYS 만 씁니다.
 // 되감긴 턴은 실패로, 늦게 알려진 끝 상태(amend)는 그 값으로 바꿔 셉니다. 판이 없는 모델(auto · 별칭)은 비중에만 셉니다.
-export function summarize(records, delegations = [], now = Date.now()) {
+// resets: 다시 쌓기를 누른 모델({ "kind:id": { at(ms), line(그때 맡긴 결과 기록의 줄 수) } }).
+// 그 모델의 판정 묶음(축 · 등급)에는 그 뒤의 턴 · 맡긴 결과만 넣고, 전체 요약(턴 수 · 축 비중 · 기록 시작일 · 덜 적힌 맡김)은 모두 셉니다.
+export function summarize(records, delegations = [], now = Date.now(), resets = {}) {
   const from = now - WINDOW_DAYS * DAY;
+  const unparsed = delegations.bad ?? 0, total = delegations.total;
+  const reset = (kind, model) => resets?.[`${kind}:${model}`];
+  const keepTurn = t => !reset(t.kind, t.model) || Date.parse(t.at) >= reset(t.kind, t.model).at;
+  // 결과 줄은 날짜만 있어, 기준 줄 수를 알면 그 뒤 줄만, 모르거나 기록이 그보다 줄었으면(손으로 지움) 누른 다음 날부터 셉니다.
+  const keepDel = d => {
+    const r = reset(d.kind, d.model);
+    if (!r) return true;
+    const byLine = typeof r.line === "number" && typeof d.line === "number" && !(typeof total === "number" && total < r.line);
+    return byLine ? d.line >= r.line : Date.parse(d.at) > r.at;
+  };
   const inWindow = x => { const t = Date.parse(x?.at); return t >= from && t <= now + DAY; };
   const rewound = new Set(), amended = new Map();
   for (const e of records) {
@@ -290,10 +382,13 @@ export function summarize(records, delegations = [], now = Date.now()) {
     else if (e.event === "amend" && END.includes(e.end)) amended.set(e.turn, e.end);
   }
   const turns = records.filter(x => !x.event && inWindow(x)).map(t => ({ ...t, end: amended.get(t.id) ?? t.end, rewound: rewound.has(t.id) }));
-  const dels = delegations.filter(d => d?.axis && inWindow(d));
+  // 판정 묶음에 넣는 것(다시 쌓기 뒤)입니다.
+  const judgedTurns = turns.filter(keepTurn);
+  const kept = delegations.filter(d => d && keepDel(d));
+  const dels = kept.filter(d => d.axis && inWindow(d));
   // 2위 확인 주기는 판정 창 밖까지 센 누적 건수로 셉니다(창에서 빠지는 만큼 들어와도 주기가 멈추지 않게).
   const allCount = new Map();
-  for (const d of delegations) if (d?.axis) allCount.set(`${d.axis}:${d.kind}:${d.model}`, (allCount.get(`${d.axis}:${d.kind}:${d.model}`) ?? 0) + 1);
+  for (const d of kept) if (d.axis) allCount.set(`${d.axis}:${d.kind}:${d.model}`, (allCount.get(`${d.axis}:${d.kind}:${d.model}`) ?? 0) + 1);
   const axes = AXES.map(axis => {
     const groups = new Map();
     const group = (kind, model) => {
@@ -302,33 +397,37 @@ export function summarize(records, delegations = [], now = Date.now()) {
       return groups.get(k);
     };
     const mine = turns.filter(t => t.axis === axis.id);
-    for (const t of mine) if (familyOf(t.model).version) group(t.kind, t.model).turns.push(t);
+    for (const t of judgedTurns) if (t.axis === axis.id && familyOf(t.model).version) group(t.kind, t.model).turns.push(t);
     for (const d of dels) if (d.axis === axis.id) group(d.kind, d.model).delegations.push(d);
+    // 창 밖 결과만 있는 모델도 누적 건수(탐색 완료 · 2위 확인)는 셉니다.
+    for (const d of kept) if (d.axis === axis.id) group(d.kind, d.model);
     return { id: axis.id, turns: mine.length, share: turns.length ? mine.length / turns.length : 0, models: [...groups.values()].map(g => statsOf(g, now)) };
   });
   // 축과 상관없이 모은 모델별 요약입니다(등급 단위 탐색 · 등급 판정용). 축 칸이 없는 예전 맡긴 결과도 여기에는 셉니다.
   const pooledAll = new Map();
-  for (const d of delegations) if (d) pooledAll.set(`${d.kind}:${d.model}`, (pooledAll.get(`${d.kind}:${d.model}`) ?? 0) + 1);
+  for (const d of kept) pooledAll.set(`${d.kind}:${d.model}`, (pooledAll.get(`${d.kind}:${d.model}`) ?? 0) + 1);
   const pooled = new Map();
   const pool = (kind, model) => {
     const k = `${kind}:${model}`;
     if (!pooled.has(k)) pooled.set(k, { kind, model, turns: [], delegations: [], all: pooledAll.get(k) ?? 0 });
     return pooled.get(k);
   };
-  for (const t of turns) if (familyOf(t.model).version) pool(t.kind, t.model).turns.push(t);
-  for (const d of delegations) if (d && inWindow(d)) pool(d.kind, d.model).delegations.push(d);
+  for (const t of judgedTurns) if (familyOf(t.model).version) pool(t.kind, t.model).turns.push(t);
+  for (const d of kept) pool(d.kind, d.model).delegations.push(...(inWindow(d) ? [d] : []));
   const overall = [...pooled.values()].map(g => statsOf(g, now));
   const counted = delegations.filter(d => d && inWindow(d));
   // 턴 기록이 센 맡김(hc run · Agent 도구) 가운데 맡긴 결과가 적히지 않은 수입니다. 턴 기록이 있는 기간만 견줍니다.
   // v3 기록부터 실제로 에이전트를 띄운 hc run 만 세므로(launchesAgent), 그 전 기록(글에 hc run 이 든 명령까지 셈)은 뺍니다.
+  // 끝난 지 한 시간이 안 된 턴의 맡김은 아직 도는 중일 수 있어 덜 적힌 수에서 뺍니다(맡김 수에는 셈).
   const counting = turns.filter(t => (t.v ?? 0) >= 3);
   const firstTurn = counting.reduce((m, t) => Math.min(m, Date.parse(t.at) || m), Infinity);
   const delegatedTurns = counting.reduce((a, t) => a + (t.signals?.delegated ?? 0), 0);
+  const settledTurns = counting.filter(t => Date.parse(t.at) < now - HOUR).reduce((a, t) => a + (t.signals?.delegated ?? 0), 0);
   const loggedSince = counted.filter(d => Date.parse(d.at) >= firstTurn - DAY).length;
   const first = [...turns, ...counted].reduce((m, t) => Math.min(m, Date.parse(t.at) || m), Infinity);
   return {
-    at: now, turns: turns.length, delegations: counted.length, since: Number.isFinite(first) ? new Date(first).toISOString().slice(0, 10) : null,
-    delegatedTurns, unlogged: Math.max(0, delegatedTurns - loggedSince), axes, overall,
+    at: now, turns: turns.length, delegations: counted.length, since: Number.isFinite(first) ? localDay(first) : null,
+    delegatedTurns, unlogged: Math.max(0, settledTurns - loggedSince), unparsed, axes, overall,
   };
 }
 
@@ -360,10 +459,11 @@ const EMPTY = { delegations: 0, allDelegations: 0, delN: 0, delSum: 0, turns: 0,
 
 // 후보 하나의 요약입니다. 그 판의 맡긴 결과가 모자라면 같은 계열의 이전 판 기록을 비율에만 더해 보고 older 로 표시합니다.
 // 탐색 건수(delegations)와 2위 확인 주기(allDelegations)는 그 판의 기록만 셉니다. 이전 판도 후보면(둘 다 목록에 있음) 더하지 않습니다.
-function candidateStats(c, models, candidateIds) {
+// 다시 쌓기를 누른 모델(fresh)은 이전 판 기록도 더하지 않습니다(바뀐 모델의 예전 기록이라).
+function candidateStats(c, models, candidateIds, fresh = false) {
   const own = models.find(m => m.kind === c.kind && m.model === c.id) ?? EMPTY;
   const fam = familyOf(c.id);
-  const older = own.delegations >= MIN_DELEGATIONS ? [] : models.filter(m => m.kind === c.kind && m.model !== c.id && !candidateIds.has(`${m.kind}:${m.model}`)
+  const older = fresh || own.delegations >= MIN_DELEGATIONS ? [] : models.filter(m => m.kind === c.kind && m.model !== c.id && !candidateIds.has(`${m.kind}:${m.model}`)
     && familyOf(m.model).family === fam.family && newer(fam.version, familyOf(m.model).version));
   const all = [own, ...older];
   const add = k => all.reduce((a, m) => a + (m[k] ?? 0), 0);
@@ -380,10 +480,11 @@ function candidateStats(c, models, candidateIds) {
 }
 
 // 한 칸 안의 순서입니다: 받아들임 하한(5% 단위) > 턴 안정성(5% 단위) > 환산 금액 > 공개 점수 > 걸린 시간.
-// 환산 금액은 칸의 모든 후보가 알 때만 봅니다(일부만 알 때 견주면 순서가 돌고 돌아 입력 순서에 따라 1위가 바뀜). useCost 는 rank 가 칸마다 정합니다.
-export function byMerit(a, b, useCost = false) {
+// 턴 안정성 · 환산 금액은 칸의 모든 후보가 알 때만 봅니다(일부만 알면 모르는 쪽이 늘 지고, 금액은 순서가 돌고 돌아 입력 순서에 따라 1위가 바뀜).
+// useCost · useRel 은 rank 가 칸마다 정합니다.
+export function byMerit(a, b, useCost = false, useRel = false) {
   const q = x => (x.delegations >= MIN_DELEGATIONS ? Math.round(x.acceptedLow * 20) : -1);
-  const r = x => (x.judged >= MIN_TURNS && x.reliable != null ? Math.round(x.reliable * 20) : -1);
+  const r = x => (useRel && x.reliable != null ? Math.round(x.reliable * 20) : -1);
   return q(b) - q(a) || r(b) - r(a)
     || (useCost ? a.cost - b.cost : 0)
     || (b.public ?? -1) - (a.public ?? -1)
@@ -394,34 +495,47 @@ export function byMerit(a, b, useCost = false) {
 // 축 · 등급마다 다음에 맡길 모델과 순서를 정합니다.
 // cands: 이 컴퓨터에서 쓸 수 있는 모델({ kind, launch, id, name, tier, bench, benchOther }, roster.js 의 candidatesOf),
 // summary: summarize 의 값, manual: 설정에서 축마다 고른 회사({ agent: "codex" }).
-// 칸의 state: pinned(사용자 지정) · only(후보 하나) · explore(그 등급 탐색 중) · mine(기록으로 고름) · check(2위 확인 차례),
+// 칸의 state: pinned(사용자 지정) · only(후보 하나) · explore(그 등급 탐색 중) · refill(창 안 결과가 모자란 후보 채우는 중) · mine(기록으로 고름) · check(2위 아래 확인 차례),
 // basis: 기록으로 고를 때 쓴 기록(axis 그 축 · tier 그 등급의 모든 축). 후보의 delegations 등은 basis 의 값입니다(탐색 중이면 tier).
 // explore: 전체 탐색 진행 { need, got, settled, total, per(모델별 건수) }. 회사를 지정해 탐색하지 않는 칸만 남은 등급은 셈에서 뺍니다.
-export function rank(cands, summary, manual = {}, now = Date.now()) {
+export function rank(cands, summary, manual = {}, now = Date.now(), resets = {}) {
   const candidateIds = new Set(cands.map(c => `${c.kind}:${c.id}`));
+  const fresh = c => Boolean(resets?.[`${c.kind}:${c.id}`]);
   const pinnedIn = (axisId, pool) => Boolean(manual?.[axisId] && pool.some(c => c.kind === manual[axisId]));
+  // 탐색에서 모자란 건수입니다(누적 EXPLORE_DELEGATIONS 건). 판정 창(90일)에서 빠져도 탐색으로 되돌아가지 않고,
+  // 창 안 기록이 모자란 모델은 받아들임을 모르는 것으로 뒤에 서서 2위 확인 차례에 다시 받습니다.
+  const need = st => Math.max(EXPLORE_DELEGATIONS - st.allDelegations, 0);
+  // 탐색 중 같은 건수면 등급 단위로 같은 모델을 고르게(축마다 갈리지 않게) 공개 지능 지수 > id 로 가릅니다.
+  const reason = AXES.find(a => a.id === "reason");
+  const tierKey = c => (c.bench ? publicScore(reason, c.bench) ?? -1 : -1);
+  const exploreOrder = (rows, stats) => [...rows].sort((a, b) => need(stats(b)) - need(stats(a)) || tierKey(b) - tierKey(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const tierInfo = TIERS.map(tier => {
     const pool = cands.filter(c => c.tier === tier.id);
-    const stats = new Map(pool.map(c => [c, candidateStats(c, summary?.overall ?? [], candidateIds)]));
-    const exploring = pool.length > 1 && pool.some(c => stats.get(c).delegations < EXPLORE_DELEGATIONS);
+    const stats = new Map(pool.map(c => [c, candidateStats(c, summary?.overall ?? [], candidateIds, fresh(c))]));
     const needed = pool.length > 1 && AXES.some(a => !pinnedIn(a.id, pool));
-    return { id: tier.id, pool, stats, exploring, needed };
+    const exploring = needed && pool.some(c => need(stats.get(c)) > 0);
+    const first = exploring ? exploreOrder(pool, c => stats.get(c))[0] : null;
+    return { id: tier.id, pool, stats, exploring, needed, first };
   });
   const axes = AXES.map(axis => {
     const s = summary?.axes?.find(x => x.id === axis.id);
     const pinned = manual?.[axis.id] ?? null;
     const tiers = tierInfo.map(ti => {
       if (!ti.pool.length) return { id: ti.id, state: "none", basis: null, order: [] };
-      const own = new Map(ti.pool.map(c => [c, candidateStats(c, s?.models ?? [], candidateIds)]));
-      const basis = ti.pool.length > 1 && ti.pool.every(c => own.get(c).delegations >= MIN_DELEGATIONS) ? "axis" : "tier";
+      const own = new Map(ti.pool.map(c => [c, candidateStats(c, s?.models ?? [], candidateIds, fresh(c))]));
+      // 탐색을 마친 등급만, 칸의 모델이 모두 그 축 결과 MIN_DELEGATIONS 건 이상이면 그 축 기록으로 고릅니다.
+      const basis = !ti.exploring && ti.pool.length > 1 && ti.pool.every(c => own.get(c).delegations >= MIN_DELEGATIONS) ? "axis" : "tier";
       const rows = ti.pool.map(c => ({
         ...c, public: c.bench ? publicScore(axis, c.bench) : null, values: c.bench ? publicValues(axis, c.bench) : [],
         ...(basis === "axis" ? own.get(c) : ti.stats.get(c)),
         axisDelegations: own.get(c).delegations, tierDelegations: ti.stats.get(c).delegations,
+        explored: ti.stats.get(c).allDelegations, reset: resets?.[`${c.kind}:${c.id}`]?.at ?? null,
       }));
+      const tierStats = c => ti.stats.get(ti.pool.find(p => p.kind === c.kind && p.id === c.id));
       const useCost = rows.every(c => c.cost != null);
-      const order = [...rows].sort((a, b) => byMerit(a, b, useCost));
-      let state, pick;
+      const useRel = rows.every(c => c.judged >= MIN_TURNS && c.reliable != null);
+      const order = [...rows].sort((a, b) => byMerit(a, b, useCost, useRel));
+      let state, pick, rest = order;
       if (pinnedIn(axis.id, ti.pool)) {
         state = "pinned";
         pick = order.find(c => c.kind === pinned);
@@ -430,40 +544,47 @@ export function rank(cands, summary, manual = {}, now = Date.now()) {
         pick = order[0];
       } else if (ti.exploring) {
         state = "explore";
-        pick = [...order].sort((a, b) => a.delegations - b.delegations)[0];
+        rest = exploreOrder(rows, tierStats);
+        pick = rest[0];
+      } else if (rows.some(c => tierStats(c).delegations < MIN_DELEGATIONS)) {
+        // 탐색을 마쳤어도 판정 창(90일) 안 결과가 MIN_DELEGATIONS 건이 안 되는 후보가 있으면 그 후보부터 채웁니다.
+        // 창 안 기록이 없는 후보는 받아들임을 몰라 뒤에 서므로, 채우지 않으면 1위가 나빠져도 바뀌지 않습니다(등급 기록으로 세어 모든 축이 같음).
+        state = "refill";
+        rest = [...rows].sort((a, b) => tierStats(a).delegations - tierStats(b).delegations || tierKey(b) - tierKey(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        pick = rest[0];
+        rest = order;
       } else {
+        // 탐색을 마친 칸은 누적 EXPLORE_EVERY 번에 한 번 2위 아래를 차례로 확인합니다(후보가 셋 이상이면 3위도 돌아가며).
         const done = rows.reduce((a, c) => a + c.allDelegations, 0);
         state = done % EXPLORE_EVERY === EXPLORE_EVERY - 1 ? "check" : "mine";
-        pick = order[state === "check" ? 1 : 0];
+        pick = order[state === "check" ? 1 + (Math.floor(done / EXPLORE_EVERY) % (order.length - 1)) : 0];
       }
-      return { id: ti.id, state, basis, order: [pick, ...order.filter(c => c !== pick)] };
+      return { id: ti.id, state, basis, order: [pick, ...rest.filter(c => c !== pick)] };
     });
     return { id: axis.id, name: axis.name, share: s?.share ?? 0, turns: s?.turns ?? 0, pinned, tiers };
   });
   // 등급마다 후보와 그 등급(모든 축)의 맡긴 결과입니다. 왼쪽 메뉴 · 설정의 등급별 탐색에 씁니다.
-  // next 는 탐색 중이면 가장 적게 맡긴 모델(같은 수면 축마다 공개 수치로 갈려 표시하지 않음), 탐색을 마쳤으면 등급 기록으로 앞선 모델입니다.
-  const tierView = tierInfo.filter(ti => ti.pool.length).map(ti => {
-    const rows = ti.pool.map(c => ({ kind: c.kind, launch: c.launch, id: c.id, name: c.name, ...ti.stats.get(c) }));
+  // next 는 탐색 중이면 그 등급의 다음(모든 축이 같음), 탐색을 마쳤으면 지정하지 않은 축 칸의 다음이 모두 같을 때 그 모델, 갈리면 null 입니다.
+  const tierView = tierInfo.filter(ti => ti.pool.length).map((ti, n) => {
+    const rows = ti.pool.map(c => ({ kind: c.kind, launch: c.launch, id: c.id, name: c.name, ...ti.stats.get(c), explored: ti.stats.get(c).allDelegations,
+      reset: resets?.[`${c.kind}:${c.id}`]?.at ?? null }));
     let next = null;
-    if (ti.exploring) {
-      const least = Math.min(...rows.map(r => r.delegations));
-      const fewest = rows.filter(r => r.delegations === least);
-      next = fewest.length === 1 ? fewest[0].id : null;
-    } else if (rows.length > 1) {
-      const useCost = rows.every(r => r.cost != null);
-      next = [...rows].sort((a, b) => byMerit(a, b, useCost))[0].id;
+    if (ti.exploring) next = ti.first.id;
+    else if (rows.length > 1) {
+      const picks = new Set(axes.map(a => a.tiers.find(x => x.id === ti.id)).filter(x => x && x.state !== "pinned" && x.order[0]).map(x => x.order[0].id));
+      next = picks.size === 1 ? [...picks][0] : null;
     }
     return { id: ti.id, exploring: ti.exploring, needed: ti.needed, next, order: rows };
   });
   const active = tierInfo.filter(ti => ti.needed);
   const explore = {
     need: active.reduce((a, ti) => a + ti.pool.length * EXPLORE_DELEGATIONS, 0),
-    got: active.reduce((a, ti) => a + ti.pool.reduce((b, c) => b + Math.min(ti.stats.get(c).delegations, EXPLORE_DELEGATIONS), 0), 0),
+    got: active.reduce((a, ti) => a + ti.pool.reduce((b, c) => b + Math.min(ti.stats.get(c).allDelegations, EXPLORE_DELEGATIONS), 0), 0),
     settled: active.filter(ti => !ti.exploring).length, total: active.length, per: EXPLORE_DELEGATIONS,
   };
   return {
     at: now, turns: summary?.turns ?? 0, delegations: summary?.delegations ?? 0, since: summary?.since ?? null,
-    stale: publicStale(now), checked: BENCH_CHECKED, explore, delegatedTurns: summary?.delegatedTurns ?? 0, unlogged: summary?.unlogged ?? 0,
+    stale: publicStale(now), checked: BENCH_CHECKED, explore, delegatedTurns: summary?.delegatedTurns ?? 0, unlogged: summary?.unlogged ?? 0, unparsed: summary?.unparsed ?? 0,
     tiers: tierView, axes,
   };
 }
@@ -504,9 +625,21 @@ export async function readRecords(now = Date.now()) {
   return out;
 }
 
-// 맡긴 결과 기록의 마지막 20000줄(한 줄 약 200바이트, 약 4 MB)을 읽습니다.
-// aliases 는 resolveModel 과 같습니다.
+// 맡긴 결과 기록을 읽습니다. 결과마다 기록 안의 줄 번호(line, 0부터)를 붙여, 다시 쌓기를 누른 뒤 덧붙은 줄만 셀 수 있게 합니다.
+// 마지막 20000줄(한 줄 약 200바이트, 약 4 MB)만 판정에 쓰고, 못 읽은 줄 수는 배열의 bad 에 둡니다. aliases 는 resolveModel 과 같습니다.
 export async function readDelegations(aliases = {}) {
-  const lines = await readLines(homePath(DELEGATION_LOG), { from: "end", count: 20000 }).catch(() => null);
-  return (lines ?? []).map(l => parseDelegation(l, aliases)).filter(Boolean);
+  const read = await readLines(homePath(DELEGATION_LOG)).catch(() => undefined);
+  const lines = read ?? [];
+  const out = [];
+  out.bad = 0;
+  // 읽기 실패면 줄 수를 모르는 것으로 둡니다(다시 쌓기 기준 줄을 0 으로 채우지 않게). 파일이 없으면 0줄입니다.
+  out.total = read === undefined ? undefined : lines.length;
+  const from = Date.now() - WINDOW_DAYS * DAY;
+  for (let i = Math.max(0, lines.length - 20000); i < lines.length; i++) {
+    const d = parseDelegation(lines[i], aliases);
+    // 못 읽은 줄은 판정 창 안(날짜를 못 읽으면 셈)만 세어, 오래된 줄의 경고가 계속 남지 않게 합니다.
+    if (d?.bad) out.bad += !d.at || Date.parse(d.at) >= from ? 1 : 0;
+    else if (d) out.push({ ...d, line: i });
+  }
+  return out;
 }

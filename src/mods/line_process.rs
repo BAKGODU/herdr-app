@@ -55,7 +55,13 @@ pub(crate) struct LineProcess {
 
 impl LineProcess {
     pub(crate) fn start(command: &str, args: &[String], cwd: Option<String>) -> Result<Self, String> {
+        Self::start_env(command, args, cwd, &[])
+    }
+
+    /// HERDR 한국어 판: start 에 환경 변수를 더합니다(startProcess 의 env 옵션).
+    pub(crate) fn start_env(command: &str, args: &[String], cwd: Option<String>, env: &[(String, String)]) -> Result<Self, String> {
         let mut cmd = crate::spawn::detached_command(command);
+        cmd.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         cmd.args(args)
             .current_dir(cwd.map(PathBuf::from).unwrap_or_else(super::home))
             .stdin(Stdio::piped())
@@ -231,7 +237,7 @@ pub(crate) fn functions(module: HostModule) -> HostModule {
             if super::checking() {
                 return Err(HostError::new(format!("check: startProcess `{command}` does not run during a check")));
             }
-            let process = LineProcess::start(&command, &super::strings(a.get(1)), super::opt_str(a.get(2), "cwd"))
+            let process = LineProcess::start_env(&command, &super::strings(a.get(1)), super::opt_str(a.get(2), "cwd"), &super::opt_env(a.get(2))?)
                 .map_err(HostError::new)?;
             let id = start.next.get() + 1;
             start.next.set(id);

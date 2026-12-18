@@ -418,6 +418,11 @@ exec "$@"
 
 /// Builds a command that runs `program` inside the active WSL distribution.
 pub fn command(program: impl AsRef<OsStr>, cwd: Option<&str>) -> Command {
+    command_env(program, cwd, &[])
+}
+
+/// HERDR 한국어 판: command 에 환경 변수를 더합니다. WSL 은 호스트 변수를 넘기지 않아, env 의 `이름=값` 인자로 넘깁니다.
+pub fn command_env(program: impl AsRef<OsStr>, cwd: Option<&str>, vars: &[(String, String)]) -> Command {
     let distro = active().unwrap_or_default();
     let env = env();
     let home = env.as_ref().map_or_else(|| "~".into(), |e| e.home.to_string_lossy());
@@ -440,6 +445,9 @@ pub fn command(program: impl AsRef<OsStr>, cwd: Option<&str>) -> Command {
     // WSL does not inherit arbitrary host variables. Preserve the core session
     // explicitly, without replacing the guest's HOME or other Linux settings.
     append_session(&mut c, std::env::var_os("HC_SESSION"));
+    for (name, value) in vars {
+        c.arg(format!("{name}={value}"));
+    }
     if let Some(dir) = cwd.filter(|d| !d.is_empty()) {
         let dir = guest_path(Path::new(dir), distro).unwrap_or_else(|| dir.to_owned());
         c.args(["/bin/sh", "-c", EXEC_IN_DIR, "sh", &dir]);

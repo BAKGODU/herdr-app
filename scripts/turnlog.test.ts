@@ -10,7 +10,7 @@ const roster = strip(await readFile(new URL("../defaults/mods/chat/roster.js", i
 
 const stub = () => { throw new Error("not in this test"); };
 const api = new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile",
-  `${strengths}\n${turnlog}\n${roster}; return { signalsOf, axisOf, shellKind, launchesAgent, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, MIN_DELEGATIONS, EXPLORE_EVERY };`)(
+  `${strengths}\n${turnlog}\n${roster}; return { signalsOf, axisOf, shellKind, launchesAgent, agentLaunches, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, MIN_DELEGATIONS, EXPLORE_EVERY };`)(
   stub, stub, stub, stub, stub, () => null, stub, stub, stub, stub, stub, stub);
 
 const DAY = 86400000;
@@ -246,9 +246,12 @@ test("delegations seen in turns but never logged are counted, and each tier show
   expect(r.delegations).toBe(2);
   const light = r.tiers.find((t: any) => t.id === "light");
   expect(light.exploring).toBe(true);
-  // 경량은 Terra 1건 · Sonnet 0건이라 다음은 Sonnet, 최상위는 둘 다 0건이라 축마다 갈려 표시하지 않습니다.
+  // 경량은 Terra 1건 · Sonnet 0건이라 다음은 Sonnet 입니다.
   expect(light.next).toBe("claude-sonnet-5-5");
-  expect(r.tiers.find((t: any) => t.id === "heavy").next).toBeNull();
+  // 최상위는 둘 다 0건이라 등급 단위로 공개 지능 지수가 높은 쪽을 고르고, 모든 축 칸이 같은 모델입니다(위 카드와 아래 표가 같게).
+  const heavy = r.tiers.find((t: any) => t.id === "heavy");
+  expect(heavy.next).toBe("claude-fable-5-2");
+  expect(r.axes.map((a: any) => a.tiers.find((t: any) => t.id === "heavy").order[0].id)).toEqual(["claude-fable-5-2", "claude-fable-5-2", "claude-fable-5-2", "claude-fable-5-2"]);
 });
 
 test("a model the CLI lists from a family the strengths table doesn't know is left out of the ranking and reported", () => {
@@ -315,4 +318,132 @@ test("only a command that really launches an agent with hc run counts as a deleg
   expect(api.launchesAgent("git commit -m \"hc run 으로 codex 띄우기 설명\"")).toBe(false);
   // 파일 내용 뒤에 이어지는 진짜 명령은 셉니다.
   expect(api.launchesAgent("cat > a <<'EOF'\nx\nEOF\nhc run --bg --name r4 gemini -p hi")).toBe(true);
+});
+
+// HERDR 한국어 판: 12-18 모델 고르기 검토에서 나온 경우들입니다.
+test("delegation lines are read leniently in the result column only, and lines in the wrong shape are counted", () => {
+  const p = (l: string) => api.parseDelegation(l);
+  expect(p("2026-12-17 | Codex/gpt-6.2-sol/medium | 추론 | 검토 | 고쳐씀 | 버림 대신 고쳐 씀")).toMatchObject({ kind: "codex", model: "gpt-6.2-sol", axis: "reason", outcome: 0.5 });
+  expect(p("2026-12-17 | OpenAI/gpt-6.2-sol | Reasoning | a | b | 받아들임 | 이유")).toMatchObject({ kind: "codex", axis: "reason", outcome: 1 });
+  // 맡긴 일 · 이유에 결과 낱말이 들어 있어도 결과 칸만 봅니다.
+  expect(p("2026-12-17 | claude/opus | 버림 처리 고치기 | 받아들임 | 맞음")).toMatchObject({ axis: null, outcome: 1 });
+  expect(p("2026-12-17 | foo/bar | 추론 | x | 받아들임 | y")).toMatchObject({ bad: true });
+  expect(p("# 메모")).toBe(null);
+});
+
+test("records before a model's reset are left out, and the reset model explores again from zero", () => {
+  const cands = api.candidatesOf(agents, null);
+  const dels = Array.from({ length: 10 }, (_, i) => ({ ...del("claude", "claude-opus-5-5", "reason", 1, 3), line: i }))
+    .concat(Array.from({ length: 10 }, (_, i) => ({ ...del("codex", "gpt-6.2-sol", "reason", 1, 3), line: 10 + i })));
+  const before = api.rank(cands, api.summarize([], dels, NOW), {}, NOW);
+  expect(before.tiers.find((t: any) => t.id === "medium").exploring).toBe(false);
+  // 다시 쌓기를 누른 뒤 덧붙은 결과(줄 20부터)만 셉니다. 누르기 전 턴도 뺍니다.
+  const resets = { "claude:claude-opus-5-5": { at: NOW - DAY, line: 20 } };
+  const after = api.rank(cands, api.summarize([turn("claude-opus-5-5", "reason", "ok", 2)], [...dels, { ...del("claude", "claude-opus-5-5", "reason", 1, 0), line: 20 }], NOW, resets), {}, NOW, resets);
+  const medium = after.tiers.find((t: any) => t.id === "medium");
+  expect(medium.exploring).toBe(true);
+  expect(medium.next).toBe("claude-opus-5-5");
+  expect(medium.order.find((m: any) => m.id === "claude-opus-5-5")).toMatchObject({ explored: 1, turns: 0, reset: NOW - DAY });
+});
+
+test("exploration ends by cumulative results, not by the 90-day window, and never while every axis is chosen by the user", () => {
+  const cands = api.candidatesOf(agents, null);
+  const old = [...Array.from({ length: 10 }, () => del("claude", "claude-opus-5-5", "reason", 1, 120)), ...Array.from({ length: 10 }, () => del("codex", "gpt-6.2-sol", "reason", 1, 120))];
+  expect(api.rank(cands, api.summarize([], old, NOW), {}, NOW).tiers.find((t: any) => t.id === "medium").exploring).toBe(false);
+  const all = { agent: "codex", code: "codex", image: "codex", reason: "codex" };
+  const pinned = api.rank(cands, api.summarize([], [], NOW), all, NOW);
+  expect(pinned.tiers.every((t: any) => !t.exploring)).toBe(true);
+  expect(pinned.explore).toMatchObject({ need: 0, total: 0 });
+});
+
+test("while a tier explores every axis cell uses the tier's records, so all axes name the same next model", () => {
+  const cands = api.candidatesOf(agents, null);
+  // 경량: Sonnet 은 에이전트 코딩 6건, Terra 는 에이전트 코딩 5건 + 추론 7건입니다(등급 합 6 · 12).
+  const dels = [...Array.from({ length: 6 }, () => del("claude", "claude-sonnet-5-5", "agent", 1)), ...Array.from({ length: 5 }, () => del("codex", "gpt-6.1-terra", "agent", 1)),
+    ...Array.from({ length: 7 }, () => del("codex", "gpt-6.1-terra", "reason", 1))];
+  const r = api.rank(cands, api.summarize([], dels, NOW), {}, NOW);
+  const cells = r.axes.map((a: any) => a.tiers.find((t: any) => t.id === "light"));
+  expect(cells.map((c: any) => [c.basis, c.order[0].id])).toEqual(Array(4).fill(["tier", "claude-sonnet-5-5"]));
+  expect(r.tiers.find((t: any) => t.id === "light").next).toBe("claude-sonnet-5-5");
+});
+
+test("turn reliability only orders a cell when every candidate has enough turns", () => {
+  const cands = api.candidatesOf(agents, null);
+  const dels = [...Array.from({ length: 10 }, () => del("claude", "claude-opus-5-5", "reason", 1)), ...Array.from({ length: 10 }, () => del("codex", "gpt-6.2-sol", "reason", 1))];
+  // Opus 는 턴 20건 중 8건 실패, Sol 은 턴 기록이 없습니다. 받아들임이 같으면 정상 비율이 아니라 공개 수치로 가릅니다.
+  const turns = [...Array.from({ length: 12 }, () => turn("claude-opus-5-5", "reason")), ...Array.from({ length: 8 }, () => turn("claude-opus-5-5", "reason", "error"))];
+  const cell = api.rank(cands, api.summarize(turns, dels, NOW), {}, NOW).axes.find((a: any) => a.id === "reason").tiers.find((t: any) => t.id === "medium");
+  const byPublic = [...cell.order].sort((a: any, b: any) => (b.public ?? -1) - (a.public ?? -1))[0].id;
+  expect(cell.order[0].id).toBe(byPublic);
+});
+
+test("the since date is this computer's local date, recent delegations are not counted as missing yet, and failed launches are not delegations", () => {
+  const first = { ...turn("claude-opus-5-5", "agent"), at: new Date(2026, 11, 17, 0, 30).toISOString() };
+  const s = api.summarize([first], [], new Date(2026, 11, 18, 12).getTime());
+  expect(s.since).toBe("2026-12-17");
+  const recent = { ...turn("claude-opus-5-5", "agent", "ok", 0), at: new Date(NOW - 10 * 60000).toISOString(), v: 3, signals: { delegated: 2 } };
+  expect(api.summarize([recent], [], NOW)).toMatchObject({ delegatedTurns: 2, unlogged: 0 });
+  const run = (cmd: string, status = "done") => ({ kind: "tool", verb: "Run", command: cmd, status });
+  expect(api.signalsOf([], [run("hc run --bg codex-review x", "error"), { kind: "tool", verb: "Agent", status: "stopped" }]).delegated).toBe(0);
+  // 맡기기 · 결과 적기만 한 턴은 코딩이 아닙니다.
+  const book = api.signalsOf([], [run("hc run --bg codex-review x"), run("hc wait --children all"), run("hc kill r1"), run("printf '%s\\n' 'x' >> ~/.config/herdr-core/delegations.log")]);
+  expect([book.delegated, book.shell, book.edits, api.axisOf(book)]).toEqual([1, 0, 0, "reason"]);
+});
+
+test("a GPT id's whole tail is its family, so a new variant is reported instead of joining an existing family", () => {
+  expect(api.familyOf("gpt-6.2-sol-mini")).toEqual({ family: "sol-mini", version: "6.2" });
+  expect(api.tierOf("codex", "gpt-6.2-sol-mini")).toBe(null);
+});
+
+
+// HERDR 한국어 판: 모델 고르기 수정 재검토에서 나온 경우들입니다.
+test("after exploring, a candidate with too few recent results is refilled first, so a failing leader does not stay on top", () => {
+  const cands = api.candidatesOf(agents, null);
+  // Opus 는 최근 5건을 모두 버렸고, Sol 은 120일 전 10건을 모두 받아들였습니다(창 안 0건).
+  const dels = [...Array.from({ length: 5 }, () => del("claude", "claude-opus-5-5", "reason", 0)), ...Array.from({ length: 5 }, () => del("claude", "claude-opus-5-5", "reason", 0, 120)),
+    ...Array.from({ length: 10 }, () => del("codex", "gpt-6.2-sol", "reason", 1, 120))];
+  const r = api.rank(cands, api.summarize([], dels, NOW), {}, NOW);
+  const cell = r.axes.find((a: any) => a.id === "reason").tiers.find((t: any) => t.id === "medium");
+  expect([cell.state, cell.order[0].id]).toEqual(["refill", "gpt-6.2-sol"]);
+  expect(r.tiers.find((t: any) => t.id === "medium").next).toBe("gpt-6.2-sol");
+});
+
+test("a reset only changes that model's judgment, not the record totals, axis shares, since date or missing results", () => {
+  const turns = [{ ...turn("claude-opus-5-5", "agent", "ok", 5), v: 3, signals: { delegated: 1 } }, turn("claude-opus-5-5", "reason", "ok", 3), turn("gpt-6.2-sol", "reason", "ok", 1, "codex")];
+  const dels = [{ ...del("codex", "gpt-6.2-sol", "reason", 1, 4), line: 0 }];
+  const plain = api.summarize(turns, dels, NOW);
+  const resets = { "claude:claude-opus-5-5": { at: NOW - DAY, line: 5 }, "codex:gpt-6.2-sol": { at: NOW - DAY, line: 1 } };
+  const reset = api.summarize(turns, dels, NOW, resets);
+  for (const k of ["turns", "delegations", "since", "delegatedTurns", "unlogged"]) expect(reset[k]).toEqual(plain[k]);
+  expect(reset.axes.map((a: any) => a.share)).toEqual(plain.axes.map((a: any) => a.share));
+  expect(reset.overall.find((m: any) => m.model === "claude-opus-5-5")?.turns ?? 0).toBe(0);
+  // 기록이 기준 줄 수보다 줄었으면(손으로 지움) 날짜로 봅니다.
+  const shrunk: any = [{ ...del("codex", "gpt-6.2-sol", "reason", 1, 0), line: 0 }];
+  shrunk.total = 1;
+  expect(api.summarize([], shrunk, NOW, { "codex:gpt-6.2-sol": { at: NOW - DAY, line: 5 } }).overall[0].delegations).toBe(1);
+});
+
+test("bookkeeping is only hc commands that handle delegated agents and writes to the results log; real work through hc still counts", () => {
+  const run = (cmd: string) => ({ kind: "tool", verb: "Run", command: cmd, status: "done" });
+  const edit = (target = "src/a.rs") => ({ kind: "tool", verb: "Edit", target, status: "done" });
+  expect(api.axisOf(api.signalsOf([], [edit(), run("hc exec --on win cargo test")]))).toBe("agent");
+  const heredoc = "cat >> ~/.config/herdr-core/delegations.log <<'EOF'\n2026-12-18 | codex/gpt-6.2-sol | 추론 | 검토 | 받아들임 | 맞음\nEOF";
+  expect(api.axisOf(api.signalsOf([], [run("hc run --bg codex-review x"), run(heredoc)]))).toBe("reason");
+  expect(api.signalsOf([], [edit("/Users/me/.config/herdr-core/delegations.log")]).edits).toBe(0);
+});
+
+test("hc run inside quoted text, a here-string or a help request is not a delegation", () => {
+  expect(api.agentLaunches("echo \"done; hc run claude-review x\"")).toBe(0);
+  expect(api.agentLaunches("git commit -m \"a | hc run codex x\"")).toBe(0);
+  expect(api.agentLaunches("git commit -m \"제목\n\nhc run claude-review 로 검토합니다\"")).toBe(0);
+  expect(api.agentLaunches("hc run codex --help")).toBe(0);
+  expect(api.agentLaunches("cat <<< \"x\"\nhc run --bg codex")).toBe(1);
+});
+
+test("result and axis cells are read with trailing notes, table or list shapes and more spellings", () => {
+  const p = (l: string) => api.parseDelegation(l);
+  expect(p("2026-12-17 | claude/opus | 추론/판단 | 검토 | 받아들임(확인함) | 맞음")).toMatchObject({ axis: "reason", outcome: 1 });
+  expect(p("| 2026-12-17 | codex/gpt-6.2-sol | 이미지 | 그림 | 일부 고쳐 씀. | 일부 |")).toMatchObject({ axis: "image", outcome: 0.5 });
+  expect(p("- 2026-12-17 | codex/gpt-6.2-sol | 코딩 | 수정 | discard | 틀림")).toMatchObject({ axis: "code", outcome: 0 });
+  expect(p("2026-12-17 | codex/gpt-6.2-sol | 추론 | 받아들임")).toMatchObject({ axis: "reason", outcome: 1 });
 });

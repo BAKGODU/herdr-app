@@ -318,8 +318,8 @@ export class Codex {
       this.turn = r.turn?.id ?? this.turn;
     } catch (e) {
       this.ui.notice(String(e?.message ?? e), "error");
-      // HERDR 한국어 판: 턴을 시작하지 못했습니다. 턴 기록에는 오류로 남깁니다.
-      this.ui.done({ end: "error" });
+      // HERDR 한국어 판: 턴을 시작하지 못했습니다(started: false). 모델의 실패가 아니라 턴 기록에는 남기지 않습니다.
+      this.ui.done({ end: "error", started: false });
     }
   }
 

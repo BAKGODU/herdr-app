@@ -6,7 +6,7 @@ import { startProcess, writeProcess, readProcess, processErrors, stopProcess, ex
 import { fence, relative, firstLine, diff, language, limitResetFromText, looksLimited, TITLE_LINES } from "./common.js";
 import { launch, connect, end, moving } from "./relay.js";
 import { hcGuide } from "./roster.js";
-import { withAccount, activeAccount } from "./accounts.js";
+import { splitEnv, withAccount, activeAccount } from "./accounts.js";
 
 // 권한 모드입니다. 이름 · 설명은 VS Code 확장의 모드 메뉴를 따릅니다. default 는 CLI 에 넘기지 않습니다(claude 의 기본값).
 // bypassPermissions 는 --dangerously-skip-permissions 로 띄운 세션에서만 바꿀 수 있어 넣지 않습니다.
@@ -92,8 +92,8 @@ export class Claude {
     }
     if (!relay) {
       // 중계를 못 띄우면 claude 를 바로 띄웁니다(다른 에이전트가 이 대화에 보낼 수 없습니다).
-      const [cmd, ...rest] = withAccount("claude", ["claude", ...this.args(resume, false, fork, at)], this.account);
-      this.pid = startProcess(cmd, rest, { cwd: this.folder });
+      const proc = splitEnv(withAccount("claude", ["claude", ...this.args(resume, false, fork, at)], this.account));
+      this.pid = startProcess(proc.command, proc.args, { cwd: this.folder, env: proc.env });
       cx.spawn(async cx => this.pump(this.pid, cx));
       return this.initialize(null);
     }
@@ -380,7 +380,9 @@ export class Claude {
         return;
       case "stream_event": return this.stream(m.event ?? {});
       case "assistant":
-        if (m.message?.model) {
+        // HERDR 한국어 판: API 오류 · 한도 · 로그인 만료 · 거절 때 Claude Code 가 만든 답은 모델이 <synthetic> 이라 모델로 쓰지 않습니다
+        // (그 턴의 실패가 고른 모델의 기록에서 빠져 정상 비율이 부풀지 않게).
+        if (m.message?.model && !m.message.model.startsWith("<")) {
           this.activeModel = m.message.model;
           // HERDR 한국어 판: 턴 기록에 이 턴이 실제로 쓴 모델을 알립니다.
           if (this.turning) this.ui.turnModel?.(m.message.model);

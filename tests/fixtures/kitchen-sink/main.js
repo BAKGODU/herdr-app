@@ -104,6 +104,10 @@ import {
   readLines,
   appendTextFile,
   removeFile,
+  aliveProcesses,
+  coreConfigDir,
+  copyFile,
+  linkPath,
   knownAgents,
   pickFolder,
   pickFiles,
@@ -515,6 +519,10 @@ export default class KitchenSink extends View {
       await readLines("/fixture/app/ks.txt", { from: "end", count: 1 });
       await appendTextFile("/fixture/app/ks.txt", "more\n");
       await removeFile("/fixture/app/ks.txt");
+      aliveProcesses([1]);
+      coreConfigDir();
+      await copyFile("/fixture/app/a.txt", "/fixture/app/b.txt");
+      await linkPath("/fixture/app/a", "/fixture/app/b");
       await knownAgents();
       await pickFolder({ prompt: "Pick" });
       await pickFiles({ prompt: "Pick", multiple: true });

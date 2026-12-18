@@ -11,7 +11,7 @@ type File = { text: string; modified: number };
 type Lines = { from?: string; count?: number; prefix?: string; contains?: string[]; cut?: number };
 
 // 앱의 파일 기능을 흉내 낸 기계입니다. 프로그램은 pwd 만 있고, 나머지(sh 등)는 없는 것으로 답합니다.
-function machine(files: Map<string, File>) {
+function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) {
   const calls: string[] = [];
   const herdr: Record<string, unknown> = {
     exec: async (cmd: string, _args: string[], o: { cwd?: string } = {}) => {
@@ -50,9 +50,10 @@ function machine(files: Map<string, File>) {
       return null;
     },
   };
-  const names = ["exec", "hc", "home", "appHome", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "writeTextFile", "withAccount"];
+  Object.assign(herdr, extra);
+  const names = ["exec", "hc", "home", "appHome", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "writeTextFile", "aliveProcesses", "withAccount", "splitEnv"];
   const values = names.map(n => herdr[n] ?? (() => { throw new Error(`${n} is not in this test`); }));
-  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile };`)(...values);
+  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere };`)(...values);
   return { api, calls };
 }
 
@@ -104,4 +105,122 @@ test("history files of Claude and Gemini sessions are found with the app's file 
   expect(await api.historyFile("gemini", "C:/work/app", "abcd1234-5678-9abc")).toBe(`${gemini}/p2/chats/session-2026-12-18-abcd1234.json`);
   expect(await api.historyFile("gemini", "C:/work/app", "eeee5555-0000")).toBe(null);
   expect(calls.every(c => c === "pwd")).toBe(true);
+});
+
+// 계정 기능(defaults/mods/chat/accounts.js)을 실제 파일 시스템 위에서 돌립니다. 앱의 파일 기능을 node 의 fs 로 흉내 냅니다.
+for (const noFileLinks of [false, true]) test(`accounts are made, switched and removed with the app's file functions, without sh${noFileLinks ? " (files copied where they cannot be linked)" : ""}`, async () => {
+  const { mkdtemp, mkdir, writeFile, readFile: read, copyFile, symlink, rm, readdir, stat, lstat } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join, dirname } = await import("node:path");
+  const root = await mkdtemp(join(tmpdir(), "herdr-accounts-"));
+  const home = join(root, "home"), app = join(root, "app");
+  await mkdir(join(home, ".claude/projects"), { recursive: true });
+  await writeFile(join(home, ".claude/settings.json"), "{}");
+  await writeFile(join(home, ".claude.json"), "{\"claude\":1}");
+  await mkdir(join(home, ".codex"), { recursive: true });
+  await writeFile(join(home, ".codex/auth.json"), "회사");
+  const store = new Map<string, unknown>();
+  const text = (p: string) => read(p, "utf8").catch(() => null);
+  const herdr: Record<string, unknown> = {
+    appHome: () => app,
+    home: () => home,
+    shared: (k: string) => store.get(k),
+    setShared: (k: string, v: unknown) => store.set(k, v),
+    listDir: async (dir: string) => {
+      const names = await readdir(dir).catch(() => null);
+      if (!names) return null;
+      return Promise.all(names.map(async name => ({ name, dir: (await stat(join(dir, name))).isDirectory(), link: (await lstat(join(dir, name))).isSymbolicLink() })));
+    },
+    readLines: async (path: string) => ((await stat(path).catch(() => null))?.isFile() ? [] : null),
+    readTextFile: text,
+    writeTextFile: async (path: string, value: string, expected: string | null) => {
+      if ((await text(path)) !== expected) throw new Error("The file changed outside Herdr");
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, value);
+      return null;
+    },
+    copyFile: async (from: string, to: string) => { await mkdir(dirname(to), { recursive: true }); await copyFile(from, to); return null; },
+    linkPath: async (target: string, link: string) => {
+      // 윈도우에서 개발자 모드가 아닐 때처럼, noFileLinks 면 파일 링크를 거절합니다.
+      if (noFileLinks && (await stat(target)).isFile()) throw new Error("Linking a file needs Developer Mode on Windows");
+      await mkdir(dirname(link), { recursive: true });
+      await symlink(target, link);
+      return null;
+    },
+    removeFile: async (path: string, o: { folder?: boolean } = {}) => { await rm(path, { recursive: Boolean(o.folder) }); return true; },
+  };
+  const source = strip(await readFile(new URL("../defaults/mods/chat/accounts.js", import.meta.url), "utf8"));
+  const names = Object.keys(herdr);
+  const api = new Function(...names, `${source}; return { splitEnv, createAccount, rememberAccount, activate, activeAccount, removeAccount, withAccount };`)(...names.map(n => herdr[n]));
+  try {
+    // 계정 앞머리를 env 옵션으로 바꿉니다.
+    expect(api.splitEnv(["env", "CODEX_HOME=/a b", "codex", "app-server"])).toEqual({ command: "codex", args: ["app-server"], env: { CODEX_HOME: "/a b" } });
+    expect(api.splitEnv(["claude", "-p"])).toEqual({ command: "claude", args: ["-p"], env: {} });
+    // Claude 계정 폴더는 기록 · 설정을 링크하고 .claude.json 은 복사합니다.
+    const claude = await api.createAccount("claude");
+    const dir = join(app, "accounts/claude", claude);
+    expect((await lstat(join(dir, "projects"))).isSymbolicLink()).toBe(true);
+    expect((await lstat(join(dir, "settings.json"))).isSymbolicLink()).toBe(!noFileLinks);
+    expect(await text(join(dir, "settings.json"))).toBe("{}");
+    expect(await text(join(dir, ".claude.json"))).toBe("{\"claude\":1}");
+    expect(api.splitEnv(api.withAccount("claude", ["claude"], claude)).env).toEqual({ CLAUDE_CONFIG_DIR: dir });
+    // Codex 는 로그인 파일을 바꿔 끼웁니다. 로그인이 없는 계정으로는 바꾸지 않습니다.
+    const codex = await api.createAccount("codex");
+    api.rememberAccount("codex", codex);
+    await expect(api.activate("codex", codex)).rejects.toThrow("no login");
+    await writeFile(join(app, "accounts/codex", codex, "auth.json"), "개인");
+    await api.activate("codex", codex);
+    expect(await text(join(home, ".codex/auth.json"))).toBe("개인");
+    expect(await text(join(app, "accounts/codex/default/auth.json"))).toBe("회사");
+    await api.activate("codex", null);
+    expect(await text(join(home, ".codex/auth.json"))).toBe("회사");
+    expect(await text(join(app, "accounts/codex", codex, "auth.json"))).toBe("개인");
+    // 계정을 지우면 그 폴더만 지워지고, 링크가 가리키던 기본 폴더는 남습니다.
+    await api.removeAccount("claude", claude);
+    expect(await stat(dir).catch(() => null)).toBe(null);
+    expect((await stat(join(home, ".claude/projects"))).isDirectory()).toBe(true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Codex threads come from codex app-server and live Claude sessions from process ids, without sh or sqlite3", async () => {
+  const files = new Map<string, File>([
+    ["C:/Users/me/.claude/sessions/111.json", { text: JSON.stringify({ pid: 111, sessionId: "s-term", entrypoint: "cli", status: "busy" }), modified: 1 }],
+    ["C:/Users/me/.claude/sessions/222.json", { text: JSON.stringify({ pid: 222, sessionId: "s-dead", entrypoint: "cli" }), modified: 1 }],
+    ["C:/Users/me/.claude/sessions/333.json", { text: JSON.stringify({ pid: 333, sessionId: "s-herdr", entrypoint: "sdk-cli" }), modified: 1 }],
+  ]);
+  const sent: any[] = [];
+  let replies: string[] = [];
+  const thread = (id: string, updatedAt: number, o: Record<string, unknown> = {}) => ({ id, updatedAt, name: null, preview: `질문 ${id}`, section: null, ...o });
+  const { api, calls } = machine(files, {
+    // p1 은 열려 있는 대화 창, p2 는 닫힌 창의 낡은 항목입니다(그 세션은 다른 곳에서 열린 것으로 봄).
+    shared: (k: string) => (k === "chat.relays" ? { p1: { kind: "claude", session: "s-herdr" }, p2: { kind: "claude", session: "s-term" } } : undefined),
+    panes: () => [{ mod: "chat", pane: "p1" }],
+    aliveProcesses: (pids: number[]) => pids.filter(p => p !== 222),
+    withAccount: (_kind: string, argv: string[]) => argv,
+    splitEnv: (argv: string[]) => ({ command: argv[0], args: argv.slice(1), env: {} }),
+    startProcess: (cmd: string, args: string[]) => { calls.push(`${cmd} ${args.join(" ")}`); return 1; },
+    writeProcess: (_pid: number, line: string) => {
+      const m = JSON.parse(line);
+      sent.push(m);
+      if (m.method === "thread/list" && m.params.archived === false) replies.push(JSON.stringify({ id: m.id, result: { data: [thread("t1", 100, { name: "이름 1", section: { id: "sec", name: "묶음" } }), thread("t2", 300), thread("t3", 200, { preview: "" })] } }));
+      if (m.method === "thread/list" && m.params.archived === true) replies.push(JSON.stringify({ id: m.id, result: { data: [thread("t4", 250)] } }));
+      if (m.method === "threadSection/list") replies.push(JSON.stringify({ id: m.id, result: { data: [{ id: "sec", name: "묶음", appearance: null }] } }));
+      return true;
+    },
+    readProcess: async () => replies.shift() ?? null,
+    stopProcess: () => null,
+  });
+  const codex = await api.codexSessions("C:/work/app");
+  // 고친 시각 순, 첫 질문이 없는 스레드는 빼고, 보관 · 묶음 · 이름을 그대로 옮깁니다.
+  expect(codex.threads.map((t: any) => [t.id, t.at, t.archived, t.section, t.title])).toEqual([
+    ["t2", 300, false, "", "질문 t2"], ["t4", 250, true, "", "질문 t4"], ["t1", 100, false, "sec", "이름 1"],
+  ]);
+  expect(codex.sections).toEqual([{ id: "sec", name: "묶음" }]);
+  expect(sent.find(m => m.method === "thread/list").params).toMatchObject({ cwd: ["C:/work/app"], sortKey: "updated_at", useStateDbOnly: true });
+  // 살아 있는 프로세스의 세션만, Herdr 중계가 띄운 세션은 빼고 봅니다.
+  const live = await api.claudeElsewhere();
+  expect([...live.entries()]).toEqual([["s-term", { where: "Terminal", status: "working", pid: 111, cwd: undefined }]]);
+  expect(calls.filter(c => c !== "pwd")).toEqual(["codex app-server"]);
 });

@@ -364,6 +364,8 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         "openOverlay",
         "closeOverlay",
         "notify",
+        "aliveProcesses",
+        "coreConfigDir",
     ] {
         let state = state.clone();
         let key = name.to_owned();
@@ -386,6 +388,8 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ("readLines", json!([])),
         ("appendTextFile", Value::Null),
         ("removeFile", json!(true)),
+        ("copyFile", Value::Null),
+        ("linkPath", Value::Null),
         ("knownAgents", json!([])),
         ("pickFolder", Value::Null),
         ("pickFiles", Value::Null),

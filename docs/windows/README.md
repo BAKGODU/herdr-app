@@ -29,15 +29,19 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
 | 순위 파일 · 맡긴 결과 읽기 | 됨(sh 없이) | 12-18 VM 파일 시험 · 화면 전 |
 | Claude 대화 목록 · 이어 열기 | 됨(sh 없이) | 12-18 VM 파일 시험 · 화면 전 |
 | Gemini 기록 파일 찾기 | 됨(sh 없이) | 12-18 VM 파일 시험 · 화면 전 |
-| `@` 파일 · 되감기 | Git for Windows 가 있으면 됨 | Git 의 sh 를 씀 |
-| Codex 대화 목록 | sqlite3 가 있어야 함 | |
-| 다른 곳에서 열린 세션 표시 | 안 됨 | msys 의 ps 가 윈도우 프로세스를 못 봄 |
-| 역할 템플릿 쓰기 | 안 됨 | 템플릿 명령이 POSIX 셸 문법 |
-| 계정 여러 개 | 추가 안 됨 | ln -s 가 복사가 됨 |
+| `@` 파일(git 레포 밖) | 됨(sh 없이) | 12-18 화면 전 |
+| 되감기 · git 레포의 `@` 파일 | git 이 있으면 됨 | sh 없이 git 을 부름 |
+| Codex 대화 목록 | codex.exe 면 됨 | npm 의 codex.cmd 는 아직 |
+| 다른 곳에서 열린 Claude 세션 | 됨(sh 없이) | 12-18 VM 시험 |
+| 역할 템플릿 쓰기 | work-wt 빼고 됨 | %APPDATA%\herdr-core 에 씀 |
+| 계정 여러 개 | 됨(폴더는 정션) | 파일은 개발자 모드 없으면 복사 |
 
-- **앱 파일 기능**: 대화 탭은 sh 대신 앱의 파일 기능(`listDir` · `readLines` · `appendTextFile` · `removeFile`, `src/mod_files.rs`)으로 읽고 씁니다.
+- **앱 기능**: 대화 탭은 sh 대신 앱이 주는 기능으로 읽고 씁니다(`src/mod_files.rs` · `src/mods.rs`).
+  - 파일은 `listDir` · `readLines` · `appendTextFile` · `removeFile` · `copyFile` · `linkPath` 입니다.
+  - 프로세스는 `aliveProcesses`, 환경 변수는 `exec` · `startProcess` 의 `env` 옵션입니다.
   - macOS 와 같은 코드라, 위 표에서 "sh 없이" 인 기능은 Git 이 없어도 됩니다.
-- **sh**: 아직 sh 를 쓰는 기능은 `git.exe` 옆이나 기본 설치 위치의 Git sh 를 씁니다(PATH 에 sh 가 없어도 됨, `src/spawn.rs`).
+- **sh**: 대화 탭은 sh 를 쓰지 않습니다(macOS · 리눅스에서 중계에 PATH 를 넘길 때만 씀).
+  - 다른 mod 가 쓰는 sh 는 `git.exe` 옆이나 기본 설치 위치의 Git sh 를 씁니다(PATH 에 sh 가 없어도 됨, `src/spawn.rs`).
 - **npm 껍데기**: 중계는 `claude.cmd` 를 거치지 않고 안의 `claude.exe` 를 바로 띄웁니다(여러 줄 인자 때문, `src/chat_host.rs`).
 - **중계**: 대화 탭과 중계(`src/chat_host.rs`)는 윈도우의 유닉스 소켓(uds_windows)으로 주고받습니다.
   - 중계를 쓰려면 herdr-core 가 깔려 있어야 합니다.

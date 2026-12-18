@@ -247,6 +247,9 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     // HERDR 한국어 판: 대화 탭의 프로세스 API. 렌더 시험에서는 아무것도 띄우지 않습니다.
     module = module.function("startProcess", |_| Err(herdr_shell::HostError::new("no processes in render tests")));
     module = module.function("connectProcess", |_| Err(herdr_shell::HostError::new("no sockets in render tests")));
+    // HERDR 한국어 판: 살아 있는 프로세스는 없는 것으로 답합니다.
+    module = module.function("aliveProcesses", |_| Ok(HostValue::Array(vec![])));
+    module = module.function("coreConfigDir", |_| Ok(HostValue::Str("/fixture/.config/herdr-core".into())));
     module = module.function("appExecutable", |_| Ok(HostValue::Str("/Applications/Herdr.app/Contents/MacOS/herdr-app".into())));
     module = module.function("writeProcess", |_| Ok(HostValue::Bool(false)));
     module = module.async_function("readProcess", |_| Ok(async { Ok(HostValue::Null) }));
@@ -254,7 +257,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     module = module.function("stopProcess", |_| Ok(HostValue::Null));
     module = module.async_function("nextSystemNotificationClick", |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
     module = module.cancellable_async_function("watchFolder", HostValue::Array(vec![]), |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
-    for name in ["exec", "hc", "readTextFile", "writeTextFile", "sendFeedback", "listDir", "readLines", "appendTextFile", "removeFile"] {
+    for name in ["exec", "hc", "readTextFile", "writeTextFile", "sendFeedback", "listDir", "readLines", "appendTextFile", "removeFile", "copyFile", "linkPath"] {
         let calls = calls.clone();
         module = module.async_function(name, move |a| {
             let first = a.get(0).map(from_host).unwrap_or(Value::Null);
@@ -312,7 +315,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
                     Some(json!({"code":128,"stdout":"","stderr":"fixture: not a git repository"}))
                 }
                 // HERDR 한국어 판: sh 대신 쓰는 파일 기능은 빈 기계처럼 답합니다(폴더 · 파일 없음).
-                "listDir" | "readLines" | "appendTextFile" => Some(Value::Null),
+                "listDir" | "readLines" | "appendTextFile" | "copyFile" | "linkPath" => Some(Value::Null),
                 "removeFile" => Some(json!(false)),
                 _ => None,
             };
@@ -734,11 +737,11 @@ fn hover_only_controls_render(cx: &mut TestAppContext) {
 fn model_priority_screens_render(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
-    let auto = r#"const terra = { kind: "codex", launch: "gpt-6.1-terra", id: "gpt-6.1-terra", name: "GPT-6.1 Terra", delegations: 2, accepted: 1, judged: 12, reliable: 0.95, cost: 0.12, values: [["Terminal-Bench 4.1", 56.6]], shifted: true };
+    let auto = r#"const terra = { kind: "codex", launch: "gpt-6.1-terra", id: "gpt-6.1-terra", name: "GPT-6.1 Terra", delegations: 2, explored: 2, accepted: 1, judged: 12, reliable: 0.95, cost: 0.12, values: [["Terminal-Bench 4.1", 56.6]], shifted: true, reset: new Date(2026, 11, 18).getTime() };
       const sonnet = { kind: "claude", launch: "sonnet", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", delegations: 5, accepted: 0.8, judged: 0, values: [["Terminal-Bench 4.1", 65.2]] };
       const astra = { kind: "codex", launch: "gpt-6.3-astra", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", delegations: 6, accepted: 0.83, judged: 0 };
       const fable = { kind: "claude", launch: "fable", id: "claude-fable-5-2", name: "Claude Fable 5.2", delegations: 5, accepted: 0.6, judged: 0 };
-      herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 7, since: "2026-12-01", stale: true, delegatedTurns: 10, unlogged: 3,
+      herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 7, since: "2026-12-01", stale: true, delegatedTurns: 10, unlogged: 3, unparsed: 2,
       unknown: [{ kind: "codex", launch: "gpt-7-nova", id: "gpt-7-nova", name: "GPT-7 Nova" }],
       explore: { need: 20, got: 7, settled: 0, total: 1, per: 10 },
       tiers: [{ id: "light", exploring: true, needed: true, next: "gpt-6.1-terra", order: [terra, sonnet] }],
@@ -748,6 +751,7 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
         { id: "light", state: "explore", basis: "tier", order: [terra, sonnet] } ] },
       { id: "image", name: "Image understanding", share: 0, turns: 0, pinned: null, tiers: [{ id: "light", state: "none", order: [] }] } ] });
       herdr.setShared("chat.model-priority", { agent: "claude" });
+      herdr.setShared("chat.model-reset", { "codex:gpt-6.1-terra": { at: new Date(2026, 11, 18).getTime() } });
       herdr.setShared("chat.turnlog-error", { at: 1, message: "disk full" });"#;
     let mut values = fixture(true, json!({"part":"models"}), updates("current", "current"));
     values.insert("checking".into(), json!(true));
@@ -755,7 +759,9 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
     // 전체 탐색 진행(백분율) · 결과가 빠진 맡김 · 등급별 탐색(n/10) · 칸 지도 · 많이 쓴 축(에이전트 코딩)의 탐색을 마친 등급 판정이 보입니다.
     for text in ["Exploration", "35%", "Explored tiers 0/1", "3 delegations have no result logged", "Not ranked (no tier yet): GPT-7 Nova", "By tier", "Light tier", "Repetitive work",
         "2/10", "5/10", "models-row-agent", "models-cell-agent-light", "Terra", "Top tier", "By this axis", "83%", "GPT-6.3 Astra",
-        "Changed lately", "Pinned: Claude", "Public benchmarks are over 60 days old", "Could not save a turn record: disk full"] {
+        "Changed lately", "Chosen by you: Claude", "Public benchmarks are over 60 days old", "Could not save a turn record: disk full",
+        // HERDR 한국어 판: 다시 쌓기(↻ · 누른 날), 못 읽은 결과 줄, 점 · 칸 · 막대의 뜻을 적은 줄입니다.
+        "↻", "Since 12-18", "2 lines of the results log could not be read", "is the model to delegate to next", "Each cell is the model to delegate to next"] {
         assert!(tree.contains(text), "{text}: {tree}");
     }
     let settings = format!("{auto} this.selectSection(\"models\", cx);");
@@ -763,6 +769,7 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
     assert!(tree.contains("st-turnlog") && tree.contains("Keep turn records"), "{tree}");
     // 칸마다 판정 상태(탐색 중 · 다음 모델 · 맡긴 결과 n/5)와 탐색을 마친 칸 수가 보입니다.
     for text in ["st-tier-light", "st-model-agent-heavy", "Exploration", "35%", "Results not logged", "Not ranked", "GPT-7 Nova", "Exploring", "Next", "2/10", "5/10", "0/1",
+        "Unreadable result lines", "Since 12-18", "↻", "Next marks the model to delegate to next",
         "Use first", "ok 95%", "6 delegated", "By this axis", "Axis judgments appear once a tier finishes exploring."] {
         assert!(tree.contains(text), "{text}: {tree}");
     }

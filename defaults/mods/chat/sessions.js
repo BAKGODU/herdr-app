@@ -7,9 +7,9 @@
 // - 사용량: claude 의 get_usage 제어 요청, codex app-server 의 account/rateLimits/read(둘 다 모델을 부르지 않습니다)
 // - 다른 에이전트로 이어 하기(handOff): 세션의 기록 파일을 찾아, 받는 에이전트의 새 대화 탭 첫 질문에 경로를 넣습니다
 // 계정 바꾸기(claudeLogin · codexLogin)만 로그인을 씁니다. 로그아웃하지 않고 새 로그인으로 덮어써서, 취소하면 지금 계정이 남습니다.
-import { exec, hc, home, appHome, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors, appendTextFile, listDir, readLines, readTextFile, writeTextFile } from "herdr";
+import { exec, hc, home, appHome, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors, appendTextFile, listDir, readLines, readTextFile, writeTextFile, aliveProcesses } from "herdr";
 import { firstLine, TITLE_LINES } from "./common.js";
-import { withAccount } from "./accounts.js";
+import { splitEnv, withAccount } from "./accounts.js";
 
 const VSCODE_DB = () => `${home()}/Library/Application Support/Code/User/globalStorage/state.vscdb`;
 
@@ -84,24 +84,22 @@ export async function vscodeClaude(folder) {
 
 // 지금 다른 곳(VS Code · 터미널)에서 열린 Claude 세션입니다: 세션 id → { where, status, pid }.
 export async function claudeElsewhere() {
-  const script = [
-    'cd "$HOME/.claude/sessions" 2>/dev/null || exit 0',
-    'for f in *.json; do',
-    '  [ -f "$f" ] || continue',
-    '  pid="${f%.json}"',
-    '  kill -0 "$pid" 2>/dev/null || continue',
-    // Herdr 대화 탭의 중계(herdr-app chat-host)가 띄운 claude 는 탭으로 따로 셉니다.
-    '  ppid=$(ps -o ppid= -p "$pid" | tr -d " ")',
-    '  ps -o command= -p "$ppid" 2>/dev/null | grep -q " chat-host " && continue',
-    '  tr -d "\\n" < "$f"; echo',
-    "done",
-  ].join("\n");
-  const out = await exec("sh", ["-c", script], { timeout: 5000 }).catch(() => ({ stdout: "" }));
+  // ~/.claude/sessions/<pid>.json 가운데 프로세스가 살아 있는 것만 봅니다(앱의 파일 · 프로세스 기능, sh 없이 macOS · 윈도우가 같음).
+  const dir = `${home()}/.claude/sessions`;
+  const files = ((await listDir(dir).catch(() => null)) ?? []).filter(e => !e.dir && /^\d+\.json$/.test(e.name));
+  const alive = new Set(aliveProcesses(files.map(e => Number(e.name.slice(0, -".json".length)))));
+  // 지금 Herdr 대화 탭에 열린 Claude 세션은 탭으로 따로 셉니다(openInHerdr: 살아 있는 대화 창의 chat.relays).
+  const herdr = new Set([...openInHerdr().keys()].filter(k => k.startsWith("claude:")).map(k => k.slice("claude:".length)));
+  const lines = [];
+  for (const e of files.filter(e => alive.has(Number(e.name.slice(0, -".json".length))))) {
+    const text = await readTextFile(`${dir}/${e.name}`).catch(() => null);
+    if (text) lines.push(text.replace(/\n/g, ""));
+  }
   const live = new Map();
-  for (const line of out.stdout.split("\n")) {
+  for (const line of lines) {
     try {
       const o = JSON.parse(line);
-      if (!o.sessionId) continue;
+      if (!o.sessionId || herdr.has(o.sessionId)) continue;
       const where = o.entrypoint === "claude-vscode" ? "VS Code" : "Terminal";
       // 한 세션이 VS Code 와 터미널에 다 열려 있으면 VS Code 를 보입니다.
       if (live.get(o.sessionId)?.where === "VS Code") continue;
@@ -113,30 +111,75 @@ export async function claudeElsewhere() {
 
 // 가장 최근 Codex 상태 DB 입니다(state_5.sqlite 처럼 번호가 붙습니다).
 async function codexDb() {
-  const r = await exec("sh", ["-c", 'ls -t "$HOME"/.codex/state_*.sqlite 2>/dev/null | head -n 1'], { timeout: 5000 }).catch(() => null);
-  return native(r?.stdout.trim()) || null;
+  const dir = `${home()}/.codex`;
+  const dbs = ((await listDir(dir).catch(() => null)) ?? []).filter(e => !e.dir && /^state_\d+\.sqlite$/.test(e.name)).sort((a, b) => b.modified - a.modified);
+  return dbs.length ? `${dir}/${dbs[0].name}` : null;
 }
 
-// 윈도우의 Git sh 는 $HOME 아래 경로를 /c/Users/… 로 줍니다. 윈도우 프로그램이 읽는 C:/Users/… 로 바꿉니다.
-const native = path => (window()?.platform === "windows" ? path?.replace(/^\/([a-z])\//i, (_m, d) => `${d.toUpperCase()}:/`) : path);
+// codex app-server 를 잠깐 띄워 요청들을 보내고, 요청마다 답(result, 오류면 null)을 차례로 돌려줍니다. 모델을 부르지 않는 요청만 씁니다.
+// cx 를 주면 8초 넘게 답이 없을 때(키체인 허용 창 등) app-server 를 끊어, 부르는 쪽(대화 목록 갱신)이 멈추지 않게 합니다.
+async function codexAsk(requests, cx = null) {
+  const proc = splitEnv(withAccount("codex", ["codex", "app-server"]));
+  const pid = startProcess(proc.command, proc.args, { cwd: home(), env: proc.env });
+  cx?.sleep?.(8000).then(() => stopProcess(pid), () => {});
+  try {
+    writeProcess(pid, JSON.stringify({ id: 1, method: "initialize", params: { clientInfo: { name: "herdr", title: "Herdr", version: "1" }, capabilities: null } }));
+    writeProcess(pid, JSON.stringify({ method: "initialized" }));
+    requests.forEach((r, i) => writeProcess(pid, JSON.stringify({ id: i + 2, method: r.method, params: r.params ?? {} })));
+    const got = new Map();
+    for (let i = 0; i < 400 && got.size < requests.length; i++) {
+      const line = await readProcess(pid);
+      if (line === null) break;
+      let m;
+      try { m = JSON.parse(line); } catch { continue; }
+      if (typeof m.id === "number" && m.id >= 2 && m.id < requests.length + 2) got.set(m.id, m.error ? null : m.result ?? null);
+    }
+    return requests.map((_, i) => got.get(i + 2) ?? null);
+  } finally {
+    stopProcess(pid);
+  }
+}
 
-const quote = s => `'${String(s).replaceAll("'", "''")}'`;
+// 대화 목록에 넣는 Codex 스레드 출처입니다(하위 에이전트 스레드는 뺍니다). 빈 목록이면 app-server 는 대화형 출처만 줍니다.
+const CODEX_KINDS = ["cli", "vscode", "exec", "appServer", "unknown"];
 
-// 이 폴더의 Codex 스레드와 묶음입니다.
-export async function codexSessions(folder, limit = 60) {
+// 고정한 Codex 스레드입니다. app-server 가 알려 주지 않아 sqlite3 가 있으면 상태 DB 에서 읽고, 없으면 빈 집합입니다.
+async function codexPinned() {
   const db = await codexDb();
-  if (!db) return { threads: [], sections: [] };
-  const where = `cwd in (${quote(folder)}, ${quote(await real(folder))}) and coalesce(first_user_message, '') <> ''`;
-  const sql = `select id, coalesce(name, '') as name, title, first_user_message as first, updated_at as at, archived, is_pinned as pinned, coalesce(thread_section_id, '') as section from threads where ${where} order by updated_at desc limit ${Number(limit)};`;
-  const [threads, sections] = await Promise.all([
-    exec("sqlite3", ["-readonly", "-json", db, sql], { timeout: 5000 }),
-    exec("sqlite3", ["-readonly", "-json", db, "select id, name from thread_sections;"], { timeout: 5000 }),
-  ].map(p => p.then(r => (r.code === 0 && r.stdout.trim() ? JSON.parse(r.stdout) : []), () => [])));
-  return {
-    threads: threads.map(x => ({ kind: "codex", id: x.id, at: x.at, archived: Boolean(x.archived), pinned: Boolean(x.pinned), section: x.section,
-      title: firstLine(x.name || x.title || x.first || x.id, 80) })),
-    sections,
-  };
+  const r = db ? await exec("sqlite3", ["-readonly", db, "select id from threads where is_pinned = 1;"], { timeout: 5000 }).catch(() => null) : null;
+  return new Set(r?.code === 0 ? r.stdout.split("\n").map(x => x.trim()).filter(Boolean) : []);
+}
+
+// 이 폴더의 Codex 스레드와 묶음입니다. codex app-server 의 thread/list · threadSection/list 로 읽습니다(sqlite3 없이 macOS · 윈도우가 같음).
+export async function codexSessions(folder, limit = 60, cx = null) {
+  const cwd = [...new Set([folder, await real(folder)])];
+  const list = archived => ({ method: "thread/list", params: { cwd, limit, sortKey: "updated_at", archived, sourceKinds: CODEX_KINDS, useStateDbOnly: true } });
+  const [open, archived, sections] = await codexAsk([list(false), list(true), { method: "threadSection/list", params: {} }], cx).catch(() => [null, null, null]);
+  const pinned = await codexPinned();
+  const threads = [...(open?.data ?? []).map(t => [t, false]), ...(archived?.data ?? []).map(t => [t, true])]
+    .filter(([t]) => t.preview)
+    .sort(([a], [b]) => b.updatedAt - a.updatedAt)
+    .slice(0, limit)
+    .map(([t, archived]) => ({ kind: "codex", id: t.id, at: t.updatedAt, archived, pinned: pinned.has(t.id), section: t.section?.id ?? "",
+      title: firstLine(t.name || t.preview || t.id, 80) }));
+  return { threads, sections: (sections?.data ?? []).map(x => ({ id: x.id, name: x.name })) };
+}
+
+// ~/.codex/sessions(날짜 폴더) · archived_sessions 아래에서 *-<id>.jsonl 을 찾습니다(app-server 가 경로를 모를 때).
+async function codexRollout(sid, dir = null, depth = 0) {
+  const dirs = dir ? [dir] : [`${home()}/.codex/sessions`, `${home()}/.codex/archived_sessions`];
+  for (const d of dirs) {
+    const entries = ((await listDir(d).catch(() => null)) ?? []).sort((a, b) => b.modified - a.modified);
+    const hit = entries.find(e => !e.dir && e.name.endsWith(`-${sid}.jsonl`));
+    if (hit) return `${d}/${hit.name}`;
+    if (depth < 3) {
+      for (const e of entries.filter(e => e.dir)) {
+        const found = await codexRollout(sid, `${d}/${e.name}`, depth + 1);
+        if (found) return found;
+      }
+    }
+  }
+  return null;
 }
 
 // Herdr 대화 탭에서 열린 세션입니다: "<kind>:<세션 id>" → { pane, name, title }.
@@ -167,8 +210,8 @@ function plan(word) {
 // Claude 가 쓰는 로그인입니다. { email, plan } 또는 { none: true }(로그인 안 됨)입니다.
 // HERDR 한국어 판: id 는 계정(accounts.js)입니다. 안 주면 지금 계정입니다.
 export async function claudeAccount(id) {
-  const [cmd, ...args] = withAccount("claude", ["claude", "auth", "status", "--json"], id);
-  const r = await exec(cmd, args, { timeout: 20000 });
+  const proc = splitEnv(withAccount("claude", ["claude", "auth", "status", "--json"], id));
+  const r = await exec(proc.command, proc.args, { timeout: 20000, env: proc.env });
   const d = JSON.parse(r.stdout || "{}");
   if (!d.loggedIn) return { none: true };
   if (d.authMethod && !d.email) return { email: null, plan: d.apiKeySource ? "API key" : d.authMethod };
@@ -191,8 +234,8 @@ export async function claudeFacts(id) {
 
 async function claudeLimits(onModels, id) {
   const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"];
-  const [cmd, ...rest] = withAccount("claude", ["claude", ...args], id);
-  const pid = startProcess(cmd, rest, { cwd: home() });
+  const proc = splitEnv(withAccount("claude", ["claude", ...args], id));
+  const pid = startProcess(proc.command, proc.args, { cwd: home(), env: proc.env });
   try {
     writeProcess(pid, JSON.stringify({ type: "control_request", request_id: "init", request: { subtype: "initialize" } }));
     writeProcess(pid, JSON.stringify({ type: "control_request", request_id: "usage", request: { subtype: "get_usage" } }));
@@ -236,8 +279,8 @@ async function claudeLimits(onModels, id) {
 
 // Codex 가 쓰는 로그인과 사용량 한도입니다. 앱 서버를 잠깐 띄워 account/read · account/rateLimits/read 로 묻습니다(모델을 부르지 않아 사용량이 들지 않습니다).
 export async function codexAccount(id) {
-  const [cmd, ...rest] = withAccount("codex", ["codex", "app-server"], id);
-  const pid = startProcess(cmd, rest, { cwd: home() });
+  const proc = splitEnv(withAccount("codex", ["codex", "app-server"], id));
+  const pid = startProcess(proc.command, proc.args, { cwd: home(), env: proc.env });
   try {
     writeProcess(pid, JSON.stringify({ id: 1, method: "initialize", params: { clientInfo: { name: "herdr", title: "Herdr", version: "1" }, capabilities: null } }));
     writeProcess(pid, JSON.stringify({ method: "initialized" }));
@@ -297,21 +340,21 @@ export async function checkTargets() {
 // - Claude: ~/.claude/projects/<폴더>/<id>.jsonl
 // - Codex: 상태 DB 의 threads.rollout_path, 없으면 ~/.codex 아래 *-<id>.jsonl
 // - Gemini: ~/.gemini/tmp/<프로젝트>/chats 아래 그 세션 id 가 적힌 파일(파일 이름의 짧은 id 로 먼저 찾음)
-// Claude · Gemini 는 앱의 파일 기능으로 찾습니다(sh 없이 macOS · 윈도우가 같음). Codex 는 아직 sqlite3 · sh 를 씁니다.
+// 앱의 파일 기능과 codex app-server 로 찾습니다(sh · sqlite3 없이 macOS · 윈도우가 같음).
 export async function historyFile(kind, folder, id) {
   const sid = String(id ?? "");
   if (!/^[A-Za-z0-9_-]{8,}$/.test(sid)) return null;
-  let script;
-  let args;
   if (kind === "claude") {
     // count 0 은 파일이 있는지만 봅니다(있으면 빈 목록, 없으면 null).
     const file = `${await claudeDir(folder)}/${sid}.jsonl`;
     return (await readLines(file, { count: 0 }).catch(() => null)) ? file : null;
   } else if (kind === "codex") {
-    const db = await codexDb();
-    const r = db ? await exec("sqlite3", ["-readonly", db, `select rollout_path from threads where id=${quote(sid)};`], { timeout: 5000 }).catch(() => null) : null;
-    script = '[ -n "$1" ] && [ -f "$1" ] && { printf "%s" "$1"; exit 0; }; find "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions" -name "*-$2.jsonl" 2>/dev/null | head -n 1 | tr -d "\\n"';
-    args = [r?.code === 0 ? r.stdout.trim() : "", sid];
+    const all = ["cli", "vscode", "exec", "appServer", "subAgent", "subAgentReview", "subAgentCompact", "subAgentThreadSpawn", "subAgentOther", "unknown"];
+    const ask = archived => ({ method: "thread/list", params: { includedThreadIds: [sid], archived, sourceKinds: all, limit: 1 } });
+    const found = await codexAsk([ask(false), ask(true)]).catch(() => [null, null]);
+    const path = found.flatMap(r => r?.data ?? []).find(t => t.id === sid)?.path;
+    if (path && (await readLines(path, { count: 0 }).catch(() => null))) return path;
+    return codexRollout(sid);
   } else if (kind === "gemini") {
     // 파일 이름에 짧은 id(첫 - 앞)가 든 것부터 보고, 세션 id 가 든 파일을 고릅니다(줄 앞 64 KiB 에서 찾음).
     const tmp = `${home()}/.gemini/tmp`, short = sid.split("-")[0];
@@ -323,11 +366,8 @@ export async function historyFile(kind, folder, id) {
       if ((await readLines(c.path, { contains: [sid], count: 1, cut: 1 }).catch(() => null))?.length) return c.path;
     }
     return null;
-  } else {
-    return null;
   }
-  const out = await exec("sh", ["-c", script, "sh", ...args], { timeout: 20000 }).catch(() => null);
-  return native(out?.stdout.trim()) || null;
+  return null;
 }
 
 // 받는 에이전트에게 보내는 첫 질문입니다.
@@ -396,8 +436,8 @@ export async function renameCodex(id, name) {
 // Claude 계정 바꾸기입니다. claude auth login 이 브라우저를 열고, 브라우저에서 로그인을 마치면 끝납니다.
 // 돌려주는 것: { done: Promise<{ ok, error }>, cancel() }. 취소하면 { ok: false, error: null } 입니다.
 export function claudeLogin(id) {
-  const [cmd, ...rest] = withAccount("claude", ["claude", "auth", "login"], id);
-  const pid = startProcess(cmd, rest, { cwd: home() });
+  const proc = splitEnv(withAccount("claude", ["claude", "auth", "login"], id));
+  const pid = startProcess(proc.command, proc.args, { cwd: home(), env: proc.env });
   let canceled = false;
   const done = (async () => {
     let said = "";
@@ -420,8 +460,8 @@ export function claudeLogin(id) {
 // Codex 계정 바꾸기입니다. 앱 서버에 account/login/start 를 보내 받은 주소를 open(url) 으로 브라우저에 열고,
 // account/login/completed 를 기다립니다. 돌려주는 것은 claudeLogin 과 같습니다.
 export function codexLogin(open, id) {
-  const [cmd, ...rest] = withAccount("codex", ["codex", "app-server"], id);
-  const pid = startProcess(cmd, rest, { cwd: home() });
+  const proc = splitEnv(withAccount("codex", ["codex", "app-server"], id));
+  const pid = startProcess(proc.command, proc.args, { cwd: home(), env: proc.env });
   let canceled = false, loginId = null;
   const done = (async () => {
     try {

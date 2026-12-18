@@ -1236,7 +1236,7 @@ has 124 programs (agents, editors, runtimes, tools, databases, infra);
 
 - `"permissions"` in a mod you add (not a shipped one) limits it to what it lists:
   `"exec"` (`exec`, `hc` and starting processes), `"network"` (`fetch` and sockets),
-  `"files"` (`writeTextFile`, `appendTextFile` and `removeFile` anywhere; its own data under the app home always works)
+  `"files"` (`writeTextFile`, `appendTextFile`, `removeFile`, `copyFile` and `linkPath` anywhere; its own data under the app home always works)
   and `"clipboard"`. A call it didn't list fails with an error naming the permission.
   Without `"permissions"` a mod keeps full access, and Settings > Privacy marks it
   "Not declared: full access". `herdr-app check` rejects unknown names.
@@ -1346,7 +1346,7 @@ nonzero with the exact error. Run it after every change.
 `init()` runs for real during a check. Import `checking` from `"herdr"` and
 use `if (checking()) return;` before starting helpers or writing files.
 `checking()` is true throughout a check and false in a live window.
-`exec`, `hc`, `writeTextFile`, `appendTextFile` and `removeFile` still run during checks and warn when called;
+`exec`, `hc`, `writeTextFile`, `appendTextFile`, `removeFile`, `copyFile` and `linkPath` still run during checks and warn when called;
 `startProcess` throws.
 
 ### A mod
@@ -1601,8 +1601,9 @@ All of it is in `herdr.d.ts`. In short:
 - Files: `readTextFile(path, { on })` (here, or on that machine),
   `writeTextFile(path, text, expected)` (here only),
   `listDir(path)`, `readLines(path, { from, count, bytes, prefix, contains, maxLine, cut })`,
-  `appendTextFile(path, text)` and `removeFile(path)` (here only; use these instead of
-  `ls`, `tail`, `grep`, `>>` or `rm` through `sh`, so the same code runs on Windows without Git), and
+  `appendTextFile(path, text)`, `removeFile(path, { folder })`, `copyFile(from, to)`, `linkPath(target, link)`
+  `aliveProcesses(pids)` and `coreConfigDir()` (here only; use these, and `exec`'s `env` option, instead of `ls`, `tail`, `grep`,
+  `>>`, `rm`, `cp`, `ln`, `ps` or `env` through `sh`, so the same code runs on Windows without Git), and
   `watchFolder(dir)` (here only; poll a remote space's folder): resolves with the changed paths the next time anything
   under `dir` changes. In WSL, use Linux paths for guest files and watch results.
   `appHome()` stays on Windows.
