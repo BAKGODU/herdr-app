@@ -118,6 +118,8 @@
 | 화면 번역(사전 · 점검 · 본가 따라잡기) | [docs/i18n-ko.md](docs/i18n-ko.md) |
 | 본가에서 바꾼 것 · 커밋 기록 | [docs/herdr/README.md](docs/herdr/README.md) |
 | Orca 에서 참고한 것 | [docs/orca/README.md](docs/orca/README.md) |
+| macOS 판 빌드 · 시험 · 폴더 | [docs/macos/README.md](docs/macos/README.md) |
+| 윈도우 판 빌드 · 설치 · 기능별 상태 | [docs/windows/README.md](docs/windows/README.md) |
 
 <br>
 

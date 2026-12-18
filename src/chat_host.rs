@@ -11,9 +11,15 @@
 //! - 터미널 화면에는 읽을 수 있는 대화를 쓰고(`hc read`), 상태는 OSC 7501 로 알립니다(`hc wait`).
 //!
 //! 대화 탭과 주고받는 중계 전용 줄은 `{"herdr_host": {...}}`(중계 → 탭) · `{"herdr": ...}`(탭 → 중계) 입니다.
+//!
+//! 윈도우에서도 같습니다. 소켓은 윈도우의 유닉스 소켓(uds_windows, src/control.rs 와 같음), 터미널 입력은 콘솔 모드,
+//! `hc kill` 은 작업 개체(중계가 끝나면 에이전트도 끝남)로 맞춥니다.
 
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(windows)]
+use uds_windows::{UnixListener, UnixStream};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -689,8 +695,10 @@ impl Input {
 }
 
 /// stdin 이 터미널이면 줄 단위 · 메아리 · 신호 키를 끄고, 끝날 때 되돌립니다.
+#[cfg(unix)]
 struct RawInput(Option<libc::termios>);
 
+#[cfg(unix)]
 impl RawInput {
     fn enable() -> Self {
         // SAFETY: fd 0 의 termios 를 읽고 바꿉니다. 터미널이 아니면 아무것도 하지 않습니다.
@@ -713,6 +721,7 @@ impl RawInput {
     }
 }
 
+#[cfg(unix)]
 impl Drop for RawInput {
     fn drop(&mut self) {
         if let Some(old) = self.0 {
@@ -723,9 +732,74 @@ impl Drop for RawInput {
     }
 }
 
+/// 윈도우: 콘솔 입력의 줄 단위 · 메아리 · Ctrl+C 처리를 끄고 키를 VT 글자(ESC 로 시작하는 줄)로 받으며,
+/// 출력의 VT 글자(색 · 커서 · OSC)를 켭니다. 끝날 때 입력 모드를 되돌립니다. 콘솔이 아니면 아무것도 하지 않습니다.
+#[cfg(windows)]
+struct RawInput(Option<u32>);
+
+#[cfg(windows)]
+impl RawInput {
+    fn enable() -> Self {
+        use windows_sys::Win32::System::Console::*;
+        // SAFETY: 이 프로세스의 표준 입출력 핸들의 콘솔 모드를 읽고 바꿉니다.
+        unsafe {
+            let output = GetStdHandle(STD_OUTPUT_HANDLE);
+            let mut mode = 0;
+            if GetConsoleMode(output, &mut mode) != 0 {
+                SetConsoleMode(output, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+            }
+            let input = GetStdHandle(STD_INPUT_HANDLE);
+            let mut old = 0;
+            if GetConsoleMode(input, &mut old) == 0 {
+                return Self(None);
+            }
+            let raw = (old & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT)) | ENABLE_VIRTUAL_TERMINAL_INPUT;
+            SetConsoleMode(input, raw);
+            Self(Some(old))
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for RawInput {
+    fn drop(&mut self) {
+        if let Some(old) = self.0 {
+            use windows_sys::Win32::System::Console::*;
+            // SAFETY: enable 에서 읽어 둔 모드로 되돌립니다.
+            unsafe { SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), old) };
+        }
+        show("\x1b[?2004l");
+    }
+}
+
 /// `hc kill` 의 끊기(SIGHUP) · 끝내기(SIGTERM)를 에이전트에 넘깁니다.
 /// 중계는 바로 죽지 않고, 에이전트가 끝나면 평소처럼 대화 탭에 알리고 소켓을 지운 뒤 끝납니다.
 /// 다른 스레드를 띄우기 전에 불러야 모든 스레드가 이 신호를 막은 채로 시작합니다.
+#[cfg(unix)]
+fn guard_agent(child: &std::process::Child) {
+    forward_signals(child.id());
+}
+
+/// 윈도우: 에이전트를 작업 개체에 넣어, `hc kill` 등으로 중계가 끝나면(작업 개체 핸들이 닫히면) 에이전트도 함께 끝나게 합니다.
+/// 핸들은 중계가 끝날 때까지 일부러 닫지 않습니다.
+#[cfg(windows)]
+fn guard_agent(child: &std::process::Child) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::JobObjects::*;
+    // SAFETY: 새 작업 개체를 만들고, 끝날 때 남은 프로세스를 끝내게 정한 뒤 이 중계가 띄운 에이전트를 넣습니다.
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const info).cast(), std::mem::size_of_val(&info) as u32);
+        AssignProcessToJobObject(job, child.as_raw_handle());
+    }
+}
+
+#[cfg(unix)]
 fn forward_signals(child: u32) {
     // SAFETY: 빈 집합에 두 신호를 넣고 이 스레드(뒤에 띄우는 스레드가 물려받음)에서 막습니다.
     let set = unsafe {
@@ -750,10 +824,74 @@ fn forward_signals(child: u32) {
 }
 
 /// 입력이 `ms` 안에 더 오는지 봅니다(Esc 하나와 ESC 로 시작하는 키를 가릅니다).
+#[cfg(unix)]
 fn more_input(ms: i32) -> bool {
     let mut fd = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
     // SAFETY: pollfd 하나를 넘깁니다.
     unsafe { libc::poll(&mut fd, 1, ms) > 0 }
+}
+
+/// 윈도우: 콘솔 입력에 읽을 것이 `ms` 안에 생기는지 봅니다.
+#[cfg(windows)]
+fn more_input(ms: i32) -> bool {
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE};
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+    // SAFETY: 표준 입력 핸들을 기다립니다.
+    unsafe { WaitForSingleObject(GetStdHandle(STD_INPUT_HANDLE), ms.max(0) as u32) == windows_sys::Win32::Foundation::WAIT_OBJECT_0 }
+}
+
+/// 터미널 입력을 읽습니다. 끝이면 0 이하입니다.
+#[cfg(unix)]
+fn read_input(buf: &mut [u8]) -> isize {
+    // SAFETY: fd 0 에서 버퍼 길이만큼 읽습니다.
+    unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) }
+}
+
+/// 윈도우: 콘솔 입력을 읽습니다(표준 라이브러리가 UTF-16 을 UTF-8 로 바꿔 줌).
+#[cfg(windows)]
+fn read_input(buf: &mut [u8]) -> isize {
+    std::io::stdin().read(buf).map(|n| n as isize).unwrap_or(-1)
+}
+
+/// 에이전트를 띄울 명령입니다. 앞의 `env 이름=값 …` 은 환경 변수로 넘깁니다(계정 바꾸기가 씀, 윈도우에는 env 가 없음).
+/// 윈도우는 PATH · PATHEXT 로 실제 파일(claude.exe · codex.cmd 등)을 찾아 띄웁니다(.cmd · .bat 는 표준 라이브러리가 cmd 로 감쌈).
+fn agent_command(argv: &[String]) -> Option<Command> {
+    let mut rest = argv;
+    let mut envs = Vec::new();
+    if rest.first().map(String::as_str) == Some("env") {
+        rest = &rest[1..];
+        while let Some((name, value)) = rest.first().and_then(|a| a.split_once('=')).filter(|(n, _)| !n.is_empty() && !n.contains(['/', '\\'])) {
+            envs.push((name.to_owned(), value.to_owned()));
+            rest = &rest[1..];
+        }
+    }
+    let program = rest.first()?;
+    let mut cmd = Command::new(find_program(program));
+    cmd.args(&rest[1..]).envs(envs);
+    Some(cmd)
+}
+
+#[cfg(unix)]
+fn find_program(program: &str) -> std::path::PathBuf {
+    program.into()
+}
+
+#[cfg(windows)]
+fn find_program(program: &str) -> std::path::PathBuf {
+    let path = std::path::Path::new(program);
+    if path.extension().is_some() || path.components().count() > 1 {
+        return path.into();
+    }
+    let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+        for ext in exts.split(';').filter(|e| !e.is_empty()) {
+            let file = dir.join(format!("{program}{}", ext.to_ascii_lowercase()));
+            if file.is_file() {
+                return file;
+            }
+        }
+    }
+    path.into()
 }
 
 pub fn main(args: &[String]) -> i32 {
@@ -787,6 +925,9 @@ pub fn main(args: &[String]) -> i32 {
     };
 
     let _ = std::fs::remove_file(&sock);
+    if let Some(dir) = std::path::Path::new(&sock).parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
     let listener = match UnixListener::bind(&sock) {
         Ok(listener) => listener,
         Err(e) => {
@@ -800,7 +941,11 @@ pub fn main(args: &[String]) -> i32 {
         let _ = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600));
     }
 
-    let mut child = match Command::new(program).args(&argv[1..]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
+    let Some(mut command) = agent_command(&argv) else {
+        eprintln!("herdr-app chat-host: no agent command");
+        return 2;
+    };
+    let mut child = match command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(child) => child,
         Err(e) => {
             eprintln!("herdr-app chat-host: cannot run {program}: {e}");
@@ -812,7 +957,7 @@ pub fn main(args: &[String]) -> i32 {
         let _ = child.kill();
         return 1;
     };
-    forward_signals(child.id());
+    guard_agent(&child);
 
     let raw = RawInput::enable();
     show("\x1b[?2004h");
@@ -896,8 +1041,7 @@ pub fn main(args: &[String]) -> i32 {
             let mut input = Input::default();
             let mut buf = [0u8; 4096];
             loop {
-                // SAFETY: fd 0 에서 읽습니다.
-                let n = unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) };
+                let n = read_input(&mut buf);
                 if n <= 0 {
                     break;
                 }
@@ -992,5 +1136,19 @@ mod tests {
     #[test]
     fn backspace_removes_a_whole_character() {
         assert_eq!(events("가나\x7f\r".as_bytes()), vec!["submit:가"]);
+    }
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::agent_command;
+
+    #[test]
+    fn env_prefix_becomes_environment_variables() {
+        let argv: Vec<String> = ["env", "CLAUDE_CONFIG_DIR=/x/y", "claude", "-p"].map(String::from).into();
+        let cmd = agent_command(&argv).unwrap();
+        assert_eq!(cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["-p"]);
+        let envs: Vec<(String, Option<String>)> = cmd.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
+        assert_eq!(envs, [("CLAUDE_CONFIG_DIR".to_owned(), Some("/x/y".to_owned()))]);
     }
 }

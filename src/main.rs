@@ -5,8 +5,7 @@ mod alert;
 mod badge;
 mod diag;
 mod bench;
-// HERDR 한국어 판: 대화 탭의 에이전트를 코어 터미널에서 돌리는 중계.
-#[cfg(unix)]
+// HERDR 한국어 판: 대화 탭의 에이전트를 코어 터미널에서 돌리는 중계(macOS · 윈도우).
 mod chat_host;
 mod commands;
 mod control;
@@ -117,7 +116,6 @@ fn prepare_wsl_check() -> Result<(), String> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     // HERDR 한국어 판: `herdr-app chat-host …` 는 창 없이 대화 중계만 돌립니다(src/chat_host.rs).
-    #[cfg(unix)]
     if args.get(1).map(String::as_str) == Some("chat-host") {
         std::process::exit(chat_host::main(&args[2..]));
     }

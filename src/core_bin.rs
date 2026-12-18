@@ -242,6 +242,12 @@ pub fn install() -> Result<PathBuf, String> {
     let mut cmd = if cfg!(windows) {
         let mut c = crate::spawn::command("powershell");
         c.args(["-NoProfile", "-Command", &format!("irm {releases}/core/install.ps1 | iex")]);
+        // HERDR 한국어 판: ARM64 윈도우는 herdr-core 의 ARM64 판이 없어 x64 판을 에뮬레이션으로 씁니다(앱도 x64 판).
+        // 설치 프로그램은 PROCESSOR_ARCHITECTURE(· W6432)로 판을 고르므로 이 설치에만 AMD64 로 넘깁니다.
+        let arm = ["PROCESSOR_ARCHITEW6432", "PROCESSOR_ARCHITECTURE"].iter().any(|k| std::env::var(k).is_ok_and(|v| v.eq_ignore_ascii_case("ARM64")));
+        if arm {
+            c.env("PROCESSOR_ARCHITECTURE", "AMD64").env_remove("PROCESSOR_ARCHITEW6432");
+        }
         c
     } else {
         let mut c = crate::spawn::command("sh");

@@ -1,0 +1,168 @@
+# 윈도우 판
+
+| 항목 | 값 |
+|---|---|
+| 대상 | 윈도우 10 1803 이상 · x64(ARM64 윈도우 11 은 x64 에뮬레이션) |
+| 빌드 | Parallels VM "Windows 11"(ARM64)에서 교차 빌드 |
+| 빌드 명령 | `scripts/windows/build-vm.sh` |
+| 묶음 | `~/Downloads/herdr-app-windows-x86_64.zip` |
+| macOS 판 | [docs/macos/README.md](../macos/README.md) |
+
+<br>
+
+macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로 추적합니다.<br>
+기능을 고치면 이 표의 그 줄을 같이 고칩니다.
+
+<br>
+<br>
+
+## 1. 기능별 상태
+
+| 기능 | 윈도우 | 확인 |
+|---|---|---|
+| 화면 번역 · 탭 · 파일 패널 | 됨 | 12-16 VM 화면 |
+| 파일 패널 PDF 미리보기 | 됨(Windows.Data.Pdf) | 12-16 VM 화면 |
+| 대화 탭 에이전트 바로 띄우기 | 됨 | 12-16 빌드 |
+| 대화 탭 중계(herdr-core 터미널) | 됨 | 12-18 VM(가짜 에이전트) |
+| hc 로 다른 모델에 맡기기 | herdr-core 있으면 됨 | 실제 에이전트 확인 전 |
+| 턴 기록 · 모델 탭 | 됨(앱 파일 기능) | 12-18 시험 |
+| 순위 파일 · 맡긴 결과 읽기 | 됨(앱 파일 기능) | 12-18 시험 |
+| 대화 목록 불러오기 | 기본 동작만 | sh · sqlite3 를 씀 |
+| 역할 템플릿 쓰기 | 안 됨 | sh 를 씀 |
+| 계정 여러 개 | 중계에서만 | 중계가 env 앞머리를 환경 변수로 바꿈 |
+
+- **"앱 파일 기능"**: 윈도우에는 sh 가 없어, 셸 대신 앱의 readTextFile · writeTextFile 로 읽고 씁니다.
+  - 코드는 `defaults/mods/chat/turnlog.js` 의 `runShell` 과 그 대체 길입니다.
+- **중계**: 대화 탭과 중계(`src/chat_host.rs`)는 윈도우의 유닉스 소켓(uds_windows)으로 주고받습니다.
+  - 중계를 쓰려면 herdr-core 가 깔려 있어야 합니다.
+  - herdr-core 가 없으면 대화 탭이 에이전트를 바로 띄웁니다.
+  - 윈도우 판 앱은 창 프로그램이라 터미널(의사 콘솔)에 붙지 못해, 중계는 콘솔 프로그램 `herdr-chat-host.exe`(`src/bin/herdr-chat-host.rs`)로 따로 묶습니다.
+
+<br>
+<br>
+
+## 2. 빌드
+
+- **VM 과 도구**
+  | 항목 | 값 |
+  |---|---|
+  | VM | Parallels "Windows 11"(ARM64), 일반 사용자 계정 |
+  | 작업 폴더 | `C:\herdr-build` |
+  | Rust | 1.95.0 aarch64, x86_64 대상 추가 |
+  | zig | 0.16.0 x64 판 `C:\herdr-build\zig-x64` |
+  | LLVM | `C:\Program Files\LLVM` |
+  | MSVC | VS Build Tools 2022 + SDK 26100 |
+  - ARM64 판 zig 0.16.0 은 `zig build` 가 접근 위반(0xC0000005)으로 죽어 x64 판을 씁니다.
+
+<br>
+
+- **돌리는 법**
+  - Mac 에서 `scripts/windows/build-vm.sh` 를 돌립니다.
+    ```bash
+    cd <레포 폴더> && scripts/windows/build-vm.sh
+    tail -f /private/tmp/herdr-winbuild/steps.log   # 단계마다 한 줄
+    ```
+  - 작업 트리(커밋 안 한 것 포함)를 묶어 넘기고, VM 에서 빌드해 `~/Downloads/herdr-app-windows-x86_64.zip` 으로 묶습니다.
+  - 캐시가 있으면 빌드는 2 ~ 3분 걸립니다.
+  - 잠자기 상태이던 VM 은 깨웠다가 끝나면 다시 재웁니다.
+
+<br>
+
+- **주의**
+  - `prlctl exec` 는 SYSTEM 계정이라 공유 폴더가 안 보여, Mac 의 임시 웹 서버(10.211.55.2:8765 받기 · 8766 올리기)로 주고받습니다.
+  - `git archive` 는 vendor/ghostty 하위 모듈을 빼서 `git ls-files --recurse-submodules` 로 묶습니다.
+  - Mac 에서 묶을 때 `COPYFILE_DISABLE=1` 이 없으면 `._` 파일이 들어가 VM 의 Remove-Item 이 막힙니다.
+  - PowerShell 5.1 은 cargo 의 stderr 를 오류로 봐서 cargo 는 cmd 로 돌립니다.
+  - PowerShell 5.1 은 다른 프로그램에 넘기는 인자에서 큰따옴표를 지워, -Command 스크립트에 큰따옴표를 쓰지 않습니다.
+  - cmd 의 `& echo %ERRORLEVEL%` 은 실행 전 값이라, 종료 코드는 PowerShell 의 `$LASTEXITCODE` 로 봅니다.
+  - Compress-Archive 는 zip 안 경로를 역슬래시로 써서, 빌드 스크립트가 Mac 에서 슬래시로 다시 묶습니다.
+  - VM 을 막 깨운 직후 `prlctl exec` 가 `PrlJob_GetResult: Invalid argument` 로 실패할 수 있어, 응답을 확인한 뒤 시작합니다.
+
+<br>
+<br>
+
+## 3. 설치
+
+- **묶음 안**
+  | 파일 | 하는 일 |
+  |---|---|
+  | `herdr-app.exe` | 앱 |
+  | `herdr-chat-host.exe` | 대화 탭 중계(콘솔 프로그램) |
+  | `install.cmd` · `install.ps1` | 설치(`distribution/install-local.*`) |
+  | `uninstall.ps1` | 지우기 · 설치된 앱 목록 등록 |
+  | `herdr-app.svg` · 라이선스 | 아이콘 · 라이선스 |
+
+<br>
+
+- **설치하는 법**
+  - zip 을 풀고 `install.cmd` 를 두 번 누릅니다.
+  - 앱은 `%LOCALAPPDATA%\Programs\herdr-app` 에 들어가고, PATH 와 시작 메뉴에 추가됩니다.
+  - herdr-core 가 없으면 공식 설치 프로그램(`https://releases.herdr.dev/core/install.ps1`)으로 함께 깝니다.
+  - herdr-core 는 `%LOCALAPPDATA%\Programs\herdr-core` 에 들어가고, `hc` 도 같이 깔리며 사용자 PATH 에 추가됩니다.
+  - herdr-core 에는 ARM64 판이 없어, ARM64 윈도우에서는 설치하는 동안만 PROCESSOR_ARCHITECTURE 를 AMD64 로 넘겨 x64 판을 깝니다.
+  - 앱 안의 herdr-core 설치 단추(`src/core_bin.rs`)도 같은 방식입니다.
+  - 본가 설치 스크립트(`distribution/install.ps1`)는 본가 서버의 영어판을 내려받아, 한국어 판 묶음에는 쓰지 않습니다.
+  - `HERDR_APP_DIR` 을 주면 그 폴더에만 넣고 시작 메뉴 · PATH · 설치된 앱 목록은 건드리지 않습니다(시험용).
+
+<br>
+
+- **폴더**
+  | 항목 | 위치 |
+  |---|---|
+  | 앱 설정 · 기록 | `%USERPROFILE%\.config\herdr-app`(HERDR_APP_HOME 으로 바꿈) |
+  | 턴 기록 | `%USERPROFILE%\.config\herdr-app\data\chat\turns` |
+  | 중계 소켓 | `%USERPROFILE%\.config\herdr-app\data\chat\<대화>.sock` |
+  | 순위 파일 · 맡긴 결과 | `%USERPROFILE%\.config\herdr-core` |
+
+<br>
+<br>
+
+## 4. 시험
+
+- **VM 은 실제로 쓰는 데스크톱입니다.**
+  - 시험은 따로 만든 앱 폴더(`HERDR_APP_HOME`)와 `HERDR_APP_DIR` 로 하고, 끝나면 지웁니다.
+  - 앱 · 프로그램 설치는 사용자에게 묻고 합니다.
+  - 화면 시험은 `prlctl exec "Windows 11" --current-user` 로 띄우고 `prlctl capture` 로 화면을 받습니다.
+
+<br>
+
+- **중계 시험(에이전트 없이)**
+  - VM 사용자에게 claude · codex · node 가 없어, 받은 줄을 그대로 돌려주는 PowerShell 을 가짜 에이전트로 씁니다.
+  - `hc run --bg` 로 `herdr-chat-host.exe` 를 띄우고, `hc send` 로 글을 넣은 뒤 `hc read --json` 으로 화면을 봅니다.
+  - 소켓은 `curl.exe --unix-socket <소켓> --http0.9` 로 붙어, 중계가 처음 보내는 hello 줄을 봅니다.
+  - `hc kill` 뒤 가짜 에이전트 프로세스가 남지 않는지 봅니다(작업 개체).
+  - PowerShell 5.1 은 다른 프로그램의 출력을 한국어 코드 페이지로 읽어, `[Console]::OutputEncoding = [Text.Encoding]::UTF8` 을 먼저 둡니다.
+  - 일반 사용자는 `C:\` 바로 아래에 파일을 못 만들어, 결과 파일은 `C:\Users\Public` 에 둡니다.
+
+<br>
+
+- **12-18 중계 시험 결과**
+  | 확인 | 결과 |
+  |---|---|
+  | 설치 스크립트(시험 폴더) · herdr-core 설치(x64 판) | 됨(hc 0.1.23) |
+  | `hc run` 으로 중계 · 소켓 hello(터미널 주소 포함) | 됨 |
+  | 중계 화면 머리글(한글) | 됨 |
+  | `hc send` 로 넣은 글이 사용자 메시지로 | 됨 |
+  | `hc kill` 하면 에이전트도 끝남 | 됨 |
+  - 실제 claude · codex 로 대화 탭에서 돌려 보는 것은 아직입니다(VM 에 에이전트가 없음).
+
+<br>
+<br>
+
+## 5. macOS 와 다르게 만든 곳
+
+| 자리 | macOS | 윈도우 | 코드 |
+|---|---|---|---|
+| 중계 소켓 | std 유닉스 소켓 | uds_windows | `src/chat_host.rs` |
+| 탭 쪽 소켓 연결 | std 유닉스 소켓 | uds_windows | `src/mods/line_process.rs` |
+| 중계 터미널 입력 | termios | 콘솔 모드 | `src/chat_host.rs` |
+| hc kill 을 에이전트에 | 시그널 | 작업 개체 | `src/chat_host.rs` |
+| 에이전트 찾기 | 이름 그대로 | PATH · PATHEXT | `src/chat_host.rs` |
+| 중계 소켓 폴더 | mkdir | 중계가 만듦 | `relay.js` |
+| 중계 프로그램 | 앱의 chat-host | herdr-chat-host.exe | `src/bin` |
+| 계정 env 앞머리 | env 프로그램 | 중계가 환경 변수로 | `chat_host.rs` |
+| herdr-core 설치 | 그대로 | ARM64 면 x64 판 | `src/core_bin.rs` |
+| 턴 기록 저장 | sh 덧붙이기 | 앱 파일 기능 | `turnlog.js` |
+| 순위 파일 쓰기 | sh(임시 파일 → 이름 바꿈) | 앱 파일 기능 | `roster.js` |
+| 지난 기록 지우기 | rm | cmd 의 del | `turnlog.js` |
+| PDF 미리보기 | PDFKit | Windows.Data.Pdf | `defaults/mods/files` |

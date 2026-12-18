@@ -538,3 +538,5 @@ status,conclusion
 PR
 MR
 (no log output)
+# 윈도우 대화 중계 프로그램 경로(defaults/mods/chat/relay.js)입니다. 화면 글자가 아닙니다
+{}\herdr-chat-host.exe

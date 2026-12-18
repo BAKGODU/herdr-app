@@ -36,6 +36,12 @@ pub(crate) fn end_all() {
     }
 }
 
+// HERDR 한국어 판: 대화 중계 소켓입니다. 윈도우는 uds_windows(src/control.rs 와 같음)를 씁니다.
+#[cfg(unix)]
+type Socket = std::os::unix::net::UnixStream;
+#[cfg(windows)]
+type Socket = uds_windows::UnixStream;
+
 /// 띄운 프로그램 하나: 쓰기 · 읽기 · stderr 를 각각 스레드가 맡습니다.
 pub(crate) struct LineProcess {
     child: Option<Child>,
@@ -44,8 +50,7 @@ pub(crate) struct LineProcess {
     lines: async_channel::Receiver<String>,
     stderr: Arc<Mutex<String>>,
     /// `connectProcess` 로 붙은 소켓. 버리면 양쪽을 닫습니다.
-    #[cfg(unix)]
-    socket: Option<std::os::unix::net::UnixStream>,
+    socket: Option<Socket>,
 }
 
 impl LineProcess {
@@ -89,13 +94,12 @@ impl LineProcess {
             }
         });
 
-        Ok(Self { child: Some(child), input: Some(input), lines, stderr: kept, #[cfg(unix)] socket: None })
+        Ok(Self { child: Some(child), input: Some(input), lines, stderr: kept, socket: None })
     }
 
-    /// 유닉스 소켓에 붙어 같은 방식(한 줄씩)으로 주고받습니다. 대화 중계(src/chat_host.rs)에 붙을 때 씁니다.
-    #[cfg(unix)]
+    /// 유닉스 소켓(윈도우는 uds_windows 의 유닉스 소켓)에 붙어 같은 방식(한 줄씩)으로 주고받습니다. 대화 중계(src/chat_host.rs)에 붙을 때 씁니다.
     pub(crate) fn connect(path: &str) -> Result<Self, String> {
-        let stream = std::os::unix::net::UnixStream::connect(path).map_err(|e| format!("cannot connect to {path}: {e}"))?;
+        let stream = Socket::connect(path).map_err(|e| format!("cannot connect to {path}: {e}"))?;
         let (Ok(reading), Ok(writing)) = (stream.try_clone(), stream.try_clone()) else {
             return Err(format!("{path}: cannot share the socket"));
         };
@@ -160,7 +164,6 @@ fn reader(source: impl Read + Send + 'static) -> async_channel::Receiver<String>
 impl Drop for LineProcess {
     fn drop(&mut self) {
         self.input = None;
-        #[cfg(unix)]
         if let Some(socket) = self.socket.take() {
             let _ = socket.shutdown(std::net::Shutdown::Both);
         }
@@ -240,10 +243,7 @@ pub(crate) fn functions(module: HostModule) -> HostModule {
             if super::checking() {
                 return Err(HostError::new(format!("check: connectProcess `{path}` does not connect during a check")));
             }
-            #[cfg(unix)]
             let process = LineProcess::connect(&path).map_err(HostError::new)?;
-            #[cfg(not(unix))]
-            let process: LineProcess = return Err(HostError::new("connectProcess needs a Unix socket"));
             let id = connect.next.get() + 1;
             connect.next.set(id);
             connect.by_id.borrow_mut().insert(id, process);

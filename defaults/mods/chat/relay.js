@@ -118,21 +118,24 @@ export async function alive(name) {
 }
 
 // hc run --bg 로 중계를 띄우고 { name, sock, kind } 를 돌려줍니다. argv 는 에이전트 명령입니다(["claude", "-p", …]).
-// 중계는 유닉스 소켓을 써서 윈도우에서는 null 을 줍니다. 부르는 쪽은 에이전트를 바로 띄웁니다.
+// 윈도우도 같습니다(중계가 윈도우의 유닉스 소켓을 씀). 소켓 폴더는 중계가 만듭니다(윈도우에는 mkdir 프로그램이 없음).
 export async function launch(kind, argv, folder) {
-  if (window()?.platform === "windows") return null;
+  const windows = window()?.platform === "windows";
   const name = `${kind}-${Math.random().toString(16).slice(2, 8).padEnd(6, "0")}`;
   const dir = `${appHome()}/data/chat`;
-  // 유닉스 소켓 경로는 macOS 에서 104바이트까지입니다.
+  // 유닉스 소켓 경로는 macOS 에서 104바이트, 윈도우에서 108바이트까지입니다.
   let sock = `${dir}/${name}.sock`;
-  if (sock.length > 100) sock = `/tmp/herdr-chat-${name}.sock`;
-  else await exec("mkdir", ["-p", dir]);
+  if (sock.length > 100 && !windows) sock = `/tmp/herdr-chat-${name}.sock`;
+  else if (!windows) await exec("mkdir", ["-p", dir]);
   // 코어가 띄우는 프로그램은 코어의 PATH 를 받으므로, 앱이 쓰는 PATH 를 넘겨 claude · codex 를 같은 곳에서 찾게 합니다.
-  const path = await exec("sh", ["-c", 'printf %s "$PATH"']).then(r => r.stdout, () => "");
+  // 윈도우는 셸이 없어 넘기지 않습니다(코어의 PATH 를 그대로 씀).
+  const path = windows ? "" : await exec("sh", ["-c", 'printf %s "$PATH"']).then(r => r.stdout, () => "");
   const env = path ? ["/usr/bin/env", `PATH=${path}`] : [];
+  // 윈도우는 앱 옆의 콘솔 프로그램 herdr-chat-host.exe 로 띄웁니다(창 프로그램인 앱은 터미널에 붙지 못함, src/bin/herdr-chat-host.rs).
+  const host = windows ? [`${appExecutable().replace(/[\\/][^\\/]*$/, "")}\\herdr-chat-host.exe`] : [appExecutable(), "chat-host"];
   const r = await hc(["run", "--bg", "--json", "--rm", "--no-parent", "--name", name, "--cwd", folder,
     "--label", `herdr.chat=${kind}`, "--",
-    ...env, appExecutable(), "chat-host", "--kind", kind, "--sock", sock, "--", ...argv]);
+    ...env, ...host, "--kind", kind, "--sock", sock, "--", ...argv]);
   if (r.code !== 0) throw new Error(`hc run: ${(r.stderr || r.stdout).trim()}`);
   return { name, sock, kind };
 }
