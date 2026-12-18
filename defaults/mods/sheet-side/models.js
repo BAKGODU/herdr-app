@@ -27,6 +27,8 @@ const AXIS_SHORT = { agent: "Agent", code: "Code", image: "Image", reason: "Reas
 const STATE = { explore: "Exploring", refill: "Refilling records", check: "Checking others", pinned: "Chosen by you", only: "Only candidate" };
 const stateOf = tier => (tier.state === "mine" ? (tier.basis === "axis" ? "By this axis" : "By the whole tier") : STATE[tier.state] ?? tier.state);
 const RESET = "chat.model-reset";
+// 결과가 안 적힌 맡김을 넘긴 때입니다(mods/chat/roster.js 의 UNLOGGED_ACK). 덜 적힌 수는 그 뒤부터 다시 셉니다.
+const ACK = "chat.unlogged-ack";
 // 다시 쌓기를 누른 날(MM-DD)입니다.
 const day = ms => { const d = new Date(ms); return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
@@ -94,8 +96,10 @@ function candidate(t, m, next, exploring, per, where) {
 }
 
 // 맨 위 요약입니다: 전체 탐색 진행 막대 · 백분율(탐색은 등급 단위), 탐색을 마친 등급 수, 내 기록, 결과가 적히지 않은 맡김.
+// 결과가 안 적힌 맡김 줄의 넘기기를 누르면 그 뒤부터 다시 셉니다. 순위를 다시 매길 때까지(30초 안) 그 줄을 숨깁니다.
 function overview(t, auto, width) {
   const { need = 0, got = 0, settled = 0, total = 0 } = auto.explore ?? {};
+  const acked = (shared(ACK)?.at ?? 0) > (auto.at ?? 0);
   return v_flex().flex_none().mx(10).mb(8).px(10).py(8).gap(6).rounded(7).bg(t.raised)
     .child(h_flex().items_center().justify_between()
       .child(div().text_size(12).font_medium().text_color(t.foreground).child("Exploration"))
@@ -105,7 +109,12 @@ function overview(t, auto, width) {
       .child(div().child(`Explored tiers ${settled}/${total}`))
       .child(div().child(`${auto.turns} turns`))
       .child(div().child(`${auto.delegations} delegated`)))
-    .when(Boolean(auto.unlogged), el => el.child(div().text_size(11).text_color(t.blocked).child(`${auto.unlogged} delegations have no result logged`)))
+    .when(Boolean(auto.unlogged) && !acked, el => el.child(h_flex().gap(6).items_center().text_size(11)
+      .child(div().flex_1().min_w(0).text_color(t.blocked).child(`${auto.unlogged} delegations have no result logged`))
+      .child(div().id("models-unlogged-ack").flex_none().text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground))
+        .tooltip("Count again from now. Delegations missed so far are no longer counted.")
+        .on_click((_e, cx) => { setShared(ACK, { at: Date.now() }); cx.notify(); })
+        .child("Skip these"))))
     .when(Boolean(auto.inherited), el => el.child(div().text_size(11).text_color(t.blocked).child(`${auto.inherited} subagents ran on the chat's own model (no model given)`)))
     .when(Boolean(auto.unparsed), el => el.child(div().text_size(11).text_color(t.blocked).child(`${auto.unparsed} lines of the results log could not be read`)))
     .when(Boolean(auto.unknown?.length), el => el.child(div().text_size(11).text_color(t.blocked)

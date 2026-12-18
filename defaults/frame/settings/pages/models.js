@@ -49,7 +49,7 @@ export const modelsPage = {
       this.row(t, "Explored tiers", null, this.figure(t, `${settled}/${total}`)),
       this.row(t, "Your records", auto.since ? `Since ${auto.since}` : "None yet",
         h_flex().gap(6).text_size(12).text_color(t.muted).child(div().child(`${auto.turns} turns`)).child(div().child(`${auto.delegations} delegated`))),
-      auto.unlogged ? this.row(t, "Results not logged", "Delegations (hc run or the Agent tool) seen in turns without a logged result. Agents are reminded through the ranking file.",
+      auto.unlogged ? this.row(t, "Results not logged", "Delegations (hc run or the Agent tool) seen in turns without a logged result. Agents are reminded through the ranking file. Unused delegations are logged as unused; Skip these in the Models tab counts again from now.",
         this.figure(t, String(auto.unlogged))) : null,
       auto.inherited ? this.row(t, "Subagents without a model", "Subagents started without a model run on the chat's own model, so the tier was skipped. Chat tabs now send such Claude calls back; agents are reminded through the ranking file.",
         this.figure(t, String(auto.inherited))) : null,

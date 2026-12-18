@@ -22,6 +22,9 @@ export const TURNLOG_ERROR = "chat.turnlog-error";
 // HERDR 한국어 판: 다시 쌓기를 누른 모델입니다({ "kind:id": { at(누른 시각 ms), line(그때 맡긴 결과 기록의 줄 수, 순위를 매길 때 채움) } }).
 // 모델 탭 · 설정 › 모델의 ↻ 가 씁니다. 그 모델은 그 뒤의 턴 · 맡긴 결과만으로 다시 탐색합니다(지난 기록은 지우지 않음).
 export const MODEL_RESET = "chat.model-reset";
+// HERDR 한국어 판: 결과가 안 적힌 맡김을 넘긴 때입니다({ at(누른 시각 ms), line(그때 맡긴 결과 기록의 줄 수, 순위를 매길 때 채움) }).
+// 모델 탭의 "결과가 안 적힌 맡김" 줄을 누르면 씁니다. 덜 적힌 수는 그 뒤의 턴 · 결과 줄만 견줍니다.
+export const UNLOGGED_ACK = "chat.unlogged-ack";
 // HERDR 한국어 판: 모델 단가(100만 토큰당 달러, strengths.js 의 PRICES)입니다. 모바일에서 보기(src/phone.rs)가 턴 금액을 PC 처럼 셀 때 읽습니다.
 export const PRICES_KEY = "chat.prices";
 // HERDR 한국어 판: 에이전트가 맡기기 직전에 읽는 순위 파일입니다. 턴이 끝날 때마다 다시 씁니다.
@@ -135,11 +138,16 @@ export async function refreshRanking() {
         for (const [k, r] of Object.entries(resets)) if (typeof r?.line !== "number") resets[k] = { ...r, line: delegations.total };
         setShared(MODEL_RESET, resets);
       }
+      let ack = shared(UNLOGGED_ACK) ?? null;
+      if (ack?.at && typeof ack.line !== "number" && typeof delegations.total === "number") {
+        ack = { ...ack, line: delegations.total };
+        setShared(UNLOGGED_ACK, ack);
+      }
       const manual = shared(PRIORITY_MANUAL) ?? {};
       // Gemini 는 대화 탭에서 세션을 열었거나(받은 모델 목록) 받아들이거나 고쳐 쓴 맡긴 결과가 있으면 로그인 · 실행을 확인한 것으로 봅니다.
       const geminiRan = delegations.some(d => d.kind === "gemini" && d.outcome > 0);
       const auto = {
-        ...rank(candidatesOf(agents, shared(GEMINI_MODELS)?.models, geminiRan), summarize(records, delegations, Date.now(), resets), manual, Date.now(), resets),
+        ...rank(candidatesOf(agents, shared(GEMINI_MODELS)?.models, geminiRan), summarize(records, delegations, Date.now(), resets, ack), manual, Date.now(), resets),
         unknown: unknownModels(agents, shared(GEMINI_MODELS)?.models, geminiRan),
       };
       // 순위 값은 먼저 넣고, 순위 파일을 못 쓰면 이 표시를 남기지 않아 30초 뒤 다시 매깁니다.
@@ -160,7 +168,7 @@ export async function refreshRanking() {
 async function signature() {
   const path = homePath(DELEGATION_LOG), parent = path.replace(/\/[^/]*$/, "");
   const log = (await listDir(parent).catch(() => null))?.find(e => e.name === path.slice(parent.length + 1));
-  return JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, shared(GEMINI_MODELS)?.at ?? null, shared(KEY)?.at ?? null, log ? [log.size, log.modified] : null, shared(MODEL_RESET) ?? {}]);
+  return JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, shared(GEMINI_MODELS)?.at ?? null, shared(KEY)?.at ?? null, log ? [log.size, log.modified] : null, shared(MODEL_RESET) ?? {}, shared(UNLOGGED_ACK) ?? null]);
 }
 
 // HERDR 한국어 판: 이 창에서 아직 순위를 매기지 않았거나, 위 표시가 바뀌었거나, 한 시간이 지났는지입니다(대화 탭이 30초마다 봄).
@@ -261,7 +269,7 @@ export function rankingText(auto) {
   if (exploring.length) lines.push(`탐색 중인 등급(${exploring.join(" · ")})에 맞는 조각이 생기면, 작은 일이라도 그 등급의 "다음" 모델에 맡겨 기록을 쌓습니다. 사용자가 서두르거나 맡기지 말라고 하면 그 말을 따릅니다.`);
   if (auto.unparsed) lines.push(`맡긴 결과 기록에 읽지 못한 줄이 ${auto.unparsed}개 있습니다. 형식(날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 결과 | 이유)에 맞춰 적습니다.`);
   if (auto.inherited) lines.push(`하위 에이전트를 model 없이 띄워 대화의 모델을 그대로 물려받은 것이 ${auto.inherited}번 있습니다(최근 90일). 하위 에이전트에는 등급에 맞는 model 을 꼭 적습니다.`);
-  if (auto.unlogged) lines.push(`턴 기록에는 맡김(hc run · Agent 도구)이 ${auto.delegatedTurns}번 있는데 맡긴 결과가 ${auto.unlogged}건 덜 적혔습니다. 맡긴 결과를 받으면 꼭 한 줄 적습니다.`);
+  if (auto.unlogged) lines.push(`턴 기록에는 맡김(hc run · Agent 도구)이 ${auto.delegatedTurns}번 있는데 맡긴 결과가 ${auto.unlogged}건 덜 적혔습니다. 맡긴 결과를 받으면 꼭 한 줄 적고, 쓰지 않고 끝난 맡김도 결과를 안 씀으로 적습니다.`);
   if (auto.stale) lines.push(`공개 수치를 확인한 지 60일이 지났습니다(${auto.checked} 확인). 사용자에게 다시 확인하자고 알립니다.`);
   if (auto.unknown?.length) lines.push(`등급을 몰라 순위에서 빠진 모델: ${auto.unknown.map(who).join(", ")}. defaults/mods/chat/strengths.js 의 STRENGTHS · BENCH 표에 넣어야 후보가 됩니다. 사용자에게 알립니다.`);
   for (const a of auto.axes) {
@@ -424,9 +432,9 @@ export function hcGuide(me) {
     "- 받은 결과는 직접 확인하고 맞는 것만 씁니다. 보고에 누구에게 무엇을 맡겼고 무엇을 받아들였는지 적습니다.",
     "- 작은 수정 · 이미 확인한 것은 맡기지 않습니다. 다만 순위 파일에 탐색 중인 등급이 있으면, 그 등급에 맞는 조각(찾기 · 요약 · 목록 뽑기 · diff 검토 등)은 작은 일이라도 맡겨 기록을 쌓습니다.",
     "- 사용자가 맡기라고 하거나 맡기지 말라고 하면 이 기준보다 그 말을 따릅니다.",
-    `- 맡긴 결과를 받으면 \`${DELEGATION_LOG}\` 에 한 줄을 덧붙입니다: \`날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 받아들임 · 고쳐 씀 · 버림 | 한 줄 이유\`.`,
+    `- 맡긴 결과를 받으면 \`${DELEGATION_LOG}\` 에 한 줄을 덧붙입니다: \`날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 받아들임 · 고쳐 씀 · 버림 · 안 씀 | 한 줄 이유\`.`,
     "  - 결과는 받은 것을 직접 확인한 뒤 적습니다. 받아들임은 확인하고 그대로 쓴 것, 고쳐 씀은 일부를 고치거나 보태서 쓴 것, 버림은 틀렸거나 못 써서 내가 다시 한 것입니다.",
-    "  - 확인하지 않았거나 쓰지 않고 끝난 일(사용자가 멈춤 등)은 적지 않습니다.",
+    "  - 확인하지 않았거나 쓰지 않고 끝난 일(사용자가 멈춤 · 멈추고 다시 띄움 등)은 결과를 안 씀으로 적습니다. 순위에는 넣지 않고, 덜 적힌 맡김을 세는 데만 씁니다.",
     "  - 축은 넷(에이전트 코딩 · 코드 작성 · 그림 이해 · 추론 · 판단) 가운데 맡길 때 정한 것입니다. 추론 · 판단은 한 축입니다.",
     "  - 회사는 claude · codex · gemini 로 적습니다. 예: `2026-12-18 | codex/gpt-6.2-sol/medium | 추론 · 판단 | diff 검토 | 받아들임 | 찾은 문제가 맞음`",
     "  - 모델은 결과에 보인 실제 id(claude-sonnet-5-5 처럼)를 적고, 모르면 띄울 때 쓴 값을 적습니다. 날짜는 YYYY-MM-DD 입니다.",

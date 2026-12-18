@@ -886,7 +886,9 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
         // HERDR 한국어 판: 다시 쌓기(↻ · 누른 날), 못 읽은 결과 줄, 점 · 칸 · 막대의 뜻을 적은 줄입니다.
         "↻", "Since 12-18", "2 lines of the results log could not be read", "is the model to delegate to next", "Each cell is the model to delegate to next",
         // HERDR 한국어 판: model 없이 띄워 대화 모델로 돈 하위 에이전트 수입니다.
-        "6 subagents ran on the chat's own model (no model given)"] {
+        "6 subagents ran on the chat's own model (no model given)",
+        // HERDR 한국어 판: 결과가 안 적힌 맡김을 넘기는 단추입니다.
+        "models-unlogged-ack", "Skip these"] {
         assert!(tree.contains(text), "{text}: {tree}");
     }
     let settings = format!("{auto} this.selectSection(\"models\", cx);");

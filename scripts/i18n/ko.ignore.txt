@@ -182,7 +182,7 @@ re:Attached files:\n\{\}
 command: {}
 부를 수 있는 에이전트를 아직 모르면 `hc templates` 와 각 CLI 의 설치 여부를 보고 고릅니다.
 등급을 몰라 순위에서 빠진 모델: {}. defaults/mods/chat/strengths.js 의 STRENGTHS · BENCH 표에 넣어야 후보가 됩니다. 사용자에게 알립니다.
-턴 기록에는 맡김(hc run · Agent 도구)이 {}번 있는데 맡긴 결과가 {}건 덜 적혔습니다. 맡긴 결과를 받으면 꼭 한 줄 적습니다.
+턴 기록에는 맡김(hc run · Agent 도구)이 {}번 있는데 맡긴 결과가 {}건 덜 적혔습니다. 맡긴 결과를 받으면 꼭 한 줄 적고, 쓰지 않고 끝난 맡김도 결과를 안 씀으로 적습니다.
 하위 에이전트를 model 없이 띄워 대화의 모델을 그대로 물려받은 것이 {}번 있습니다(최근 90일). 하위 에이전트에는 등급에 맞는 model 을 꼭 적습니다.
 - 하위 에이전트의 model 은 비우지 않습니다. 비우면 이 대화의 모델(Opus · Sol 등)을 그대로 물려받아 등급이 무시됩니다. 지금 모델이 맞는 일도 그 이름을 적습니다(fork 는 예외).
 - Herdr 대화 탭의 Claude 는 model 을 비운 Agent 호출이 되돌아오니, 등급에 맞는 model(fable · opus · sonnet · haiku)을 적어 다시 부릅니다.

@@ -305,13 +305,17 @@ const AXIS_ALIAS = {
   reason: "reason", 추론: "reason", 판단: "reason", 추론판단: "reason", reasoning: "reason",
 };
 const OUTCOME_ALIAS = { 받아들임: 1, 수락: 1, accepted: 1, accept: 1, 고쳐씀: 0.5, 고쳐서씀: 0.5, 일부고쳐씀: 0.5, revised: 0.5, 버림: 0, rejected: 0, reject: 0, discarded: 0, discard: 0 };
+// 안 씀: 확인하지 않았거나 쓰지 않고 끝난 맡김(멈춤 · 다시 띄움)입니다. 순위에는 넣지 않고, 덜 적힌 맡김 수에서만 뺍니다.
+const UNUSED_ALIAS = new Set(["안씀", "쓰지않음", "unused", "notused"]);
 const axisIdOf = x => AXIS_ALIAS[squash(x)] ?? null;
 // 결과 칸 끝의 괄호 · 문장 부호는 떼고 봅니다(받아들임(확인함) · 받아들임.).
-const outcomeOf = x => OUTCOME_ALIAS[squash(String(x ?? "").replace(/\([^)]*\)\s*$/, "").replace(/[.!。]+\s*$/, ""))] ?? null;
+const bareOutcome = x => squash(String(x ?? "").replace(/\([^)]*\)\s*$/, "").replace(/[.!。]+\s*$/, ""));
+const outcomeOf = x => OUTCOME_ALIAS[bareOutcome(x)] ?? null;
 
 // 맡긴 결과 한 줄을 읽습니다. 축 칸이 없는 예전 줄(`날짜 | 회사/모델/수준 | 맡긴 일 | 결과 | 이유`)은 축이 null 입니다.
 // 결과는 그 칸이 결과 낱말과 같은 칸만 봅니다(이유 · 맡긴 일에 "버림" 이 들어 있어도 결과로 보지 않음). 맡긴 일에 | 가 있어도 읽습니다.
 // 날짜만 있으면 이 컴퓨터 시간대의 자정으로 봅니다. 줄 모양이 아니면 null, 줄 모양인데 못 읽으면 { bad: true } 입니다.
+// 결과가 안 씀인 줄은 { unused: true } 를 붙여 돌려줍니다(모델을 못 읽어도 날짜만 맞으면 읽음).
 export function parseDelegation(line, aliases = {}) {
   // md 표 · 목록 모양(| … | · - …)으로 적은 줄도 읽습니다.
   const f = String(line ?? "").trim().replace(/^[-*]\s+/, "").replace(/^\|\s*/, "").replace(/\s*\|$/, "").split("|").map(x => x.trim());
@@ -322,6 +326,9 @@ export function parseDelegation(line, aliases = {}) {
   const kind = COMPANY_ALIAS[squash(company)];
   const k = f.findIndex((x, i) => i >= 2 && outcomeOf(x) !== null);
   const model = kind ? resolveModel(kind, raw, aliases) : null;
+  if (k < 0 && Number.isFinite(at) && f.some((x, i) => i >= 2 && UNUSED_ALIAS.has(bareOutcome(x)))) {
+    return { at: new Date(at).toISOString(), kind: kind ?? null, model: model ?? null, effort: effort || null, axis: null, unused: true };
+  }
   if (!Number.isFinite(at) || !kind || k < 0 || !model) return { bad: true, at: Number.isFinite(at) ? new Date(at).toISOString() : null };
   // 맡긴 일 칸이 없는 4칸 줄(날짜 | 모델 | 축 | 결과)도 축을 읽습니다.
   const axis = k >= 4 || (k === 3 && axisIdOf(f[2])) ? axisIdOf(f[2]) : null;
@@ -366,7 +373,9 @@ function statsOf(g, now) {
 // 되감긴 턴은 실패로, 늦게 알려진 끝 상태(amend)는 그 값으로 바꿔 셉니다. 판이 없는 모델(auto · 별칭)은 비중에만 셉니다.
 // resets: 다시 쌓기를 누른 모델({ "kind:id": { at(ms), line(그때 맡긴 결과 기록의 줄 수) } }).
 // 그 모델의 판정 묶음(축 · 등급)에는 그 뒤의 턴 · 맡긴 결과만 넣고, 전체 요약(턴 수 · 축 비중 · 기록 시작일 · 덜 적힌 맡김)은 모두 셉니다.
-export function summarize(records, delegations = [], now = Date.now(), resets = {}) {
+// ack: 덜 적힌 맡김을 넘긴 때({ at(ms), line(그때 맡긴 결과 기록의 줄 수) }). 덜 적힌 수는 그 뒤의 턴 · 결과 줄만 견줍니다.
+// 결과가 안 씀인 줄(unused)은 판정 · 맡긴 결과 수에 넣지 않고, 덜 적힌 수를 셀 때만 적은 줄로 봅니다.
+export function summarize(records, delegations = [], now = Date.now(), resets = {}, ack = null) {
   const from = now - WINDOW_DAYS * DAY;
   const unparsed = delegations.bad ?? 0, total = delegations.total;
   const reset = (kind, model) => resets?.[`${kind}:${model}`];
@@ -388,7 +397,7 @@ export function summarize(records, delegations = [], now = Date.now(), resets = 
   const turns = records.filter(x => !x.event && inWindow(x)).map(t => ({ ...t, end: amended.get(t.id) ?? t.end, rewound: rewound.has(t.id) }));
   // 판정 묶음에 넣는 것(다시 쌓기 뒤)입니다.
   const judgedTurns = turns.filter(keepTurn);
-  const kept = delegations.filter(d => d && keepDel(d));
+  const kept = delegations.filter(d => d && !d.unused && keepDel(d));
   const dels = kept.filter(d => d.axis && inWindow(d));
   // 2위 확인 주기는 판정 창 밖까지 센 누적 건수로 셉니다(창에서 빠지는 만큼 들어와도 주기가 멈추지 않게).
   const allCount = new Map();
@@ -419,17 +428,24 @@ export function summarize(records, delegations = [], now = Date.now(), resets = 
   for (const t of judgedTurns) if (familyOf(t.model).version) pool(t.kind, t.model).turns.push(t);
   for (const d of kept) pool(d.kind, d.model).delegations.push(...(inWindow(d) ? [d] : []));
   const overall = [...pooled.values()].map(g => statsOf(g, now));
-  const counted = delegations.filter(d => d && inWindow(d));
+  const counted = delegations.filter(d => d && !d.unused && inWindow(d));
   // 턴 기록이 센 맡김(hc run · Agent 도구) 가운데 맡긴 결과가 적히지 않은 수입니다. 턴 기록이 있는 기간만 견줍니다.
   // v3 기록부터 실제로 에이전트를 띄운 hc run 만 세므로(launchesAgent), 그 전 기록(글에 hc run 이 든 명령까지 셈)은 뺍니다.
   // 끝난 지 한 시간이 안 된 턴의 맡김은 아직 도는 중일 수 있어 덜 적힌 수에서 뺍니다(맡김 수에는 셈).
-  const counting = turns.filter(t => (t.v ?? 0) >= 3);
+  // 넘긴 때(ack)가 있으면 그 뒤에 끝난 턴과, 그때 줄 수 뒤에 덧붙은 결과 줄만 견줍니다(기록이 그보다 줄었으면 날짜로).
+  const afterAck = t => !ack?.at || Date.parse(t.at) >= ack.at;
+  const lineAfterAck = d => {
+    if (!ack?.at) return true;
+    const byLine = typeof ack.line === "number" && typeof d.line === "number" && !(typeof total === "number" && total < ack.line);
+    return byLine ? d.line >= ack.line : Date.parse(d.at) > ack.at;
+  };
+  const counting = turns.filter(t => (t.v ?? 0) >= 3 && afterAck(t));
   const firstTurn = counting.reduce((m, t) => Math.min(m, Date.parse(t.at) || m), Infinity);
   const delegatedTurns = counting.reduce((a, t) => a + (t.signals?.delegated ?? 0), 0);
   // 하위 에이전트를 model 없이 띄워 대화의 모델을 물려받은 수입니다(이 값을 세기 전 기록은 0 으로 셈).
-  const inherited = counting.reduce((a, t) => a + (t.signals?.inherited ?? 0), 0);
+  const inherited = turns.filter(t => (t.v ?? 0) >= 3).reduce((a, t) => a + (t.signals?.inherited ?? 0), 0);
   const settledTurns = counting.filter(t => Date.parse(t.at) < now - HOUR).reduce((a, t) => a + (t.signals?.delegated ?? 0), 0);
-  const loggedSince = counted.filter(d => Date.parse(d.at) >= firstTurn - DAY).length;
+  const loggedSince = delegations.filter(d => d && inWindow(d) && lineAfterAck(d) && Date.parse(d.at) >= firstTurn - DAY).length;
   const first = [...turns, ...counted].reduce((m, t) => Math.min(m, Date.parse(t.at) || m), Infinity);
   return {
     at: now, turns: turns.length, delegations: counted.length, since: Number.isFinite(first) ? localDay(first) : null,

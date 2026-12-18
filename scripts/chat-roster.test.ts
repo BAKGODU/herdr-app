@@ -35,7 +35,7 @@ test("evidence covers the models this computer lists, and the delegation log's t
   expect(text).not.toContain("Gemini gemini-4-neon");
   expect(text).toContain("모델 고르는 순서: 사용자가 정한 모델 > 순위 파일(`~/.config/herdr-core/model-ranking.md`)에서 그 축 · 등급의 \"다음\" 모델 > 할 일이 근거 있는 강점과 맞는 모델");
   expect(text).not.toContain("빠르고 맞음");
-  expect(text).toContain("`날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 받아들임 · 고쳐 씀 · 버림 | 한 줄 이유`");
+  expect(text).toContain("`날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 받아들임 · 고쳐 씀 · 버림 · 안 씀 | 한 줄 이유`");
   expect(text).toContain("~/.config/herdr-core/delegations.log");
   // 받아들임 · 고쳐 씀 · 버림의 기준을 적습니다.
   expect(text).toContain("받아들임은 확인하고 그대로 쓴 것, 고쳐 씀은 일부를 고치거나 보태서 쓴 것, 버림은 틀렸거나 못 써서 내가 다시 한 것입니다.");

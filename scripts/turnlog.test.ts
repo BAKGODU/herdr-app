@@ -390,6 +390,36 @@ test("the since date is this computer's local date, recent delegations are not c
   expect([book.delegated, book.shell, book.edits, api.axisOf(book)]).toEqual([1, 0, 0, "reason"]);
 });
 
+// HERDR 한국어 판: 쓰지 않은 맡김(안 씀)과 넘기기입니다.
+test("an unused delegation line counts as logged for missing results but not as a result for ranking", () => {
+  const u = api.parseDelegation("2026-12-18 | claude/opus/default | 추론 · 판단 | 검토(멈추고 다시 띄움) | 안 씀 | 다시 띄운 쪽을 씀");
+  expect(u).toMatchObject({ unused: true, model: "claude-opus-5-5", axis: null });
+  expect(u.outcome).toBeUndefined();
+  // 모델을 못 읽어도 날짜와 안 씀이면 읽습니다(못 읽은 줄로 세지 않음).
+  expect(api.parseDelegation("2026-12-18 | 모름/아무개 | 찾기 | 안 씀 | 사용자가 멈춤")).toMatchObject({ unused: true, kind: null });
+  // 이유 칸에만 안 씀이 있으면 결과로 보지 않습니다.
+  expect(api.parseDelegation("2026-12-18 | claude/opus/default | 추론 · 판단 | 검토 | 받아들임 | 안 씀이라 적을 뻔함")?.outcome).toBe(1);
+  const turns = [{ ...turn("claude-opus-5-5", "reason", "ok", 1), v: 3, signals: { delegated: 2 } }];
+  const dels = [{ ...del("codex", "gpt-6.2-sol", "reason", 1, 0), line: 0 }, { ...u, line: 1 }];
+  const s = api.summarize(turns, dels, NOW);
+  expect([s.unlogged, s.delegations]).toEqual([0, 1]);
+  expect(s.overall.find((m: any) => m.model === "claude-opus-5-5")?.delegations.length ?? 0).toBe(0);
+});
+
+test("skipping missing results counts again only the turns and result lines after it", () => {
+  const old = { ...turn("claude-opus-5-5", "reason", "ok", 1), v: 3, signals: { delegated: 5, inherited: 2 } };
+  const fresh = { ...turn("claude-opus-5-5", "reason", "ok", 0), at: new Date(NOW - 2 * 3600000).toISOString(), v: 3, signals: { delegated: 2 } };
+  const dels = [{ ...del("codex", "gpt-6.2-sol", "reason", 1, 1), line: 0 }, { ...del("codex", "gpt-6.2-sol", "reason", 1, 0), line: 1 }];
+  expect(api.summarize([old, fresh], dels, NOW).unlogged).toBe(5);
+  const ack = { at: NOW - 3 * 3600000, line: 1 };
+  const s = api.summarize([old, fresh], dels, NOW, {}, ack);
+  // 넘긴 뒤 맡김 2번 가운데 1줄이 적혔습니다. 물려받은 수 · 맡긴 결과 수는 넘기기와 상관없습니다.
+  expect([s.delegatedTurns, s.unlogged, s.inherited, s.delegations]).toEqual([2, 1, 2, 2]);
+  // 기록이 기준 줄 수보다 줄었으면(손으로 지움) 날짜로 봅니다.
+  const shrunk = Object.assign([{ ...del("codex", "gpt-6.2-sol", "reason", 1, 0), line: 0 }], { total: 1 });
+  expect(api.summarize([old, fresh], shrunk, NOW, {}, { at: NOW - 3 * 3600000, line: 9 }).unlogged).toBe(1);
+});
+
 test("a GPT id's whole tail is its family, so a new variant is reported instead of joining an existing family", () => {
   expect(api.familyOf("gpt-6.2-sol-mini")).toEqual({ family: "sol-mini", version: "6.2" });
   expect(api.tierOf("codex", "gpt-6.2-sol-mini")).toBe(null);
