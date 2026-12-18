@@ -819,7 +819,7 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
     --sock ~/.config/herdr-app/data/chat/claude-1a2b3c.sock --token <확인 값> -- claude -p …
   ```
   - `defaults/mods/chat/relay.js` 가 띄우고, 소켓은 `connectProcess` 로 붙습니다.
-  - 앱의 PATH 를 넘겨 코어가 아닌 앱이 찾는 `claude` · `codex` · `gemini` 를 씁니다.
+  - 앱의 PATH(`programPath`, macOS 는 켜질 때 로그인 셸에서 받은 값)를 넘겨 코어가 아닌 앱이 찾는 `claude` · `codex` · `gemini` 를 씁니다.
   - 소켓 경로는 UTF-8 바이트로 잽니다(한글은 글자마다 3바이트).
   - 100바이트를 넘으면 macOS 는 `/tmp/herdr-chat-<이름>.sock`, 윈도우는 `%USERPROFILE%\.herdr-chat\<이름>.sock` 을 쓰고, 그래도 길면 중계 없이 띄웁니다.
   - 소켓 폴더는 중계가 만들고, 새로 만들 때 나만 열 수 있게 둡니다(macOS 0700, 윈도우는 사용자 폴더 아래).

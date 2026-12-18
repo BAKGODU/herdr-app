@@ -43,9 +43,9 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
 - **앱 기능**: 대화 탭은 sh 대신 앱이 주는 기능으로 읽고 씁니다(`src/mod_files.rs` · `src/mods.rs`).
   - 파일은 `listDir` · `readLines` · `appendTextFile` · `removeFile` · `copyFile` · `linkPath` 입니다.
   - SQLite 상태 DB(VS Code · Codex)는 `readSqlite` 로 읽어 sqlite3 프로그램이 없어도 됩니다.
-  - 프로세스는 `aliveProcesses`, 환경 변수는 `exec` · `startProcess` 의 `env` 옵션입니다.
+  - 프로세스는 `aliveProcesses`, 환경 변수는 `exec` · `startProcess` 의 `env` 옵션, 앱의 PATH 는 `programPath` 입니다.
   - macOS 와 같은 코드라, 위 표에서 "sh 없이" 인 기능은 Git 이 없어도 됩니다.
-- **sh**: 대화 탭은 sh 를 쓰지 않습니다(macOS · 리눅스에서 중계에 PATH 를 넘길 때만 씀).
+- **sh**: 대화 탭은 sh 를 쓰지 않습니다(macOS 중계에 넘기는 PATH 도 앱의 `programPath` 로 받음).
   - 다른 mod 가 쓰는 sh 는 `git.exe` 옆이나 기본 설치 위치의 Git sh 를 씁니다(PATH 에 sh 가 없어도 됨, `src/spawn.rs`).
 - **프로그램 찾기**: 중계 · 바로 띄우기 · `exec` 가 같은 규칙으로 찾습니다(`src/launch.rs`).
   - 확장자 없는 이름은 PATH · PATHEXT 로 찾습니다(표준 라이브러리는 .exe 만 찾아 npm 의 `claude.cmd` 를 못 찾음).

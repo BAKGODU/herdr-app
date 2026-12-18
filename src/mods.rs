@@ -1607,6 +1607,9 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
         })
         // HERDR 한국어 판: herdr-core 의 설정 폴더입니다(역할 템플릿 · config.toml). WSL 이면 null(그 안의 ~/.config/herdr-core).
         .function("coreConfigDir", |_| Ok(core_config_dir().map_or(HostValue::Null, |p| p.to_string_lossy().into_owned().into())))
+        // HERDR 한국어 판: 앱이 이 컴퓨터에서 프로그램을 띄울 때 쓰는 PATH 입니다. macOS 는 켜질 때 로그인 셸의 PATH 를 넣어 둔 값입니다(core_bin::fill_path).
+        // sh -c 'printf %s "$PATH"' 대신 씁니다. 다른 환경 변수는 시크릿이 들 수 있어 돌려주지 않습니다.
+        .function("programPath", |_| Ok(HostValue::Str(std::env::var_os("PATH").map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())))
         // HERDR 한국어 판: 이 기계에서 아직 살아 있는 프로세스 번호만 돌려줍니다(kill -0 · ps 대신).
         .function("aliveProcesses", |a| {
             let pids = a.get(0).and_then(HostValue::as_array).ok_or_else(|| HostError::new("aliveProcesses takes an array of process ids"))?;

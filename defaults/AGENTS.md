@@ -1602,8 +1602,8 @@ All of it is in `herdr.d.ts`. In short:
   `writeTextFile(path, text, expected)` (here only),
   `listDir(path)`, `readLines(path, { from, count, bytes, prefix, contains, maxLine, cut })`, `readSqlite(path, sql, params)`,
   `appendTextFile(path, text)`, `removeFile(path, { folder })`, `copyFile(from, to)`, `linkPath(target, link)`
-  `aliveProcesses(pids)` and `coreConfigDir()` (here only; use these, and `exec`'s `env` option, instead of `ls`, `tail`, `grep`,
-  `sqlite3`, `>>`, `rm`, `cp`, `ln`, `ps` or `env` through `sh`, so the same code runs on Windows without Git), and
+  `aliveProcesses(pids)`, `coreConfigDir()` and `programPath()` (here only; use these, and `exec`'s `env` option, instead of `ls`, `tail`, `grep`,
+  `sqlite3`, `>>`, `rm`, `cp`, `ln`, `ps`, `env` or `printf "$PATH"` through `sh`, so the same code runs on Windows without Git), and
   `watchFolder(dir)` (here only; poll a remote space's folder): resolves with the changed paths the next time anything
   under `dir` changes. In WSL, use Linux paths for guest files and watch results.
   `appHome()` stays on Windows.

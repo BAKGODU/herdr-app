@@ -1,7 +1,7 @@
 // HERDR 한국어 판: 대화 탭의 에이전트를 코어 터미널에서 중계 프로그램(src/chat_host.rs, herdr-app chat-host)으로 돌립니다.
 // 대화마다 터미널 이름 · 주소(claude-1a2b3c · t7)가 생겨 다른 에이전트가 hc send · hc read · hc wait 로 주고받습니다.
 // 대화 탭은 중계의 유닉스 소켓에 붙습니다. 앱을 꺼도 중계는 남고, 다시 켜면 같은 창(paneId)이 다시 붙습니다.
-import { hc, exec, home, appHome, appExecutable, connectProcess, writeProcess, readProcess, stopProcess, shared, setShared, window } from "herdr";
+import { hc, home, appHome, appExecutable, programPath, connectProcess, writeProcess, readProcess, stopProcess, shared, setShared, window } from "herdr";
 
 // 창 id → { name, sock, kind } 입니다. 앱을 다시 켤 때 다시 붙을 중계를 찾습니다.
 const SAVED = "chat.relays";
@@ -151,9 +151,9 @@ export async function launch(kind, argv, folder) {
   const name = `${kind}-${Math.random().toString(16).slice(2, 8).padEnd(6, "0")}`;
   const sock = socketPath(name, windows);
   const token = Array.from({ length: 4 }, () => Math.random().toString(16).slice(2, 10).padEnd(8, "0")).join("");
-  // 코어가 띄우는 프로그램은 코어의 PATH 를 받으므로, 앱이 쓰는 PATH 를 넘겨 claude · codex 를 같은 곳에서 찾게 합니다.
-  // 윈도우는 셸이 없어 넘기지 않습니다(코어의 PATH 를 그대로 씀).
-  const path = windows ? "" : await exec("sh", ["-c", 'printf %s "$PATH"']).then(r => r.stdout, () => "");
+  // 코어가 띄우는 프로그램은 코어의 PATH 를 받으므로, 앱이 쓰는 PATH(programPath)를 넘겨 claude · codex 를 같은 곳에서 찾게 합니다.
+  // 윈도우는 넘기지 않고, 중계가 레지스트리의 사용자 · 시스템 PATH 를 더해 찾습니다(src/launch.rs).
+  const path = windows ? "" : programPath();
   const env = path ? ["/usr/bin/env", `PATH=${path}`] : [];
   // 윈도우는 앱 옆의 콘솔 프로그램 herdr-chat-host.exe 로 띄웁니다(창 프로그램인 앱은 터미널에 붙지 못함, src/bin/herdr-chat-host.rs).
   const host = windows ? [`${appExecutable().replace(/[\\/][^\\/]*$/, "")}\\herdr-chat-host.exe`] : [appExecutable(), "chat-host"];

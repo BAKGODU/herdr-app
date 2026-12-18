@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 const source = (await readFile(new URL("../defaults/mods/chat/relay.js", import.meta.url), "utf8"))
   .replace(/^import [\s\S]*?;\n/gm, "").replace(/^export /gm, "");
 
-const NAMES = ["hc", "exec", "home", "appHome", "appExecutable", "connectProcess", "writeProcess", "readProcess", "stopProcess", "shared", "setShared", "window"];
+const NAMES = ["hc", "home", "appHome", "appExecutable", "programPath", "connectProcess", "writeProcess", "readProcess", "stopProcess", "shared", "setShared", "window"];
 
 function relay(given: Record<string, unknown>) {
   const stub = (name: string) => () => { throw new Error(`${name} is not in this test`); };
@@ -68,7 +68,7 @@ test("launching passes a token to the relay and returns it with the socket", asy
     home: () => "/Users/me",
     appHome: () => "/Users/me/.config/herdr-app",
     appExecutable: () => "/Applications/Herdr.app/Contents/MacOS/herdr-app",
-    exec: async () => ({ code: 0, stdout: "/usr/bin:/bin", stderr: "" }),
+    programPath: () => "/usr/bin:/bin",
     hc: async (args: string[]) => { argv = args; return { code: 0, stdout: "{}", stderr: "" }; },
   });
   const got = await r.launch("claude", ["claude", "-p"], "/work");
@@ -78,6 +78,8 @@ test("launching passes a token to the relay and returns it with the socket", asy
   expect(argv[at + 1]).toBe(got.token);
   expect(argv.slice(argv.indexOf("--sock"), argv.indexOf("--sock") + 2)).toEqual(["--sock", got.sock]);
   expect(argv.slice(-3)).toEqual(["--", "claude", "-p"]);
+  // 앱의 PATH 는 sh 로 묻지 않고 programPath 로 받아 넘깁니다.
+  expect(argv.slice(argv.indexOf("--") + 1, argv.indexOf("--") + 3)).toEqual(["/usr/bin/env", "PATH=/usr/bin:/bin"]);
 });
 
 test("a relay that connects but never says hello is closed after the wait", async () => {

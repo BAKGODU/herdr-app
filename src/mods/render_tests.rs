@@ -250,6 +250,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     // HERDR 한국어 판: 살아 있는 프로세스는 없는 것으로 답합니다.
     module = module.function("aliveProcesses", |_| Ok(HostValue::Array(vec![])));
     module = module.function("coreConfigDir", |_| Ok(HostValue::Str("/fixture/.config/herdr-core".into())));
+    module = module.function("programPath", |_| Ok(HostValue::Str("/usr/bin:/bin".into())));
     module = module.function("appExecutable", |_| Ok(HostValue::Str("/Applications/Herdr.app/Contents/MacOS/herdr-app".into())));
     module = module.function("writeProcess", |_| Ok(HostValue::Bool(false)));
     module = module.async_function("readProcess", |_| Ok(async { Ok(HostValue::Null) }));

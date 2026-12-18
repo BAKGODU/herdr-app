@@ -366,6 +366,7 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         "notify",
         "aliveProcesses",
         "coreConfigDir",
+        "programPath",
     ] {
         let state = state.clone();
         let key = name.to_owned();

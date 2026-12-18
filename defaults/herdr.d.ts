@@ -77,6 +77,9 @@ export function appendTextFile(path: string, text: string): Promise<null>;
 export function removeFile(path: string, options?: { folder?: boolean }): Promise<boolean>;
 /** Copies a file here (binary too), creating folders and replacing what was there. */
 export function copyFile(from: string, to: string): Promise<null>;
+/** The PATH this app starts programs here with (on macOS, the login shell's PATH it picked up when it opened).
+ *  Pass it on instead of asking `sh` for `$PATH`. No other environment variable is exposed. */
+export function programPath(): string;
 /** Makes `link` point at `target` here: a symlink on macOS and Linux; on Windows a junction for a
  *  folder (no admin needed) and a symlink for a file (needs Developer Mode, else it rejects).
  *  Rejects if `link` exists, or on Windows if a path has % or !. */
