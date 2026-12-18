@@ -71,7 +71,12 @@ export async function refreshRoster(force = false) {
   if (busy || (!force && now?.at && Date.now() - now.at < FRESH)) return;
   busy = true;
   try {
-    const known = await knownAgents({}).catch(() => []);
+    const known = await knownAgents({}).catch(() => null);
+    // 설치 확인 자체가 실패하면 목록을 그대로 두고 1분 뒤 다시 봅니다(모든 에이전트가 빠지지 않게).
+    if (!known) {
+      if (now) setShared(KEY, { ...now, at: Date.now() - FRESH + 60000 });
+      return;
+    }
     const has = key => known.some(a => a.key === key && a.installed);
     const [cAccount, cFacts, xAccount] = await Promise.all([
       has("claude") ? claudeAccount().catch(() => null) : null,
@@ -79,11 +84,25 @@ export async function refreshRoster(force = false) {
       has("codex") ? codexAccount().catch(() => null) : null,
     ]);
     const agents = [];
-    if (has("claude") && cAccount && !cAccount.none) agents.push({ kind: "claude", plan: cAccount.plan ?? null, usage: cFacts?.usage ?? [], models: cFacts?.models ?? [] });
-    if (has("codex") && xAccount && !xAccount.none) agents.push({ kind: "codex", plan: xAccount.plan ?? null, usage: xAccount.usage ?? [], models: xAccount.models ?? [] });
+    // HERDR 한국어 판: 조회가 잠깐 실패하면(null · 모델 목록 없음) 직전 값을 그대로 두고 1분 뒤 다시 모읍니다.
+    // 예전에는 한 번 실패로 그 에이전트가 10분 동안 목록 · 순위에서 빠졌습니다. 로그아웃(none) · 설치 안 됨은 바로 뺍니다.
+    const before = new Map((now?.agents ?? []).map(a => [a.kind, a]));
+    let failed = false;
+    const keep = (kind, fresh) => {
+      if (fresh) return fresh;
+      failed = true;
+      return before.get(kind) ?? null;
+    };
+    const claude = has("claude") && !cAccount?.none
+      ? keep("claude", cAccount && cFacts?.models?.length ? { kind: "claude", plan: cAccount.plan ?? null, usage: cFacts?.usage ?? [], models: cFacts.models } : null) : null;
+    const codex = has("codex") && !xAccount?.none
+      ? keep("codex", xAccount && xAccount.models?.length ? { kind: "codex", plan: xAccount.plan ?? null, usage: xAccount.usage ?? [], models: xAccount.models } : null) : null;
+    if (claude) agents.push(claude);
+    if (codex) agents.push(codex);
     // Gemini 는 로그인 · 모델 목록을 묻는 길이 없어(ACP 세션을 열어야 함) 설치 여부만 봅니다.
     if (has("gemini")) agents.push({ kind: "gemini", plan: null, usage: [], models: [] });
-    setShared(KEY, { at: Date.now(), agents });
+    // 실패가 있었으면 모은 시각을 9분 앞당겨 1분 뒤 다시 모읍니다.
+    setShared(KEY, { at: Date.now() - (failed ? FRESH - 60000 : 0), agents });
     await writeTemplates(agents.map(a => a.kind));
   } finally {
     busy = false;
