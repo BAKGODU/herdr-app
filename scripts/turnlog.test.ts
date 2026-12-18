@@ -9,9 +9,9 @@ const turnlog = strip(await readFile(new URL("../defaults/mods/chat/turnlog.js",
 const roster = strip(await readFile(new URL("../defaults/mods/chat/roster.js", import.meta.url), "utf8"));
 
 const stub = () => { throw new Error("not in this test"); };
-const api = new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount",
+const api = new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile",
   `${strengths}\n${turnlog}\n${roster}; return { signalsOf, axisOf, shellKind, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, MIN_DELEGATIONS, EXPLORE_EVERY };`)(
-  stub, stub, stub, stub, stub, () => null, stub, stub, stub, stub);
+  stub, stub, stub, stub, stub, () => null, stub, stub, stub, stub, stub, stub);
 
 const DAY = 86400000;
 const NOW = Date.UTC(2026, 11, 17, 12);
@@ -256,4 +256,36 @@ test("a model the CLI lists from a family the strengths table doesn't know is le
   expect(api.unknownModels(listed, null)).toEqual([{ kind: "codex", launch: "gpt-7-nova", id: "gpt-7-nova", name: "GPT-7 Nova" }]);
   const auto = { ...api.rank(api.candidatesOf(listed, null), api.summarize([], [], NOW), {}, NOW), unknown: api.unknownModels(listed, null) };
   expect(api.rankingText(auto)).toContain("등급을 몰라 순위에서 빠진 모델: Codex gpt-7-nova");
+});
+
+test("without a shell (Windows) turn records and delegation results go through the app's file functions", async () => {
+  const files = new Map<string, string>();
+  const calls: string[] = [];
+  const io = new Function("appHome", "readTextFile", "writeTextFile", "exec", "home", `${strengths}\n${turnlog}; return { appendRecord, readRecords, readDelegations };`)(
+    () => "C:/Users/me/AppData/herdr-app",
+    async (p: string) => files.get(p) ?? null,
+    async (p: string, text: string, expected: string | null) => {
+      await Promise.resolve();
+      if ((files.get(p) ?? null) !== expected) throw new Error("The file changed outside Herdr");
+      files.set(p, text);
+    },
+    async (cmd: string, args: string[]) => {
+      calls.push(`${cmd} ${args[0] ?? ""}`);
+      if (cmd === "sh") throw new Error("cannot start sh: program not found");
+      return { code: 0, stdout: "", stderr: "" };
+    },
+    () => "C:/Users/me",
+  );
+  // 두 탭이 동시에 써도 두 줄 모두 남습니다(앱의 파일 쓰기가 그사이 바뀐 것을 막으면 다시 읽고 덧붙임).
+  await Promise.all([io.appendRecord(turn("claude-opus-5-5", "agent")), io.appendRecord(turn("gpt-6.2-sol", "reason", "ok", 1, "codex"))]);
+  const day = new Date(NOW - DAY).toISOString().slice(0, 10);
+  expect(files.get(`C:/Users/me/AppData/herdr-app/data/chat/turns/${day}.jsonl`)?.trim().split("\n").length).toBe(2);
+  // 셸이 없다는 것을 안 뒤에는 sh 를 다시 부르지 않습니다(동시에 부른 두 번까지만).
+  const shells = calls.filter(c => c.startsWith("sh")).length;
+  expect((await io.readRecords(NOW)).length).toBe(2);
+  expect(calls.filter(c => c.startsWith("sh")).length).toBe(shells);
+  // 보관 기한을 넘긴 파일은 cmd 의 del 로 지웁니다.
+  expect(calls.some(c => c === "cmd /c")).toBe(true);
+  files.set("C:/Users/me/.config/herdr-core/delegations.log", "2026-12-17 | codex/gpt-6.1-terra/low | 그림 이해 | 스크린샷 | 받아들임 | 맞음\n");
+  expect((await io.readDelegations()).map((d: any) => d.model)).toEqual(["gpt-6.1-terra"]);
 });

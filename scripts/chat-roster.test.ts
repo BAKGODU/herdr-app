@@ -10,8 +10,8 @@ const roster = strip(await readFile(new URL("../defaults/mods/chat/roster.js", i
 
 function guide(value: unknown) {
   const stub = () => { throw new Error("not in this test"); };
-  return new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount",
-    `${strengths}\n${turnlog}\n${roster}; return hcGuide;`)(stub, stub, stub, stub, stub, () => value, stub, stub, stub, stub);
+  return new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile",
+    `${strengths}\n${turnlog}\n${roster}; return hcGuide;`)(stub, stub, stub, stub, stub, () => value, stub, stub, stub, stub, stub, stub);
 }
 
 const model = (value: string) => ({ value, description: value, efforts: [] });

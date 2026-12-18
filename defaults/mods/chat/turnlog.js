@@ -3,6 +3,7 @@
 //
 // 턴 기록: 턴이 끝날 때마다 앱 폴더의 data/chat/turns/<UTC 날짜>.jsonl 에 한 줄을 덧붙입니다.
 // 하루 파일에 셸의 >> 로 덧붙여, 여러 대화 탭이 동시에 써도 줄이 섞이거나 사라지지 않습니다. RETAIN_DAYS 가 지난 파일은 지웁니다.
+// 셸(sh)이 없는 곳(윈도우)에서는 앱의 파일 기능(readTextFile · writeTextFile)으로 읽고 다시 씁니다(runShell 아래 설명).
 // 질문 · 답 글은 남기지 않고 아래 값만 남깁니다. 설정 › 모델에서 기록을 끌 수 있습니다(공유 값 chat.turnlog-off).
 // - 누가: 에이전트 · 정확한 모델 id(턴을 시작할 때의 모델, 에이전트가 실제로 돈 모델을 알리면 그 값) · 추론 수준
 // - 얼마나: 입력(캐시 안 된 것) · 캐시 읽기 · 캐시 쓰기 · 출력 · 추론 토큰, 걸린 시간과 그중 승인 · 질문을 기다린 시간
@@ -17,7 +18,7 @@
 // - 그 뒤 축 칸마다: 그 칸의 후보가 모두 그 축 결과 MIN_DELEGATIONS 건 이상이면 그 축 기록(basis "axis"), 아니면 그 등급의 모든 축 기록(basis "tier")으로
 //   받아들임 비율(표본이 적으면 낮춰 봄) > 턴 안정성 > 환산 금액 > 그 축의 공개 수치 > 걸린 시간 순입니다.
 //   EXPLORE_EVERY 번에 한 번은 2위에 맡겨, 판이 바뀌거나 패치로 달라진 것을 봅니다.
-import { appHome, exec, readTextFile } from "herdr";
+import { appHome, exec, home, readTextFile, writeTextFile } from "herdr";
 import { BENCH, BENCH_CHECKED, DELEGATION_LOG, PRICES, STRENGTHS } from "./strengths.js";
 
 const DAY = 86400000;
@@ -445,31 +446,80 @@ export function rank(cands, summary, manual = {}, now = Date.now()) {
 const dir = () => `${appHome()}/data/chat/turns`;
 const dayOf = ms => new Date(ms).toISOString().slice(0, 10);
 
+// 셸(sh) 명령을 돌립니다. 셸이 없으면(윈도우: "cannot start sh: program not found") 그 뒤로는 부르지 않고 null 을 돌려줘,
+// 부르는 쪽이 앱의 파일 기능으로 대신하게 합니다. 셸은 있는데 명령이 실패하면 그 결과({ code, stdout, stderr })를 돌려줍니다.
+let noShell = false;
+export async function runShell(script, args = [], timeout = 5000) {
+  if (noShell) return null;
+  try {
+    return await exec("sh", ["-c", script, "sh", ...args], { timeout });
+  } catch (e) {
+    if (/cannot start sh|program not found/i.test(String(e?.message ?? e))) noShell = true;
+    return null;
+  }
+}
+
+// 홈 폴더 기준 경로입니다(~/.config/... → <홈>/.config/...). 윈도우에서도 / 로 이어 씁니다(앱의 파일 기능이 받음).
+export const homePath = rel => `${home()}/${String(rel).replace(/^~\//, "")}`;
+
+// 앱의 파일 기능으로 한 줄을 덧붙입니다. 쓰기는 앱 안에서 한 번에 하나씩이고, 그사이 다른 탭이 썼으면 다시 읽고 덧붙입니다.
+async function appendByFile(path, line) {
+  let last = null;
+  for (let i = 0; i < 10; i++) {
+    const old = await readTextFile(path).catch(() => null);
+    try {
+      await writeTextFile(path, `${old ?? ""}${line}\n`, old);
+      return;
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw last ?? new Error("could not append the turn record");
+}
+
 // 기록 한 줄을 그 기록 시각(UTC)의 하루 파일 끝에 덧붙입니다. 실패하면 오류를 던집니다.
 export async function appendRecord(record) {
-  const r = await exec("sh", ["-c", 'mkdir -p "$1" && printf "%s\\n" "$2" >> "$1/$3"', "sh", dir(), JSON.stringify(record), `${dayOf(Date.parse(record.at) || Date.now())}.jsonl`], { timeout: 5000 });
-  if (r.code !== 0) throw new Error((r.stderr || `exit ${r.code}`).trim());
+  const name = `${dayOf(Date.parse(record.at) || Date.now())}.jsonl`, line = JSON.stringify(record);
+  const r = await runShell('mkdir -p "$1" && printf "%s\\n" "$2" >> "$1/$3"', [dir(), line, name]);
+  if (r?.code === 0) return;
+  if (r && r.code !== 0) throw new Error((r.stderr || `exit ${r.code}`).trim());
+  await appendByFile(`${dir()}/${name}`, line);
 }
 
 // 지난 날 파일은 더 바뀌지 않아 한 번 읽은 것을 둡니다(어제 · 오늘 파일만 매번 읽음).
 const days = new Map();
+let swept = null;
 
 // 최근 WINDOW_DAYS 의 기록을 읽고, RETAIN_DAYS 가 지난 파일은 지웁니다. 모양이 다른 줄은 건너뜁니다.
+// 셸이 있으면 파일 목록을 읽고, 없으면 판정 창의 날짜마다 파일을 열어 봅니다(없는 지난 날은 빈 날로 둠).
 export async function readRecords(now = Date.now()) {
-  const names = await exec("sh", ["-c", 'ls "$1" 2>/dev/null', "sh", dir()], { timeout: 5000 }).then(r => r.stdout.split("\n"), () => []);
-  const found = names.map(n => n.trim()).filter(n => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n)).map(n => n.slice(0, 10));
   const drop = dayOf(now - RETAIN_DAYS * DAY), from = dayOf(now - WINDOW_DAYS * DAY), to = dayOf(now + DAY), settled = dayOf(now - DAY);
-  const old = found.filter(d => d < drop);
-  if (old.length) await exec("rm", ["-f", ...old.map(d => `${dir()}/${d}.jsonl`)], { timeout: 5000 }).catch(() => null);
+  const listing = await runShell('ls "$1" 2>/dev/null', [dir()]);
+  let found;
+  if (listing) {
+    found = listing.stdout.split("\n").map(n => n.trim()).filter(n => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n)).map(n => n.slice(0, 10));
+    const old = found.filter(d => d < drop);
+    if (old.length) await exec("rm", ["-f", ...old.map(d => `${dir()}/${d}.jsonl`)], { timeout: 5000 }).catch(() => null);
+  } else {
+    found = [];
+    for (let t = now - WINDOW_DAYS * DAY; dayOf(t) <= to; t += DAY) found.push(dayOf(t));
+    // 셸이 없으면(윈도우) 하루에 한 번, 보관 기한을 막 넘긴 30일치 파일을 cmd 의 del 로 지웁니다(없는 파일은 넘어감).
+    if (swept !== dayOf(now)) {
+      swept = dayOf(now);
+      const gone = [];
+      for (let i = 1; i <= 30; i++) gone.push(`${dir()}/${dayOf(now - (RETAIN_DAYS + i) * DAY)}.jsonl`.replace(/\//g, "\\"));
+      await exec("cmd", ["/c", "del", "/q", ...gone], { timeout: 10000 }).catch(() => null);
+    }
+  }
   const out = [];
-  for (const d of found.filter(d => d >= from && d <= to).sort()) {
+  for (const d of [...new Set(found)].filter(d => d >= from && d <= to).sort()) {
     let lines = days.get(d);
     if (!lines) {
       // 파일 읽기는 1 MiB 까지라, 못 읽으면 셸로 다시 읽습니다. 읽은 것만 둡니다(못 읽은 날은 다음에 다시 읽음).
       const path = `${dir()}/${d}.jsonl`;
-      let text = await readTextFile(path).catch(() => null);
-      if (text == null) text = await exec("cat", [path], { timeout: 10000 }).then(r => (r.code === 0 ? r.stdout : null), () => null);
-      if (text == null) continue;
+      let text = await readTextFile(path).catch(() => undefined);
+      if (text === undefined && listing) text = await exec("cat", [path], { timeout: 10000 }).then(r => (r.code === 0 ? r.stdout : undefined), () => undefined);
+      if (text === undefined) continue;
       lines = parseLines(text, now);
       if (d < settled) days.set(d, lines);
     }
@@ -478,8 +528,10 @@ export async function readRecords(now = Date.now()) {
   return out;
 }
 
-// 맡긴 결과 기록의 마지막 20000줄(한 줄 약 200바이트, 약 4 MB)을 읽습니다. aliases 는 resolveModel 과 같습니다.
+// 맡긴 결과 기록의 마지막 20000줄(한 줄 약 200바이트, 약 4 MB)을 읽습니다. 셸이 없으면 앱의 파일 기능으로 읽습니다(1 MiB 까지).
+// aliases 는 resolveModel 과 같습니다.
 export async function readDelegations(aliases = {}) {
-  const r = await exec("sh", ["-c", 'tail -n 20000 "$HOME/$1" 2>/dev/null', "sh", DELEGATION_LOG.replace(/^~\//, "")], { timeout: 10000 }).catch(() => null);
-  return String(r?.stdout ?? "").split("\n").map(l => parseDelegation(l, aliases)).filter(Boolean);
+  const r = await runShell('tail -n 20000 "$HOME/$1" 2>/dev/null', [DELEGATION_LOG.replace(/^~\//, "")], 10000);
+  const text = r ? r.stdout : await readTextFile(homePath(DELEGATION_LOG)).catch(() => null);
+  return String(text ?? "").split("\n").map(l => parseDelegation(l, aliases)).filter(Boolean);
 }
