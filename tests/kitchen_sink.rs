@@ -386,6 +386,7 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ("writeTextFile", Value::Null),
         ("listDir", json!([])),
         ("readLines", json!([])),
+        ("readSqlite", json!([])),
         ("appendTextFile", Value::Null),
         ("removeFile", json!(true)),
         ("copyFile", Value::Null),

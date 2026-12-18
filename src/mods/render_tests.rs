@@ -257,7 +257,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     module = module.function("stopProcess", |_| Ok(HostValue::Null));
     module = module.async_function("nextSystemNotificationClick", |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
     module = module.cancellable_async_function("watchFolder", HostValue::Array(vec![]), |_| Ok(std::future::pending::<herdr_shell::HostResult>()));
-    for name in ["exec", "hc", "readTextFile", "writeTextFile", "sendFeedback", "listDir", "readLines", "appendTextFile", "removeFile", "copyFile", "linkPath"] {
+    for name in ["exec", "hc", "readTextFile", "writeTextFile", "sendFeedback", "listDir", "readLines", "readSqlite", "appendTextFile", "removeFile", "copyFile", "linkPath"] {
         let calls = calls.clone();
         module = module.async_function(name, move |a| {
             let first = a.get(0).map(from_host).unwrap_or(Value::Null);
@@ -315,7 +315,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
                     Some(json!({"code":128,"stdout":"","stderr":"fixture: not a git repository"}))
                 }
                 // HERDR 한국어 판: sh 대신 쓰는 파일 기능은 빈 기계처럼 답합니다(폴더 · 파일 없음).
-                "listDir" | "readLines" | "appendTextFile" | "copyFile" | "linkPath" => Some(Value::Null),
+                "listDir" | "readLines" | "readSqlite" | "appendTextFile" | "copyFile" | "linkPath" => Some(Value::Null),
                 "removeFile" => Some(json!(false)),
                 _ => None,
             };

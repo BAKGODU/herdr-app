@@ -1522,6 +1522,20 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
                 |list| list.map_or(HostValue::Null, |items| HostValue::Array(items.iter().map(to_host).collect())),
             ))
         })
+        // HERDR 한국어 판: SQLite DB 를 읽기 전용으로 읽습니다(sqlite3 프로그램 없이, src/mod_files.rs 의 read_sqlite).
+        .async_function("readSqlite", |a| {
+            let path = a.string(0)?.to_owned();
+            let sql = a.string(1)?.to_owned();
+            let params = match a.get(2).map(from_host) {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::Array(items)) => items,
+                Some(_) => return Err(HostError::new("readSqlite parameters must be an array")),
+            };
+            Ok(crate::mod_files::off_thread(
+                move || crate::mod_files::read_sqlite(&crate::wsl::host_path_if_active(Path::new(&path))?, &sql, &params),
+                |rows| rows.map_or(HostValue::Null, |rows| HostValue::Array(rows.iter().map(to_host).collect())),
+            ))
+        })
         .async_function("readLines", |a| {
             let path = a.string(0)?.to_owned();
             let o = a.get(1);

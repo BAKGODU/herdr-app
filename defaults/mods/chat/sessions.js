@@ -1,17 +1,25 @@
 // HERDR 한국어 판: 대화 목록(세션 패널 · 이전 대화)이 읽는 것들입니다. 모두 읽기만 합니다.
 // - Claude 세션: ~/.claude/projects/<폴더>/<id>.jsonl, 묶음 · 보관은 VS Code Claude 확장의 상태(state.vscdb)
 // - 다른 곳에서 열린 Claude 세션: ~/.claude/sessions/<pid>.json(VS Code · 터미널의 claude 가 씁니다)
-// - Codex 스레드: ~/.codex/state_<번호>.sqlite 의 threads · thread_sections
+// - Codex 스레드: codex app-server 의 thread/list · threadSection/list, 고정 표시만 ~/.codex/state_<번호>.sqlite(readSqlite)
 // - Herdr 대화 탭에서 열린 세션: shared("chat.relays")(relay.js · main.js 가 씁니다)
 // - 로그인한 계정: claude auth status --json, codex app-server 의 account/read(대화 탭은 같은 CLI 를 띄우므로 같은 계정입니다)
 // - 사용량: claude 의 get_usage 제어 요청, codex app-server 의 account/rateLimits/read(둘 다 모델을 부르지 않습니다)
-// - 다른 에이전트로 이어 하기(handOff): 세션의 기록 파일을 찾아, 받는 에이전트의 새 대화 탭 첫 질문에 경로를 넣습니다
+// - 다른 에이전트로 이어 하기(handOff): 세션의 기록 파일에서 질문 · 답만 뽑아 <앱 폴더>/data/chat/handoff 에 나눠 쓰고, 받는 에이전트의 첫 질문에 그 경로를 넣습니다
 // 계정 바꾸기(claudeLogin · codexLogin)만 로그인을 씁니다. 로그아웃하지 않고 새 로그인으로 덮어써서, 취소하면 지금 계정이 남습니다.
-import { exec, hc, home, appHome, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors, appendTextFile, listDir, readLines, readTextFile, writeTextFile, removeFile, aliveProcesses } from "herdr";
+import { exec, hc, home, appHome, coreConfigDir, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors, appendTextFile, listDir, readLines, readTextFile, readSqlite, writeTextFile, removeFile, aliveProcesses } from "herdr";
 import { firstLine, TITLE_LINES } from "./common.js";
 import { splitEnv, withAccount } from "./accounts.js";
 
-const VSCODE_DB = () => `${home()}/Library/Application Support/Code/User/globalStorage/state.vscdb`;
+// VS Code 의 전역 상태 DB 입니다. macOS 는 ~/Library/Application Support, 윈도우는 %APPDATA%, 리눅스는 $XDG_CONFIG_HOME(없으면 ~/.config) 아래입니다.
+// 윈도우 · 리눅스의 그 폴더는 코어 설정 폴더(coreConfigDir 의 %APPDATA%\herdr-core · ~/.config/herdr-core)의 상위입니다. WSL 에서는 없음(null)입니다.
+function vscodeDb() {
+  if (window()?.platform === "macos") return `${home()}/Library/Application Support/Code/User/globalStorage/state.vscdb`;
+  const core = coreConfigDir();
+  if (!core) return null;
+  const sep = window()?.platform === "windows" ? "\\" : "/";
+  return `${core.replace(/[\\/][^\\/]*$/, "")}${sep}Code${sep}User${sep}globalStorage${sep}state.vscdb`;
+}
 
 // 폴더의 실제 경로입니다(심볼릭 링크를 풀어야 claude 가 쓰는 폴더 이름과 맞습니다).
 async function real(folder) {
@@ -70,12 +78,15 @@ function firstPrompt(line) {
 }
 
 // VS Code Claude 확장이 이 폴더에 둔 묶음 · 보관한 세션 · 안 읽은 세션입니다.
+// 앱의 readSqlite 로 VS Code 상태 DB 를 읽기 전용으로 읽습니다(sqlite3 프로그램 없이 macOS · 윈도우가 같음).
 export async function vscodeClaude(folder) {
   const empty = { groups: [], hidden: [], unread: [] };
-  const r = await exec("sqlite3", ["-readonly", VSCODE_DB(), "select value from ItemTable where key='Anthropic.claude-code'"], { timeout: 5000 }).catch(() => null);
-  if (!r || r.code !== 0 || !r.stdout.trim()) return empty;
+  const db = vscodeDb();
+  const rows = db ? await readSqlite(db, "select value from ItemTable where key = ?", ["Anthropic.claude-code"]).catch(() => null) : null;
+  const value = rows?.[0]?.[0];
+  if (typeof value !== "string" || !value.trim()) return empty;
   try {
-    const d = JSON.parse(r.stdout);
+    const d = JSON.parse(value);
     return { groups: d[`sessionGroups:${folder}`] ?? [], hidden: d.hiddenSessionIds ?? [], unread: d[`sessionUnread:${folder}`] ?? [] };
   } catch {
     return empty;
@@ -143,11 +154,11 @@ async function codexAsk(requests, cx = null) {
 // 대화 목록에 넣는 Codex 스레드 출처입니다(하위 에이전트 스레드는 뺍니다). 빈 목록이면 app-server 는 대화형 출처만 줍니다.
 const CODEX_KINDS = ["cli", "vscode", "exec", "appServer", "unknown"];
 
-// 고정한 Codex 스레드입니다. app-server 가 알려 주지 않아 sqlite3 가 있으면 상태 DB 에서 읽고, 없으면 빈 집합입니다.
+// 고정한 Codex 스레드입니다. app-server 가 알려 주지 않아 상태 DB 를 앱의 readSqlite 로 읽습니다(못 읽으면 빈 집합).
 async function codexPinned() {
   const db = await codexDb();
-  const r = db ? await exec("sqlite3", ["-readonly", db, "select id from threads where is_pinned = 1;"], { timeout: 5000 }).catch(() => null) : null;
-  return new Set(r?.code === 0 ? r.stdout.split("\n").map(x => x.trim()).filter(Boolean) : []);
+  const rows = db ? await readSqlite(db, "select id from threads where is_pinned = 1").catch(() => null) : null;
+  return new Set((rows ?? []).map(r => r[0]).filter(id => typeof id === "string" && id));
 }
 
 // 이 폴더의 Codex 스레드와 묶음입니다. codex app-server 의 thread/list · threadSection/list 로 읽습니다(sqlite3 없이 macOS · 윈도우가 같음).
@@ -315,8 +326,9 @@ export async function codexAccount(id) {
 }
 
 // ---- 다른 에이전트로 이어 하기 ----
-// 기록을 새 파일로 내보내지 않고, 받는 에이전트의 첫 질문에 이전 기록 파일 경로와 뽑기 명령(mods/chat/history.py)을 적어 보냅니다.
-// 받는 쪽이 그 명령으로 최근 질문 · 답만 읽어 이어 갑니다. 보내는 쪽은 모델을 부르지 않습니다.
+// 앱이 이전 기록 파일에서 질문 · 답과 도구 호출 한 줄만 뽑아 <앱 폴더>/data/chat/handoff/<시각>-<에이전트>-<id 앞 8자>/ 에
+// 40000자씩 나눠 쓰고(1.md 가 가장 최근), 받는 에이전트의 첫 질문에 그 폴더를 적어 보냅니다.
+// 받는 쪽에 Python 같은 도구가 없어도 되고 OS 와 상관없이 같습니다. 보내는 쪽은 모델을 부르지 않습니다.
 
 export const AGENT_NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
 // 메뉴 글자입니다. 번역표가 글자 그대로 찾도록 이름을 끼워 만들지 않습니다.
@@ -370,18 +382,119 @@ export async function historyFile(kind, folder, id) {
   return null;
 }
 
-// 받는 에이전트에게 보내는 첫 질문입니다.
-export function handoffTask(from, file) {
-  const python = window()?.platform === "windows" ? "python" : "python3";
-  const read = `${python} "${appHome()}/mods/chat/history.py" "${file}"`;
+// Claude 가 사용자 글에 덧붙이는 안내 블록(<system-reminder> 등)은 대화가 아니라 뺍니다.
+const INJECTED = /<(system-reminder|command-[a-z-]+|local-command-[a-z-]+)>[\s\S]*?<\/\1>/g;
+// Codex 가 첫 사용자 글로 넣는 규약 · 환경 안내입니다.
+const CODEX_PREAMBLE = ["# AGENTS.md instructions", "<environment_context>", "<user_instructions>", "<permissions instructions>"];
+// 나눠 쓰는 한 파일의 글자 수와, 쓰는 파일 수의 상한(그보다 앞은 원래 기록 파일을 보라고 적음)입니다.
+const HANDOFF_PART = 40000;
+const HANDOFF_PARTS = 50;
+// 4 MiB 넘는 기록 줄(도구 출력 · 그림)은 읽지 않습니다. 질문 · 답 줄은 그보다 훨씬 짧습니다.
+const HANDOFF_LINE = 4 << 20;
+// 넘긴 지 7일 지난 폴더는 다음 넘기기 때 지웁니다.
+const HANDOFF_KEEP_MS = 7 * 86400000;
+
+// 값 하나를 한 줄로 줄입니다(빈칸은 하나로, 160자까지).
+function oneLine(value, limit = 160) {
+  const text = (typeof value === "string" ? value : JSON.stringify(value) ?? "").split(/\s+/).filter(Boolean).join(" ");
+  return text.length <= limit ? text : `${text.slice(0, limit)}…`;
+}
+
+// 문자열 · 조각 목록 · {text} 꼴의 글을 이어 붙입니다(생각 · 도구 결과 · 그림은 뺌).
+function textOf(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) return content.map(textOf).filter(Boolean).join("\n");
+  if (content && typeof content === "object") {
+    if (["thinking", "reasoning", "tool_result", "image", "redacted_thinking"].includes(content.type)) return "";
+    for (const key of ["text", "content", "parts"]) if (key in content) return textOf(content[key]);
+  }
+  return "";
+}
+
+// 기록 한 건에서 [누가, 글] 을 뽑습니다. Claude · Codex · Gemini CLI 기록을 줄마다 알아봅니다.
+function* talkOf(m) {
+  if (!m || typeof m !== "object") return;
+  if (m.type === "response_item") {
+    const p = m.payload ?? {};
+    if (p.type === "message" && (p.role === "user" || p.role === "assistant")) {
+      const text = (p.content ?? []).filter(c => c?.type === "input_text" || c?.type === "output_text").map(c => c.text ?? "").join("\n");
+      if (p.role === "user" && CODEX_PREAMBLE.some(x => text.trimStart().startsWith(x))) return;
+      yield [p.role === "user" ? "사용자" : "Codex", text];
+    } else if (p.type === "function_call") yield ["도구", `${p.name} ${oneLine(p.arguments ?? "")}`];
+  } else if ((m.type === "user" || m.type === "assistant") && m.message && typeof m.message === "object") {
+    if (m.isSidechain || m.isMeta) return;
+    const who = m.type === "user" ? "사용자" : "Claude";
+    const content = m.message.content;
+    if (typeof content === "string") return yield [who, content];
+    for (const b of content ?? []) {
+      if (b?.type === "text" && b.text) yield [who, b.text];
+      else if (b?.type === "tool_use") yield ["도구", `${b.name} ${oneLine(b.input)}`];
+    }
+  } else if (m.type === "user" || m.type === "gemini" || m.type === "model") {
+    yield [m.type === "user" ? "사용자" : "Gemini", textOf(m.content ?? m.text ?? m.parts)];
+    for (const call of m.toolCalls ?? []) yield ["도구", `${call.name} ${oneLine(call.args)}`];
+  }
+}
+
+// 기록들을 "### 누가\n글" 꼴로 이은 질문 · 답 전체입니다(안내 블록을 빼고 빈 글은 버림).
+export function talkText(records) {
+  const out = [];
+  for (const m of records) {
+    for (const [who, text] of talkOf(m)) {
+      const clean = String(text ?? "").replace(INJECTED, "").trim();
+      if (clean) out.push(`### ${who}\n${clean}`);
+    }
+  }
+  return out.join("\n\n");
+}
+
+// 질문 · 답 전체를 끝에서부터 HANDOFF_PART 자씩 나눕니다. [0] 이 가장 최근입니다.
+export function handoffParts(whole) {
+  const parts = [];
+  for (let end = whole.length; end > 0 && parts.length < HANDOFF_PARTS; end -= HANDOFF_PART) {
+    const start = Math.max(0, end - HANDOFF_PART);
+    const n = parts.length + 1;
+    const more = start > 0 ? (n < HANDOFF_PARTS ? `더 앞은 ${n + 1}.md 입니다.` : "더 앞은 원래 기록 파일에 있습니다.") : "가장 앞부분입니다.";
+    parts.push(`(이전 대화의 질문 · 답 전체 ${whole.length}자 중 ${start}~${end}자. ${more})\n\n${whole.slice(start, end)}\n`);
+  }
+  return parts;
+}
+
+// 받는 에이전트에게 보내는 첫 질문입니다. dir 은 나눈 파일이 든 폴더, count 는 파일 수입니다.
+export function handoffTask(from, file, dir, count) {
   return [
     `이전 ${AGENT_NAMES[from] ?? from} 대화를 이어서 해 주세요.`,
-    `대화 기록 파일: ${file}`,
-    "기록 파일은 도구 출력까지 들어 있어 큽니다. 통째로 읽지 말고, 아래 명령으로 최근 질문 · 답만 뽑아 읽어 주세요.",
-    `${read} --tail 40000`,
-    `더 앞이 필요하면 ${read} --skip 40000 처럼 건너뛸 글자 수를 늘려 앞부분을 읽습니다.`,
+    `이전 대화에서 질문 · 답과 도구 호출 한 줄만 뽑아 아래 폴더에 나눠 두었습니다(도구 출력 · 생각은 뺐습니다).`,
+    `폴더: ${dir}`,
+    `1.md 가 가장 최근 부분입니다. 먼저 1.md 를 읽고, 더 앞이 필요하면 2.md 부터 차례로 읽어 주세요(모두 ${count}개).`,
+    `원래 기록 파일: ${file}`,
     "읽은 뒤 지금까지 한 일과 남은 일을 짧게 정리하고, 제 지시를 기다려 주세요.",
   ].join("\n");
+}
+
+// 기록 파일을 읽어 질문 · 답을 나눠 쓰고 { dir, count } 를 돌려줍니다. 7일 지난 넘기기 폴더는 지웁니다.
+export async function writeHandoff(from, id, file, now = Date.now()) {
+  let records;
+  if (file.endsWith(".json")) {
+    // 예전 Gemini CLI 는 {"messages": [...]} 파일 하나에 씁니다.
+    const whole = JSON.parse((await readTextFile(file)) ?? "null");
+    records = Array.isArray(whole?.messages) ? whole.messages : [];
+  } else {
+    const lines = (await readLines(file, { maxLine: HANDOFF_LINE })) ?? [];
+    records = lines.map(line => { try { return JSON.parse(line); } catch { return null; } });
+  }
+  const windows = window()?.platform === "windows";
+  const sep = windows ? "\\" : "/";
+  const root = `${appHome()}${sep}data${sep}chat${sep}handoff`;
+  for (const e of (await listDir(root).catch(() => null)) ?? []) {
+    if (e.dir && !e.link && now - e.modified > HANDOFF_KEEP_MS) await removeFile(`${root}${sep}${e.name}`, { folder: true }).catch(() => {});
+  }
+  const stamp = new Date(now).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+  const dir = `${root}${sep}${stamp}-${from}-${String(id).replace(/[^0-9A-Za-z-]/g, "").slice(0, 8)}`;
+  const parts = handoffParts(talkText(records));
+  if (!parts.length) parts.push("(이전 대화에서 뽑을 질문 · 답이 없습니다.)\n");
+  for (const [i, text] of parts.entries()) await writeTextFile(`${dir}${sep}${i + 1}.md`, text, null);
+  return { dir, count: parts.length };
 }
 
 // from 에이전트의 세션을 target 에이전트의 새 대화 탭으로 넘깁니다.
@@ -389,8 +502,9 @@ export function handoffTask(from, file) {
 export async function handOff(from, folder, id, target, near = null) {
   const file = await historyFile(from, folder, id);
   if (!file) throw new Error("Could not find the history file");
+  const { dir, count } = await writeHandoff(from, id, file);
   if (near) run("pane.focus", { pane: near });
-  run("tab.new", { mod: "chat", name: AGENT_NAMES[target] ?? target, group: true, props: { agent: target, folder, task: handoffTask(from, file) } });
+  run("tab.new", { mod: "chat", name: AGENT_NAMES[target] ?? target, group: true, props: { agent: target, folder, task: handoffTask(from, file, dir, count) } });
 }
 
 // HERDR 한국어 판: Claude 세션 이름을 바꿉니다. 터미널 claude 의 /rename 처럼 기록 파일(<id>.jsonl) 끝에 custom-title 줄을 붙이고,

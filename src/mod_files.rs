@@ -473,6 +473,58 @@ pub fn link(target: &Path, link: &Path) -> Result<(), String> {
 }
 
 /// 화면 스레드 밖에서 돌리고 결과를 HostValue 로 돌려줍니다.
+/// HERDR 한국어 판: SQLite DB 파일 하나를 읽기 전용으로 열어 읽기 문장 하나를 돌리고, 줄마다 칸 값의 목록을 돌려줍니다(파일이 없으면 None).
+/// VS Code · Codex 의 상태 DB 처럼 다른 프로그램이 쓰는 DB 를 sqlite3 프로그램 없이 읽는 데 씁니다.
+/// 쓰는 문장(INSERT · PRAGMA 쓰기 등)은 거부하고, 다른 프로그램이 쓰는 중이면 2초까지 기다립니다.
+/// 칸 값은 null · 숫자 · 글이고, BLOB 은 UTF-8 글로 바꿉니다. 10000줄 · 64 MiB 까지만 돌려줍니다.
+pub fn read_sqlite(path: &Path, sql: &str, params: &[serde_json::Value]) -> Result<Option<Vec<serde_json::Value>>, String> {
+    use rusqlite::{types::ValueRef, Connection, OpenFlags};
+    const ROWS: usize = 10_000;
+    const BYTES: usize = 64 << 20;
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| e.to_string())?;
+    db.busy_timeout(std::time::Duration::from_secs(2)).map_err(|e| e.to_string())?;
+    let mut statement = db.prepare(sql).map_err(|e| e.to_string())?;
+    if !statement.readonly() {
+        return Err("readSqlite runs only statements that read".into());
+    }
+    let columns = statement.column_count();
+    let bound: Vec<rusqlite::types::Value> = params
+        .iter()
+        .map(|p| match p {
+            serde_json::Value::Null => Ok(rusqlite::types::Value::Null),
+            serde_json::Value::Bool(b) => Ok(rusqlite::types::Value::Integer(i64::from(*b))),
+            serde_json::Value::Number(n) => Ok(n.as_i64().map_or_else(|| rusqlite::types::Value::Real(n.as_f64().unwrap_or(0.0)), rusqlite::types::Value::Integer)),
+            serde_json::Value::String(t) => Ok(rusqlite::types::Value::Text(t.clone())),
+            _ => Err("readSqlite parameters are null, booleans, numbers or strings".to_owned()),
+        })
+        .collect::<Result<_, _>>()?;
+    let mut rows = statement.query(rusqlite::params_from_iter(bound)).map_err(|e| e.to_string())?;
+    let (mut out, mut size) = (Vec::new(), 0usize);
+    while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+        let mut cells = Vec::with_capacity(columns);
+        for i in 0..columns {
+            let cell = match row.get_ref(i).map_err(|e| e.to_string())? {
+                ValueRef::Null => serde_json::Value::Null,
+                ValueRef::Integer(n) => serde_json::json!(n),
+                ValueRef::Real(f) => serde_json::json!(f),
+                ValueRef::Text(t) | ValueRef::Blob(t) => {
+                    size += t.len();
+                    serde_json::Value::String(String::from_utf8_lossy(t).into_owned())
+                }
+            };
+            cells.push(cell);
+        }
+        out.push(serde_json::Value::Array(cells));
+        if out.len() >= ROWS || size >= BYTES {
+            break;
+        }
+    }
+    Ok(Some(out))
+}
+
 pub fn off_thread<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
     into: impl FnOnce(T) -> HostValue + Send + 'static,
@@ -643,4 +695,27 @@ mod tests {
         let again = read_with(None, path, |_, _| Ok(Some("new".into())));
         assert_eq!(again.recv_blocking().unwrap().unwrap().as_deref(), Some("new"));
     }
+
+    /// readSqlite: 읽기 문장의 줄 · 칸 값과 매개변수를 돌려주고, 쓰는 문장은 거부하며, 없는 파일은 None 입니다.
+    #[test]
+    fn sqlite_reads_rows_and_refuses_writes() {
+        let dir = std::env::temp_dir().join(format!("herdr-sqlite-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.vscdb");
+        {
+            let db = rusqlite::Connection::open(&path).unwrap();
+            db.execute_batch("create table ItemTable (key text, value blob); insert into ItemTable values ('a', cast('{\"x\":1}' as blob)), ('b', '둘'); create table t (id text, n integer, f real, z); insert into t values ('p', 1, 1.5, null);").unwrap();
+        }
+        let rows = read_sqlite(&path, "select value from ItemTable where key = ?", &[serde_json::json!("a")]).unwrap().unwrap();
+        assert_eq!(rows, vec![serde_json::json!(["{\"x\":1}"])]);
+        let rows = read_sqlite(&path, "select key, value from ItemTable order by key", &[]).unwrap().unwrap();
+        assert_eq!(rows, vec![serde_json::json!(["a", "{\"x\":1}"]), serde_json::json!(["b", "둘"])]);
+        assert_eq!(read_sqlite(&path, "select * from t", &[]).unwrap().unwrap(), vec![serde_json::json!(["p", 1, 1.5, null])]);
+        let refused = read_sqlite(&path, "delete from ItemTable", &[]).unwrap_err();
+        assert!(refused.contains("only statements that read"), "{refused}");
+        assert!(read_sqlite(&path, "select nope from ItemTable", &[]).is_err());
+        assert_eq!(read_sqlite(&dir.join("missing.db"), "select 1", &[]).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

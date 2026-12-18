@@ -58,9 +58,9 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
     },
   };
   Object.assign(herdr, extra);
-  const names = ["exec", "hc", "home", "appHome", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "writeTextFile", "removeFile", "aliveProcesses", "withAccount", "splitEnv"];
+  const names = ["exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "withAccount", "splitEnv"];
   const values = names.map(n => herdr[n] ?? (() => { throw new Error(`${n} is not in this test`); }));
-  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex };`)(...values);
+  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, handoffParts, handoffTask, writeHandoff };`)(...values);
   return { api, calls };
 }
 
@@ -271,4 +271,73 @@ test("deleting and archiving a Codex chat go through codex app-server, and a ref
   refuse = true;
   await expect(api.deleteChat("codex", "C:/work/app", "t4")).rejects.toThrow("Codex did not delete it");
   await expect(api.archiveCodex("t5", true)).rejects.toThrow("Codex did not archive it");
+});
+
+test("handing off writes the talk in 40000-character parts, newest first, without Python", async () => {
+  const claude = [
+    { type: "user", message: { role: "user", content: "첫 질문<system-reminder>안내</system-reminder>" } },
+    { type: "assistant", message: { content: [{ type: "thinking", thinking: "생각" }, { type: "text", text: "첫 답" }, { type: "tool_use", name: "Bash", input: { command: "ls   -la\n/tmp" } }] } },
+    { type: "user", message: { content: [{ type: "tool_result", content: "도구 출력" }] } },
+    { type: "assistant", isSidechain: true, message: { content: [{ type: "text", text: "하위 에이전트" }] } },
+  ];
+  const codex = [
+    { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "# AGENTS.md instructions for /x" }] } },
+    { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "코덱스 질문" }] } },
+    { type: "response_item", payload: { type: "function_call", name: "shell", arguments: "{\"cmd\":\"pwd\"}" } },
+    { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "코덱스 답" }] } },
+  ];
+  const gemini = [{ type: "user", content: [{ text: "제미나이 질문" }] }, { type: "gemini", content: "제미나이 답", toolCalls: [{ name: "read_file", args: { path: "a" } }] }];
+  const { api } = machine(new Map());
+  expect(api.talkText(claude)).toBe("### 사용자\n첫 질문\n\n### Claude\n첫 답\n\n### 도구\nBash {\"command\":\"ls -la\\n/tmp\"}");
+  expect(api.talkText(codex)).toBe("### 사용자\n코덱스 질문\n\n### 도구\nshell {\"cmd\":\"pwd\"}\n\n### Codex\n코덱스 답");
+  expect(api.talkText(gemini)).toBe("### 사용자\n제미나이 질문\n\n### Gemini\n제미나이 답\n\n### 도구\nread_file {\"path\":\"a\"}");
+  // 끝에서부터 나눠 1 이 가장 최근, 마지막이 가장 앞입니다.
+  const parts = api.handoffParts("가".repeat(90000));
+  expect(parts.length).toBe(3);
+  expect(parts[0]).toStartWith("(이전 대화의 질문 · 답 전체 90000자 중 50000~90000자. 더 앞은 2.md 입니다.)");
+  expect(parts[2]).toStartWith("(이전 대화의 질문 · 답 전체 90000자 중 0~10000자. 가장 앞부분입니다.)");
+
+  // 기록 파일을 읽어 앱 폴더 아래에 쓰고, 7일 지난 넘기기 폴더는 지웁니다.
+  const now = Date.UTC(2026, 11, 18, 9, 30, 0);
+  const file = "C:/Users/me/.claude/projects/C--work-app/aaaaaaaa-1111.jsonl";
+  const root = "C:/Users/me/.config/herdr-app/data/chat/handoff";
+  const files = new Map<string, File>([
+    [file, { text: claude.map(m => JSON.stringify(m)).join("\n") + "\n깨진 줄\n", modified: 1 }],
+    [`${root}/old-claude-x/1.md`, { text: "옛것", modified: now - 8 * 86400000 }],
+    [`${root}/new-claude-y/1.md`, { text: "새것", modified: now - 86400000 }],
+  ]);
+  const removed: string[] = [];
+  const m = machine(files, {
+    appHome: () => "C:/Users/me/.config/herdr-app",
+    window: () => ({ platform: "macos" }),
+    removeFile: async (path: string) => { removed.push(path); for (const k of [...files.keys()]) if (k.startsWith(`${path}/`)) files.delete(k); return true; },
+  });
+  const { dir, count } = await m.api.writeHandoff("claude", "aaaaaaaa-1111", file, now);
+  expect(dir).toBe(`${root}/20261218-093000-claude-aaaaaaaa`);
+  expect(count).toBe(1);
+  expect(files.get(`${dir}/1.md`)?.text).toContain("### Claude\n첫 답");
+  expect(removed).toEqual([`${root}/old-claude-x`]);
+  // 받는 에이전트의 첫 질문에는 폴더 · 파일 수 · 원래 기록 파일이 들고, Python 명령은 없습니다.
+  const task = m.api.handoffTask("claude", file, dir, count);
+  expect(task).toContain(`폴더: ${dir}`);
+  expect(task).toContain("모두 1개");
+  expect(task).not.toContain("python");
+});
+
+test("VS Code's Claude groups are read with readSqlite from the state DB of each OS", async () => {
+  const asked: [string, string, unknown[]][] = [];
+  const state = JSON.stringify({ "sessionGroups:C:/work/app": [{ id: "g", name: "묶음", sessionIds: ["s1"] }], hiddenSessionIds: ["s2"] });
+  const readSqlite = async (path: string, sql: string, params: unknown[] = []) => { asked.push([path, sql, params]); return [[state]]; };
+  const win = machine(new Map(), { readSqlite, window: () => ({ platform: "windows" }), coreConfigDir: () => "C:\\Users\\me\\AppData\\Roaming\\herdr-core" });
+  expect(await win.api.vscodeClaude("C:/work/app")).toEqual({ groups: [{ id: "g", name: "묶음", sessionIds: ["s1"] }], hidden: ["s2"], unread: [] });
+  const mac = machine(new Map(), { readSqlite, window: () => ({ platform: "macos" }) });
+  await mac.api.vscodeClaude("/work/app");
+  expect(asked.map(a => a[0])).toEqual([
+    "C:\\Users\\me\\AppData\\Roaming\\Code\\User\\globalStorage\\state.vscdb",
+    "C:/Users/me/Library/Application Support/Code/User/globalStorage/state.vscdb",
+  ]);
+  expect(asked[0].slice(1)).toEqual(["select value from ItemTable where key = ?", ["Anthropic.claude-code"]]);
+  // DB 를 못 읽으면(파일 없음 · WSL) 빈 값입니다.
+  const none = machine(new Map(), { readSqlite: async () => null, window: () => ({ platform: "linux" }), coreConfigDir: () => null });
+  expect(await none.api.vscodeClaude("/w")).toEqual({ groups: [], hidden: [], unread: [] });
 });

@@ -37,6 +37,8 @@ fancy-regex = "0.19"
 regex = "1"
 notify = "7"
 sha2 = "0.10"
+# HERDR 한국어 판: mod 의 readSqlite(VS Code · Codex 상태 DB 읽기)가 씁니다. SQLite 를 같이 빌드해 sqlite3 프로그램이 없어도 됩니다.
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 [[test]]
 name = "shot_pixels"

@@ -33,6 +33,8 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
 | 되감기 · git 레포의 `@` 파일 | git 이 있으면 됨 | sh 없이 git 을 부름 |
 | Codex 대화 목록 · 보관 · 삭제 | 됨(npm .cmd 포함) | app-server · 화면 전 |
 | Claude 대화 보관 · 삭제 | 됨(sh 없이) | 화면 전 |
+| VS Code 묶음 · Codex 고정 | 됨(sqlite3 없이) | readSqlite · 화면 전 |
+| 다른 에이전트로 이어 하기 | 됨(Python 없이) | 앱이 기록을 뽑아 씀 · 화면 전 |
 | 다른 곳에서 열린 Claude 세션 | 됨(sh 없이) | 12-18 VM 시험 |
 | 역할 템플릿 쓰기 | work-wt 빼고 됨 | %APPDATA%\herdr-core 에 씀 |
 | 계정 여러 개 | 됨(폴더는 정션) | 파일은 개발자 모드 없으면 복사 |
@@ -40,6 +42,7 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
 
 - **앱 기능**: 대화 탭은 sh 대신 앱이 주는 기능으로 읽고 씁니다(`src/mod_files.rs` · `src/mods.rs`).
   - 파일은 `listDir` · `readLines` · `appendTextFile` · `removeFile` · `copyFile` · `linkPath` 입니다.
+  - SQLite 상태 DB(VS Code · Codex)는 `readSqlite` 로 읽어 sqlite3 프로그램이 없어도 됩니다.
   - 프로세스는 `aliveProcesses`, 환경 변수는 `exec` · `startProcess` 의 `env` 옵션입니다.
   - macOS 와 같은 코드라, 위 표에서 "sh 없이" 인 기능은 Git 이 없어도 됩니다.
 - **sh**: 대화 탭은 sh 를 쓰지 않습니다(macOS · 리눅스에서 중계에 PATH 를 넘길 때만 씀).

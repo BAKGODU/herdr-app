@@ -168,9 +168,10 @@
   | `✓` | 끝남 |
   - Herdr 탭은 중계 터미널의 상태(`hc ls`)를, 다른 곳은 세션 파일의 `status` 를 씁니다.
 - **목록을 읽는 곳**
-  - VS Code 상태는 `~/Library/Application Support/Code/User/globalStorage/state.vscdb` 의 `Anthropic.claude-code` 값입니다.
-  - Codex 는 `codex app-server` 를 잠깐 띄워 `thread/list` · `threadSection/list` 로 읽습니다(sqlite3 없이 macOS · 윈도우가 같음).
-  - VS Code 상태와 Codex 의 고정(pinned) 표시는 `sqlite3 -readonly` 로 읽어, sqlite3 가 없으면 그 표시만 빠집니다.
+  - VS Code 상태는 VS Code 전역 상태 DB(`state.vscdb`)의 `Anthropic.claude-code` 값입니다.
+  - 그 DB 는 macOS `~/Library/Application Support/Code/User/globalStorage/`, 윈도우 `%APPDATA%\Code\User\globalStorage\` 에 있습니다.
+  - Codex 는 `codex app-server` 를 잠깐 띄워 `thread/list` · `threadSection/list` 로 읽습니다.
+  - VS Code 상태와 Codex 의 고정(pinned) 표시는 앱의 `readSqlite`(읽기 전용, `src/mod_files.rs`)로 읽어 sqlite3 프로그램이 없어도 됩니다.
   - VS Code 상태 파일은 읽기만 합니다.
   - Herdr 에서 만든 묶음 · Claude 보관은 Herdr 쪽(`chat.groups`)에 적습니다.
 - **다시 읽는 때**
@@ -317,18 +318,21 @@
 
 <br>
 
-- **받는 에이전트의 첫 질문에 기록 파일 경로와 뽑기 명령을 넣습니다.**
-  - 뽑기 스크립트는 `defaults/mods/chat/history.py` 이고, 앱이 `<앱 폴더>/mods/chat/history.py` 에 풉니다.
-  - 받는 쪽은 `python3 "<앱 폴더>/mods/chat/history.py" "<기록 파일>" --tail 40000` 으로 최근 질문 · 답만 읽습니다.
-  - 더 앞은 `--skip 40000` 처럼 건너뛸 글자 수를 늘려 읽습니다.
+- **앱이 기록에서 질문 · 답을 뽑아 나눠 쓰고, 받는 에이전트의 첫 질문에 그 폴더를 넣습니다.**
+  - 폴더는 `<앱 폴더>/data/chat/handoff/<시각>-<에이전트>-<id 앞 8자>/` 이고, 40000자씩 `1.md`(가장 최근) · `2.md` … 로 씁니다.
+  - 50개(200만 자)보다 앞은 쓰지 않고, 마지막 파일에 원래 기록 파일을 보라고 적습니다.
+  - 받는 쪽은 `1.md` 부터 읽고, 더 앞이 필요하면 `2.md` 부터 차례로 읽습니다.
+  - 받는 쪽에 Python 같은 도구가 없어도 되고, OS 와 상관없이 같습니다(`defaults/mods/chat/sessions.js` 의 `writeHandoff`).
+  - 넘긴 지 7일 지난 폴더는 다음 넘기기 때 지웁니다.
   - 읽은 뒤 한 일과 남은 일을 짧게 정리하고 지시를 기다리라고 적습니다.
 - **보내는 쪽은 모델을 부르지 않습니다.**
   - 받는 에이전트가 기록을 읽는 만큼만 받는 쪽 사용량을 씁니다.
-  - 받는 쪽 권한 모드에 따라 뽑기 명령을 돌릴 때 승인을 묻습니다.
-- **뽑기 스크립트는 질문 · 답과 도구 호출 한 줄만 냅니다.**
+  - 받는 쪽 권한 모드에 따라 나눈 파일을 읽을 때 승인을 묻습니다.
+- **뽑은 글은 질문 · 답과 도구 호출 한 줄만입니다.**
   - 도구 출력 · 생각 · `<system-reminder>` 같은 주입 글은 뺍니다.
   - 하위 에이전트 기록(`isSidechain`) · Codex 규약 안내(`# AGENTS.md instructions`)도 뺍니다.
-  - 형식은 줄마다 알아봐, 한 스크립트로 세 에이전트의 기록을 읽습니다.
+  - 형식은 줄마다 알아봐, 한 함수(`talkText`)로 세 에이전트의 기록을 읽습니다.
+  - 4 MiB 넘는 기록 줄(도구 출력 · 그림)은 읽지 않습니다.
 - **기록 파일 찾는 곳**
   | 에이전트 | 기록 파일 |
   |---|---|
@@ -906,7 +910,6 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
 | `defaults/mods/chat/checkpoints.js` | 되감기용 작업 폴더 체크포인트 |
 | `defaults/mods/changes/main.js` | 변경 사항 검토 · diff 줄 메모 |
 | `defaults/mods/chat/sessions.js` | 세션 · 스레드 · 열린 곳 읽기, 이어 하기 |
-| `defaults/mods/chat/history.py` | 이어 하기의 기록 뽑기 |
 | `defaults/mods/sheet-side/main.js` | 왼쪽 메뉴의 탭 줄 · 활동 · 잠자기 막기 |
 | `defaults/mods/sheet-side/agents.js` | 에이전트 목록 · 하위 에이전트 줄 |
 | `defaults/mods/sheet-tabs/main.js` | 패널이 왼쪽에 있으면 오른쪽 단추를 뺌 |

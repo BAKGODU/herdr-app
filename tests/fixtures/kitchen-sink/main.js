@@ -102,6 +102,7 @@ import {
   writeTextFile,
   listDir,
   readLines,
+  readSqlite,
   appendTextFile,
   removeFile,
   aliveProcesses,
@@ -517,6 +518,7 @@ export default class KitchenSink extends View {
       await writeTextFile("/fixture/app/ks.txt", "ok", null);
       await listDir("/fixture/app");
       await readLines("/fixture/app/ks.txt", { from: "end", count: 1 });
+      await readSqlite("/fixture/app/state.db", "select value from ItemTable where key = ?", ["k"]);
       await appendTextFile("/fixture/app/ks.txt", "more\n");
       await removeFile("/fixture/app/ks.txt");
       aliveProcesses([1]);
