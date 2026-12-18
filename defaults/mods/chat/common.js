@@ -36,6 +36,9 @@ export function codeBlocks(text) {
   return out;
 }
 
+// HERDR 한국어 판: Claude 기록 파일에서 대화 제목을 정하는 줄입니다(대화 목록 · 이전 대화가 끝 부분에서 찾음).
+export const TITLE_LINES = ['"type":"custom-title"', '"type":"ai-title"', '"type":"last-prompt"'];
+
 export function firstLine(text, max = 120) {
   const line = String(text ?? "").split("\n").find(l => l.trim()) ?? "";
   return line.length > max ? `${line.slice(0, max)}…` : line;

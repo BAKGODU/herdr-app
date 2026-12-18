@@ -25,16 +25,19 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
 | 대화 탭 에이전트 바로 띄우기 | 됨 | 12-16 빌드 |
 | 대화 탭 중계(herdr-core 터미널) | 됨 | 12-18 VM(가짜 에이전트) |
 | hc 로 다른 모델에 맡기기 | herdr-core 있으면 됨 | 실제 에이전트 확인 전 |
-| 턴 기록 · 모델 탭 | 됨(Git sh, 없으면 파일 기능) | 12-18 시험 |
-| 순위 파일 · 맡긴 결과 읽기 | 됨(Git sh, 없으면 파일 기능) | 12-18 시험 |
-| 대화 목록 · 이어 열기 · `@` 파일 · 되감기 | Git for Windows 가 있으면 됨 | Git 의 sh 를 씀 |
+| 턴 기록 · 모델 탭 | 됨(sh 없이) | 12-18 VM 파일 시험 · 화면 전 |
+| 순위 파일 · 맡긴 결과 읽기 | 됨(sh 없이) | 12-18 VM 파일 시험 · 화면 전 |
+| Claude 대화 목록 · 이어 열기 | 됨(sh 없이) | 12-18 VM 파일 시험 · 화면 전 |
+| Gemini 기록 파일 찾기 | 됨(sh 없이) | 12-18 VM 파일 시험 · 화면 전 |
+| `@` 파일 · 되감기 | Git for Windows 가 있으면 됨 | Git 의 sh 를 씀 |
 | Codex 대화 목록 | sqlite3 가 있어야 함 | |
 | 다른 곳에서 열린 세션 표시 | 안 됨 | msys 의 ps 가 윈도우 프로세스를 못 봄 |
 | 역할 템플릿 쓰기 | 안 됨 | 템플릿 명령이 POSIX 셸 문법 |
 | 계정 여러 개 | 추가 안 됨 | ln -s 가 복사가 됨 |
 
-- **sh**: `git.exe` 옆이나 기본 설치 위치의 Git sh 를 씁니다(PATH 에 sh 가 없어도 됨, `src/spawn.rs`).
-- **앱 파일 기능**: Git 이 없으면 셸 대신 앱의 readTextFile · writeTextFile 로 읽고 씁니다(`defaults/mods/chat/turnlog.js` 의 `runShell`).
+- **앱 파일 기능**: 대화 탭은 sh 대신 앱의 파일 기능(`listDir` · `readLines` · `appendTextFile` · `removeFile`, `src/mod_files.rs`)으로 읽고 씁니다.
+  - macOS 와 같은 코드라, 위 표에서 "sh 없이" 인 기능은 Git 이 없어도 됩니다.
+- **sh**: 아직 sh 를 쓰는 기능은 `git.exe` 옆이나 기본 설치 위치의 Git sh 를 씁니다(PATH 에 sh 가 없어도 됨, `src/spawn.rs`).
 - **npm 껍데기**: 중계는 `claude.cmd` 를 거치지 않고 안의 `claude.exe` 를 바로 띄웁니다(여러 줄 인자 때문, `src/chat_host.rs`).
 - **중계**: 대화 탭과 중계(`src/chat_host.rs`)는 윈도우의 유닉스 소켓(uds_windows)으로 주고받습니다.
   - 중계를 쓰려면 herdr-core 가 깔려 있어야 합니다.
@@ -165,7 +168,4 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
 | 중계 프로그램 | 앱의 chat-host | herdr-chat-host.exe | `src/bin` |
 | 계정 env 앞머리 | env 프로그램 | 중계가 환경 변수로 | `chat_host.rs` |
 | herdr-core 설치 | 그대로 | ARM64 면 x64 판 | `src/core_bin.rs` |
-| 턴 기록 저장 | sh 덧붙이기 | Git sh(없으면 파일 기능) | `turnlog.js` |
-| 순위 파일 쓰기 | sh(임시 파일 → mv) | Git sh(없으면 파일 기능) | `roster.js` |
-| 지난 기록 지우기 | sh 의 rm | Git sh(없으면 cmd 의 del) | `turnlog.js` |
 | PDF 미리보기 | PDFKit | Windows.Data.Pdf | `defaults/mods/files` |

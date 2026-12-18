@@ -7,8 +7,8 @@
 // - 사용량: claude 의 get_usage 제어 요청, codex app-server 의 account/rateLimits/read(둘 다 모델을 부르지 않습니다)
 // - 다른 에이전트로 이어 하기(handOff): 세션의 기록 파일을 찾아, 받는 에이전트의 새 대화 탭 첫 질문에 경로를 넣습니다
 // 계정 바꾸기(claudeLogin · codexLogin)만 로그인을 씁니다. 로그아웃하지 않고 새 로그인으로 덮어써서, 취소하면 지금 계정이 남습니다.
-import { exec, hc, home, appHome, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors } from "herdr";
-import { firstLine } from "./common.js";
+import { exec, hc, home, appHome, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors, appendTextFile, listDir, readLines, readTextFile, writeTextFile } from "herdr";
+import { firstLine, TITLE_LINES } from "./common.js";
 import { withAccount } from "./accounts.js";
 
 const VSCODE_DB = () => `${home()}/Library/Application Support/Code/User/globalStorage/state.vscdb`;
@@ -24,40 +24,38 @@ export async function claudeDir(folder) {
 }
 
 // 이 폴더의 Claude 세션입니다. 최근 limit 개와 ids(묶음에 든 것)의 제목 · 고친 때를 읽습니다.
+// 앱의 파일 기능으로 읽습니다(sh 없이 macOS · 윈도우가 같음): 고친 시각 순 목록, custom-title.json, 끝 2 MB 의 제목 줄, 첫 질문 줄.
 export async function claudeSessions(folder, ids = [], limit = 40) {
-  const script = [
-    'cd "$1" 2>/dev/null || exit 0',
-    'n="$2"; shift 2',
-    '{ ls -t -- *.jsonl 2>/dev/null | head -n "$n"; for id in "$@"; do printf "%s.jsonl\\n" "$id"; done; } | awk \'!seen[$0]++\' | while IFS= read -r f; do',
-    '  [ -f "$f" ] || continue',
-    '  id="${f%.jsonl}"',
-    '  printf \'\\036%s\\t%s\\n\' "$id" "$(date -r "$f" +%s)"',
-    '  [ -f "$id/custom-title.json" ] && { tr -d "\\n" < "$id/custom-title.json"; echo; }',
-    '  tail -c 2000000 "$f" | grep -E \'"type":"(custom-title|ai-title|last-prompt)"\' | tail -n 6',
-    // 제목 · 마지막 질문 글이 없을 때 쓰는 첫 질문 줄입니다(앞 4000자만, 머리 \037).
-    '  printf "\\037"; grep -m 1 \'"type":"user"\' "$f" | cut -c 1-4000; echo',
-    "done",
-  ].join("\n");
+  const dir = await claudeDir(folder);
+  const files = new Map(((await listDir(dir).catch(() => null)) ?? []).filter(e => !e.dir && e.name.endsWith(".jsonl")).map(e => [e.name.slice(0, -".jsonl".length), e]));
   const ok = id => /^[0-9a-f-]{8,}$/i.test(id);
-  const out = await exec("sh", ["-c", script, "sh", await claudeDir(folder), String(limit), ...ids.filter(ok)], { timeout: 20000 });
-  return out.stdout.split("\x1e").filter(Boolean).map(chunk => {
-    const [head, ...rest] = chunk.split("\n");
-    const [id, at] = head.split("\t");
-    let custom = "", ai = "", prompt = "", first = "";
-    for (const line of rest) {
-      if (line.startsWith("\x1f")) {
-        first = firstPrompt(line.slice(1));
-        continue;
-      }
-      try {
-        const o = JSON.parse(line);
-        if (o.type === "custom-title" || (o.type === undefined && o.customTitle)) custom = o.customTitle ?? custom;
-        else if (o.type === "ai-title") ai = o.aiTitle ?? ai;
-        else if (o.type === "last-prompt") prompt = o.lastPrompt ?? prompt;
-      } catch { /* 잘린 첫 줄 */ }
-    }
-    return { kind: "claude", id, at: Number(at), title: firstLine(custom || ai || prompt || first || id, 80) };
-  });
+  const recent = [...files.values()].sort((a, b) => b.modified - a.modified).slice(0, limit).map(e => e.name.slice(0, -".jsonl".length));
+  const out = [];
+  for (const id of new Set([...recent, ...ids.filter(ok)])) {
+    if (!files.has(id)) continue;
+    const file = `${dir}/${id}.jsonl`;
+    const custom = await readTextFile(`${dir}/${id}/custom-title.json`).catch(() => null);
+    const titles = (await readLines(file, { from: "end", bytes: 2000000, contains: TITLE_LINES, count: 6 }).catch(() => null)) ?? [];
+    // 제목 · 마지막 질문 글이 없을 때 쓰는 첫 질문 줄입니다(앞 4000자만).
+    const user = (await readLines(file, { contains: ['"type":"user"'], count: 1, cut: 4000 }).catch(() => null)) ?? [];
+    out.push(sessionTitle(id, files.get(id).modified, [custom?.replace(/\n/g, ""), ...titles].filter(Boolean), user[0] ?? ""));
+  }
+  return out;
+}
+
+// 기록 파일의 제목 줄들로 대화 목록 한 줄을 만듭니다. 뒤에 있는 줄이 앞 줄을 덮습니다.
+function sessionTitle(id, modified, lines, userLine) {
+  let custom = "", ai = "", prompt = "";
+  const first = firstPrompt(userLine);
+  for (const line of lines) {
+    try {
+      const o = JSON.parse(line);
+      if (o.type === "custom-title" || (o.type === undefined && o.customTitle)) custom = o.customTitle ?? custom;
+      else if (o.type === "ai-title") ai = o.aiTitle ?? ai;
+      else if (o.type === "last-prompt") prompt = o.lastPrompt ?? prompt;
+    } catch { /* 모양이 다른 줄 */ }
+  }
+  return { kind: "claude", id, at: Math.floor(modified / 1000), title: firstLine(custom || ai || prompt || first || id, 80) };
 }
 
 // 잘린 user 줄에서 첫 질문 글을 꺼냅니다. 다른 에이전트가 보낸 글(<hc from=…>)은 겉을 벗깁니다.
@@ -299,27 +297,32 @@ export async function checkTargets() {
 // - Claude: ~/.claude/projects/<폴더>/<id>.jsonl
 // - Codex: 상태 DB 의 threads.rollout_path, 없으면 ~/.codex 아래 *-<id>.jsonl
 // - Gemini: ~/.gemini/tmp/<프로젝트>/chats 아래 그 세션 id 가 적힌 파일(파일 이름의 짧은 id 로 먼저 찾음)
+// Claude · Gemini 는 앱의 파일 기능으로 찾습니다(sh 없이 macOS · 윈도우가 같음). Codex 는 아직 sqlite3 · sh 를 씁니다.
 export async function historyFile(kind, folder, id) {
   const sid = String(id ?? "");
   if (!/^[A-Za-z0-9_-]{8,}$/.test(sid)) return null;
   let script;
   let args;
   if (kind === "claude") {
-    script = '[ -f "$1" ] && printf "%s" "$1"';
-    args = [`${await claudeDir(folder)}/${sid}.jsonl`];
+    // count 0 은 파일이 있는지만 봅니다(있으면 빈 목록, 없으면 null).
+    const file = `${await claudeDir(folder)}/${sid}.jsonl`;
+    return (await readLines(file, { count: 0 }).catch(() => null)) ? file : null;
   } else if (kind === "codex") {
     const db = await codexDb();
     const r = db ? await exec("sqlite3", ["-readonly", db, `select rollout_path from threads where id=${quote(sid)};`], { timeout: 5000 }).catch(() => null) : null;
     script = '[ -n "$1" ] && [ -f "$1" ] && { printf "%s" "$1"; exit 0; }; find "$HOME/.codex/sessions" "$HOME/.codex/archived_sessions" -name "*-$2.jsonl" 2>/dev/null | head -n 1 | tr -d "\\n"';
     args = [r?.code === 0 ? r.stdout.trim() : "", sid];
   } else if (kind === "gemini") {
-    script = [
-      'for f in "$HOME"/.gemini/tmp/*/chats/*"${1%%-*}"*; do',
-      '  [ -f "$f" ] && grep -qF -- "$1" "$f" && { printf "%s" "$f"; exit 0; }',
-      "done",
-      'grep -rlF -- "$1" "$HOME"/.gemini/tmp/*/chats 2>/dev/null | head -n 1 | tr -d "\\n"',
-    ].join("\n");
-    args = [sid];
+    // 파일 이름에 짧은 id(첫 - 앞)가 든 것부터 보고, 세션 id 가 든 파일을 고릅니다(줄 앞 64 KiB 에서 찾음).
+    const tmp = `${home()}/.gemini/tmp`, short = sid.split("-")[0];
+    const chats = [];
+    for (const p of ((await listDir(tmp).catch(() => null)) ?? []).filter(e => e.dir)) {
+      for (const f of (await listDir(`${tmp}/${p.name}/chats`).catch(() => null)) ?? []) if (!f.dir) chats.push({ path: `${tmp}/${p.name}/chats/${f.name}`, named: f.name.includes(short) });
+    }
+    for (const c of [...chats.filter(c => c.named), ...chats.filter(c => !c.named)]) {
+      if ((await readLines(c.path, { contains: [sid], count: 1, cut: 1 }).catch(() => null))?.length) return c.path;
+    }
+    return null;
   } else {
     return null;
   }
@@ -352,13 +355,20 @@ export async function handOff(from, folder, id, target, near = null) {
 
 // HERDR 한국어 판: Claude 세션 이름을 바꿉니다. 터미널 claude 의 /rename 처럼 기록 파일(<id>.jsonl) 끝에 custom-title 줄을 붙이고,
 // 세션 폴더의 custom-title.json 도 씁니다. VS Code Claude 확장은 기록 끝 → 이 파일 → 기록 앞 순서로 이름을 고릅니다.
-// 기록 파일은 수백 MB 가 되기도 해 통째로 다시 쓰지 않고 sh 로 줄만 붙입니다(윈도우는 대화 목록처럼 sh 가 있어야 합니다).
+// 기록 파일은 수백 MB 가 되기도 해 통째로 다시 쓰지 않고 앱의 appendTextFile 로 줄만 붙입니다(sh 없이 macOS · 윈도우가 같음).
 export async function renameClaude(folder, id, name) {
   if (!/^[0-9a-f-]{8,}$/i.test(id)) throw new Error(`no session ${id}`);
-  const line = JSON.stringify({ type: "custom-title", customTitle: name, sessionId: id });
-  const script = 'cd "$1" && [ -f "$2.jsonl" ] && printf "%s\\n" "$3" >> "$2.jsonl" && mkdir -p "$2" && printf "%s" "$4" > "$2/custom-title.json"';
-  const r = await exec("sh", ["-c", script, "sh", await claudeDir(folder), id, line, JSON.stringify({ customTitle: name })], { timeout: 10000 });
-  if (r.code !== 0) throw new Error(r.stderr.trim() || `no session ${id}`);
+  const dir = await claudeDir(folder);
+  if (!(await readLines(`${dir}/${id}.jsonl`, { count: 0 }).catch(() => null))) throw new Error(`no session ${id}`);
+  await appendTextFile(`${dir}/${id}.jsonl`, `${JSON.stringify({ type: "custom-title", customTitle: name, sessionId: id })}\n`);
+  // custom-title.json 은 VS Code 확장도 쓰므로, 그사이 바뀌었으면 다시 읽고 몇 번 더 씁니다.
+  // 끝내 못 써도 이름은 기록 끝 줄로 정해지므로(이 파일보다 먼저 읽힘) 넘어갑니다.
+  const titleFile = `${dir}/${id}/custom-title.json`, title = JSON.stringify({ customTitle: name });
+  for (let i = 0; i < 3; i++) {
+    const old = await readTextFile(titleFile).catch(() => undefined);
+    if (old === undefined || old === title) break;
+    if (await writeTextFile(titleFile, title, old).then(() => true, () => false)) break;
+  }
 }
 
 // HERDR 한국어 판: Codex 스레드 이름을 바꿉니다. codex app-server 의 thread/name/set 이 상태 DB(threads.name)를 바꿉니다.

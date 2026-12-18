@@ -75,5 +75,5 @@ bun scripts/docs.ts check        # 명령 문서(명령을 바꾸면 generate)
 |---|---|
 | 알림 권한 대체 | `src/notify_access.rs` |
 | PDF 미리보기(PDFKit) | `defaults/mods/files` |
-| 셸(sh)로 하는 중계 · 기록 · 순위 파일 | `defaults/mods/chat/` |
+| 중계에 앱의 PATH 넘기기(sh 로 읽음) | `defaults/mods/chat/relay.js` |
 | 역할 템플릿 쓰기 | `defaults/mods/chat/roster.js` 의 `writeTemplates` |

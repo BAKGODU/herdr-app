@@ -250,8 +250,8 @@ It exits nonzero with the exact error. Its shared state starts empty and stays
 in memory, leaving shared.json untouched. Its `init()` still runs: import
 `checking` from `"herdr"` and guard
 process side effects with `if (checking()) return;`. It is true throughout a
-check and false in a live window; `exec`, `hc` and `writeTextFile` still run
-and warn during checks. Never call a mod done without a passing check.
+check and false in a live window; `exec`, `hc`, `writeTextFile`, `appendTextFile` and
+`removeFile` still run and warn during checks. Never call a mod done without a passing check.
 Then confirm it is shown correctly in the running window with `shot`; don't claim a visual
 check you haven't made.
 

@@ -2,8 +2,8 @@
 // claude -p --input-format stream-json --output-format stream-json 이 주고받는 줄 형식을 따릅니다.
 // 승인은 --permission-prompt-tool stdio 로 control_request(can_use_tool)가 와서 대화 탭이 답합니다.
 // claude 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
-import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, home, readTextFile } from "herdr";
-import { fence, relative, firstLine, diff, language, limitResetFromText, looksLimited } from "./common.js";
+import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, home, listDir, readLines, readTextFile } from "herdr";
+import { fence, relative, firstLine, diff, language, limitResetFromText, looksLimited, TITLE_LINES } from "./common.js";
 import { launch, connect, end, moving } from "./relay.js";
 import { hcGuide } from "./roster.js";
 import { withAccount, activeAccount } from "./accounts.js";
@@ -541,10 +541,16 @@ export class Claude {
     if (!t.useId || !this.session) return null;
     const real = await exec("pwd", ["-P"], { cwd: this.folder }).then(r => r.stdout.trim(), () => this.folder);
     const dir = `${home()}/.claude/projects/${(real || this.folder).replace(/[^A-Za-z0-9]/g, "-")}/${this.session}/subagents`;
-    const script = 'for m in "$1"/agent-*.meta.json; do grep -q "\\"toolUseId\\":\\"$2\\"" "$m" 2>/dev/null && { tail -n 400 "${m%.meta.json}.jsonl"; exit 0; }; done';
-    const out = await exec("sh", ["-c", script, "sh", dir, t.useId], { timeout: 10000 }).catch(() => null);
+    // 앱의 파일 기능으로 찾고 읽습니다(sh 없이 macOS · 윈도우가 같음).
+    let lines = null;
+    for (const m of ((await listDir(dir).catch(() => null)) ?? []).filter(e => /^agent-.*\.meta\.json$/.test(e.name))) {
+      const meta = await readTextFile(`${dir}/${m.name}`).catch(() => null);
+      if (!meta?.includes(`"toolUseId":"${t.useId}"`)) continue;
+      lines = await readLines(`${dir}/${m.name.replace(/\.meta\.json$/, ".jsonl")}`, { from: "end", count: 400 }).catch(() => null);
+      break;
+    }
     const steps = [];
-    for (const line of (out?.stdout ?? "").split("\n")) {
+    for (const line of lines ?? []) {
       let o;
       try { o = JSON.parse(line); } catch { continue; }
       if (o.type !== "assistant") continue;
@@ -671,28 +677,24 @@ export class Claude {
   async history() {
     const real = await exec("pwd", ["-P"], { cwd: this.folder }).then(r => r.stdout.trim(), () => this.folder);
     const dir = `${home()}/.claude/projects/${(real || this.folder).replace(/[^A-Za-z0-9]/g, "-")}`;
-    const script = [
-      'cd "$1" 2>/dev/null || exit 0',
-      'ls -t -- *.jsonl 2>/dev/null | head -n 30 | while IFS= read -r f; do',
-      '  printf \'\\036%s\\t%s\\n\' "${f%.jsonl}" "$(date -r "$f" +%s)"',
-      '  tail -c 2000000 "$f" | grep -E \'"type":"(custom-title|ai-title|last-prompt)"\' | tail -n 6',
-      "done",
-    ].join("\n");
-    const out = await exec("sh", ["-c", script, "sh", dir], { timeout: 20000 });
-    return out.stdout.split("\x1e").filter(Boolean).map(chunk => {
-      const [head, ...rest] = chunk.split("\n");
-      const [id, at] = head.split("\t");
+    // 최근 고친 30개의 끝 2 MB 에서 제목 줄을 찾습니다(앱의 파일 기능, sh 없이 macOS · 윈도우가 같음).
+    const recent = ((await listDir(dir).catch(() => null)) ?? []).filter(e => !e.dir && e.name.endsWith(".jsonl")).sort((a, b) => b.modified - a.modified).slice(0, 30);
+    const out = [];
+    for (const e of recent) {
+      const lines = (await readLines(`${dir}/${e.name}`, { from: "end", bytes: 2000000, contains: TITLE_LINES, count: 6 }).catch(() => null)) ?? [];
+      const id = e.name.slice(0, -".jsonl".length), at = Math.floor(e.modified / 1000);
       let custom = "", ai = "", prompt = "";
-      for (const line of rest) {
+      for (const line of lines) {
         try {
           const o = JSON.parse(line);
           if (o.type === "custom-title") custom = o.customTitle ?? custom;
           else if (o.type === "ai-title") ai = o.aiTitle ?? ai;
           else if (o.type === "last-prompt") prompt = o.lastPrompt ?? prompt;
-        } catch { /* 잘린 첫 줄 */ }
+        } catch { /* 모양이 다른 줄 */ }
       }
-      return { id, at: Number(at), title: firstLine(custom || ai || prompt || id, 80) };
-    });
+      out.push({ id, at, title: firstLine(custom || ai || prompt || id, 80) });
+    }
+    return out;
   }
 
   // 지난 대화의 글을 항목으로 되살리고, 그 세션을 이어서 띄웁니다.
@@ -719,16 +721,18 @@ export class Claude {
   async load(id, live = false) {
     const real = await exec("pwd", ["-P"], { cwd: this.folder }).then(r => r.stdout.trim(), () => this.folder);
     const file = `${home()}/.claude/projects/${(real || this.folder).replace(/[^A-Za-z0-9]/g, "-")}/${id}.jsonl`;
-    // 긴 대화의 기록 파일은 수백 MB 라, 끝 64MB 만 읽어 끝 500줄을 찾습니다(잘린 첫 줄은 grep 이 거릅니다).
+    // 긴 대화의 기록 파일은 수백 MB 라, 끝 64MB 만 읽어 끝 500줄을 찾습니다(잘린 첫 줄은 readLines 가 버립니다).
     // HERDR 한국어 판: 앞 기록 더 불러오기(loadEarlier)는 줄 수(historyLines)와 읽는 크기를 함께 늘립니다.
     const lines = this.historyLines ?? 500;
     const bytes = Math.min(512, 64 * Math.ceil(lines / 500)) * 1048576;
-    const out = await exec("sh", ["-c", `tail -c ${bytes} "$1" | grep -E '^\\{"parentUuid' | awk 'length($0) < 300000' | tail -n ${lines}`, "sh", file], { timeout: 120000 });
+    // 앱의 readLines 가 파일을 흘려 읽어 기록 줄(머리 {"parentUuid)만 고르고, 300 KB 넘는 줄은 건너뜁니다(sh 없이 macOS · 윈도우가 같음).
+    // 파일이 없으면 빈 기록이고, 읽기 오류는 부르는 쪽이 대화에 알립니다.
+    const read = (await readLines(file, { from: "end", bytes, prefix: '{"parentUuid', maxLine: 299999, count: lines })) ?? [];
     // 읽은 줄이 한도만큼이면 앞에 더 있을 수 있습니다(대화 화면의 앞 기록 더 불러오기).
-    this.ui.historyCut = out.stdout.split("\n").filter(Boolean).length >= lines;
+    this.ui.historyCut = read.length >= lines;
     this.tools = new Map();
     let last = null;
-    for (const line of out.stdout.split("\n")) {
+    for (const line of read) {
       let o;
       try { o = JSON.parse(line); } catch { continue; }
       if (o.isSidechain || o.isMeta || (o.type !== "user" && o.type !== "assistant")) continue;

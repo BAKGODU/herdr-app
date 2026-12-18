@@ -1104,6 +1104,15 @@ fn opt_str(v: Option<&HostValue>, key: &str) -> Option<String> {
     v.and_then(|o| o.get(key)).and_then(HostValue::as_str).map(str::to_owned)
 }
 
+// HERDR 한국어 판: 0 이상의 정수 옵션입니다(readLines 의 count · bytes · maxLine · cut). 없거나 undefined 면 None 입니다.
+fn opt_count(v: Option<&HostValue>, key: &str) -> Result<Option<usize>, HostError> {
+    match v.and_then(|o| o.get(key)) {
+        None | Some(HostValue::Null) => Ok(None),
+        Some(HostValue::Number(n)) if n.is_finite() && *n >= 0.0 => Ok(Some(n.min(usize::MAX as f64) as usize)),
+        _ => Err(HostError::new(format!("{key} must be a number 0 or more"))),
+    }
+}
+
 const EXEC_LIMIT: Duration = Duration::from_secs(30);
 const EXEC_MAX: Duration = Duration::from_secs(600);
 const EXEC_OUTPUT: u64 = 8 << 20;
@@ -1433,6 +1442,61 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
             let path = a.string(0)?.to_owned();
             if checking() { tracing::warn!("check: mod wrote `{path}`; the write lands for real"); }
             Ok(crate::mod_files::write_text(path, a.string(1)?.to_owned(), expected))
+        })
+        // HERDR 한국어 판: sh 없이 macOS · 윈도우에서 같은 코드로 쓰는 파일 기능입니다(src/mod_files.rs). 이 기계의 파일만 다룹니다.
+        // WSL 경로 변환(wsl.exe 를 띄울 수 있음)도 화면 스레드 밖에서 합니다.
+        .async_function("listDir", |a| {
+            let path = a.string(0)?.to_owned();
+            Ok(crate::mod_files::off_thread(
+                move || crate::mod_files::list_dir(&crate::wsl::host_path_if_active(Path::new(&path))?),
+                |list| list.map_or(HostValue::Null, |items| HostValue::Array(items.iter().map(to_host).collect())),
+            ))
+        })
+        .async_function("readLines", |a| {
+            let path = a.string(0)?.to_owned();
+            let o = a.get(1);
+            let from_end = match opt_str(o, "from").as_deref() {
+                None | Some("start") => false,
+                Some("end") => true,
+                Some(_) => return Err(HostError::new("from must be \"start\" or \"end\"")),
+            };
+            let contains = match o.and_then(|o| o.get("contains")) {
+                None | Some(HostValue::Null) => Vec::new(),
+                Some(HostValue::Array(items)) if items.iter().all(|i| i.as_str().is_some()) => strings(o.and_then(|o| o.get("contains"))),
+                Some(_) => return Err(HostError::new("contains must be an array of strings")),
+            };
+            let options = crate::mod_files::LineOptions {
+                from_end,
+                count: opt_count(o, "count")?,
+                bytes: opt_count(o, "bytes")?.map(|n| n as u64),
+                prefix: opt_str(o, "prefix"),
+                contains,
+                max_line: opt_count(o, "maxLine")?,
+                cut: opt_count(o, "cut")?,
+            };
+            Ok(crate::mod_files::off_thread(
+                move || crate::mod_files::read_lines(&crate::wsl::host_path_if_active(Path::new(&path))?, &options),
+                |lines| lines.map_or(HostValue::Null, |lines| HostValue::Array(lines.into_iter().map(HostValue::from).collect())),
+            ))
+        })
+        .async_function("appendTextFile", move |a| {
+            if declared.is_some_and(|d| !d.files) { return Err(undeclared("files")); }
+            let path = a.string(0)?.to_owned();
+            if checking() { tracing::warn!("check: mod appended to `{path}`; the write lands for real"); }
+            let text = a.string(1)?.to_owned();
+            Ok(crate::mod_files::off_thread(
+                move || crate::mod_files::append(&crate::wsl::host_path_if_active(Path::new(&path))?, &text),
+                |()| HostValue::Null,
+            ))
+        })
+        .async_function("removeFile", move |a| {
+            if declared.is_some_and(|d| !d.files) { return Err(undeclared("files")); }
+            let path = a.string(0)?.to_owned();
+            if checking() { tracing::warn!("check: mod removed `{path}`; the removal is real"); }
+            Ok(crate::mod_files::off_thread(
+                move || crate::mod_files::remove(&crate::wsl::host_path_if_active(Path::new(&path))?),
+                HostValue::Bool,
+            ))
         })
         .async_function("hc", move |a| {
             if declared.is_some_and(|d| !d.exec) { return Err(undeclared("exec")); }
@@ -1810,7 +1874,7 @@ pub struct Declared {
     pub exec: bool,
     /// fetch 같은 네트워크 접근.
     pub network: bool,
-    /// writeTextFile 로 아무 파일이나 씀(앱 홈 안의 자기 데이터는 늘 씀).
+    /// writeTextFile · appendTextFile · removeFile 로 아무 파일이나 씀(앱 홈 안의 자기 데이터는 늘 씀).
     pub files: bool,
     /// 클립보드 읽기 · 쓰기.
     pub clipboard: bool,

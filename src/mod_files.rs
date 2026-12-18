@@ -11,26 +11,28 @@ type ReadResult = Result<Option<String>, String>;
 type PendingReads = HashMap<(Option<String>, String), Vec<async_channel::Sender<ReadResult>>>;
 static READS: LazyLock<Mutex<PendingReads>> = LazyLock::new(Mutex::default);
 
+/// Opens a regular file for reading (never a pipe or device).
+fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::other("Not a regular file"));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // The path can be replaced with a pipe between metadata and open.
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("Not a regular file"));
+    }
+    Ok(file)
+}
+
 pub fn read(path: &Path) -> ReadResult {
-    let open = || {
-        if !std::fs::metadata(path)?.is_file() {
-            return Err(std::io::Error::other("Not a regular file"));
-        }
-        let mut options = std::fs::OpenOptions::new();
-        options.read(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            // The path can be replaced with a pipe between metadata and open.
-            options.custom_flags(libc::O_NONBLOCK);
-        }
-        let file = options.open(path)?;
-        if !file.metadata()?.is_file() {
-            return Err(std::io::Error::other("Not a regular file"));
-        }
-        Ok(file)
-    };
-    let file = match open() {
+    let file = match open_regular(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.to_string()),
@@ -152,6 +154,229 @@ pub fn write_text(
     }
 }
 
+// HERDR 한국어 판: mod 가 sh · OS 도구 없이 macOS · 윈도우에서 같은 코드로 파일을 다루는 기능입니다
+// (listDir · readLines · appendTextFile · removeFile). 모두 이 기계의 파일만 다룹니다.
+
+/// 폴더 안 항목입니다: 이름 · 폴더인지 · 크기(바이트) · 고친 시각(ms). 폴더가 없으면 None 입니다.
+/// 링크는 가리키는 것의 정보를 씁니다(끊긴 링크는 링크 자체).
+pub fn list_dir(path: &Path) -> Result<Option<Vec<serde_json::Value>>, String> {
+    let entries = match std::fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten().take(100_000) {
+        let Ok(meta) = std::fs::metadata(entry.path()).or_else(|_| entry.metadata()) else { continue };
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0.0, |d| d.as_millis() as f64);
+        out.push(serde_json::json!({
+            "name": entry.file_name().to_string_lossy(),
+            "dir": meta.is_dir(),
+            "size": meta.len(),
+            "modified": modified,
+        }));
+    }
+    Ok(Some(out))
+}
+
+/// readLines 의 옵션입니다.
+#[derive(Default)]
+pub struct LineOptions {
+    /// 끝에서부터(true) 또는 앞에서부터(false) 고릅니다.
+    pub from_end: bool,
+    /// 돌려줄 줄 수입니다. 없으면 읽은 범위의 맞는 줄을 모두 돌려줍니다.
+    pub count: Option<usize>,
+    /// 읽을 바이트 수입니다(끝에서부터면 끝 N 바이트, 앞에서부터면 앞 N 바이트). 없으면 파일 전체입니다.
+    pub bytes: Option<u64>,
+    /// 이 글자로 시작하는 줄만 고릅니다.
+    pub prefix: Option<String>,
+    /// 이 글자 가운데 하나가 든 줄만 고릅니다(줄 앞 MATCH_WINDOW 바이트에서 찾음).
+    pub contains: Vec<String>,
+    /// 이보다 긴 줄(바이트)은 건너뜁니다.
+    pub max_line: Option<usize>,
+    /// 돌려주는 줄을 이 글자 수로 자릅니다.
+    pub cut: Option<usize>,
+}
+
+/// prefix · contains 는 줄 앞 64 KiB 에서만 찾습니다(긴 줄을 통째로 메모리에 두지 않음).
+const MATCH_WINDOW: usize = 64 * 1024;
+/// 한 번에 돌려주는 글의 합계 한도입니다.
+const LINES_TOTAL: usize = 256 << 20;
+
+/// 한 줄을 읽습니다. line 에는 앞 keep 바이트까지만 두고, (줄 길이, 줄바꿈으로 끝났는지)를 돌려줍니다. 파일 끝이면 None.
+fn next_line(r: &mut impl std::io::BufRead, keep: usize, line: &mut Vec<u8>) -> std::io::Result<Option<(usize, bool)>> {
+    line.clear();
+    let (mut total, mut any) = (0usize, false);
+    loop {
+        let buf = r.fill_buf()?;
+        if buf.is_empty() {
+            return Ok(any.then_some((total, false)));
+        }
+        any = true;
+        let end = buf.iter().position(|&b| b == b'\n');
+        let chunk = &buf[..end.unwrap_or(buf.len())];
+        let room = keep.saturating_sub(line.len());
+        line.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        total += chunk.len();
+        let used = end.map_or(buf.len(), |i| i + 1);
+        r.consume(used);
+        if end.is_some() {
+            return Ok(Some((total, true)));
+        }
+    }
+}
+
+/// 파일의 줄을 골라 읽습니다(tail · head · grep · cut 대신). 파일이 없으면 None, count 0 이면 있는지만 봅니다(빈 목록).
+/// 파일을 줄 단위로 흘려 읽어, 고른 줄만 메모리에 둡니다. 고른 줄의 합이 LINES_TOTAL 을 넘으면 읽는 쪽에서 먼 줄부터 버립니다.
+pub fn read_lines(path: &Path, o: &LineOptions) -> Result<Option<Vec<String>>, String> {
+    let file = match open_regular(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    if o.count == Some(0) {
+        return Ok(Some(Vec::new()));
+    }
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    let mut reader = std::io::BufReader::with_capacity(256 * 1024, file);
+    // 끝에서 N줄만 주면 끝 1 MiB 부터 4배씩 넓혀 읽습니다(tail 처럼, 긴 파일을 앞에서부터 다 읽지 않음).
+    if o.from_end
+        && o.bytes.is_none()
+        && let Some(n) = o.count
+    {
+        let mut window: u64 = 1 << 20;
+        loop {
+            let lines = scan_lines(&mut reader, len, window.min(len), o)?;
+            if lines.len() >= n || window >= len {
+                return Ok(Some(lines));
+            }
+            window = window.saturating_mul(4);
+        }
+    }
+    scan_lines(&mut reader, len, o.bytes.unwrap_or(len).min(len), o).map(Some)
+}
+
+/// read_lines 의 한 번 읽기입니다. window 는 읽을 바이트 수입니다(끝에서부터면 끝 window, 앞에서부터면 앞 window).
+fn scan_lines(reader: &mut std::io::BufReader<std::fs::File>, len: u64, window: u64, o: &LineOptions) -> Result<Vec<String>, String> {
+    use std::io::{Seek, SeekFrom};
+    let mut skip_first = false;
+    if o.from_end && window < len {
+        // 끝 N 바이트의 첫 줄은 앞이 잘렸을 수 있습니다. 바로 앞 바이트가 줄바꿈이면 온전한 줄입니다.
+        reader.seek(SeekFrom::Start(len - window - 1)).map_err(|e| e.to_string())?;
+        let mut before = [0u8; 1];
+        reader.read_exact(&mut before).map_err(|e| e.to_string())?;
+        skip_first = before[0] != b'\n';
+    } else {
+        reader.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    }
+    // 앞 N 바이트는 한 바이트 더 읽어, 구간이 줄바꿈 바로 앞에서 끝난 줄은 온전한 줄로 둡니다.
+    let cut_head = !o.from_end && window < len;
+    let mut reader = reader.by_ref().take(if cut_head { window + 1 } else { u64::MAX });
+    let filtering = o.prefix.is_some() || !o.contains.is_empty();
+    // 한 줄에 두는 바이트입니다. 다 두지 못한 줄은(cut 이 없으면) 건너뜁니다.
+    let keep = match o.cut {
+        Some(cut) => cut.saturating_mul(4).max(if filtering { MATCH_WINDOW } else { 0 }),
+        None => o.max_line.map_or(LINES_TOTAL, |m| m.min(LINES_TOTAL)).saturating_add(1),
+    };
+    let mut picked = std::collections::VecDeque::new();
+    let (mut size, mut line) = (0usize, Vec::new());
+    while let Some((total, ended)) = next_line(&mut reader, keep, &mut line).map_err(|e| e.to_string())? {
+        if std::mem::take(&mut skip_first) {
+            continue;
+        }
+        // 앞 N 바이트가 줄 가운데서 끝나면 그 줄은 버립니다.
+        if cut_head && !ended {
+            break;
+        }
+        if o.max_line.is_some_and(|m| total > m) || (o.cut.is_none() && total > line.len()) {
+            continue;
+        }
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+        if o.prefix.as_ref().is_some_and(|p| !line.starts_with(p.as_bytes())) {
+            continue;
+        }
+        if !o.contains.is_empty() {
+            let head = &line[..line.len().min(MATCH_WINDOW)];
+            if !o.contains.iter().any(|c| head.windows(c.len().max(1)).any(|w| w == c.as_bytes())) {
+                continue;
+            }
+        }
+        let mut text = String::from_utf8_lossy(&line).into_owned();
+        if let Some(cut) = o.cut
+            && let Some((at, _)) = text.char_indices().nth(cut)
+        {
+            text.truncate(at);
+        }
+        if o.from_end {
+            size += text.len();
+            picked.push_back(text);
+            while o.count.is_some_and(|n| picked.len() > n) || size > LINES_TOTAL {
+                size -= picked.pop_front().map_or(0, |t| t.len());
+            }
+        } else {
+            if size + text.len() > LINES_TOTAL {
+                break;
+            }
+            size += text.len();
+            picked.push_back(text);
+            if o.count.is_some_and(|n| picked.len() >= n) {
+                break;
+            }
+        }
+    }
+    Ok(picked.into())
+}
+
+/// 파일 끝에 글을 덧붙입니다(없으면 폴더와 파일을 만듦). 여러 탭이 동시에 써도 줄이 섞이지 않게 한 번에 씁니다.
+pub fn append(path: &Path, text: &str) -> Result<(), String> {
+    let _guard = WRITES.lock().map_err(|e| e.to_string())?;
+    if text.len() as u64 > LIMIT {
+        return Err("Text exceeds 1 MiB".into());
+    }
+    let parent = path.parent().ok_or("File needs a parent directory")?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    if std::fs::metadata(path).is_ok_and(|m| !m.is_file()) {
+        return Err("Not a regular file".into());
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    f.write_all(text.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// 파일 하나를 지웁니다. 지웠으면 true, 없었으면 false 입니다. 폴더는 지우지 않습니다.
+pub fn remove(path: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.to_string()),
+        Ok(m) if m.is_dir() => Err("Not a file".into()),
+        Ok(_) => std::fs::remove_file(path).map(|()| true).map_err(|e| e.to_string()),
+    }
+}
+
+/// 화면 스레드 밖에서 돌리고 결과를 HostValue 로 돌려줍니다.
+pub fn off_thread<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+    into: impl FnOnce(T) -> HostValue + Send + 'static,
+) -> impl std::future::Future<Output = Result<HostValue, HostError>> + Send {
+    let (tx, rx) = async_channel::bounded(1);
+    std::thread::spawn(move || {
+        let _ = tx.send_blocking(work());
+    });
+    async move {
+        let value = rx.recv().await.map_err(|e| HostError::new(e.to_string()))?.map_err(HostError::new)?;
+        Ok(into(value))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +386,70 @@ mod tests {
         let literal = Path::new(r"/home/alice/back\slash.txt");
         assert_eq!(crate::wsl::guest_path(host, "Ubuntu"), None);
         assert_eq!(crate::wsl::guest_path(literal, "Ubuntu").as_deref(), literal.to_str());
+    }
+
+    // HERDR 한국어 판: sh 대신 쓰는 파일 기능(listDir · readLines · appendTextFile · removeFile)입니다.
+    #[test]
+    fn lines_files_and_folders_work_without_a_shell() {
+        let root = crate::test_tmp().join(format!("herdr-app-lines-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let log = root.join("deep/log.jsonl");
+        assert_eq!(read_lines(&log, &LineOptions::default()).unwrap(), None);
+        assert!(!remove(&log).unwrap());
+        // 덧붙이기는 폴더를 만들고 차례로 붙입니다.
+        append(&log, "{\"parentUuid\":1,\"type\":\"user\"}\n").unwrap();
+        append(&log, "{\"type\":\"ai-title\",\"aiTitle\":\"제목\"}\r\n").unwrap();
+        append(&log, &format!("{{\"parentUuid\":2,\"x\":\"{}\"}}\n", "a".repeat(500))).unwrap();
+        append(&log, "{\"parentUuid\":3}\n{\"type\":\"last-prompt\"}").unwrap();
+        let all = read_lines(&log, &LineOptions::default()).unwrap().unwrap();
+        assert_eq!(all.len(), 5);
+        assert_eq!(all[1], "{\"type\":\"ai-title\",\"aiTitle\":\"제목\"}");
+        // 끝에서 2줄, 접두로 거르고 긴 줄은 건너뜀(tail · grep · awk 대신).
+        let end = |o: LineOptions| read_lines(&log, &LineOptions { from_end: true, ..o }).unwrap().unwrap();
+        assert_eq!(end(LineOptions { count: Some(2), ..Default::default() }), vec!["{\"parentUuid\":3}", "{\"type\":\"last-prompt\"}"]);
+        let parents = end(LineOptions { prefix: Some("{\"parentUuid".into()), max_line: Some(100), ..Default::default() });
+        assert_eq!(parents, vec!["{\"parentUuid\":1,\"type\":\"user\"}", "{\"parentUuid\":3}"]);
+        let titles = end(LineOptions { contains: vec!["\"type\":\"ai-title\"".into(), "\"type\":\"last-prompt\"".into()], ..Default::default() });
+        assert_eq!(titles.len(), 2);
+        // 끝 N 바이트의 잘린 첫 줄은 버리고, 앞이 줄바꿈이면 그 줄은 온전합니다.
+        let tail = end(LineOptions { bytes: Some(40), ..Default::default() });
+        assert_eq!(tail, vec!["{\"parentUuid\":3}", "{\"type\":\"last-prompt\"}"]);
+        let exact = end(LineOptions { bytes: Some("{\"parentUuid\":3}\n{\"type\":\"last-prompt\"}".len() as u64), ..Default::default() });
+        assert_eq!(exact, vec!["{\"parentUuid\":3}", "{\"type\":\"last-prompt\"}"]);
+        // 앞에서 첫 맞는 줄을 잘라서(grep -m 1 · cut 대신), 앞 N 바이트의 잘린 끝 줄은 버림.
+        let first = read_lines(&log, &LineOptions { count: Some(1), contains: vec!["\"parentUuid\":2".into()], cut: Some(20), ..Default::default() }).unwrap().unwrap();
+        assert_eq!(first, vec!["{\"parentUuid\":2,\"x\":"]);
+        let head = read_lines(&log, &LineOptions { bytes: Some(40), ..Default::default() }).unwrap().unwrap();
+        assert_eq!(head, vec!["{\"parentUuid\":1,\"type\":\"user\"}"]);
+        // 구간이 줄바꿈 바로 앞에서 끝나면 그 줄은 온전합니다.
+        let exact_head = read_lines(&log, &LineOptions { bytes: Some(31), ..Default::default() }).unwrap().unwrap();
+        assert_eq!(exact_head, vec!["{\"parentUuid\":1,\"type\":\"user\"}"]);
+        // count 0 은 있는지만 봅니다.
+        assert_eq!(read_lines(&log, &LineOptions { count: Some(0), ..Default::default() }).unwrap(), Some(vec![]));
+        assert_eq!(read_lines(&root.join("none.jsonl"), &LineOptions { count: Some(0), ..Default::default() }).unwrap(), None);
+        // 1 MiB 를 넘는 파일의 끝 N줄은 끝에서부터 넓혀 읽어 찾습니다.
+        let big = root.join("big.log");
+        append(&big, &format!("{}\n", "x".repeat(1000)).repeat(1000)).unwrap();
+        append(&big, &format!("{}\n", "y".repeat(1000)).repeat(1000)).unwrap();
+        append(&big, "끝 1\n끝 2\n").unwrap();
+        let last = read_lines(&big, &LineOptions { from_end: true, count: Some(2), ..Default::default() }).unwrap().unwrap();
+        assert_eq!(last, vec!["끝 1", "끝 2"]);
+        let xs = read_lines(&big, &LineOptions { from_end: true, count: Some(3), prefix: Some("x".into()), ..Default::default() }).unwrap().unwrap();
+        assert_eq!(xs.len(), 3);
+        assert!(remove(&big).unwrap());
+        // 폴더 목록 · 지우기.
+        let listed = list_dir(&root.join("deep")).unwrap().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["name"], "log.jsonl");
+        assert_eq!(listed[0]["dir"], false);
+        assert_eq!(listed[0]["size"], std::fs::metadata(&log).unwrap().len());
+        assert!(listed[0]["modified"].as_f64().unwrap() > 0.0);
+        assert_eq!(list_dir(&root.join("none")).unwrap(), None);
+        assert!(list_dir(&log).is_err());
+        assert!(remove(&root.join("deep")).is_err());
+        assert!(remove(&log).unwrap());
+        assert_eq!(list_dir(&root.join("deep")).unwrap().unwrap().len(), 0);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

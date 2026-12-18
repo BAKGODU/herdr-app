@@ -260,70 +260,46 @@ test("a model the CLI lists from a family the strengths table doesn't know is le
   expect(api.rankingText(auto)).toContain("등급을 몰라 순위에서 빠진 모델: Codex gpt-7-nova");
 });
 
-test("without a shell (Windows) turn records and delegation results go through the app's file functions", async () => {
-  const files = new Map<string, string>();
-  const calls: string[] = [];
-  const io = new Function("appHome", "readTextFile", "writeTextFile", "exec", "home", `${strengths}\n${turnlog}; return { appendRecord, readRecords, readDelegations };`)(
-    () => "C:/Users/me/AppData/herdr-app",
-    async (p: string) => files.get(p) ?? null,
-    async (p: string, text: string, expected: string | null) => {
-      await Promise.resolve();
-      if ((files.get(p) ?? null) !== expected) throw new Error("The file changed outside Herdr");
-      files.set(p, text);
-    },
-    async (cmd: string, args: string[]) => {
-      calls.push(`${cmd} ${args[0] ?? ""}`);
-      if (cmd === "sh") throw new Error("cannot start sh: program not found");
-      return { code: 0, stdout: "", stderr: "" };
-    },
-    () => "C:/Users/me",
-  );
-  // 두 탭이 동시에 써도 두 줄 모두 남습니다(앱의 파일 쓰기가 그사이 바뀐 것을 막으면 다시 읽고 덧붙임).
-  await Promise.all([io.appendRecord(turn("claude-opus-5-5", "agent")), io.appendRecord(turn("gpt-6.2-sol", "reason", "ok", 1, "codex"))]);
-  const day = new Date(NOW - DAY).toISOString().slice(0, 10);
-  expect(files.get(`C:/Users/me/AppData/herdr-app/data/chat/turns/${day}.jsonl`)?.trim().split("\n").length).toBe(2);
-  // 셸이 없다는 것을 안 뒤에는 sh 를 다시 부르지 않습니다(동시에 부른 두 번까지만).
-  const shells = calls.filter(c => c.startsWith("sh")).length;
-  expect((await io.readRecords(NOW)).length).toBe(2);
-  expect(calls.filter(c => c.startsWith("sh")).length).toBe(shells);
-  // 보관 기한을 넘긴 파일은 cmd 의 del 로 지웁니다.
-  expect(calls.some(c => c === "cmd /c")).toBe(true);
-  files.set("C:/Users/me/.config/herdr-core/delegations.log", "2026-12-17 | codex/gpt-6.1-terra/low | 그림 이해 | 스크린샷 | 받아들임 | 맞음\n");
-  expect((await io.readDelegations()).map((d: any) => d.model)).toEqual(["gpt-6.1-terra"]);
-});
-
-test("with Git's sh but no rm or cat on PATH (Windows) old records are removed and big days are read inside sh", async () => {
+test("turn records and delegation results use only the app's file functions, the same on macOS and Windows without sh", async () => {
   const root = "C:/Users/me/AppData/herdr-app/data/chat/turns";
   const at = (days: number) => `${root}/${new Date(NOW - days * DAY).toISOString().slice(0, 10)}.jsonl`;
   const line = (days: number) => JSON.stringify(turn("claude-opus-5-5", "agent", "ok", days));
-  const files = new Map<string, string>([
-    [at(200), `${line(200)}\n`],
-    [at(2), `${line(2)}\n${"x".repeat(1024 * 1024)}\n`],
-    [at(1), `${line(1)}\n`],
-  ]);
-  // sh 만 있고(Git 의 sh), 셸 밖의 rm · cat 은 PATH 에 없습니다. 앱의 파일 읽기는 1 MiB 까지입니다.
-  const io = new Function("appHome", "readTextFile", "writeTextFile", "exec", "home", `${strengths}\n${turnlog}; return { readRecords };`)(
+  // 보관 기한(180일)이 지난 날과, 1 MiB 를 넘는 날이 있습니다.
+  const files = new Map<string, string>([[at(200), `${line(200)}\n`], [at(2), `${line(2)}\n${"x".repeat(2 * 1024 * 1024)}\n`]]);
+  const calls: string[] = [];
+  const io = new Function("appHome", "home", "listDir", "readLines", "appendTextFile", "removeFile", "exec", `${strengths}\n${turnlog}; return { appendRecord, readRecords, readDelegations };`)(
     () => "C:/Users/me/AppData/herdr-app",
-    async (p: string) => {
-      const text = files.get(p);
-      if (text !== undefined && text.length > 1024 * 1024) throw new Error("Text file exceeds 1 MiB");
-      return text ?? null;
-    },
-    async () => {},
-    async (cmd: string, args: string[]) => {
-      if (cmd !== "sh") throw new Error(`cannot start ${cmd}: program not found`);
-      const [script, params] = [args[1], args.slice(3)];
-      if (script.startsWith("ls ")) return { code: 0, stdout: [...files.keys()].filter(p => p.startsWith(`${params[0]}/`)).map(p => p.slice(params[0].length + 1)).join("\n"), stderr: "" };
-      if (script.startsWith("rm ")) { for (const p of params) files.delete(p); return { code: 0, stdout: "", stderr: "" }; }
-      if (script.startsWith("cat ")) return files.has(params[0]) ? { code: 0, stdout: files.get(params[0]), stderr: "" } : { code: 1, stdout: "", stderr: "" };
-      return { code: 0, stdout: "", stderr: "" };
-    },
     () => "C:/Users/me",
+    async (dir: string) => {
+      const kids = [...files.keys()].filter(f => f.startsWith(`${dir}/`));
+      return kids.length ? kids.map(f => ({ name: f.slice(dir.length + 1), dir: false, size: files.get(f)!.length, modified: 0 })) : null;
+    },
+    async (path: string, o: { from?: string; count?: number } = {}) => {
+      if (!files.has(path)) return null;
+      const lines = files.get(path)!.replace(/\n$/, "").split("\n");
+      return o.from === "end" && o.count ? lines.slice(-o.count) : lines;
+    },
+    async (path: string, text: string) => {
+      await Promise.resolve();
+      files.set(path, (files.get(path) ?? "") + text);
+    },
+    async (path: string) => files.delete(path),
+    async (cmd: string) => {
+      calls.push(cmd);
+      throw new Error(`cannot start ${cmd}: program not found`);
+    },
   );
+  // 두 탭이 동시에 써도 두 줄 모두 남습니다(앱의 appendTextFile 이 한 번에 덧붙임).
+  await Promise.all([io.appendRecord(turn("claude-opus-5-5", "agent")), io.appendRecord(turn("gpt-6.2-sol", "reason", "ok", 1, "codex"))]);
+  expect(files.get(at(1))?.trim().split("\n").length).toBe(2);
+  // 지난 파일은 지우고, 1 MiB 를 넘는 날도 읽습니다.
   const records = await io.readRecords(NOW);
-  // 보관 기한(180일)이 지난 파일은 지워지고, 1 MiB 를 넘는 날도 sh 의 cat 으로 읽습니다.
   expect(files.has(at(200))).toBe(false);
-  expect(records.map((r: any) => r.at).sort()).toEqual([ago(2), ago(1)]);
+  expect(records.map((r: any) => r.at).sort()).toEqual([ago(2), ago(1), ago(1)]);
+  files.set("C:/Users/me/.config/herdr-core/delegations.log", "2026-12-17 | codex/gpt-6.1-terra/low | 그림 이해 | 스크린샷 | 받아들임 | 맞음\n");
+  expect((await io.readDelegations()).map((d: any) => d.model)).toEqual(["gpt-6.1-terra"]);
+  // sh 같은 다른 프로그램은 부르지 않습니다.
+  expect(calls).toEqual([]);
 });
 
 test("only a command that really launches an agent with hc run counts as a delegation", () => {

@@ -1541,7 +1541,6 @@
     "Explored": "탐색 끝",
     "Not ranked": "등급을 몰라 빠진 모델",
     "Listed by the CLI but missing from the strengths table (defaults/mods/chat/strengths.js), so its tier is unknown. Add it there to rank it.": "CLI 목록에는 있는데 강점 표(defaults/mods/chat/strengths.js)에 계열이 없어 등급을 모르는 모델입니다. 표에 넣으면 순위에 들어갑니다.",
-    "could not append the turn record": "턴 기록을 덧붙이지 못했습니다",
     "Answer opened from Activity": "활동에서 연 답",
     "Couldn't find that answer in this chat. Load earlier messages, then open it again from Activity.": "이 대화에서 그 답을 찾지 못했습니다. 앞 기록을 더 불러온 뒤 활동에서 다시 여세요.",
     "Show whole chat": "전체 대화 보기"

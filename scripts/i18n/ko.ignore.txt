@@ -540,3 +540,5 @@ MR
 (no log output)
 # 윈도우 대화 중계 프로그램 경로(defaults/mods/chat/relay.js)입니다. 화면 글자가 아닙니다
 {}\herdr-chat-host.exe
+# 대화 탭이 Claude 기록 파일에서 기록 줄만 고르는 머리(defaults/mods/chat/claude.js 의 readLines)입니다. 화면 글자가 아닙니다
+{"parentUuid

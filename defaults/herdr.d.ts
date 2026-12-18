@@ -51,6 +51,18 @@ export function readTextFile(path: string, options?: { on?: string | null }): Pr
 /** Writes UTF-8 text only if it still matches expected (null creates a new file).
  * Rejects on a stale snapshot; existing files are replaced atomically. */
 export function writeTextFile(path: string, text: string, expected: string | null): Promise<null>;
+/** A folder's entries here (links followed; at most 100000), or null if absent: `modified` is ms since the epoch. */
+export function listDir(path: string): Promise<{ name: string; dir: boolean; size: number; modified: number }[] | null>;
+/** Picks lines of a file here without loading it whole, or null if absent (`count: 0` only checks it exists).
+ *  `from: "end"` keeps the last `count`, reading back from the end; `bytes` reads only that many bytes from
+ *  that end (a cut line there is dropped); otherwise the whole file is streamed. `prefix` and `contains` (any of)
+ *  look at a line's first 64 KiB; lines over `maxLine` bytes are skipped; `cut` shortens returned lines to that
+ *  many characters. A trailing `\r` is dropped, and at most 256 MiB is returned (the far lines go first). */
+export function readLines(path: string, options?: { from?: "start" | "end"; count?: number; bytes?: number; prefix?: string; contains?: string[]; maxLine?: number; cut?: number }): Promise<string[] | null>;
+/** Appends UTF-8 text here in one write (up to 1 MiB), creating the file and its folders. */
+export function appendTextFile(path: string, text: string): Promise<null>;
+/** Removes a file here: true if it was removed, false if it was absent. Rejects on folders. */
+export function removeFile(path: string): Promise<boolean>;
 
 /** The agents people can start from a menu (entries with `run` in programs.json), most picked
  *  first, and whether each is installed: asked of the shell agents start in (on another machine,

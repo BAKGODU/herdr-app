@@ -4,10 +4,10 @@
 // 다른 회사 모델은 등급으로 짝짓지 않고, 그 회사의 설명과 기본 표시로 고르게 합니다.
 // 축 · 등급마다 다음에 맡길 모델은 턴 기록 · 맡긴 결과(turnlog.js)로 고르고, 턴이 끝날 때마다 순위 파일(RANKING_FILE)에 다시 씁니다.
 // 부를 때 쓰는 역할 템플릿(~/.config/herdr-core/templates/<에이전트>-review · -work)도 설치된 에이전트마다 씁니다.
-import { exec, knownAgents, machines, readTextFile, shared, setShared, writeTextFile, window } from "herdr";
+import { exec, knownAgents, listDir, machines, readTextFile, shared, setShared, writeTextFile, window } from "herdr";
 import { claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
 import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG } from "./strengths.js";
-import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_DELEGATIONS, EXPLORE_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, resolveModel, runShell, summarize, tierOf } from "./turnlog.js";
+import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_DELEGATIONS, EXPLORE_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, resolveModel, summarize, tierOf } from "./turnlog.js";
 
 const KEY = "chat.roster";
 // HERDR 한국어 판: 축 · 등급마다 자동으로 고른 모델(turnlog.js 의 rank, 왼쪽 메뉴 모델 탭 · 설정 › 모델이 읽음)과,
@@ -107,10 +107,12 @@ export async function refreshRanking() {
         ...rank(candidatesOf(agents, shared(GEMINI_MODELS)?.models, geminiRan), summarize(records, delegations), manual),
         unknown: unknownModels(agents, shared(GEMINI_MODELS)?.models, geminiRan),
       };
-      await writeRankingFile(auto);
+      // 순위 값은 먼저 넣고, 순위 파일을 못 쓰면 이 표시를 남기지 않아 30초 뒤 다시 매깁니다.
       setShared(PRIORITY_AUTO, auto);
-      rankedSign = sign;
-      rankedAt = Date.now();
+      if (await writeRankingFile(auto).then(() => true, () => false)) {
+        rankedSign = sign;
+        rankedAt = Date.now();
+      }
     } while (rerank);
   } finally {
     ranking = false;
@@ -118,12 +120,11 @@ export async function refreshRanking() {
 }
 
 // HERDR 한국어 판: 순위에 들어가는 것 가운데 턴 기록 밖에서 바뀌는 것들의 표시입니다.
-// 설정에서 고른 회사 · Gemini 모델 목록 · 에이전트 목록 · 맡긴 결과 파일 크기(에이전트가 덧붙임)입니다.
+// 설정에서 고른 회사 · Gemini 모델 목록 · 에이전트 목록 · 맡긴 결과 파일의 크기 · 고친 시각(에이전트가 덧붙임)입니다.
 async function signature() {
-  // 셸이 없으면(윈도우) 앱의 파일 기능으로 읽어 글자 수를 씁니다.
-  const r = await runShell('wc -c < "$HOME/$1" 2>/dev/null || echo 0', [DELEGATION_LOG.replace(/^~\//, "")]);
-  const size = r ? r.stdout.trim() : await readTextFile(homePath(DELEGATION_LOG)).then(t => String(t?.length ?? 0), () => "?");
-  return JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, shared(GEMINI_MODELS)?.at ?? null, shared(KEY)?.at ?? null, size]);
+  const path = homePath(DELEGATION_LOG), parent = path.replace(/\/[^/]*$/, "");
+  const log = (await listDir(parent).catch(() => null))?.find(e => e.name === path.slice(parent.length + 1));
+  return JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, shared(GEMINI_MODELS)?.at ?? null, shared(KEY)?.at ?? null, log ? [log.size, log.modified] : null]);
 }
 
 // HERDR 한국어 판: 이 창에서 아직 순위를 매기지 않았거나, 위 표시가 바뀌었거나, 한 시간이 지났는지입니다(대화 탭이 30초마다 봄).
@@ -235,18 +236,23 @@ export function rankingText(auto) {
   return lines.join("\n") + "\n";
 }
 
-// 임시 파일에 쓴 뒤 이름을 바꿔, 에이전트가 쓰는 도중의 빈 · 반쪽 파일을 읽지 않게 합니다. 실패하면 오류를 던집니다(다음에 다시 매김).
-// 셸이 없으면(윈도우) 앱의 파일 기능으로 씁니다(이것도 임시 파일에 쓴 뒤 바꿈). 그쪽 실패는 던지지 않습니다(herdr-core 가 없으면 읽을 에이전트도 없음).
+// 앱의 writeTextFile 은 있는 파일을 임시 파일에 쓴 뒤 이름을 바꿔, 에이전트가 쓰는 도중의 빈 · 반쪽 파일을 읽지 않습니다.
+// 다른 탭이 그사이 썼으면 다시 읽어, 같은 글이면 그대로 둡니다. 끝내 못 쓰면 오류를 던집니다.
 async function writeRankingFile(auto) {
   const text = rankingText(auto);
-  const r = await runShell('f="$HOME/$1"; mkdir -p "$(dirname "$f")" && printf "%s" "$2" > "$f.tmp" && mv -f "$f.tmp" "$f"', [RANKING_FILE.replace(/^~\//, ""), text]);
-  if (r) {
-    if (r.code !== 0) throw new Error((r.stderr || "could not write the ranking file").trim());
-    return;
-  }
   const path = homePath(RANKING_FILE);
-  const old = await readTextFile(path).catch(() => null);
-  if (old !== text) await writeTextFile(path, text, old).catch(() => null);
+  let last = null;
+  for (let i = 0; i < 3; i++) {
+    const old = await readTextFile(path);
+    if (old === text) return;
+    try {
+      await writeTextFile(path, text, old);
+      return;
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw last;
 }
 
 // 설치된 에이전트마다 검토 · 작업 템플릿을 씁니다. 사람이 고친 템플릿(managed: herdr 줄을 지운 것)은 덮어쓰지 않습니다.
