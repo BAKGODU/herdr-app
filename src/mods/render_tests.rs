@@ -696,6 +696,22 @@ fn inputs_that_appear_later_are_made_before_render(cx: &mut TestAppContext) {
     assert!(tree.contains("sheet-space-filter-close"), "{tree}");
 }
 
+/// HERDR 한국어 판: 활동 탭에서 누른 답은 찾기처럼 그 답과 앞뒤만 보이고, "전체 대화 보기" 줄이 뜹니다.
+/// 대화에서 그 답을 못 찾으면(기다린 시간이 지남) 안내 줄을 띄웁니다.
+#[gpui::test]
+fn an_answer_opened_from_activity_is_shown_with_a_way_back(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let found = r#"const a = this.add({ kind: "assistant", text: "첫 줄 답입니다\n둘째 줄" }); this.add({ kind: "assistant", text: "다른 답" });
+      this.revealing = { entry: a.key, check: "첫 줄 답입니다", scrolled: null, until: Date.now() + 20000 };"#;
+    let tree = describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(found)).unwrap();
+    assert!(tree.contains("chat-reveal") && tree.contains("Answer opened from Activity") && tree.contains("Show whole chat"), "{tree}");
+    let missed = r#"this.add({ kind: "assistant", text: "다른 답" });
+      this.revealing = { entry: null, check: "없는 답", scrolled: null, until: Date.now() - 1 };"#;
+    let tree = describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(missed)).unwrap();
+    assert!(tree.contains("Couldn't find that answer in this chat"), "{tree}");
+}
+
 /// HERDR 한국어 판: 마우스를 올렸을 때만 그리는 단추(창 머리의 나누기 · 확대, 에이전트 줄의 고정)도 그리기 오류 없이 그려집니다.
 /// 이 단추들은 줄 위에 겹쳐 떠서 줄 안의 다른 글을 밀지 않습니다.
 #[gpui::test]

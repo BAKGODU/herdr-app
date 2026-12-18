@@ -5,20 +5,20 @@ import { readFile } from "node:fs/promises";
 const strip = (text: string) => text.replace(/^import [\s\S]*?;\n/gm, "").replace(/^export /gm, "");
 const activitySource = strip(await readFile(new URL("../defaults/mods/sheet-side/activity.js", import.meta.url), "utf8"));
 const menuSource = strip(await readFile(new URL("../defaults/mods/sheet-side/menus.js", import.meta.url), "utf8"));
-const { activityUnread } = new Function(`${activitySource}; return { activityUnread };`)();
+const { activityUnread, openActivity } = new Function(`${activitySource}; return { activityUnread, openActivity };`)();
 
 function menu(item: string, store: Record<string, unknown>) {
   const calls: [string, unknown][] = [];
   const closed: unknown[] = [];
-  const names = ["div", "svg", "h_flex", "v_flex", "ScrollHandle", "closeOverlay", "exec", "hc", "keys", "machines", "openOverlay", "panes", "props", "run", "setShared", "shared", "spaces", "window", "coreMachines", "DEFAULT_COLOR", "PALETTE", "markFill", "place", "activityUnread"];
+  const names = ["div", "svg", "h_flex", "v_flex", "ScrollHandle", "closeOverlay", "exec", "hc", "keys", "machines", "openOverlay", "panes", "props", "run", "setShared", "shared", "spaces", "window", "coreMachines", "DEFAULT_COLOR", "PALETTE", "markFill", "place", "activityUnread", "openActivity"];
   const SidebarMenu = new Function(...names, `${menuSource}; return SidebarMenu;`)(
     () => ({}), () => ({}), () => ({}), () => ({}), { new: () => ({}) },
     (id: unknown) => closed.push(id), async () => ({}), async () => ({}), () => [], () => [],
-    () => {}, () => [], () => ({ overlay: "o1" }),
+    () => {}, () => [{ pane: "p1", mod: "chat" }], () => ({ overlay: "o1" }),
     (name: string, args: unknown) => calls.push([name, args]),
     (key: string, value: unknown) => { store[key] = value; },
     (key: string) => store[key], () => [], () => ({ platform: "macos" }),
-    async () => [], "blue", [], () => "#000", () => null, activityUnread,
+    async () => [], "blue", [], () => "#000", () => null, activityUnread, openActivity,
   );
   const view = new SidebarMenu({ menu: "activity", item }, { focus_handle: () => ({ focus() {} }) });
   return { items: view.activityItems(), calls, closed };
@@ -54,4 +54,40 @@ test("the row menu goes to the chat, flips read, and removes one row", () => {
   menu("b", store).items.at(-1).action();
   expect((store["chat.activity"] as any[]).map(x => x.id)).toEqual(["a"]);
   expect(menu("gone", store).items).toEqual([]);
+});
+
+// openActivity 를 가짜 panes · shared · run 으로 돌립니다.
+function open(x: Record<string, unknown>, live: string[], relays: Record<string, unknown> = {}) {
+  const calls: [string, unknown][] = [];
+  const store: Record<string, unknown> = { "chat.relays": relays };
+  const done = openActivity(x, {
+    panes: () => live.map(pane => ({ pane, mod: "chat" })),
+    shared: (k: string) => store[k],
+    setShared: (k: string, v: unknown) => { store[k] = v; },
+    run: (name: string, args: unknown) => calls.push([name, args]),
+  });
+  return { done, calls, reveal: store["chat.reveal"] as any };
+}
+
+test("an open chat is focused and asked to show that answer", () => {
+  const r = open({ pane: "p1", agent: "claude", session: "s1", entry: 7, check: "두 가지를 확인했습니다." }, ["p1"]);
+  expect(r.done).toBe(true);
+  expect(r.calls).toEqual([["pane.focus", { pane: "p1" }]]);
+  expect(r.reveal).toMatchObject({ pane: "p1", entry: 7, check: "두 가지를 확인했습니다." });
+});
+
+test("a chat whose pane changed is found by its session, and only the first line is used to find the answer", () => {
+  const r = open({ pane: "old", agent: "codex", session: "s2", entry: 3, check: "끝났습니다." }, ["p9"], { p9: { kind: "codex", session: "s2" } });
+  expect(r.calls).toEqual([["pane.focus", { pane: "p9" }]]);
+  expect(r.reveal).toMatchObject({ pane: "p9", entry: null, check: "끝났습니다." });
+});
+
+test("a closed chat opens in a new tab like the chat list, showing that answer once loaded", () => {
+  const r = open({ pane: "gone", agent: "claude", session: "s3", folder: "/w", title: "Claude: herdr", entry: 4, check: "답 첫 줄" }, []);
+  expect(r.calls).toEqual([["tab.new", { mod: "chat", name: "Claude: herdr", props: { agent: "claude", folder: "/w", resume: "s3", title: "Claude: herdr", reveal: { entry: null, check: "답 첫 줄" } } }]]);
+});
+
+test("an older row without a session only goes to a pane that is still open", () => {
+  expect(open({ pane: "gone" }, []).done).toBe(false);
+  expect(open({ pane: "p1" }, ["p1"]).calls).toEqual([["pane.focus", { pane: "p1" }]]);
 });

@@ -2,7 +2,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { closeOverlay, exec, hc, keys, machines, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
 import { coreMachines, DEFAULT_COLOR, PALETTE, SPACE_SORTS, markFill, place } from "./spaces.js";
-import { activityUnread } from "./activity.js";
+import { activityUnread, openActivity } from "./activity.js";
 
 export function formatShortcut(keys, mac) {
   const labels = mac
@@ -173,7 +173,7 @@ export class SidebarMenu {
     const update = change => setShared("chat.activity", (shared("chat.activity") ?? []).map(y => (y.id === x.id ? { ...y, ...change } : y)));
     const unread = activityUnread(x, shared("chat.activity-seen") ?? 0);
     return [
-      ...(x.pane ? [{ label: "Go to chat", icon: "chevron-right", action: () => { close(); run("pane.focus", { pane: x.pane }); update({ read: true, unread: false }); } }] : []),
+      ...(x.pane || x.session ? [{ label: "Go to chat", icon: "chevron-right", action: () => { close(); openActivity(x, { panes, shared, setShared, run }); update({ read: true, unread: false }); } }] : []),
       unread
         ? { label: "Mark as read", icon: "check", action: () => { close(); update({ read: true, unread: false }); } }
         : { label: "Mark as unread", icon: "circle-check", action: () => { close(); update({ read: false, unread: true }); } },

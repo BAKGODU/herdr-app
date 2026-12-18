@@ -219,6 +219,8 @@ export default class Chat extends View {
   // 대화 목록에서 옆으로 옮긴 창(props.attach)은 옛 창이 쓰던 중계를 넘겨받습니다.
   async begin(cx) {
     const p = props() ?? {};
+    // HERDR 한국어 판: 활동 탭에서 닫힌 대화를 다시 연 탭(props.reveal)은 불러오기가 끝나면 그 답을 보여 줍니다(sheet-side/activity.js 의 openActivity).
+    if (p.reveal && (p.reveal.entry != null || p.reveal.check)) this.revealing = { entry: null, check: p.reveal.check ?? null, scrolled: null, until: Date.now() + 20000 };
     const handed = saved(this.pane) ? null : p.attach ?? null;
     // HERDR 한국어 판: 닫은 탭을 다시 열면(같은 창 id) 닫을 때 남긴 정보로 그 대화를 이어 엽니다.
     const info = saved(this.pane) ?? handed ?? takeClosed(this.pane);
@@ -1081,6 +1083,41 @@ export default class Chat extends View {
     cx.notify();
   }
 
+  // HERDR 한국어 판: 활동 탭에서 누른 답의 위치(entries 안 번호)입니다. 못 찾으면 -1 입니다.
+  // 항목 번호(entry)가 맞고 그 항목에 첫 줄(check)이 들어 있으면 그것, 아니면 첫 줄이 든 마지막 답(다시 연 대화)입니다.
+  revealIndex() {
+    const r = this.revealing;
+    if (!r) return -1;
+    const has = e => !r.check || [e.text, e.target].some(x => typeof x === "string" && x.includes(r.check));
+    if (r.entry != null) {
+      const i = this.entries.findIndex(e => e.key === r.entry);
+      if (i >= 0 && has(this.entries[i])) return i;
+    }
+    if (!r.check) return -1;
+    for (let i = this.entries.length - 1; i >= 0; i--) {
+      const e = this.entries[i];
+      if ((e.kind === "assistant" || e.kind === "tool") && has(e)) return i;
+    }
+    return -1;
+  }
+
+  closeReveal(cx) {
+    this.revealing = null;
+    this.follow = true;
+    this.stick = true;
+    cx.notify();
+  }
+
+  // 활동에서 연 답 줄입니다: 찾았으면 "활동에서 연 답 · 전체 대화 보기", 못 찾았으면 그 안내와 닫기.
+  revealBar(t, found) {
+    const btn = (id, label, act) => h_flex().id(id).h(22).px(8).flex_none().items_center().rounded(5).cursor_pointer().text_color(t.dim)
+      .hover(st => st.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => act(cx)).child(label);
+    return h_flex().id("chat-reveal").flex_none().gap(6).px(12).py(6).items_center().border_b_1().border_color(t.border).text_size(12)
+      .child(div().flex_1().min_w(0).truncate().text_color(found ? t.foreground : t.dim)
+        .child(found ? "Answer opened from Activity" : "Couldn't find that answer in this chat. Load earlier messages, then open it again from Activity."))
+      .child(btn("reveal-close", found ? "Show whole chat" : "Close", cx => this.closeReveal(cx)));
+  }
+
   // 일치하는 항목의 위치(entries 안 번호)들입니다.
   findMatches() {
     const q = String(this.finding?.state.value() ?? "").trim().toLowerCase();
@@ -1239,7 +1276,12 @@ export default class Chat extends View {
     }
     const last = [...this.entries].reverse().find(e => (k === "ask" ? e.ask && !e.ask.picked : e.kind === "assistant" && e.text));
     const preview = k === "ask" ? `${last?.verb ?? ""} ${last?.target ?? ""}`.trim() : String(last?.text ?? "").replace(/\s+/g, " ").slice(0, 160);
-    const item = { id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`, at: Date.now(), kind: k, title: this.title, preview, pane: this.pane, read };
+    // 활동 탭에서 누르면 이 대화로 와서 그 답을 보여 주도록, 세션(닫힌 대화를 다시 열 때) · 항목 번호 · 답의 첫 줄을 같이 적습니다.
+    const check = String(k === "ask" ? last?.target ?? "" : String(last?.text ?? "").split("\n").find(l => l.trim()) ?? "").trim().slice(0, 80) || null;
+    const item = {
+      id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`, at: Date.now(), kind: k, title: this.title, preview, pane: this.pane, read,
+      agent: this.chat.kind, session: this.chat.session ?? this.chat.thread ?? null, folder: this.folder ?? null, entry: last?.key ?? null, check,
+    };
     setShared("chat.activity", [item, ...(shared("chat.activity") ?? [])].slice(0, 60));
   }
 
@@ -1334,11 +1376,26 @@ export default class Chat extends View {
       const row = this.entry(e, t, mono);
       if (row) rows.push(row);
     }
+    // HERDR 한국어 판: 활동 탭에서 이 대화의 답을 눌렀으면(공유 값 chat.reveal) 그 답을 찾기처럼 보여 줍니다.
+    // 다시 연 대화는 불러오기가 끝날 때까지(20초) 기다렸다가 찾고, 못 찾으면 안내 줄을 둡니다.
+    const ask = shared("chat.reveal");
+    if (ask?.pane && ask.pane === this.pane && ask.nonce !== this.revealNonce) {
+      this.revealNonce = ask.nonce;
+      this.revealing = { entry: ask.entry ?? null, check: ask.check ?? null, scrolled: null, until: Date.now() + 20000 };
+    }
+    const revealAt = this.finding ? -1 : this.revealIndex();
+    if (this.revealing && revealAt < 0 && !this.revealing.missed && Date.now() > this.revealing.until) this.revealing.missed = true;
+    if (this.revealing && revealAt < 0 && !this.revealing.missed && !this.revealTick) {
+      this.revealTick = true;
+      cx?.timer.after(1000, cx => { this.revealTick = false; cx.notify(); });
+    }
     // HERDR 한국어 판: 찾는 중이면 지금 일치 항목의 앞뒤만 대화 줄 상자의 바로 아래 자식으로 그려, 그 항목으로 스크롤합니다.
+    // 활동에서 연 답도 같은 방식입니다.
     const matches = this.finding ? this.findMatches() : [];
     let found = null;
-    if (this.finding && matches.length) {
-      const cur = matches[Math.min(this.finding.at, matches.length - 1)];
+    const marked = this.finding && matches.length ? this.finding : revealAt >= 0 ? this.revealing : null;
+    if (marked) {
+      const cur = marked === this.finding ? matches[Math.min(this.finding.at, matches.length - 1)] : revealAt;
       const from = Math.max(0, cur - 3), to = Math.min(this.entries.length, cur + 12);
       found = [];
       for (let i = from; i < to; i++) {
@@ -1347,8 +1404,9 @@ export default class Chat extends View {
         found.push(i === cur ? div().w_full().pl(8).border_l_2().border_color(t.accent).child(row) : row);
         if (i === cur) found.target = found.length - 1;
       }
-      if (this.finding.scrolled !== cur && found.target !== undefined) {
-        this.finding.scrolled = cur;
+      if (marked.scrolled !== cur && found.target !== undefined) {
+        marked.scrolled = cur;
+        this.stick = false;
         this.scroll.scroll_to_item(found.target);
       }
     }
@@ -1371,7 +1429,8 @@ export default class Chat extends View {
       const bottom = off.y + view.height >= all.height - 24;
       // 위로 올라간 것은 사람이 굴리거나 끈 직후(touched)에만 따라가기를 끕니다. 글 높이를 새로 재거나 탭이 다시 보일 때 바뀌는 위치로는 끄지 않습니다.
       const touched = Date.now() - (this.touchedAt ?? 0) < 1000;
-      if (this.finding) this.stick = false;
+      // 찾기 · 활동에서 연 답을 보이는 동안은 맨 아래로 따라가지 않습니다(그 답 줄로 스크롤해 둠).
+      if (this.finding || revealAt >= 0) this.stick = false;
       else if (this.follow || bottom) this.stick = true;
       else if (touched && off.y < this.lastY - 1) this.stick = false;
       if (this.stick) this.scroll.scroll_to_item(1);
@@ -1390,6 +1449,7 @@ export default class Chat extends View {
       // 창 제목(위 탭 이름 줄)과 대화를 선으로 나눕니다.
       .border_t_1().border_color(t.border)
       .when(Boolean(this.finding), el => el.child(this.findBar(t, matches)))
+      .when(!this.finding && Boolean(this.revealing) && (revealAt >= 0 || this.revealing?.missed), el => el.child(this.revealBar(t, revealAt >= 0)))
       .child(v_flex().id("chat-log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).px(16).py(12)
         .on_scroll_wheel((_e, cx) => this.touch(cx))
         .on_mouse_move((e, cx) => { if (e.pressed_button === "left") this.touch(cx); })

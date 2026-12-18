@@ -1,7 +1,7 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle, InputState, Input } from "gpui-base";
-import { agents, checking, hc, keys, layout, openOverlay, props, run, setBadge, setShared, settings, shared, spaces, startProcess, stopProcess, theme, updates, window } from "herdr";
-import { activityUnread } from "./activity.js";
+import { agents, checking, hc, keys, layout, openOverlay, panes, props, run, setBadge, setShared, settings, shared, spaces, startProcess, stopProcess, theme, updates, window } from "herdr";
+import { activityUnread, openActivity } from "./activity.js";
 import { modelsView } from "./models.js";
 import { tick as automationTick } from "./automations.js";
 import { AgentList, groupedBySpace } from "./agents.js";
@@ -295,10 +295,11 @@ export default class SheetSide extends View {
         const unread = activityUnread(x, seen);
         return h_flex().id(`act-${x.id}`).px(6).py(4).gap(8).items_start().rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
           .on_click(() => {
-            if (x.pane) run("pane.focus", { pane: x.pane });
+            // HERDR 한국어 판: 그 대화로 가서 그 답을 보여 주고, 닫힌 대화는 새 탭으로 엽니다(activity.js 의 openActivity).
+            openActivity(x, { panes, shared, setShared, run });
             setShared(ACTIVITY, (shared(ACTIVITY) ?? []).map(y => (y.id === x.id ? { ...y, read: true, unread: false } : y)));
           })
-          .on_mouse_down("right", () => openOverlay({ mod: "sheet-side", kind: "popup", width: 200, height: x.pane ? 114 : 83, props: { menu: "activity", item: x.id } }))
+          .on_mouse_down("right", () => openOverlay({ mod: "sheet-side", kind: "popup", width: 200, height: x.pane || x.session ? 114 : 83, props: { menu: "activity", item: x.id } }))
           .child(div().w(12).flex_none().text_color(color).child(m))
           .child(v_flex().flex_1().min_w(0)
             .child(div().truncate().when(unread, el => el.font_medium()).text_color(unread ? t.foreground : t.muted).child(raw(x.title)))
