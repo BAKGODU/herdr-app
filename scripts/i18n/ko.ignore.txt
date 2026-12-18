@@ -186,6 +186,8 @@ command: {}
 하위 에이전트를 model 없이 띄워 대화의 모델을 그대로 물려받은 것이 {}번 있습니다(최근 90일). 하위 에이전트에는 등급에 맞는 model 을 꼭 적습니다.
 - 하위 에이전트의 model 은 비우지 않습니다. 비우면 이 대화의 모델(Opus · Sol 등)을 그대로 물려받아 등급이 무시됩니다. 지금 모델이 맞는 일도 그 이름을 적습니다(fork 는 예외).
 - Herdr 대화 탭의 Claude 는 model 을 비운 Agent 호출이 되돌아오니, 등급에 맞는 model(fable · opus · sonnet · haiku)을 적어 다시 부릅니다.
+- Herdr 대화 탭의 Claude 는 탐색 중인 등급의 다음이 다른 회사 모델이면 Agent 호출이 되돌아오니, 알려 준 hc 명령으로 그 모델에 맡깁니다. 사용자가 모델을 정했으면 description 앞에 [사용자 지정] 을 붙입니다.
+- 결과를 받은 맡김을 delegations.log 에 적지 않고 턴을 끝내면 한 번 되돌아옵니다.
 # claude 에 --settings 로 넘기는 훅의 도구 이름 맞추기(defaults/mods/chat/relay.js 의 agentModelHook)입니다. 화면 글자가 아닙니다
 Agent|Task
 - 작은 수정 · 이미 확인한 것은 맡기지 않습니다. 다만 순위 파일에 탐색 중인 등급이 있으면, 그 등급에 맞는 조각(찾기 · 요약 · 목록 뽑기 · diff 검토 등)은 작은 일이라도 맡겨 기록을 쌓습니다.

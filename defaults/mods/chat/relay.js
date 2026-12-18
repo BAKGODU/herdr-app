@@ -169,11 +169,15 @@ export function hostArgv(windows = window()?.platform === "windows") {
   return windows ? [`${appExecutable().replace(/[\\/][^\\/]*$/, "")}\\herdr-chat-host.exe`] : [appExecutable(), "chat-host"];
 }
 
-// HERDR 한국어 판: claude 의 --settings 로 넘기는 훅입니다. model 을 비운 Agent 도구 호출을 중계 프로그램의 `hook agent-model` 이 되돌립니다
-// (src/chat_host.rs). 비우면 하위 에이전트가 대화의 모델을 물려받아 등급별 모델 고르기가 새기 때문입니다. 권한 모드와 상관없이 걸립니다.
-export function agentModelHook(windows = window()?.platform === "windows") {
-  const command = [...hostArgv(windows), "hook", "agent-model"].map((a, i) => (i === 0 ? `"${a}"` : a)).join(" ");
-  return JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Agent|Task", hooks: [{ type: "command", command }] }] } });
+// HERDR 한국어 판: claude 의 --settings 로 넘기는 훅입니다. 둘 다 중계 프로그램이 맡습니다(src/chat_host.rs, 권한 모드와 상관없이 걸림).
+// - PreToolUse(Agent): `hook agent-model` 이 model 을 비운 호출과, 탐색 중인 등급에서 다른 회사가 다음인 호출을 되돌립니다(model-next.json).
+// - Stop: `hook delegations <since>` 가 since(이 claude 를 띄운 시각) 뒤에 결과를 받은 맡김보다 delegations.log 에 적은 줄이 적으면 한 번 되돌립니다.
+export function chatHooks(since, windows = window()?.platform === "windows") {
+  const run = (...args) => [...hostArgv(windows), "hook", ...args].map((a, i) => (i === 0 ? `"${a}"` : a)).join(" ");
+  return JSON.stringify({ hooks: {
+    PreToolUse: [{ matcher: "Agent|Task", hooks: [{ type: "command", command: run("agent-model") }] }],
+    Stop: [{ hooks: [{ type: "command", command: run("delegations", since) }] }],
+  } });
 }
 
 // 중계 소켓에 붙고, 확인 값(token)이 있으면 첫 줄로 보냅니다. 막 띄운 중계는 소켓을 열 때까지 5초까지 기다리고,

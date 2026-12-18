@@ -950,43 +950,195 @@ fn each_line(source: impl Read, from: &str, mut f: impl FnMut(&str)) {
     }
 }
 
-/// HERDR 한국어 판: 대화 탭의 claude 가 도구를 쓰기 전에 부르는 훅입니다(Claude Code 의 PreToolUse, claude.js 가 --settings 로 넘김).
-/// `hook agent-model`: model 을 비운 Agent 도구 호출을 되돌려, 일의 등급에 맞는 model 을 적어 다시 부르게 합니다.
-/// 비우면 하위 에이전트가 이 대화의 모델(Opus 등)을 그대로 물려받습니다. fork 는 늘 지금 모델로 돌아 예외입니다.
-/// 입력을 못 읽거나 다른 도구면 아무것도 쓰지 않고 0 으로 끝나 호출을 막지 않습니다.
+/// HERDR 한국어 판: 대화 탭의 claude 가 부르는 훅입니다(Claude Code hooks, claude.js 가 --settings 로 넘김). 둘 다 sh 없이 앱 실행 파일이 맡습니다.
+/// - `hook agent-model`(PreToolUse): Agent 도구 호출을 등급별 모델 고르기에 맞춥니다(agent_model_refusal).
+/// - `hook delegations <ISO 시각>`(Stop): 그 시각 뒤에 결과를 받은 맡김보다 delegations.log 에 적은 줄이 적으면 턴을 한 번 되돌립니다.
+/// 입력을 못 읽거나 볼 것이 없으면 아무것도 쓰지 않고 0 으로 끝나 막지 않습니다.
 fn hook(args: &[String]) -> i32 {
-    if args.first().map(String::as_str) != Some("agent-model") {
-        eprintln!("usage: chat-host hook agent-model < <PreToolUse input JSON>");
-        return 2;
-    }
     let mut input = String::new();
-    if std::io::stdin().read_to_string(&mut input).is_err() {
-        return 0;
+    match args.first().map(String::as_str) {
+        Some("agent-model") => {
+            if std::io::stdin().read_to_string(&mut input).is_ok()
+                && let Some(reason) = agent_model_refusal(&input, next_models().as_ref(), now_ms())
+            {
+                println!("{}", json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason } }));
+            }
+            0
+        }
+        Some("delegations") => {
+            let since = args.get(1).cloned().unwrap_or_default();
+            if std::io::stdin().read_to_string(&mut input).is_ok()
+                && let Some(reason) = unlogged_reason(&input, &since)
+            {
+                println!("{}", json!({ "decision": "block", "reason": reason }));
+            }
+            0
+        }
+        _ => {
+            eprintln!("usage: chat-host hook agent-model | delegations <since ISO time>  (hook input JSON on stdin)");
+            2
+        }
     }
-    if let Some(reason) = agent_model_refusal(&input) {
-        println!("{}", json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason } }));
-    }
-    0
 }
 
-/// model 을 비운 Agent 호출이면 되돌리는 까닭을, 아니면 None 을 돌려줍니다.
-fn agent_model_refusal(input: &str) -> Option<String> {
+/// 등급별 다음 모델 파일입니다. Herdr 가 순위 파일(model-ranking.md) 옆에 함께 씁니다(defaults/mods/chat/roster.js 의 nextModels).
+const NEXT_FILE: &str = ".config/herdr-core/model-next.json";
+/// 이보다 오래된 다음 모델 파일은 믿지 않습니다(Herdr 를 오래 안 켬).
+const NEXT_STALE_MS: u64 = 2 * 86_400_000;
+/// 사용자가 모델을 정했다는 표시입니다. Agent 호출의 description 에 있으면 다음 모델로 돌리지 않습니다.
+const USER_CHOSEN: &str = "[사용자 지정]";
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+fn next_models() -> Option<Value> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    let text = std::fs::read_to_string(std::path::Path::new(&home).join(NEXT_FILE)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Claude 모델 이름(sonnet · claude-sonnet-5-5 등)에서 등급을 봅니다. 모르면 None 입니다.
+fn claude_tier(model: &str) -> Option<&'static str> {
+    let m = model.to_ascii_lowercase();
+    [("fable", "heavy"), ("opus", "medium"), ("sonnet", "light"), ("haiku", "lightest")].into_iter().find(|(name, _)| m.contains(name)).map(|(_, tier)| tier)
+}
+
+/// Agent 호출을 되돌릴 까닭을, 아니면 None 을 돌려줍니다.
+/// 1. model 을 비웠으면(또는 inherit) 되돌립니다. 비우면 하위 에이전트가 이 대화의 모델을 물려받습니다. fork 는 늘 대화 모델이라 예외입니다.
+/// 2. 고른 Claude 모델의 등급이 탐색 중인데 그 등급의 다음 모델이 다른 회사면 되돌리고, 그 모델을 hc 로 띄우는 명령을 알려 줍니다.
+///    다음 회사가 한도에 닿았거나, 사용자가 설정 › 모델에서 Claude 를 먼저 쓰게 했거나, description 에 [사용자 지정] 이 있으면 통과입니다.
+fn agent_model_refusal(input: &str, next: Option<&Value>, now: u64) -> Option<String> {
     let v: Value = serde_json::from_str(input).ok()?;
     if !matches!(v["tool_name"].as_str(), Some("Agent" | "Task")) {
         return None;
     }
     let tool = &v["tool_input"];
-    let model = tool["model"].as_str().map(str::trim).unwrap_or("");
-    if !model.is_empty() || tool["subagent_type"].as_str() == Some("fork") {
+    if tool["subagent_type"].as_str() == Some("fork") {
         return None;
     }
-    Some(
-        "Herdr: 하위 에이전트의 model 을 비우면 이 대화의 모델을 그대로 물려받습니다. \
-         일의 등급에 맞는 model 을 적어 다시 불러 주세요: 최상위 fable · 표준 opus · 경량 sonnet · 초경량 haiku. \
-         등급별 다음 모델은 모델 순위 파일(herdr-core 설정 폴더의 model-ranking.md)에 있고, 다른 회사 모델이 다음이면 hc 로 띄웁니다. \
-         지금 모델이 맞는 일이면 그 모델 이름을 적습니다. fork 는 model 을 적지 않아도 됩니다."
-            .to_owned(),
-    )
+    let model = tool["model"].as_str().map(str::trim).unwrap_or("");
+    if model.is_empty() || model.eq_ignore_ascii_case("inherit") {
+        return Some(
+            "Herdr: 하위 에이전트의 model 을 비우면 이 대화의 모델을 그대로 물려받습니다. \
+             일의 등급에 맞는 model 을 적어 다시 불러 주세요: 최상위 fable · 표준 opus · 경량 sonnet · 초경량 haiku. \
+             등급별 다음 모델은 모델 순위 파일(model-ranking.md)에 있고, 다른 회사 모델이 다음이면 hc 로 띄웁니다. \
+             지금 모델이 맞는 일이면 그 모델 이름을 적습니다. fork 는 model 을 적지 않아도 됩니다."
+                .to_owned(),
+        );
+    }
+    let next = next?;
+    if next["at"].as_u64().is_none_or(|at| now.saturating_sub(at) > NEXT_STALE_MS) {
+        return None;
+    }
+    let tier = &next["tiers"][claude_tier(model)?];
+    let to = &tier["next"];
+    let kind = to["kind"].as_str()?;
+    let listed = |key: &str, value: &str| next[key].as_array().is_some_and(|a| a.iter().any(|x| x.as_str() == Some(value)));
+    if tier["exploring"] != true || kind == "claude" || listed("limited", kind) || listed("pinned", "claude") {
+        return None;
+    }
+    if tool["description"].as_str().unwrap_or("").contains(USER_CHOSEN) {
+        return None;
+    }
+    let name = to["name"].as_str().unwrap_or(kind);
+    Some(format!(
+        "Herdr: {tier_ko} 등급은 탐색 중이라 다음 모델이 {name} 입니다(모델 순위 파일 model-ranking.md). 기록이 골고루 쌓이게 이 일은 hc 로 그 모델에 맡겨 주세요. \
+         읽기 전용: `hc run --bg --name <이름> --cwd <폴더> {review} \"<범위 · 볼 파일 · 결과 모양>\"`, 고치게 할 때: `hc run --bg --name <이름> --cwd <폴더> {work} \"<고칠 파일 · 할 일>\"`. \
+         사용자가 {model} 을 정했으면 description 앞에 {USER_CHOSEN} 을 붙여 다시 부릅니다. 받은 결과는 delegations.log 에 한 줄 적습니다.",
+        tier_ko = tier["ko"].as_str().unwrap_or("이"),
+        review = to["review"].as_str().unwrap_or(kind),
+        work = to["work"].as_str().unwrap_or(kind),
+    ))
+}
+
+/// Stop 훅 입력을 보고, 결과를 받은 맡김보다 적은 줄이 적으면 되돌릴 까닭을 돌려줍니다. 이미 한 번 되돌렸으면(stop_hook_active) 그냥 끝냅니다.
+fn unlogged_reason(input: &str, since: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(input).ok()?;
+    if v["stop_hook_active"] == true {
+        return None;
+    }
+    let file = std::fs::File::open(v["transcript_path"].as_str()?).ok()?;
+    let (received, logged) = delegation_counts(BufReader::new(file), since);
+    (received > logged).then(|| {
+        format!(
+            "Herdr: 이 대화에서 결과를 받은 맡김이 {received}건인데 delegations.log 에 적은 줄은 {logged}줄입니다. \
+             받은 결과마다 한 줄씩 적어 주세요(날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 받아들임 · 고쳐 씀 · 버림 | 한 줄 이유). \
+             이미 적었거나, 쓰지 않고 끝난 맡김이면 그대로 끝내도 됩니다."
+        )
+    })
+}
+
+/// 대화 기록(jsonl)에서 since(ISO 시각) 뒤의 줄만 보고 (결과를 받은 맡김 수, delegations.log 에 적은 줄 수) 를 셉니다.
+/// 맡김: 결과가 온 Agent 호출(바로 온 결과, 또는 백그라운드로 띄운 것의 끝남 알림)과, hc run 으로 띄운 뒤 hc read 로 읽은 에이전트입니다.
+/// 적은 줄: delegations.log 를 고친 셸 명령 · 편집에 든 "날짜 |" 로 시작하는 줄입니다. 하위 에이전트 기록(isSidechain)은 보지 않습니다.
+fn delegation_counts(reader: impl BufRead, since: &str) -> (usize, usize) {
+    use std::collections::HashSet;
+    let log_line = regex::Regex::new(r#"(?m)(?:^|["'\s])20\d\d-\d\d-\d\d \|"#).unwrap();
+    let hc_name = regex::Regex::new(r#"--name[= ]+["']?([A-Za-z0-9_.-]+)"#).unwrap();
+    let notice = regex::Regex::new(r"<tool-use-id>([^<]+)</tool-use-id>[\s\S]*?<status>completed</status>").unwrap();
+    let count = |text: &str| log_line.find_iter(text).count();
+    let (mut agents, mut got, mut launched, mut read) = (HashSet::new(), HashSet::new(), HashSet::<String>::new(), HashSet::new());
+    let mut logged = 0usize;
+    for line in reader.lines().map_while(Result::ok) {
+        let at = line.find("\"timestamp\":\"").map(|i| &line[i + 13..]).unwrap_or("");
+        if at.get(..since.len()).is_none_or(|t| t < since) {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        if v["isSidechain"] == true {
+            continue;
+        }
+        let blocks = v["message"]["content"].as_array().cloned().unwrap_or_default();
+        match v["type"].as_str() {
+            Some("assistant") => {
+                for b in blocks.iter().filter(|b| b["type"] == "tool_use") {
+                    let input = &b["input"];
+                    match b["name"].as_str().unwrap_or("") {
+                        "Agent" | "Task" => {
+                            agents.insert(b["id"].as_str().unwrap_or("").to_owned());
+                        }
+                        "Bash" => {
+                            let command = input["command"].as_str().unwrap_or("");
+                            if command.contains("hc run") && ["claude", "codex", "gemini"].iter().any(|a| command.contains(a)) {
+                                launched.extend(hc_name.captures_iter(command).map(|c| c[1].to_owned()));
+                            }
+                            if command.contains("hc read") {
+                                read.extend(launched.iter().filter(|n| command.contains(n.as_str())).cloned().collect::<Vec<_>>());
+                            }
+                            if command.contains("delegations.log") {
+                                logged += count(command);
+                            }
+                        }
+                        "Edit" | "Write" | "MultiEdit" if input["file_path"].as_str().is_some_and(|p| p.ends_with("delegations.log")) => {
+                            let new = count(input["new_string"].as_str().or(input["content"].as_str()).unwrap_or(""));
+                            logged += new.saturating_sub(count(input["old_string"].as_str().unwrap_or("")));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some("user") => {
+                for b in &blocks {
+                    if b["type"] == "tool_result" {
+                        let id = b["tool_use_id"].as_str().unwrap_or("");
+                        let text = b["content"].as_str().map(str::to_owned).unwrap_or_else(|| b["content"].to_string());
+                        if agents.contains(id) && b["is_error"] != true && !text.contains("Async agent launched") {
+                            got.insert(id.to_owned());
+                        }
+                    }
+                }
+                let text = v["message"]["content"].as_str().map(str::to_owned).unwrap_or_else(|| blocks.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n"));
+                for c in notice.captures_iter(&text) {
+                    if agents.contains(&c[1]) {
+                        got.insert(c[1].to_owned());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    (got.len() + read.len(), logged)
 }
 
 pub fn main(args: &[String]) -> i32 {
@@ -1294,14 +1446,67 @@ mod tests {
     /// model 을 비운 Agent 호출만 되돌리고, model 을 적었거나 fork · 다른 도구 · 깨진 입력은 그대로 둡니다.
     #[test]
     fn only_agent_calls_without_a_model_are_refused() {
-        let call = |input: serde_json::Value| agent_model_refusal(&input.to_string());
+        let call = |input: serde_json::Value| agent_model_refusal(&input.to_string(), None, 0);
         let refused = call(json!({ "tool_name": "Agent", "tool_input": { "description": "판정", "prompt": "…", "subagent_type": "general-purpose" } }));
         assert!(refused.as_deref().is_some_and(|r| r.contains("sonnet") && r.contains("model-ranking.md")), "{refused:?}");
         assert!(call(json!({ "tool_name": "Task", "tool_input": { "prompt": "…", "model": "  " } })).is_some());
+        assert!(call(json!({ "tool_name": "Agent", "tool_input": { "prompt": "…", "model": "inherit" } })).is_some());
         assert_eq!(call(json!({ "tool_name": "Agent", "tool_input": { "prompt": "…", "model": "sonnet" } })), None);
         assert_eq!(call(json!({ "tool_name": "Agent", "tool_input": { "prompt": "…", "subagent_type": "fork" } })), None);
         assert_eq!(call(json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } })), None);
-        assert_eq!(agent_model_refusal("not json"), None);
+        assert_eq!(agent_model_refusal("not json", None, 0), None);
+    }
+
+    /// 탐색 중인 등급의 다음 모델이 다른 회사면 그 모델을 hc 로 띄우라고 되돌립니다. 다음이 Claude · 탐색을 마침 · 한도 · 설정에서 Claude 먼저 ·
+    /// [사용자 지정] · 낡은 파일이면 통과입니다.
+    #[test]
+    fn an_exploring_tier_sends_its_turn_to_the_next_model() {
+        let next = |light_kind: &str, exploring: bool, extra: serde_json::Value| {
+            let mut v = json!({ "at": 1000, "limited": [], "pinned": [], "tiers": {
+                "light": { "ko": "경량", "exploring": exploring, "next": { "kind": light_kind, "name": "GPT-6.1 Terra", "review": "codex --no-daemon -m gpt-6.1-terra -s read-only -a never", "work": "codex --no-daemon -m gpt-6.1-terra -s workspace-write -a never" } },
+                "medium": { "ko": "표준", "exploring": true, "next": { "kind": "claude", "name": "Claude Opus 5.5" } } } });
+            for (k, x) in extra.as_object().unwrap() { v[k] = x.clone(); }
+            v
+        };
+        let sonnet = |description: &str| json!({ "tool_name": "Agent", "tool_input": { "description": description, "prompt": "…", "model": "sonnet" } }).to_string();
+        let refused = agent_model_refusal(&sonnet("판정"), Some(&next("codex", true, json!({}))), 2000).unwrap();
+        assert!(refused.contains("경량 등급은 탐색 중") && refused.contains("GPT-6.1 Terra") && refused.contains("codex --no-daemon -m gpt-6.1-terra -s read-only -a never"), "{refused}");
+        let opus = json!({ "tool_name": "Agent", "tool_input": { "prompt": "…", "model": "opus" } }).to_string();
+        assert_eq!(agent_model_refusal(&opus, Some(&next("codex", true, json!({}))), 2000), None);
+        assert_eq!(agent_model_refusal(&sonnet("판정"), Some(&next("codex", false, json!({}))), 2000), None);
+        assert_eq!(agent_model_refusal(&sonnet("판정"), Some(&next("codex", true, json!({ "limited": ["codex"] }))), 2000), None);
+        assert_eq!(agent_model_refusal(&sonnet("판정"), Some(&next("codex", true, json!({ "pinned": ["claude"] }))), 2000), None);
+        assert_eq!(agent_model_refusal(&sonnet("[사용자 지정] 판정"), Some(&next("codex", true, json!({}))), 2000), None);
+        assert_eq!(agent_model_refusal(&sonnet("판정"), Some(&next("codex", true, json!({}))), 1000 + NEXT_STALE_MS + 1), None);
+        let haiku = json!({ "tool_name": "Agent", "tool_input": { "prompt": "…", "model": "claude-haiku-5-5" } }).to_string();
+        assert_eq!(agent_model_refusal(&haiku, Some(&next("codex", true, json!({}))), 2000), None);
+    }
+
+    /// 결과를 받은 맡김(바로 온 Agent 결과 · 백그라운드 끝남 알림 · hc read 로 읽은 hc run)과 delegations.log 에 적은 줄을 since 뒤에서만 셉니다.
+    #[test]
+    fn received_delegations_and_logged_lines_are_counted_after_the_start() {
+        let line = |at: &str, v: serde_json::Value| { let mut v = v; v["timestamp"] = json!(at); v.to_string() };
+        let tool = |id: &str, name: &str, input: serde_json::Value| json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } });
+        let result = |id: &str, text: &str, error: bool| json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": text, "is_error": error }] } });
+        let transcript = [
+            line("2026-12-18T09:00:00.000Z", tool("old", "Agent", json!({ "model": "sonnet" }))),
+            line("2026-12-18T09:00:01.000Z", result("old", "옛 결과", false)),
+            line("2026-12-18T10:00:00.000Z", tool("a1", "Agent", json!({ "model": "sonnet" }))),
+            line("2026-12-18T10:00:01.000Z", result("a1", "판정 결과", false)),
+            line("2026-12-18T10:00:02.000Z", tool("a2", "Agent", json!({ "model": "haiku" }))),
+            line("2026-12-18T10:00:03.000Z", result("a2", "Async agent launched successfully.", false)),
+            line("2026-12-18T10:05:00.000Z", json!({ "type": "user", "message": { "content": "<task-notification>\n<task-id>x</task-id>\n<tool-use-id>a2</tool-use-id>\n<status>completed</status>\n</task-notification>" } })),
+            line("2026-12-18T10:06:00.000Z", tool("a3", "Agent", json!({}))),
+            line("2026-12-18T10:06:01.000Z", result("a3", "Herdr: model 을 비우면", true)),
+            line("2026-12-18T10:07:00.000Z", tool("b1", "Bash", json!({ "command": "hc run --bg --name rev1 --cwd /w codex --no-daemon -m gpt-6.1-terra \"검토\"" }))),
+            line("2026-12-18T10:08:00.000Z", tool("b2", "Bash", json!({ "command": "hc read --lines 200 rev1" }))),
+            line("2026-12-18T10:09:00.000Z", tool("b3", "Bash", json!({ "command": "echo \"2026-12-18 | claude/sonnet/default | 판단 | 판정 | 받아들임 | 맞음\" >> ~/.config/herdr-core/delegations.log" }))),
+        ]
+        .join("\n");
+        assert_eq!(delegation_counts(std::io::Cursor::new(transcript.clone()), "2026-12-18T09:30:00"), (3, 1));
+        // 하위 에이전트 기록은 보지 않습니다.
+        let side = line("2026-12-18T10:10:00.000Z", json!({ "type": "assistant", "isSidechain": true, "message": { "content": [{ "type": "tool_use", "id": "s1", "name": "Bash", "input": { "command": "echo \"2026-12-18 | x | y | z | 받아들임 | w\" >> delegations.log" } }] } }));
+        assert_eq!(delegation_counts(std::io::Cursor::new(format!("{transcript}\n{side}")), "2026-12-18T09:30:00"), (3, 1));
     }
 
     /// 대화 탭은 붙을 때 첫 줄로 확인 값을 보내야 합니다. 값이 다르거나 다른 줄이면 붙이지 않습니다.

@@ -24,6 +24,8 @@ export const TURNLOG_ERROR = "chat.turnlog-error";
 export const MODEL_RESET = "chat.model-reset";
 // HERDR 한국어 판: 에이전트가 맡기기 직전에 읽는 순위 파일입니다. 턴이 끝날 때마다 다시 씁니다.
 export const RANKING_FILE = "~/.config/herdr-core/model-ranking.md";
+// HERDR 한국어 판: 등급별 다음 모델을 담은 파일입니다. 대화 탭 claude 의 Agent 훅(src/chat_host.rs 의 agent_model_refusal)이 읽습니다.
+export const NEXT_FILE = "~/.config/herdr-core/model-next.json";
 // 다시 모으는 간격(밀리초)입니다.
 const FRESH = 10 * 60 * 1000;
 const NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
@@ -120,6 +122,7 @@ export async function refreshRanking() {
       };
       // 순위 값은 먼저 넣고, 순위 파일을 못 쓰면 이 표시를 남기지 않아 30초 뒤 다시 매깁니다.
       setShared(PRIORITY_AUTO, auto);
+      await writeNextFile(nextModels(auto, agents, shared(PRIORITY_MANUAL) ?? {}, Date.now())).catch(() => {});
       if (await writeRankingFile(auto).then(() => true, () => false)) {
         rankedSign = sign;
         rankedAt = Date.now();
@@ -272,6 +275,31 @@ async function writeRankingFile(auto) {
   throw last;
 }
 
+// HERDR 한국어 판: Agent 훅이 읽는 등급별 다음 모델입니다(NEXT_FILE).
+// tiers: 등급마다 { ko, exploring, next: { kind, launch, name, review, work } }, review · work 는 그 모델을 hc 로 띄우는 명령입니다.
+// limited: 사용량 한도(100%)에 닿은 회사, pinned: 사용자가 설정 › 모델에서 먼저 쓰게 한 회사입니다.
+export function nextModels(auto, agents, manual, now) {
+  const tiers = {};
+  for (const t of auto.tiers ?? []) {
+    const row = (t.order ?? []).find(r => r.id === t.next) ?? null;
+    const c = row && COMMANDS[row.kind];
+    const cmd = role => (c ? [c.bin, c.model, row.launch, c[role]].filter(Boolean).join(" ") : null);
+    tiers[t.id] = { ko: TIER_KO[t.id], exploring: Boolean(t.exploring),
+      next: row ? { kind: row.kind, launch: row.launch, name: row.name, review: cmd("review"), work: cmd("work") } : null };
+  }
+  const limited = (agents ?? []).filter(a => (a.usage ?? []).some(u => (u.percent ?? 0) >= 100)).map(a => a.kind);
+  return { at: now, limited, pinned: [...new Set(Object.values(manual ?? {}).filter(Boolean))], tiers };
+}
+
+async function writeNextFile(next) {
+  const path = homePath(NEXT_FILE);
+  const text = `${JSON.stringify(next, null, 2)}\n`;
+  const old = await readTextFile(path);
+  // 시각만 바뀐 것은 쓰지 않습니다(턴마다 파일을 바꾸지 않게). 하루가 지나면 시각을 새로 씁니다.
+  const same = old && (() => { try { const o = JSON.parse(old); return JSON.stringify({ ...o, at: 0 }) === JSON.stringify({ ...next, at: 0 }) && next.at - o.at < 86400000; } catch { return false; } })();
+  if (!same) await writeTextFile(path, text, old);
+}
+
 // 설치된 에이전트마다 검토 · 작업 템플릿을 씁니다. 사람이 고친 템플릿(managed: herdr 줄을 지운 것)은 덮어쓰지 않습니다.
 // 앱의 파일 기능으로 씁니다(sh 없이 macOS · 윈도우가 같음). work-wt 의 명령만 sh 문법이라 윈도우에서는 쓰지 않습니다.
 async function writeTemplates(kinds) {
@@ -362,7 +390,9 @@ export function hcGuide(me) {
     "- 같은 회사는 자기 하위 에이전트 기능(Claude 는 Agent 도구의 model, Codex 는 spawn_agent 의 model)으로, 다른 회사는 hc 로 부릅니다. 하위 에이전트 기능이 없거나 확인되지 않은 에이전트(Gemini)는 같은 회사 모델도 hc 로 띄웁니다.",
     "- 하위 에이전트의 model 은 비우지 않습니다. 비우면 이 대화의 모델(Opus · Sol 등)을 그대로 물려받아 등급이 무시됩니다. 지금 모델이 맞는 일도 그 이름을 적습니다(fork 는 예외).",
     "  - Herdr 대화 탭의 Claude 는 model 을 비운 Agent 호출이 되돌아오니, 등급에 맞는 model(fable · opus · sonnet · haiku)을 적어 다시 부릅니다.",
-    "- 한쪽만 주간 사용량이 70% 를 넘으면 70% 아래인 회사에 맡기고, 둘 다 넘으면 그래도 더 남은 회사에 맡깁니다.",
+    "- 탐색 중인 등급은 순위 파일의 \"다음\" 모델에 맡겨 기록을 골고루 쌓습니다. 같은 회사라 부르기 쉽다고 다른 모델로 바꾸지 않습니다.",
+    "  - Herdr 대화 탭의 Claude 는 탐색 중인 등급의 다음이 다른 회사 모델이면 Agent 호출이 되돌아오니, 알려 준 hc 명령으로 그 모델에 맡깁니다. 사용자가 모델을 정했으면 description 앞에 [사용자 지정] 을 붙입니다.",
+    "  - 결과를 받은 맡김을 delegations.log 에 적지 않고 턴을 끝내면 한 번 되돌아옵니다.",
     "- 한도에 닿은 회사에는 풀릴 때까지 맡기지 않습니다.",
     "- 등급이 비슷해 보여도 다른 회사 모델을 같은 모델로 보지 않습니다.",
     "- 추론 수준 고르기: 사용자가 정한 수준 > 무거운 일은 그 모델이 받는 높은 수준 > 가벼운 일은 낮은 수준 > 모르면 기본",

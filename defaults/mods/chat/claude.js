@@ -4,7 +4,7 @@
 // claude 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, home, listDir, readLines, readTextFile } from "herdr";
 import { fence, relative, firstLine, diff, language, limitResetFromText, looksLimited, TITLE_LINES } from "./common.js";
-import { launch, connect, end, moving, relayError, helloLine, agentModelHook } from "./relay.js";
+import { launch, connect, end, moving, relayError, helloLine, chatHooks } from "./relay.js";
 import { hcGuide } from "./roster.js";
 import { splitEnv, withAccount, activeAccount } from "./accounts.js";
 
@@ -55,8 +55,9 @@ export class Claude {
     const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--include-partial-messages", "--permission-prompts", "host", "--permission-prompt-tool", "stdio"];
     if (relayed) args.push("--append-system-prompt", hcGuide("claude"));
-    // HERDR 한국어 판: model 을 비운 Agent 도구 호출을 되돌리는 훅입니다(relay.js 의 agentModelHook). 바로 띄울 때도 같습니다.
-    args.push("--settings", agentModelHook());
+    // HERDR 한국어 판: 하위 에이전트 모델 고르기 · 맡긴 결과 적기를 지키게 하는 훅입니다(relay.js 의 chatHooks). 바로 띄울 때도 같습니다.
+    // Stop 훅은 이번에 띄운 뒤의 기록만 봅니다(이어 연 긴 대화의 옛 맡김으로 되돌리지 않게).
+    args.push("--settings", chatHooks(new Date().toISOString()));
     if (this.model !== "default") args.push("--model", this.model);
     if (this.mode !== "default") args.push("--permission-mode", this.mode);
     if (this.effortLevel) args.push("--effort", this.effortLevel);

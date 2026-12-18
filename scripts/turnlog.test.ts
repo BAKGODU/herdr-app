@@ -10,7 +10,7 @@ const roster = strip(await readFile(new URL("../defaults/mods/chat/roster.js", i
 
 const stub = () => { throw new Error("not in this test"); };
 const api = new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile",
-  `${strengths}\n${turnlog}\n${roster}; return { signalsOf, axisOf, shellKind, launchesAgent, agentLaunches, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, MIN_DELEGATIONS, EXPLORE_EVERY };`)(
+  `${strengths}\n${turnlog}\n${roster}; return { signalsOf, axisOf, shellKind, launchesAgent, agentLaunches, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, nextModels, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, MIN_DELEGATIONS, EXPLORE_EVERY };`)(
   stub, stub, stub, stub, stub, () => null, stub, stub, stub, stub, stub, stub);
 
 const DAY = 86400000;
@@ -461,4 +461,20 @@ test("subagents started without a model are counted as running on the chat's own
   expect(api.rankingText(r)).toContain("하위 에이전트를 model 없이 띄워 대화의 모델을 그대로 물려받은 것이 6번 있습니다");
   // 없으면 그 줄을 쓰지 않습니다.
   expect(api.rankingText(api.rank(api.candidatesOf(agents, null), api.summarize([t2], [], NOW), {}, NOW))).not.toContain("물려받은");
+});
+
+test("the next-model file names each tier's next model with the hc commands to launch it, and the companies at their limit", () => {
+  const auto = { tiers: [
+    { id: "light", exploring: true, next: "gpt-6.1-terra", order: [{ kind: "codex", launch: "gpt-6.1-terra", id: "gpt-6.1-terra", name: "GPT-6.1 Terra" }, { kind: "claude", launch: "sonnet", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" }] },
+    { id: "medium", exploring: false, next: null, order: [{ kind: "claude", launch: "opus", id: "claude-opus-5-5", name: "Claude Opus 5.5" }] },
+  ] };
+  const agents = [{ kind: "claude", usage: [{ label: "Weekly", percent: 100 }] }, { kind: "codex", usage: [{ label: "Weekly", percent: 63 }] }];
+  const n = api.nextModels(auto, agents, { agent: "claude", image: null }, 5);
+  expect(n.at).toBe(5);
+  expect(n.limited).toEqual(["claude"]);
+  expect(n.pinned).toEqual(["claude"]);
+  expect(n.tiers.light).toEqual({ ko: "경량", exploring: true, next: { kind: "codex", launch: "gpt-6.1-terra", name: "GPT-6.1 Terra",
+    review: "codex --no-daemon -m gpt-6.1-terra -s read-only -a never", work: "codex --no-daemon -m gpt-6.1-terra -s workspace-write -a never" } });
+  // 탐색을 마쳐 축마다 다른 등급은 다음이 없습니다(훅이 돌리지 않음).
+  expect(n.tiers.medium).toEqual({ ko: "표준", exploring: false, next: null });
 });
