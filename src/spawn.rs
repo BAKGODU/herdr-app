@@ -16,16 +16,49 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
     cmd
 }
 
-/// HERDR 한국어 판: 윈도우에서 `sh` 가 PATH 에 없으면 Git for Windows 의 것을 씁니다
-/// (Git 은 기본 설치에서 git.exe 가 있는 cmd 폴더만 PATH 에 넣습니다). 다른 이름과 다른 OS 는 그대로입니다.
-pub fn program(name: &str) -> std::path::PathBuf {
+/// HERDR 한국어 판: 프로그램 이름을 띄울 파일과 그 앞에 붙일 인자로 바꿉니다. 다른 OS 는 이름 그대로입니다.
+/// 윈도우에서 `sh` 가 PATH 에 없으면 Git for Windows 의 것을 씁니다(Git 은 기본 설치에서 git.exe 가 있는 cmd 폴더만 PATH 에 넣습니다).
+/// 그 밖의 이름은 PATH · PATHEXT · 레지스트리 PATH 로 찾고, npm 껍데기(claude.cmd 등)는 그 안의 프로그램으로 바꿉니다(src/launch.rs).
+/// 부르는 쪽이 env 로 PATH 를 주면 그 PATH 로 찾습니다(npm 스크립트의 node 도 같은 PATH 에서).
+pub fn resolve_env(name: &str, env: &[(String, String)]) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
+    let path = given_path(env);
     #[cfg(windows)]
     if name == "sh"
-        && let Some(sh) = std::env::var_os("PATH").and_then(|path| windows_sh(&path))
+        && let Some(sh) = windows_sh(&path.clone().unwrap_or_else(crate::chat_host::launch::search_path))
     {
-        return sh;
+        return (sh, Vec::new());
     }
-    name.into()
+    crate::chat_host::launch::resolve(name, path.as_deref())
+}
+
+/// env 에 든 PATH 입니다(윈도우는 이름의 대소문자를 가리지 않음).
+fn given_path(env: &[(String, String)]) -> Option<std::ffi::OsString> {
+    env.iter()
+        .find(|(name, _)| if cfg!(windows) { name.eq_ignore_ascii_case("PATH") } else { name == "PATH" })
+        .map(|(_, value)| value.into())
+}
+
+/// 윈도우: 부르는 쪽이 PATH 를 주지 않았으면, 찾을 때 쓴 PATH(레지스트리 PATH 를 더한 것)를 프로그램에게도 줍니다.
+pub fn child_path(env: &[(String, String)]) -> Option<std::ffi::OsString> {
+    if given_path(env).is_some() { None } else { crate::chat_host::launch::child_path() }
+}
+
+/// HERDR 한국어 판: 계속 떠 있으며 한 줄씩 주고받는 프로그램(startProcess · 대화 탭의 바로 띄우기)의 명령입니다.
+/// resolve 로 찾고, 배치 파일(모르는 껍데기)이면 줄바꿈이 든 인자를 빈칸으로 바꿔서라도 띄웁니다.
+/// 윈도우는 찾을 때 쓴 PATH(레지스트리 PATH 를 더한 것)를 프로그램에게도 줍니다.
+pub fn line_command(name: &str, args: &[String], env: &[(String, String)]) -> Command {
+    let (program, before) = resolve_env(name, env);
+    let batch = crate::chat_host::launch::is_batch(&program);
+    let mut cmd = detached_command(&program);
+    cmd.args(before);
+    for arg in args {
+        if batch { cmd.arg(crate::chat_host::launch::batch_arg(arg)) } else { cmd.arg(arg) };
+    }
+    if let Some(path) = child_path(env) {
+        cmd.env("PATH", path);
+    }
+    cmd.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    cmd
 }
 
 #[cfg(windows)]
@@ -93,6 +126,11 @@ mod sh_tests {
     // mods 의 exec("sh", …) 가 받는 길 그대로: 따옴표 · 역슬래시 · 줄바꿈 · 글롭 · 한글 인자가 바뀌지 않아야 합니다.
     #[test]
     fn git_sh_gets_arguments_unchanged() {
+        // Git for Windows 가 없는 PC(빌드 VM 등)에서는 볼 것이 없어 건너뜁니다.
+        if super::resolve_env("sh", &[]).0 == std::path::Path::new("sh") {
+            eprintln!("skip: Git for Windows sh is not installed");
+            return;
+        }
         for arg in [r#"{"a":"b \"c\""}"#, r"C:\Users\x y\", "a\nb", "*.md", "{a,b}", "~", "$HOME", "한글 '따옴표'", "@file", "", "a\r\nb", r#"{"p":"C:\\x","n":"\\n"}"#] {
             let args = ["-c", r#"printf %s "$1""#, "sh", arg].map(String::from);
             let (code, out, err) = crate::mods::run_blocking("sh", &args, None, std::time::Duration::from_secs(20)).unwrap();

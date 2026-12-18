@@ -11,6 +11,8 @@ export interface ExecResult {
  *  `timeout`: milliseconds, defaults to 30,000, capped at 600,000 (10 minutes).
  *  `on`: on that machine (a space's `machine`) through herdr-core, its home by default.
  *  `env`: extra environment variables for that program (this machine only; inside WSL, passed to the guest program).
+ *  On Windows a bare name is looked up with PATHEXT on PATH plus the user and system PATH in the registry,
+ *  and an npm shim (`claude.cmd`) runs the program inside it.
  *  Rejects when it can't start (not installed, no such folder, the machine is unreachable). */
 export function exec(command: string, args?: string[], options?: { cwd?: string; on?: string | null; timeout?: number; env?: Record<string, string> }): Promise<ExecResult>;
 
@@ -18,7 +20,8 @@ export function exec(command: string, args?: string[], options?: { cwd?: string;
  *  (`claude -p --input-format stream-json`, `codex app-server`). Returns its id.
  *  It runs with the user's environment, in `cwd` (default: home), in its own process
  *  group: stopProcess, or this mod going away, closes its stdin and, if it is still
- *  running after 2 s, ends it and its children. `env` adds environment variables. Throws when it can't start. */
+ *  running after 2 s, ends it and its children (on Windows, a job object that holds them from the start).
+ *  Programs are found as for exec. `env` adds environment variables. Throws when it can't start. */
 export function startProcess(command: string, args?: string[], options?: { cwd?: string; env?: Record<string, string> }): number;
 /** Connects to a Unix socket that talks in lines (a chat relay, `herdr-app chat-host`), on this
  *  computer only. Returns an id for writeProcess, readProcess and stopProcess (which closes it).

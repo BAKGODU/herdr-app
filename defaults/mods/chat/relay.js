@@ -1,7 +1,7 @@
 // HERDR 한국어 판: 대화 탭의 에이전트를 코어 터미널에서 중계 프로그램(src/chat_host.rs, herdr-app chat-host)으로 돌립니다.
 // 대화마다 터미널 이름 · 주소(claude-1a2b3c · t7)가 생겨 다른 에이전트가 hc send · hc read · hc wait 로 주고받습니다.
 // 대화 탭은 중계의 유닉스 소켓에 붙습니다. 앱을 꺼도 중계는 남고, 다시 켜면 같은 창(paneId)이 다시 붙습니다.
-import { hc, exec, appHome, appExecutable, connectProcess, shared, setShared, window } from "herdr";
+import { hc, exec, home, appHome, appExecutable, connectProcess, writeProcess, readProcess, stopProcess, shared, setShared, window } from "herdr";
 
 // 창 id → { name, sock, kind } 입니다. 앱을 다시 켤 때 다시 붙을 중계를 찾습니다.
 const SAVED = "chat.relays";
@@ -117,16 +117,40 @@ export async function alive(name) {
   }
 }
 
-// hc run --bg 로 중계를 띄우고 { name, sock, kind } 를 돌려줍니다. argv 는 에이전트 명령입니다(["claude", "-p", …]).
-// 윈도우도 같습니다(중계가 윈도우의 유닉스 소켓을 씀). 소켓 폴더는 중계가 만듭니다(윈도우에는 mkdir 프로그램이 없음).
+// HERDR 한국어 판: 중계를 쓸 수 없다는 오류입니다(소켓을 못 엶 · 인사가 없음 · 소켓 경로가 너무 김).
+// 새로 띄울 때 이 오류면 부르는 쪽(claude.js · codex.js · gemini.js)이 중계를 끝내고 에이전트를 바로 띄웁니다.
+export function relayError(message) {
+  return Object.assign(new Error(message), { relay: true });
+}
+
+// UTF-8 바이트 수입니다. 유닉스 소켓 경로의 한도는 글자 수가 아니라 바이트로 잽니다(한글은 글자마다 3바이트).
+export function utf8Bytes(text) {
+  let n = 0;
+  for (const c of text) {
+    const p = c.codePointAt(0);
+    n += p < 0x80 ? 1 : p < 0x800 ? 2 : p < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+
+// 중계 소켓 경로입니다. 유닉스 소켓 경로는 끝의 0 을 빼고 macOS 103바이트, 윈도우 107바이트까지라 100바이트를 넘으면 짧은 곳으로 옮깁니다.
+// macOS 는 /tmp, 윈도우는 사용자 폴더 아래(나만 열 수 있는 곳)입니다. 그래도 길면 중계 없이 띄웁니다.
+export function socketPath(name, windows, appDir = appHome(), homeDir = home()) {
+  const sock = `${appDir}/data/chat/${name}.sock`;
+  if (utf8Bytes(sock) <= 100) return sock;
+  const short = windows ? `${homeDir}/.herdr-chat/${name}.sock` : `/tmp/herdr-chat-${name}.sock`;
+  if (utf8Bytes(short) <= 100) return short;
+  throw relayError(`the chat socket path is too long (${utf8Bytes(short)} bytes): ${short}`);
+}
+
+// hc run --bg 로 중계를 띄우고 { name, sock, kind, token } 을 돌려줍니다. argv 는 에이전트 명령입니다(["claude", "-p", …]).
+// 윈도우도 같습니다(중계가 윈도우의 유닉스 소켓을 씀). 소켓 폴더는 중계가 만들고 나만 열 수 있게 둡니다(src/chat_host.rs).
+// token 은 대화 탭이 소켓에 붙을 때 첫 줄로 보내는 값입니다. 중계는 이 값이 맞는 연결만 탭으로 받습니다.
 export async function launch(kind, argv, folder) {
   const windows = window()?.platform === "windows";
   const name = `${kind}-${Math.random().toString(16).slice(2, 8).padEnd(6, "0")}`;
-  const dir = `${appHome()}/data/chat`;
-  // 유닉스 소켓 경로는 macOS 에서 104바이트, 윈도우에서 108바이트까지입니다.
-  let sock = `${dir}/${name}.sock`;
-  if (sock.length > 100 && !windows) sock = `/tmp/herdr-chat-${name}.sock`;
-  else if (!windows) await exec("mkdir", ["-p", dir]);
+  const sock = socketPath(name, windows);
+  const token = Array.from({ length: 4 }, () => Math.random().toString(16).slice(2, 10).padEnd(8, "0")).join("");
   // 코어가 띄우는 프로그램은 코어의 PATH 를 받으므로, 앱이 쓰는 PATH 를 넘겨 claude · codex 를 같은 곳에서 찾게 합니다.
   // 윈도우는 셸이 없어 넘기지 않습니다(코어의 PATH 를 그대로 씀).
   const path = windows ? "" : await exec("sh", ["-c", 'printf %s "$PATH"']).then(r => r.stdout, () => "");
@@ -135,20 +159,35 @@ export async function launch(kind, argv, folder) {
   const host = windows ? [`${appExecutable().replace(/[\\/][^\\/]*$/, "")}\\herdr-chat-host.exe`] : [appExecutable(), "chat-host"];
   const r = await hc(["run", "--bg", "--json", "--rm", "--no-parent", "--name", name, "--cwd", folder,
     "--label", `herdr.chat=${kind}`, "--",
-    ...env, ...host, "--kind", kind, "--sock", sock, "--", ...argv]);
+    ...env, ...host, "--kind", kind, "--sock", sock, "--token", token, "--", ...argv]);
   if (r.code !== 0) throw new Error(`hc run: ${(r.stderr || r.stdout).trim()}`);
-  return { name, sock, kind };
+  return { name, sock, kind, token };
 }
 
-// 중계 소켓에 붙습니다. 막 띄운 중계는 소켓을 열 때까지 잠깐 기다립니다.
-export async function connect(sock, cx, wait = 5000) {
+// 중계 소켓에 붙고, 확인 값(token)이 있으면 첫 줄로 보냅니다. 막 띄운 중계는 소켓을 열 때까지 5초까지 기다리고,
+// 그 사이 중계 터미널이 끝났으면(에이전트를 못 띄움 등) 더 기다리지 않습니다. 못 붙으면 relayError 입니다.
+export async function connect(relay, cx, wait = 5000) {
   for (let waited = 0; ; waited += 100) {
     try {
-      return connectProcess(sock);
+      const pid = connectProcess(relay.sock);
+      if (relay.token) writeProcess(pid, JSON.stringify({ herdr: "auth", token: relay.token }));
+      return pid;
     } catch (e) {
-      if (waited >= wait) throw e;
+      if (waited >= wait) throw relayError(`the chat relay did not open its socket: ${e?.message ?? e}`);
+      if (waited % 1000 === 900 && relay.name && !(await alive(relay.name))) throw relayError("the chat relay ended before it opened its socket");
       await cx.sleep(100);
     }
+  }
+}
+
+// 중계의 첫 줄(hello)을 읽습니다. 붙은 뒤 ms 안에 오지 않으면 그 연결을 닫아 null 이 됩니다(부르는 쪽이 relayError 로 다룸).
+export async function helloLine(pid, cx, ms = 10000) {
+  let done = false;
+  cx.sleep(ms).then(() => { if (!done) stopProcess(pid); }, () => {});
+  try {
+    return await readProcess(pid);
+  } finally {
+    done = true;
   }
 }
 

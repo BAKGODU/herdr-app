@@ -1204,7 +1204,8 @@ pub(crate) fn run_blocking_env(command: &str, args: &[String], cwd: Option<Strin
     use std::io::Read;
     let wsl_host = cfg!(windows) && (command.eq_ignore_ascii_case("wsl.exe") || command.eq_ignore_ascii_case("wsl"));
     // The core may have no `hc` link beside it (a Windows zip has only herdr-core.exe).
-    let program = if command == "hc" { crate::core_bin::path() } else { crate::spawn::program(command) };
+    // HERDR 한국어 판: 윈도우는 PATH · PATHEXT · 레지스트리 PATH 로 찾고 npm 껍데기를 풉니다(before 는 node 로 돌릴 스크립트).
+    let (program, before) = if command == "hc" { (crate::core_bin::path(), Vec::new()) } else { crate::spawn::resolve_env(command, env) };
     let mut cmd = if wsl_host {
         wsl_host_command(args, cwd.as_deref())?
     } else if crate::wsl::active().is_some() {
@@ -1214,8 +1215,12 @@ pub(crate) fn run_blocking_env(command: &str, args: &[String], cwd: Option<Strin
         c
     } else {
         let mut c = crate::spawn::detached_command(program);
+        c.args(&before);
         crate::spawn::args(&mut c, command, args);
         c.current_dir(cwd.map(PathBuf::from).unwrap_or_else(home));
+        if let Some(path) = crate::spawn::child_path(env) {
+            c.env("PATH", path);
+        }
         c
     };
     // Only distro listings use wsl.exe's legacy UTF-16 output. Guest programs

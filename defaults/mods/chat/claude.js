@@ -4,7 +4,7 @@
 // claude 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, home, listDir, readLines, readTextFile } from "herdr";
 import { fence, relative, firstLine, diff, language, limitResetFromText, looksLimited, TITLE_LINES } from "./common.js";
-import { launch, connect, end, moving } from "./relay.js";
+import { launch, connect, end, moving, relayError, helloLine } from "./relay.js";
 import { hcGuide } from "./roster.js";
 import { splitEnv, withAccount, activeAccount } from "./accounts.js";
 
@@ -90,30 +90,41 @@ export class Claude {
       if (relay) end(relay.name);
       return;
     }
-    if (!relay) {
-      // 중계를 못 띄우면 claude 를 바로 띄웁니다(다른 에이전트가 이 대화에 보낼 수 없습니다).
-      const proc = splitEnv(withAccount("claude", ["claude", ...this.args(resume, false, fork, at)], this.account));
-      this.pid = startProcess(proc.command, proc.args, { cwd: this.folder, env: proc.env });
-      cx.spawn(async cx => this.pump(this.pid, cx));
-      return this.initialize(null);
+    if (relay) {
+      this.relay = relay;
+      this.ui.relayed(this.saved());
+      try {
+        return await this.attach(cx, relay, false);
+      } catch (e) {
+        // HERDR 한국어 판: 중계가 소켓을 열지 못했거나 인사하지 않았으면 중계를 끝내고 아래에서 바로 띄웁니다.
+        if (!e?.relay) throw e;
+        end(relay.name);
+        // 그사이 새로 시작했으면(다른 대화를 엶) 그쪽 상태를 건드리지 않습니다.
+        if (token !== this.token) return;
+        this.relay = null;
+        this.ui.relayed(this.saved());
+        this.ui.notice(`No terminal address: ${e.message}`, "dim");
+      }
     }
-    this.relay = relay;
-    this.ui.relayed(this.saved());
-    return this.attach(cx, relay, false);
+    // 중계를 못 띄우면 claude 를 바로 띄웁니다(다른 에이전트가 이 대화에 보낼 수 없습니다).
+    const proc = splitEnv(withAccount("claude", ["claude", ...this.args(resume, false, fork, at)], this.account));
+    this.pid = startProcess(proc.command, proc.args, { cwd: this.folder, env: proc.env });
+    cx.spawn(async cx => this.pump(this.pid, cx));
+    return this.initialize(null);
   }
 
   // 돌고 있는 중계에 붙습니다. 다시 붙을 때(again)는 중계가 기억한 initialize 답과 지난 글을 씁니다.
   async attach(cx, relay, again) {
     this.relay = relay;
-    const pid = await connect(relay.sock, cx);
+    const pid = await connect(relay, cx);
     this.pid = pid;
     // 첫 줄은 중계의 인사(hello)입니다. 지난 글을 먼저 그린 뒤에 그다음 줄을 읽습니다.
     let hello = null;
-    try { hello = JSON.parse(await readProcess(pid) ?? "null")?.herdr_host ?? null; } catch { /* 아래에서 다룹니다 */ }
+    try { hello = JSON.parse(await helloLine(pid, cx) ?? "null")?.herdr_host ?? null; } catch { /* 아래에서 다룹니다 */ }
     if (hello?.type !== "hello") {
       stopProcess(pid);
       this.pid = null;
-      throw new Error("the chat relay did not answer");
+      throw relayError("the chat relay did not answer");
     }
     // 이어 연 claude 는 첫 질문 전까지 세션 id 를 알리지 않아, 중계가 모를 때는 저장해 둔 id 를 씁니다.
     if (again && relay.session) this.session = relay.session;

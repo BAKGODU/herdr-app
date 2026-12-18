@@ -4,8 +4,11 @@
 #
 # 앱은 %LOCALAPPDATA%\Programs\herdr-app 에 넣고 PATH 에 추가하며, 시작 메뉴에 Herdr 를 둡니다. 관리자 권한은 필요 없습니다.
 # 다시 실행하면 앱을 바꿉니다(열린 앱은 끝날 때까지 그대로 돕니다).
-# herdr-core 는 없을 때만 설치하고(https://releases.herdr.dev/core/install.ps1), 있으면 앱이 새 판으로 바꿉니다.
-# HERDR_APP_DIR 을 주면 그 폴더에 넣고 시작 메뉴 · PATH · 설치된 앱 목록은 건드리지 않습니다(시험용).
+#   새 파일은 옆의 준비 폴더에 먼저 모아 필요한 파일이 다 있는지 본 뒤, 지금 폴더를 고유한 이름의 백업으로 옮기고 준비 폴더를 그 자리로 옮깁니다.
+#   옮기기에 실패하면 백업을 되돌려 놓아, 복사 중에 실패해도 지금 설치가 그대로 남습니다.
+# herdr-core 는 없을 때만 설치합니다(https://releases.herdr.dev/core/install.ps1). 있으면 그대로 두고, 판 올리기는 앱의 업데이트 설정을 따릅니다.
+# 끝에 앱 · 시작 메뉴 · PATH · herdr-core(--version)를 실제로 확인해 결과를 적습니다.
+# HERDR_APP_DIR 을 주면 그 폴더에 넣고 시작 메뉴 · PATH · 설치된 앱 목록 · herdr-core 는 건드리지 않습니다(시험용).
 & {
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -19,23 +22,70 @@ $releases = if ($env:HERDR_RELEASES_URL) { $env:HERDR_RELEASES_URL.TrimEnd("/") 
 if (-not (Test-Path (Join-Path $src "herdr-app.exe"))) { Fail "herdr-app.exe is not in $src" }
 if ($src.TrimEnd("\") -ieq $dir.TrimEnd("\")) { Fail "run this from the unzipped folder, not the installed one" }
 
-# 열린 앱의 폴더는 지울 수 없고 이름만 바꿀 수 있어, 옛 폴더는 지금 지울 수 있으면 지우고 아니면 다음 설치 때 지웁니다.
-New-Item -ItemType Directory -Force (Split-Path $dir) | Out-Null
-Remove-Item -Recurse -Force "$dir.old" -ErrorAction SilentlyContinue
-if (Test-Path $dir) { Rename-Item $dir "$dir.old" }
-New-Item -ItemType Directory -Force $dir | Out-Null
-Get-ChildItem -LiteralPath $src | Where-Object { $_.Name -notin @("install.ps1", "install.cmd") } | Copy-Item -Destination $dir -Recurse
-Remove-Item -Recurse -Force "$dir.old" -ErrorAction SilentlyContinue
+# 열린 앱의 폴더는 지울 수 없고 이름만 바꿀 수 있습니다. 백업은 설치마다 고유한 이름이라, 지난 백업이 남아 있어도 부딪히지 않습니다.
+$dir = [IO.Path]::GetFullPath($dir)
+$parent = Split-Path $dir
+$leaf = Split-Path $dir -Leaf
+New-Item -ItemType Directory -Force $parent | Out-Null
+$id = [guid]::NewGuid().ToString("N")
+$stage = "$dir.install-$id"
+$backup = "$dir.old-$id"
+$installed = $false
+try {
+    New-Item -ItemType Directory -Force $stage | Out-Null
+    Get-ChildItem -LiteralPath $src | Where-Object { $_.Name -notin @("install.ps1", "install.cmd") } | Copy-Item -Destination $stage -Recurse
+    foreach ($need in @("herdr-app.exe", "herdr-chat-host.exe", "uninstall.ps1")) {
+        if (-not (Test-Path -LiteralPath (Join-Path $stage $need))) { Fail "$need did not copy into $stage" }
+    }
+    if (Test-Path -LiteralPath $dir) { Rename-Item -LiteralPath $dir -NewName (Split-Path $backup -Leaf) }
+    try {
+        Rename-Item -LiteralPath $stage -NewName $leaf
+    } catch {
+        $why = $_
+        if ((Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $dir)) {
+            try { Rename-Item -LiteralPath $backup -NewName $leaf }
+            catch { Fail "could not install ($why) or put the previous install back from ${backup}: $_" }
+        }
+        Fail "could not install: $why"
+    }
+    $installed = $true
+} finally {
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+}
+# 지난 설치들의 백업(예전 이름 herdr-app.old 포함)은 그 안의 앱 · 중계가 돌고 있지 않을 때만 지웁니다.
+# 도는 중에 지우면 잠기지 않은 파일(herdr-chat-host.exe 등)만 사라져, 열려 있는 옛 앱의 대화 탭이 중계를 못 띄웁니다. 그런 백업은 다음 설치 때 지웁니다.
+function Test-Unused($folder) {
+    foreach ($name in @("herdr-app.exe", "herdr-chat-host.exe")) {
+        $file = Join-Path $folder $name
+        if (Test-Path -LiteralPath $file) {
+            try { [IO.File]::Open($file, "Open", "ReadWrite", "None").Close() } catch { return $false }
+        }
+    }
+    return $true
+}
+# 이 설치가 만든 이름(herdr-app.old · herdr-app.old-<32자리 id>)만 봅니다. 사용자가 따로 둔 비슷한 이름의 폴더는 건드리지 않습니다.
+$ours = "^" + [regex]::Escape($leaf) + "\.old(-[0-9a-f]{32})?$"
+Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $ours -and (Test-Unused $_.FullName) } | ForEach-Object {
+    Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+}
 $exe = Join-Path $dir "herdr-app.exe"
 Write-Host "Herdr: $exe"
 
+$notes = @()
 if (-not $portable) {
-    $menu = Join-Path ([Environment]::GetFolderPath("Programs")) "Herdr.lnk"
-    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($menu)
-    $link.TargetPath = $exe
-    $link.WorkingDirectory = $env:USERPROFILE
-    $link.Description = "Terminals and coding agents that keep running"
-    $link.Save()
+    # 시작 메뉴 폴더를 못 얻으면 바로가기만 빼고 이어 갑니다(앱 파일은 이미 바뀌었음).
+    $programs = [Environment]::GetFolderPath("Programs")
+    $menu = if ($programs) { Join-Path $programs "Herdr.lnk" } else { $null }
+    if ($menu) {
+        try {
+            $link = (New-Object -ComObject WScript.Shell).CreateShortcut($menu)
+            $link.TargetPath = $exe
+            $link.WorkingDirectory = $env:USERPROFILE
+            $link.Description = "Terminals and coding agents that keep running"
+            $link.Save()
+        } catch { Write-Warning "The Start menu shortcut could not be made: $_" }
+    }
+    if ($menu -and (Test-Path -LiteralPath $menu)) { $notes += "Start menu: Herdr" } else { $notes += "Start menu: no shortcut (open $exe directly)" }
 
     $uninstaller = Join-Path $dir "uninstall.ps1"
     if (Test-Path -LiteralPath $uninstaller) {
@@ -57,11 +107,25 @@ if (-not $portable) {
         [Environment]::SetEnvironmentVariable("HERDR_INSTALLING", $null, "User")
     }
     $key.Close()
+    # 이미 열린 터미널은 PATH 를 다시 읽지 않습니다. 사용자 · 시스템 PATH 에서 먼저 나오는 herdr-app 이 이 설치인지도 봅니다.
+    $paths = @([Environment]::GetEnvironmentVariable("Path", "Machine"), [Environment]::GetEnvironmentVariable("Path", "User")) -join ";"
+    # 끊긴 드라이브 · 잘못된 글자가 든 항목은 건너뜁니다(PowerShell 5.1 의 Join-Path 는 없는 드라이브에서 멈춤).
+    $first = $paths -split ";" | Where-Object { $_ } | ForEach-Object {
+        try { [IO.Path]::Combine([Environment]::ExpandEnvironmentVariables($_), "herdr-app.exe") } catch { }
+    } | Where-Object { $_ -and (Test-Path -LiteralPath $_ -ErrorAction SilentlyContinue) } | Select-Object -First 1
+    if (-not $first) { $notes += "PATH: herdr-app is not on PATH" }
+    elseif ([IO.Path]::GetFullPath($first) -ieq $exe) { $notes += "PATH: new terminals run herdr-app from $dir" }
+    else { $notes += "PATH: new terminals run another herdr-app first ($first)" }
 }
 
 # herdr-core: 없을 때만 공식 설치 프로그램으로 설치합니다. 대화 탭 중계 · hc 로 다른 모델에 맡기기에 필요합니다.
+# 시험 설치(HERDR_APP_DIR)는 공식 설치 프로그램이 사용자 PATH 를 바꾸므로 설치하지 않습니다.
 $core = Join-Path $env:LOCALAPPDATA "Programs\herdr-core\herdr-core.exe"
-if ((Test-Path $core) -or (Get-Command herdr-core -ErrorAction SilentlyContinue)) {
+$found = Get-Command herdr-core -ErrorAction SilentlyContinue
+if (-not (Test-Path $core) -and $found) { $core = $found.Source }
+if ($portable) {
+    Write-Host "herdr-core is left as it is (test install)."
+} elseif (Test-Path $core) {
     Write-Host "herdr-core is already installed."
 } else {
     try {
@@ -77,5 +141,22 @@ if ((Test-Path $core) -or (Get-Command herdr-core -ErrorAction SilentlyContinue)
     }
 }
 
-Write-Host "Herdr is installed. Open it from the Start menu, or run: herdr-app"
+# herdr-core 는 파일이 있는지가 아니라 실제로 도는지(--version)를 봅니다.
+if (Test-Path $core) {
+    # PowerShell 5.1 은 Stop 일 때 네이티브 프로그램의 stderr 를 오류로 멈추므로, 이 한 번만 Continue 로 돌립니다.
+    $version = $null; $code = -1
+    try {
+        $ErrorActionPreference = "Continue"
+        $version = & $core --version 2>$null | Select-Object -First 1
+        $code = $LASTEXITCODE
+    } catch { } finally { $ErrorActionPreference = "Stop" }
+    if ($code -eq 0 -and $version) { $notes += "herdr-core: $version" } else { $notes += "herdr-core: $core did not run (exit $code); Herdr will offer to install it" }
+} else {
+    $notes += "herdr-core: not installed; Herdr will offer it when it opens"
+}
+
+Write-Host ""
+Write-Host "Herdr is installed at $exe"
+$notes | ForEach-Object { Write-Host "  $_" }
+if (-not $portable) { Write-Host "Open it from the Start menu, or run herdr-app in a new terminal." }
 }

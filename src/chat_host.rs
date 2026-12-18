@@ -26,6 +26,10 @@ use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
+// HERDR 한국어 판: 프로그램 찾기 · npm 껍데기 풀기 · 작업 개체는 앱과 같이 씁니다(src/launch.rs).
+#[path = "launch.rs"]
+pub(crate) mod launch;
+
 /// 에이전트 오류 출력은 끝의 이만큼만 둡니다.
 const STDERR_KEEP: usize = 16 * 1024;
 /// 터미널 화면에 쓰는 한 덩어리의 최대 길이(긴 답은 앞부분만).
@@ -733,40 +737,58 @@ impl Drop for RawInput {
 }
 
 /// 윈도우: 콘솔 입력의 줄 단위 · 메아리 · Ctrl+C 처리를 끄고 키를 VT 글자(ESC 로 시작하는 줄)로 받으며,
-/// 출력의 VT 글자(색 · 커서 · OSC)를 켭니다. 끝날 때 입력 모드를 되돌립니다. 콘솔이 아니면 아무것도 하지 않습니다.
+/// 출력의 VT 글자(색 · 커서 · OSC)를 켭니다. 끝날 때 입력 · 출력 모드를 되돌립니다. 콘솔이 아니면 아무것도 하지 않습니다.
+/// 모드를 못 바꾸면 화면에 알립니다(입력 모드가 그대로면 Ctrl+C 가 중계를 끝내고, 출력 모드가 그대로면 색 글자가 깨져 보임).
 #[cfg(windows)]
-struct RawInput(Option<u32>);
+struct RawInput {
+    input: Option<u32>,
+    output: Option<u32>,
+}
 
 #[cfg(windows)]
 impl RawInput {
     fn enable() -> Self {
         use windows_sys::Win32::System::Console::*;
+        let mut kept = Self { input: None, output: None };
         // SAFETY: 이 프로세스의 표준 입출력 핸들의 콘솔 모드를 읽고 바꿉니다.
         unsafe {
             let output = GetStdHandle(STD_OUTPUT_HANDLE);
             let mut mode = 0;
             if GetConsoleMode(output, &mut mode) != 0 {
-                SetConsoleMode(output, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+                if SetConsoleMode(output, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0 {
+                    kept.output = Some(mode);
+                } else {
+                    show(&format!("  ! 콘솔 출력 모드를 바꾸지 못했습니다(색 글자가 깨져 보일 수 있음): {}\n", std::io::Error::last_os_error()));
+                }
             }
             let input = GetStdHandle(STD_INPUT_HANDLE);
             let mut old = 0;
             if GetConsoleMode(input, &mut old) == 0 {
-                return Self(None);
+                return kept;
             }
             let raw = (old & !(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT)) | ENABLE_VIRTUAL_TERMINAL_INPUT;
-            SetConsoleMode(input, raw);
-            Self(Some(old))
+            if SetConsoleMode(input, raw) != 0 {
+                kept.input = Some(old);
+            } else {
+                show(&format!("  ! 콘솔 입력 모드를 바꾸지 못했습니다(Esc · Ctrl+C 가 중지로 가지 않을 수 있음): {}\n", std::io::Error::last_os_error()));
+            }
         }
+        kept
     }
 }
 
 #[cfg(windows)]
 impl Drop for RawInput {
     fn drop(&mut self) {
-        if let Some(old) = self.0 {
-            use windows_sys::Win32::System::Console::*;
-            // SAFETY: enable 에서 읽어 둔 모드로 되돌립니다.
-            unsafe { SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), old) };
+        use windows_sys::Win32::System::Console::*;
+        // SAFETY: enable 에서 읽어 둔 모드로 되돌립니다.
+        unsafe {
+            if let Some(old) = self.input {
+                SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), old);
+            }
+            if let Some(old) = self.output {
+                SetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), old);
+            }
         }
         show("\x1b[?2004l");
     }
@@ -778,25 +800,6 @@ impl Drop for RawInput {
 #[cfg(unix)]
 fn guard_agent(child: &std::process::Child) {
     forward_signals(child.id());
-}
-
-/// 윈도우: 에이전트를 작업 개체에 넣어, `hc kill` 등으로 중계가 끝나면(작업 개체 핸들이 닫히면) 에이전트도 함께 끝나게 합니다.
-/// 핸들은 중계가 끝날 때까지 일부러 닫지 않습니다.
-#[cfg(windows)]
-fn guard_agent(child: &std::process::Child) {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::System::JobObjects::*;
-    // SAFETY: 새 작업 개체를 만들고, 끝날 때 남은 프로세스를 끝내게 정한 뒤 이 중계가 띄운 에이전트를 넣습니다.
-    unsafe {
-        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if job.is_null() {
-            return;
-        }
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const info).cast(), std::mem::size_of_val(&info) as u32);
-        AssignProcessToJobObject(job, child.as_raw_handle());
-    }
 }
 
 #[cfg(unix)]
@@ -831,13 +834,39 @@ fn more_input(ms: i32) -> bool {
     unsafe { libc::poll(&mut fd, 1, ms) > 0 }
 }
 
-/// 윈도우: 콘솔 입력에 읽을 것이 `ms` 안에 생기는지 봅니다.
+/// 윈도우: 콘솔 입력에 글자가 `ms` 안에 생기는지 봅니다. 콘솔 입력 핸들은 키를 뗄 때 · 창 크기 · 초점 · 마우스 이벤트에도 깨므로,
+/// 글자가 아닌 이벤트는 읽어 버리고 남은 시간 동안 더 기다립니다(Esc 를 뗀 이벤트 때문에 Esc 가 중지로 가지 않던 것).
 #[cfg(windows)]
 fn more_input(ms: i32) -> bool {
-    use windows_sys::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE};
+    use windows_sys::Win32::System::Console::{GetStdHandle, PeekConsoleInputW, ReadConsoleInputW, INPUT_RECORD, KEY_EVENT, STD_INPUT_HANDLE};
     use windows_sys::Win32::System::Threading::WaitForSingleObject;
-    // SAFETY: 표준 입력 핸들을 기다립니다.
-    unsafe { WaitForSingleObject(GetStdHandle(STD_INPUT_HANDLE), ms.max(0) as u32) == windows_sys::Win32::Foundation::WAIT_OBJECT_0 }
+    let deadline = std::time::Instant::now() + Duration::from_millis(ms.max(0) as u64);
+    // SAFETY: 표준 입력 핸들을 기다리고, 고정 크기 버퍼로 입력 이벤트를 엿보거나 읽습니다.
+    unsafe {
+        let input = GetStdHandle(STD_INPUT_HANDLE);
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now()).as_millis() as u32;
+            if WaitForSingleObject(input, left) != windows_sys::Win32::Foundation::WAIT_OBJECT_0 {
+                return false;
+            }
+            let mut records: [INPUT_RECORD; 16] = std::mem::zeroed();
+            let mut n = 0u32;
+            // 엿볼 수 없으면(콘솔이 아님) 예전처럼 읽을 것이 있다고 봅니다.
+            if PeekConsoleInputW(input, records.as_mut_ptr(), records.len() as u32, &mut n) == 0 || n == 0 {
+                return true;
+            }
+            let typed = records[..n as usize].iter().any(|r| {
+                r.EventType == KEY_EVENT as u16 && r.Event.KeyEvent.bKeyDown != 0 && r.Event.KeyEvent.uChar.UnicodeChar != 0
+            });
+            if typed {
+                return true;
+            }
+            ReadConsoleInputW(input, records.as_mut_ptr(), n, &mut n);
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+        }
+    }
 }
 
 /// 터미널 입력을 읽습니다. 끝이면 0 이하입니다.
@@ -848,13 +877,21 @@ fn read_input(buf: &mut [u8]) -> isize {
 }
 
 /// 윈도우: 콘솔 입력을 읽습니다(표준 라이브러리가 UTF-16 을 UTF-8 로 바꿔 줌).
+/// 짝 없는 서로게이트처럼 UTF-16 이 아닌 입력은 그 덩어리만 건너뛰고 알립니다(예전에는 터미널 입력이 통째로 멈춤).
 #[cfg(windows)]
 fn read_input(buf: &mut [u8]) -> isize {
-    std::io::stdin().read(buf).map(|n| n as isize).unwrap_or(-1)
+    loop {
+        match std::io::stdin().read(buf) {
+            Ok(n) => return n as isize,
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => show("  ! 터미널 입력에 읽을 수 없는 글자가 있어 건너뛰었습니다.\n"),
+            Err(_) => return -1,
+        }
+    }
 }
 
 /// 에이전트를 띄울 명령입니다. 앞의 `env 이름=값 …` 은 환경 변수로 넘깁니다(계정 바꾸기가 씀, 윈도우에는 env 가 없음).
-/// 윈도우는 PATH · PATHEXT 로 실제 파일(claude.exe · codex.cmd 등)을 찾아 띄웁니다(.cmd · .bat 는 표준 라이브러리가 cmd 로 감쌈).
+/// 윈도우는 PATH · PATHEXT 로 실제 파일(claude.exe · codex.cmd 등)을 찾고 npm 껍데기는 그 안의 프로그램으로 바꿉니다(src/launch.rs).
+/// `env PATH=…` 가 있으면 그 PATH 로 찾습니다.
 fn agent_command(argv: &[String]) -> Option<Command> {
     let mut rest = argv;
     let mut envs = Vec::new();
@@ -866,85 +903,64 @@ fn agent_command(argv: &[String]) -> Option<Command> {
         }
     }
     let program = rest.first()?;
-    let (program, before) = unshim(find_program(program));
-    let mut cmd = Command::new(program);
+    let path = envs.iter().find(|(name, _)| name.eq_ignore_ascii_case("PATH")).map(|(_, value)| std::ffi::OsString::from(value));
+    let (program, before) = launch::resolve(program, path.as_deref());
+    let mut cmd = Command::new(&program);
     // 그래도 배치 파일이면(모르는 껍데기) 줄바꿈 든 인자는 거부되므로, 빈칸으로 바꿔서라도 띄웁니다.
-    let batch = cfg!(windows) && std::path::Path::new(cmd.get_program()).extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    let batch = launch::is_batch(&program);
     cmd.args(before);
     for arg in &rest[1..] {
-        if batch { cmd.arg(arg.replace("\r\n", " ").replace(['\r', '\n'], " ")) } else { cmd.arg(arg) };
+        if batch { cmd.arg(launch::batch_arg(arg)) } else { cmd.arg(arg) };
+    }
+    // 윈도우: 찾은 PATH(레지스트리 PATH 를 더한 것)를 에이전트에게도 줍니다.
+    if path.is_none()
+        && let Some(merged) = launch::child_path()
+    {
+        cmd.env("PATH", merged);
     }
     cmd.envs(envs);
     Some(cmd)
 }
 
-#[cfg(unix)]
-fn find_program(program: &str) -> std::path::PathBuf {
-    program.into()
+/// 대화 탭이 붙으며 보낸 첫 줄이 확인 값(`{"herdr":"auth","token":…}`)과 맞는지 봅니다.
+fn authorized(first: &str, token: &str) -> bool {
+    serde_json::from_str::<Value>(first.trim_end()).is_ok_and(|v| v["herdr"] == "auth" && v["token"] == token)
 }
 
-#[cfg(windows)]
-fn find_program(program: &str) -> std::path::PathBuf {
-    let path = std::path::Path::new(program);
-    if path.extension().is_some() || path.components().count() > 1 {
-        return path.into();
-    }
-    let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-    for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
-        for ext in exts.split(';').filter(|e| !e.is_empty()) {
-            let file = dir.join(format!("{program}{}", ext.to_ascii_lowercase()));
-            if file.is_file() {
-                return file;
+/// 한 줄씩 f 에 넘깁니다. UTF-8 이 아닌 줄은 바꿔 읽고 화면에 알립니다(예전에는 그 뒤 줄을 모두 읽지 않음).
+fn each_line(source: impl Read, from: &str, mut f: impl FnMut(&str)) {
+    let mut reader = BufReader::new(source);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        while buf.last().is_some_and(|b| *b == b'\n' || *b == b'\r') {
+            buf.pop();
+        }
+        match std::str::from_utf8(&buf) {
+            Ok(line) => f(line),
+            Err(_) => {
+                show(&format!("  ! {from} 줄에 UTF-8 이 아닌 바이트가 있어 바꿔 읽었습니다.\n"));
+                f(&String::from_utf8_lossy(&buf));
             }
         }
     }
-    path.into()
-}
-
-#[cfg(unix)]
-fn unshim(program: std::path::PathBuf) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
-    (program, Vec::new())
-}
-
-/// 윈도우: npm 이 만든 `.cmd` 껍데기(claude.cmd 등)는 그 안의 실제 프로그램을 바로 띄웁니다.
-/// cmd 를 거치면 줄바꿈이 든 인자(claude 의 --append-system-prompt)를 넘길 수 없습니다.
-#[cfg(windows)]
-fn unshim(program: std::path::PathBuf) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
-    if !program.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd")) {
-        return (program, Vec::new());
-    }
-    let text = std::fs::read_to_string(&program).unwrap_or_default();
-    let (Some(target), Some(dir)) = (shim_target(&text), program.parent()) else { return (program, Vec::new()) };
-    let target = dir.join(target);
-    if !target.is_file() {
-        return (program, Vec::new());
-    }
-    if target.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
-        return (target, Vec::new());
-    }
-    let node = dir.join("node.exe");
-    let node = if node.is_file() { node } else { find_program("node") };
-    (node, vec![target])
-}
-
-/// npm 껍데기의 `"%dp0%\…" %*` 줄에서 실행하는 파일(껍데기 폴더 기준)을 꺼냅니다. exe 와 node 스크립트만 봅니다.
-#[cfg(windows)]
-fn shim_target(text: &str) -> Option<&str> {
-    let line = text.lines().rev().find(|line| line.trim_end().ends_with("%*"))?;
-    // npm 은 %dp0%, pnpm 은 %~dp0 로 씁니다.
-    let target = line.split('"').rev().find_map(|part| part.strip_prefix("%dp0%\\").or_else(|| part.strip_prefix("%~dp0\\")))?;
-    let lower = target.to_ascii_lowercase();
-    [".exe", ".js", ".mjs", ".cjs"].iter().any(|ext| lower.ends_with(ext)).then_some(target)
 }
 
 pub fn main(args: &[String]) -> i32 {
     let mut kind = None;
     let mut sock = None;
+    // HERDR 한국어 판: 대화 탭이 붙을 때 첫 줄로 보내야 하는 값입니다. 없으면(옛 대화 탭) 묻지 않습니다.
+    let mut token: Option<String> = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--kind" => kind = rest.next().cloned(),
             "--sock" => sock = rest.next().cloned(),
+            "--token" => token = rest.next().cloned(),
             "--" => break,
             other => {
                 eprintln!("herdr-app chat-host: unknown argument {other:?}");
@@ -969,6 +985,12 @@ pub fn main(args: &[String]) -> i32 {
 
     let _ = std::fs::remove_file(&sock);
     if let Some(dir) = std::path::Path::new(&sock).parent() {
+        // 유닉스: 소켓 폴더를 새로 만들 때는 나만 열 수 있게 둡니다. 이미 있던 폴더의 권한은 바꾸지 않습니다(소켓 자체는 0600).
+        #[cfg(unix)]
+        if !dir.exists() && std::fs::create_dir_all(dir).is_ok() {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        }
         let _ = std::fs::create_dir_all(dir);
     }
     let listener = match UnixListener::bind(&sock) {
@@ -988,6 +1010,20 @@ pub fn main(args: &[String]) -> i32 {
         eprintln!("herdr-app chat-host: no agent command");
         return 2;
     };
+    // 윈도우: 에이전트를 멈춘 채 띄워 작업 개체에 넣은 뒤 깨웁니다. 에이전트가 띄우는 하위 프로세스(npm 껍데기의 node 등)도
+    // 처음부터 작업 개체 안이라, hc kill 등으로 중계가 끝나면(작업 개체 핸들이 닫히면) 함께 끝납니다.
+    #[cfg(windows)]
+    let job = match launch::Job::new() {
+        Ok(job) => {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(launch::CREATE_SUSPENDED);
+            Some(job)
+        }
+        Err(e) => {
+            show(&format!("  ! 작업 개체를 만들지 못해, 중계가 끝날 때 에이전트의 하위 프로세스가 남을 수 있습니다: {e}\n"));
+            None
+        }
+    };
     let mut child = match command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(child) => child,
         Err(e) => {
@@ -996,10 +1032,23 @@ pub fn main(args: &[String]) -> i32 {
             return 1;
         }
     };
+    #[cfg(windows)]
+    if let Some(job) = &job {
+        match job.adopt(&mut child) {
+            Ok(None) => {}
+            Ok(Some(why)) => show(&format!("  ! 에이전트를 작업 개체에 넣지 못해, 중계가 끝날 때 하위 프로세스가 남을 수 있습니다: {why}\n")),
+            Err(why) => {
+                eprintln!("herdr-app chat-host: cannot start {program}: {why}");
+                let _ = std::fs::remove_file(&sock);
+                return 1;
+            }
+        }
+    }
     let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
         let _ = child.kill();
         return 1;
     };
+    #[cfg(unix)]
     guard_agent(&child);
 
     let raw = RawInput::enable();
@@ -1030,16 +1079,17 @@ pub fn main(args: &[String]) -> i32 {
         h.report(State::Idle);
     }
 
-    // 에이전트 출력.
-    let reader = {
+    // 에이전트 출력. 다 읽으면 read_done 으로 알립니다.
+    let (read_done, reader_finished) = std::sync::mpsc::channel::<()>();
+    {
         let host = host.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                lock(&host).on_agent(&line);
-            }
-        })
-    };
+            each_line(stdout, "에이전트", |line| {
+                lock(&host).on_agent(line);
+            });
+            let _ = read_done.send(());
+        });
+    }
     // 에이전트 오류 출력(끝만 보관).
     std::thread::spawn(move || {
         let mut stderr = stderr;
@@ -1060,19 +1110,31 @@ pub fn main(args: &[String]) -> i32 {
         }
     });
     // 대화 탭(소켓). 새로 붙으면 앞의 것은 끊습니다.
+    // --token 을 받았으면, 붙은 쪽이 3초 안에 첫 줄로 {"herdr":"auth","token":…} 을 보내야 붙입니다(다른 계정 · 프로그램이 탭을 가로채지 못하게).
     {
         let host = host.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
                 let Ok(reading) = stream.try_clone() else { continue };
-                lock(&host).attach(stream);
                 let host = host.clone();
+                let token = token.clone();
                 std::thread::spawn(move || {
-                    for line in BufReader::new(reading).lines() {
-                        let Ok(line) = line else { break };
-                        lock(&host).on_client(&line);
+                    let mut reading = BufReader::new(reading);
+                    if let Some(token) = token {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                        let mut first = String::new();
+                        // 첫 줄은 4 KB 까지만 읽습니다(확인 값 줄은 짧음).
+                        let ok = (&mut reading).take(4096).read_line(&mut first).is_ok() && authorized(&first, &token);
+                        if !ok {
+                            show("  ! 확인 값이 맞지 않는 연결을 끊었습니다.\n");
+                            let _ = stream.shutdown(std::net::Shutdown::Both);
+                            return;
+                        }
+                        let _ = stream.set_read_timeout(None);
                     }
+                    lock(&host).attach(stream);
+                    each_line(reading, "대화 탭", |line| lock(&host).on_client(line));
                 });
             }
         });
@@ -1109,7 +1171,13 @@ pub fn main(args: &[String]) -> i32 {
     }
 
     let status = child.wait();
-    let _ = reader.join();
+    // 에이전트가 띄운 하위 프로세스가 출력 파이프를 쥐고 남으면 읽기 스레드가 끝나지 않습니다.
+    // 윈도우는 작업 개체째 끝내고, 어느 OS 든 남은 출력을 2초까지만 기다립니다.
+    #[cfg(windows)]
+    if let Some(job) = &job {
+        job.terminate();
+    }
+    let _ = reader_finished.recv_timeout(Duration::from_secs(2));
     let code = status.ok().and_then(|s| s.code()).unwrap_or(1);
     {
         let mut h = lock(&host);
@@ -1180,6 +1248,24 @@ mod tests {
     fn backspace_removes_a_whole_character() {
         assert_eq!(events("가나\x7f\r".as_bytes()), vec!["submit:가"]);
     }
+
+    /// 대화 탭은 붙을 때 첫 줄로 확인 값을 보내야 합니다. 값이 다르거나 다른 줄이면 붙이지 않습니다.
+    #[test]
+    fn only_a_matching_token_attaches() {
+        assert!(authorized("{\"herdr\":\"auth\",\"token\":\"abc\"}\n", "abc"));
+        assert!(!authorized("{\"herdr\":\"auth\",\"token\":\"abd\"}\n", "abc"));
+        assert!(!authorized("{\"type\":\"user\",\"token\":\"abc\"}\n", "abc"));
+        assert!(!authorized("not json\n", "abc"));
+        assert!(!authorized("", "abc"));
+    }
+
+    /// UTF-8 이 아닌 줄도 바꿔 읽고 다음 줄을 계속 넘깁니다(예전에는 거기서 읽기를 멈춤).
+    #[test]
+    fn lines_after_a_bad_byte_still_arrive() {
+        let mut got = Vec::new();
+        each_line(&b"{\"a\":1}\r\nbad \xff line\nlast"[..], "test", |line| got.push(line.to_owned()));
+        assert_eq!(got, ["{\"a\":1}", "bad \u{fffd} line", "last"]);
+    }
 }
 
 #[cfg(test)]
@@ -1191,7 +1277,12 @@ mod command_tests {
         let argv: Vec<String> = ["env", "CLAUDE_CONFIG_DIR=/x/y", "claude", "-p"].map(String::from).into();
         let cmd = agent_command(&argv).unwrap();
         assert_eq!(cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["-p"]);
-        let envs: Vec<(String, Option<String>)> = cmd.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
+        // 윈도우는 레지스트리 PATH 를 더한 PATH 도 넘기므로 PATH 는 빼고 봅니다.
+        let envs: Vec<(String, Option<String>)> = cmd
+            .get_envs()
+            .filter(|(k, _)| !k.eq_ignore_ascii_case("PATH"))
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
+            .collect();
         assert_eq!(envs, [("CLAUDE_CONFIG_DIR".to_owned(), Some("/x/y".to_owned()))]);
     }
 }
@@ -1199,16 +1290,6 @@ mod command_tests {
 #[cfg(all(test, windows))]
 mod shim_tests {
     use super::*;
-
-    #[test]
-    fn npm_shims_name_their_real_program() {
-        let exe = "@ECHO off\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\a\\bin\\claude.exe\"   %*\r\n";
-        assert_eq!(shim_target(exe), Some("node_modules\\a\\bin\\claude.exe"));
-        let js = "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\c\\codex.js\" %*\r\n";
-        assert_eq!(shim_target(js), Some("node_modules\\c\\codex.js"));
-        assert_eq!(shim_target("  node  \"%~dp0\\..\\c\\cli.js\" %*\r\n"), Some("..\\c\\cli.js"));
-        assert_eq!(shim_target("@echo off\r\nfoo %*\r\n"), None);
-    }
 
     #[test]
     fn an_unknown_batch_file_still_starts() {

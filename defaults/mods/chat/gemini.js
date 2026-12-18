@@ -4,7 +4,7 @@
 // gemini 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess, knownAgents, setShared } from "herdr";
 import { fence, relative, firstLine, diff, looksLimited } from "./common.js";
-import { launch, connect, end, moving } from "./relay.js";
+import { launch, connect, end, moving, relayError, helloLine } from "./relay.js";
 import { hcGuide, GEMINI_MODELS } from "./roster.js";
 
 // hc 안내를 싣는 내장 자료(embedded resource)의 주소입니다. gemini 는 글에 @주소 를 남기고 내용을 질문 끝에 붙입니다.
@@ -90,9 +90,22 @@ export class Gemini {
       if (relay) {
         this.relay = relay;
         this.ui.relayed(this.saved());
-        this.pid = await connect(relay.sock, cx);
-        this.host(await this.hello(this.pid));
-      } else {
+        try {
+          this.pid = await connect(relay, cx);
+          this.host(await this.hello(this.pid, cx));
+        } catch (e) {
+          // HERDR 한국어 판: 중계가 소켓을 열지 못했거나 인사하지 않았으면 중계를 끝내고 아래에서 바로 띄웁니다.
+          if (!e?.relay) throw e;
+          end(relay.name);
+          // 그사이 새로 시작했으면(다른 대화를 엶) 그쪽 상태를 건드리지 않습니다.
+          if (token !== this.token) return;
+          this.relay = null;
+          this.pid = null;
+          this.ui.relayed(this.saved());
+          this.ui.notice(`No terminal address: ${e.message}`, "dim");
+        }
+      }
+      if (!this.relay) {
         // 중계를 못 띄우면 gemini 를 바로 띄웁니다(다른 에이전트가 이 대화에 보낼 수 없습니다).
         this.pid = startProcess("gemini", ["--acp"], { cwd: this.folder });
       }
@@ -117,9 +130,9 @@ export class Gemini {
     if (relay.modes?.length) this.modes = relay.modes;
     if (relay.models?.length) this.models = relay.models;
     this.guided = relay.guided ?? true;
-    this.pid = await connect(relay.sock, cx);
+    this.pid = await connect(relay, cx);
     const pid = this.pid;
-    const hello = await this.hello(pid);
+    const hello = await this.hello(pid, cx);
     this.host(hello);
     cx.spawn(async cx => this.pump(pid, cx));
     this.ready = this.initialize(hello.init?.result ?? null);
@@ -132,13 +145,13 @@ export class Gemini {
   }
 
   // 중계의 첫 줄(hello)을 읽습니다.
-  async hello(pid) {
+  async hello(pid, cx) {
     let h = null;
-    try { h = JSON.parse(await readProcess(pid) ?? "null")?.herdr_host ?? null; } catch { /* 아래에서 다룹니다 */ }
+    try { h = JSON.parse(await helloLine(pid, cx) ?? "null")?.herdr_host ?? null; } catch { /* 아래에서 다룹니다 */ }
     if (h?.type === "hello") return h;
     stopProcess(pid);
     this.pid = null;
-    throw new Error("the chat relay did not answer");
+    throw relayError("the chat relay did not answer");
   }
 
   // initialize 는 프로세스마다 한 번입니다. 다시 붙을 때는 중계가 기억한 답(cached)을 씁니다.

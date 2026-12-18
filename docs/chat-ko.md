@@ -246,7 +246,7 @@
   - Claude 는 `--append-system-prompt`, Codex 는 `thread/start` · `thread/resume` 의 `developerInstructions` 로 넘깁니다.
   - Gemini 는 새 세션의 첫 질문에 내장 자료(`resource`, 주소 `herdr://hc-guide`)로 붙입니다.
   - 첫 질문이 `hc send` 로 들어오면 안내 없이 가고, 대화 탭에서 보내는 다음 질문에 붙습니다.
-  - 중계 없이 띄우는 윈도우는 `hc` 를 쓸 수 없어 붙이지 않습니다.
+  - 중계 없이 바로 띄운 대화는 다른 에이전트가 `hc` 로 보낼 수 없어 붙이지 않습니다.
   - Codex 는 샌드박스 안에서 `hc` 가 코어에 붙지 못해, `hc` 명령마다 샌드박스 밖 실행 승인을 받습니다.
     - Codex 는 이 승인에 "이번 대화 동안" 을 주지 않아, `hc` 만으로 된 명령에는 Herdr 가 "이번 대화 동안 hc 허용" 단추를 붙입니다.
     - 그 단추를 고르면 그 대화의 다음 `hc` 명령은 묻지 않고 허용하고, 앱을 다시 켜면 다시 묻습니다.
@@ -369,7 +369,7 @@
 - **상태는 중계가 OSC 7501 로 알린 것입니다.**
   - 앱은 대화 탭이 공유 값 `chat.relays` 에 적은 중계 이름으로 코어의 터미널 주소를 찾습니다(`src/window.rs` 의 `chat_relays`).
   - 창 id 와 주소의 짝은 모델의 `relays` 에 두고 틱마다 다시 채웁니다(`src/model.rs`).
-  - 중계 없이 띄운 대화(윈도우)는 목록에 나오지 않습니다.
+  - 중계 없이 바로 띄운 대화는 목록에 나오지 않습니다.
 - **보고 있는 대화 탭은 끝나도 `끝남` 으로 남지 않습니다.**
   - 보이는 대화 탭의 중계를 보는 중으로 셉니다(`visible_addresses`).
 - **알림 제목은 탭 제목, 본문은 무슨 일인지입니다.**
@@ -812,13 +812,19 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
   ```bash
   hc run --bg --json --rm --no-parent --name claude-1a2b3c --cwd <폴더> --label herdr.chat=claude -- \
     /usr/bin/env PATH=<앱의 PATH> <앱 실행 파일> chat-host --kind claude \
-    --sock ~/.config/herdr-app/data/chat/claude-1a2b3c.sock -- claude -p …
+    --sock ~/.config/herdr-app/data/chat/claude-1a2b3c.sock --token <확인 값> -- claude -p …
   ```
   - `defaults/mods/chat/relay.js` 가 띄우고, 소켓은 `connectProcess` 로 붙습니다.
   - 앱의 PATH 를 넘겨 코어가 아닌 앱이 찾는 `claude` · `codex` · `gemini` 를 씁니다.
-  - 소켓 경로가 100바이트를 넘으면 `/tmp/herdr-chat-<이름>.sock` 을 씁니다.
-  - 중계를 못 띄우면 예전처럼 `startProcess` 로 바로 띄우고, 주소 없이 실행한다고 알립니다.
-  - 윈도우에서는 중계가 없어(`chat-host` 는 유닉스 소켓을 씀) 알림 없이 바로 띄웁니다.
+  - 소켓 경로는 UTF-8 바이트로 잽니다(한글은 글자마다 3바이트).
+  - 100바이트를 넘으면 macOS 는 `/tmp/herdr-chat-<이름>.sock`, 윈도우는 `%USERPROFILE%\.herdr-chat\<이름>.sock` 을 쓰고, 그래도 길면 중계 없이 띄웁니다.
+  - 소켓 폴더는 중계가 만들고, 새로 만들 때 나만 열 수 있게 둡니다(macOS 0700, 윈도우는 사용자 폴더 아래).
+  - 대화 탭은 붙을 때 첫 줄로 확인 값(`{"herdr":"auth","token":…}`)을 보내고, 중계는 값이 맞는 연결만 탭으로 받습니다.
+  - 중계를 못 띄우거나, 중계가 5초 안에 소켓을 열지 않거나, 붙은 뒤 10초 안에 인사(hello)하지 않으면 중계를 끝내고 `startProcess` 로 바로 띄우며, 주소 없이 실행한다고 알립니다.
+  - 중계 터미널이 먼저 끝나면(에이전트를 못 찾음 등) 5초를 다 기다리지 않습니다.
+  - 윈도우는 앱 옆의 콘솔 프로그램 `herdr-chat-host.exe` 로 띄웁니다(`src/bin/herdr-chat-host.rs`).
+  - 윈도우는 PATH 를 넘기지 않고, 중계 · 앱이 모두 레지스트리의 사용자 · 시스템 PATH 를 더해 찾습니다(`src/launch.rs`).
+  - Herdr 가 WSL 의 코어를 쓰는 동안은 대화 탭을 띄우지 않고 알립니다(중계 · 바로 띄우기가 윈도우 쪽 프로그램이라 WSL 폴더와 맞지 않음).
 - **중계(`src/chat_host.rs`)**
   - 에이전트와는 표준 입출력, 대화 탭과는 소켓으로 한 줄에 JSON 하나씩 넘깁니다.
   - 상태는 OSC 7501(`state=working:app=claude-code`)로 알려 `hc wait` · `hc get` 이 읽습니다.

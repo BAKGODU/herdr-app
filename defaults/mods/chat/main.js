@@ -226,6 +226,14 @@ export default class Chat extends View {
   // 대화 목록에서 옆으로 옮긴 창(props.attach)은 옛 창이 쓰던 중계를 넘겨받습니다.
   async begin(cx) {
     const p = props() ?? {};
+    // HERDR 한국어 판: 윈도우 앱이 WSL 의 코어를 쓰는 동안은 대화 탭을 띄우지 않습니다.
+    // 중계(herdr-chat-host.exe) · 소켓 · 바로 띄우기가 모두 윈도우 쪽 프로그램 · 경로라 WSL 의 폴더 · 에이전트와 맞지 않습니다.
+    if (settings().wsl) {
+      this.notice("Chat tabs don't work while Herdr uses WSL. Run the agent in a terminal tab instead.", "error");
+      this.started = true;
+      this.changed(cx);
+      return;
+    }
     // HERDR 한국어 판: 활동 탭에서 닫힌 대화를 다시 연 탭(props.reveal)은 불러오기가 끝나면 그 답을 보여 줍니다(sheet-side/activity.js 의 openActivity).
     // 막 연 것(1분 안)만 씁니다. 레이아웃 · 닫은 탭 다시 열기로 되살아난 props 는 무시합니다.
     if (p.reveal && Date.now() - (p.reveal.at ?? 0) < 60000 && (p.reveal.stable || p.reveal.check)) {

@@ -51,23 +51,37 @@ pub(crate) struct LineProcess {
     stderr: Arc<Mutex<String>>,
     /// `connectProcess` 로 붙은 소켓. 버리면 양쪽을 닫습니다.
     socket: Option<Socket>,
+    /// HERDR 한국어 판: 윈도우에서 프로그램과 그 하위 프로세스가 든 작업 개체입니다. 버리면(핸들이 닫히면) 남은 것이 모두 끝납니다.
+    #[cfg(windows)]
+    job: Option<crate::chat_host::launch::Job>,
 }
 
 impl LineProcess {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn start(command: &str, args: &[String], cwd: Option<String>) -> Result<Self, String> {
         Self::start_env(command, args, cwd, &[])
     }
 
     /// HERDR 한국어 판: start 에 환경 변수를 더합니다(startProcess 의 env 옵션).
+    /// 윈도우: npm 이 깐 claude.cmd · codex.cmd 도 찾고(src/launch.rs), 프로그램을 작업 개체에 넣어 끝낼 때 하위 프로세스까지 끝냅니다.
     pub(crate) fn start_env(command: &str, args: &[String], cwd: Option<String>, env: &[(String, String)]) -> Result<Self, String> {
-        let mut cmd = crate::spawn::detached_command(command);
-        cmd.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
-        cmd.args(args)
-            .current_dir(cwd.map(PathBuf::from).unwrap_or_else(super::home))
+        let mut cmd = crate::spawn::line_command(command, args, env);
+        cmd.current_dir(cwd.map(PathBuf::from).unwrap_or_else(super::home))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // 멈춘 채 띄워 작업 개체에 넣은 뒤 깨웁니다(하위 프로세스도 처음부터 작업 개체 안). 작업 개체를 못 만들면 그냥 띄웁니다.
+        #[cfg(windows)]
+        let job = crate::chat_host::launch::Job::new().ok().inspect(|_| {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW | crate::chat_host::launch::CREATE_SUSPENDED);
+        });
         let mut child = cmd.spawn().map_err(|e| format!("cannot run {command}: {e}"))?;
+        #[cfg(windows)]
+        if let Some(job) = &job {
+            job.adopt(&mut child).map_err(|e| format!("cannot start {command}: {e}"))?;
+        }
         if let Ok(mut live) = LIVE.lock() {
             live.push(child.id());
         }
@@ -100,7 +114,15 @@ impl LineProcess {
             }
         });
 
-        Ok(Self { child: Some(child), input: Some(input), lines, stderr: kept, socket: None })
+        Ok(Self {
+            child: Some(child),
+            input: Some(input),
+            lines,
+            stderr: kept,
+            socket: None,
+            #[cfg(windows)]
+            job,
+        })
     }
 
     /// 유닉스 소켓(윈도우는 uds_windows 의 유닉스 소켓)에 붙어 같은 방식(한 줄씩)으로 주고받습니다. 대화 중계(src/chat_host.rs)에 붙을 때 씁니다.
@@ -109,7 +131,15 @@ impl LineProcess {
         let (Ok(reading), Ok(writing)) = (stream.try_clone(), stream.try_clone()) else {
             return Err(format!("{path}: cannot share the socket"));
         };
-        Ok(Self { child: None, input: Some(writer(writing)), lines: reader(reading), stderr: Arc::default(), socket: Some(stream) })
+        Ok(Self {
+            child: None,
+            input: Some(writer(writing)),
+            lines: reader(reading),
+            stderr: Arc::default(),
+            socket: Some(stream),
+            #[cfg(windows)]
+            job: None,
+        })
     }
 
     /// 한 줄을 씁니다(줄 끝이 없으면 붙임). 이미 끝났으면 false 입니다.
@@ -174,21 +204,30 @@ impl Drop for LineProcess {
             let _ = socket.shutdown(std::net::Shutdown::Both);
         }
         if let Some(child) = self.child.take() {
-            std::thread::spawn(move || stop(child));
+            #[cfg(windows)]
+            let job = self.job.take();
+            #[cfg(not(windows))]
+            let job = ();
+            std::thread::spawn(move || stop(child, job));
         }
     }
 }
 
-/// 입력을 닫은 프로그램이 스스로 끝나기를 기다렸다가, 남아 있으면 세션 그룹째 끝냅니다.
-fn stop(child: Child) {
+#[cfg(windows)]
+type Group = Option<crate::chat_host::launch::Job>;
+#[cfg(not(windows))]
+type Group = ();
+
+/// 입력을 닫은 프로그램이 스스로 끝나기를 기다렸다가, 남아 있으면 세션 그룹(윈도우는 작업 개체)째 끝냅니다.
+fn stop(child: Child, tree: Group) {
     let pid = child.id();
-    end(child);
+    end(child, tree);
     if let Ok(mut live) = LIVE.lock() {
         live.retain(|p| *p != pid);
     }
 }
 
-fn end(mut child: Child) {
+fn end(mut child: Child, tree: Group) {
     let deadline = Instant::now() + GRACE;
     while Instant::now() < deadline {
         if let Ok(Some(_)) = child.try_wait() {
@@ -212,6 +251,13 @@ fn end(mut child: Child) {
         }
         unsafe { libc::kill(group, libc::SIGKILL) };
     }
+    // 윈도우: 작업 개체째 끝내 하위 프로세스(npm 껍데기의 node 등)도 남기지 않습니다.
+    #[cfg(windows)]
+    if let Some(job) = &tree {
+        job.terminate();
+    }
+    #[cfg(not(windows))]
+    let _ = tree;
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -358,5 +404,44 @@ mod tests {
     fn a_missing_program_is_an_error() {
         let error = LineProcess::start("herdr-no-such-program", &[], None).err().unwrap();
         assert!(error.contains("cannot run herdr-no-such-program"), "{error}");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    /// npm 껍데기(.cmd)를 바로 띄우고(껍데기 안의 exe 로 바뀜), 버리면 그 프로그램이 띄운 하위 프로세스까지 끝납니다(작업 개체).
+    #[test]
+    fn an_npm_shim_starts_and_its_children_end_with_it() {
+        let dir = std::env::temp_dir().join(format!("herdr-lp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = std::env::var("SystemRoot").unwrap();
+        std::fs::copy(format!("{root}\\System32\\cmd.exe"), dir.join("real.exe")).unwrap();
+        let sleeper = format!("herdr-lp-sleep-{}.exe", std::process::id());
+        std::fs::copy(format!("{root}\\System32\\PING.EXE"), dir.join(&sleeper)).unwrap();
+        let shim = dir.join("fake.cmd");
+        std::fs::write(&shim, "@echo off\r\n\"%dp0%\\real.exe\"   %*\r\n").unwrap();
+        let running = || {
+            let out = std::process::Command::new("tasklist").args(["/FI", &format!("IMAGENAME eq {sleeper}")]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).to_ascii_lowercase().contains(&sleeper.to_ascii_lowercase())
+        };
+        // cmd 의 echo 는 & 앞 빈칸까지 찍으므로 붙여 씁니다. cmd 는 \" 를 읽지 못해, 경로 대신 cwd(시험 폴더)의 이름만 씁니다.
+        let script = format!("echo started& {sleeper} -n 60 127.0.0.1 > nul");
+        let process = LineProcess::start(&shim.to_string_lossy(), &["/c".into(), script], Some(dir.to_string_lossy().into_owned())).unwrap();
+        assert_eq!(process.lines().recv_blocking().unwrap(), "started");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !running() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(running(), "the child process should be running");
+        drop(process);
+        let deadline = Instant::now() + GRACE + Duration::from_secs(5);
+        while running() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let left = running();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!left, "the child process {sleeper} is still running");
     }
 }

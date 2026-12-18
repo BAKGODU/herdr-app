@@ -1558,7 +1558,9 @@
     "It is open in a tab. Close the tab, then delete it.": "탭에 열린 대화는 지우지 않습니다. 탭을 닫은 뒤 지워 주세요.",
     "Codex did not delete it": "Codex 가 지우지 못했습니다",
     "Codex did not archive it": "Codex 가 보관하지 못했습니다",
-    "Codex did not unarchive it": "Codex 가 보관을 풀지 못했습니다"
+    "Codex did not unarchive it": "Codex 가 보관을 풀지 못했습니다",
+    "Chat tabs don't work while Herdr uses WSL. Run the agent in a terminal tab instead.": "Herdr 가 WSL 을 쓰는 동안은 대화 탭이 동작하지 않습니다. 에이전트는 터미널 탭에서 실행해 주세요.",
+    "the chat relay ended before it opened its socket": "대화 중계가 소켓을 열기 전에 끝났습니다"
   },
   "pieces": {
     "left": "왼쪽",
@@ -1948,6 +1950,8 @@
     "It is open in {}. Close it there, then delete it.": "{}에 열린 대화는 지우지 않습니다. 거기서 닫은 뒤 지워 주세요.",
     "Could not delete: {}": "지우지 못했습니다: {}",
     "Could not change the archive: {}": "보관을 바꾸지 못했습니다: {}",
-    "not a session id: {}": "세션 id 가 아닙니다: {}"
+    "not a session id: {}": "세션 id 가 아닙니다: {}",
+    "the chat socket path is too long ({} bytes): {}": "대화 중계 소켓 경로가 너무 깁니다({}바이트): {}",
+    "the chat relay did not open its socket: {}": "대화 중계가 소켓을 열지 않았습니다: {}"
   }
 }

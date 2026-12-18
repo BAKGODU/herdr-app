@@ -9,9 +9,9 @@ function relay(initial: Record<string, unknown> = {}) {
   const store: Record<string, unknown> = { ...initial };
   let writes = 0;
   const stub = () => { throw new Error("not in this test"); };
-  const api = new Function("hc", "exec", "appHome", "appExecutable", "connectProcess", "shared", "setShared", "window",
+  const api = new Function("hc", "exec", "home", "appHome", "appExecutable", "connectProcess", "writeProcess", "readProcess", "stopProcess", "shared", "setShared", "window",
     `${source}; return { rememberPrefs, sessionPrefs };`)(
-    stub, stub, stub, stub, stub, (k: string) => store[k], (k: string, v: unknown) => { writes++; store[k] = v; }, stub,
+    stub, stub, stub, stub, stub, stub, stub, stub, stub, (k: string) => store[k], (k: string, v: unknown) => { writes++; store[k] = v; }, stub,
   );
   return { ...api, store, writes: () => writes };
 }
