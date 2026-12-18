@@ -116,8 +116,11 @@ export async function claudeElsewhere() {
 // 가장 최근 Codex 상태 DB 입니다(state_5.sqlite 처럼 번호가 붙습니다).
 async function codexDb() {
   const r = await exec("sh", ["-c", 'ls -t "$HOME"/.codex/state_*.sqlite 2>/dev/null | head -n 1'], { timeout: 5000 }).catch(() => null);
-  return r?.stdout.trim() || null;
+  return native(r?.stdout.trim()) || null;
 }
+
+// 윈도우의 Git sh 는 $HOME 아래 경로를 /c/Users/… 로 줍니다. 윈도우 프로그램이 읽는 C:/Users/… 로 바꿉니다.
+const native = path => (window()?.platform === "windows" ? path?.replace(/^\/([a-z])\//i, (_m, d) => `${d.toUpperCase()}:/`) : path);
 
 const quote = s => `'${String(s).replaceAll("'", "''")}'`;
 
@@ -321,7 +324,7 @@ export async function historyFile(kind, folder, id) {
     return null;
   }
   const out = await exec("sh", ["-c", script, "sh", ...args], { timeout: 20000 }).catch(() => null);
-  return out?.stdout.trim() || null;
+  return native(out?.stdout.trim()) || null;
 }
 
 // 받는 에이전트에게 보내는 첫 질문입니다.

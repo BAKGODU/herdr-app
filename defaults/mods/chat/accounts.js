@@ -3,7 +3,7 @@
 // Codex: ~/.codex 하나를 그대로 쓰고 로그인 파일(auth.json)만 바꿔 끼웁니다. 상태 DB(SQLite)를 계정끼리 나누면 기록이 어긋나기 때문입니다.
 //   로그인은 그 계정 폴더를 CODEX_HOME 으로 잠깐 써서 하고, 바꿀 때 지금 auth.json 을 지금 계정 쪽에 되돌려 둔 뒤 새 계정 것을 넣습니다.
 // 기본 계정(null)은 원래 폴더 · 로그인 그대로입니다.
-import { appHome, exec, home, shared, setShared } from "herdr";
+import { appHome, exec, home, shared, setShared, window } from "herdr";
 
 // 추가한 계정: { claude: [{ id }], codex: [{ id }] }. 지금 계정: { claude: id | null, codex: id | null }.
 const SAVED = "chat.accounts.saved";
@@ -61,6 +61,8 @@ export const setAutoSwitch = on => setShared(AUTO, Boolean(on));
 
 // 계정 폴더를 만들고 기본 폴더의 기록 · 설정을 링크합니다. Claude 는 전역 설정 파일(.claude.json)을 복사해 둡니다(로그인하면 그 계정으로 바뀜).
 export async function createAccount(kind) {
+  // 윈도우의 Git sh 는 ln -s 가 링크 대신 복사를 해서, 기록 · 설정을 같이 쓸 수 없습니다.
+  if (window()?.platform === "windows") throw new Error("Adding accounts is not supported on Windows yet");
   const id = `a${Date.now().toString(36)}`;
   const dir = accountDir(kind, id);
   const script = [

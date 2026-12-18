@@ -8,6 +8,9 @@ function Install-HerdrAppFiles($Binary, $Icon, $Destination) {
     try {
         New-Item -ItemType Directory -Path $stage -Force | Out-Null
         Copy-Item -LiteralPath $Binary -Destination "$stage\herdr-app.exe"
+        # The chat tab relay is its own console program, built beside the app.
+        $relay = Join-Path (Split-Path $Binary) "herdr-chat-host.exe"
+        Copy-Item -LiteralPath $relay -Destination "$stage\herdr-chat-host.exe"
         Copy-Item -LiteralPath $Icon -Destination "$stage\herdr-app.svg"
         Copy-Item -LiteralPath "$PSScriptRoot\..\distribution\uninstall.ps1" -Destination $stage
         # Renaming the folder leaves an already running app alive.

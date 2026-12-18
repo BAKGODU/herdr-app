@@ -524,6 +524,7 @@
     "Switch accounts at limits": "한도에 닿으면 다음 계정으로",
     "could not switch the Codex login": "Codex 로그인을 바꾸지 못했습니다",
     "could not make the account folder": "계정 폴더를 만들지 못했습니다",
+    "Adding accounts is not supported on Windows yet": "윈도우에서는 아직 계정 추가를 지원하지 않습니다",
     "Review changes": "변경 사항 검토",
     "Note for this line": "이 줄에 남길 메모",
     "Send to agent": "에이전트에게 보내기",

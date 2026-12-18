@@ -61,7 +61,7 @@ if [[ $os == linux || $os == windows ]]; then
   dir="$work/herdr-app"
   mkdir -p "$dir"
   if [[ $os == windows ]]; then
-    cp "$bin/herdr-app.exe" distribution/uninstall.ps1 "$dir/"
+    cp "$bin/herdr-app.exe" "$bin/herdr-chat-host.exe" distribution/uninstall.ps1 "$dir/"
   else
     cp "$bin/herdr-app" "$dir/"
   fi

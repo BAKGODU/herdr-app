@@ -1135,16 +1135,18 @@ pub(crate) fn run_blocking(command: &str, args: &[String], cwd: Option<String>, 
     use std::io::Read;
     let wsl_host = cfg!(windows) && (command.eq_ignore_ascii_case("wsl.exe") || command.eq_ignore_ascii_case("wsl"));
     // The core may have no `hc` link beside it (a Windows zip has only herdr-core.exe).
-    let program = if command == "hc" { crate::core_bin::path() } else { PathBuf::from(command) };
+    let program = if command == "hc" { crate::core_bin::path() } else { crate::spawn::program(command) };
     let mut cmd = if wsl_host {
         wsl_host_command(args, cwd.as_deref())?
     } else if crate::wsl::active().is_some() {
+        let program = if command == "hc" { program } else { PathBuf::from(command) };
         let mut c = crate::wsl::command(program, cwd.as_deref());
         c.args(args);
         c
     } else {
         let mut c = crate::spawn::detached_command(program);
-        c.args(args).current_dir(cwd.map(PathBuf::from).unwrap_or_else(home));
+        crate::spawn::args(&mut c, command, args);
+        c.current_dir(cwd.map(PathBuf::from).unwrap_or_else(home));
         c
     };
     // Only distro listings use wsl.exe's legacy UTF-16 output. Guest programs

@@ -1,0 +1,4 @@
+# 윈도우의 core.autocrlf=true 로 받아도 LF 를 지킵니다(JS 시험과 앱에 담는 기본 파일이 LF 를 전제함).
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf

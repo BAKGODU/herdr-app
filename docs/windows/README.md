@@ -27,12 +27,15 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
 | hc 로 다른 모델에 맡기기 | herdr-core 있으면 됨 | 실제 에이전트 확인 전 |
 | 턴 기록 · 모델 탭 | 됨(앱 파일 기능) | 12-18 시험 |
 | 순위 파일 · 맡긴 결과 읽기 | 됨(앱 파일 기능) | 12-18 시험 |
-| 대화 목록 불러오기 | 기본 동작만 | sh · sqlite3 를 씀 |
-| 역할 템플릿 쓰기 | 안 됨 | sh 를 씀 |
-| 계정 여러 개 | 중계에서만 | 중계가 env 앞머리를 환경 변수로 바꿈 |
+| 대화 목록 · 이어 열기 · `@` 파일 · 되감기 | Git for Windows 가 있으면 됨 | Git 의 sh 를 씀 |
+| Codex 대화 목록 | sqlite3 가 있어야 함 | |
+| 다른 곳에서 열린 세션 표시 | 안 됨 | msys 의 ps 가 윈도우 프로세스를 못 봄 |
+| 역할 템플릿 쓰기 | 안 됨 | 템플릿 명령이 POSIX 셸 문법 |
+| 계정 여러 개 | 추가 안 됨 | ln -s 가 복사가 됨 |
 
-- **"앱 파일 기능"**: 윈도우에는 sh 가 없어, 셸 대신 앱의 readTextFile · writeTextFile 로 읽고 씁니다.
-  - 코드는 `defaults/mods/chat/turnlog.js` 의 `runShell` 과 그 대체 길입니다.
+- **sh**: `git.exe` 옆이나 기본 설치 위치의 Git sh 를 씁니다(PATH 에 sh 가 없어도 됨, `src/spawn.rs`).
+- **앱 파일 기능**: Git 이 없으면 셸 대신 앱의 readTextFile · writeTextFile 로 읽고 씁니다(`defaults/mods/chat/turnlog.js` 의 `runShell`).
+- **npm 껍데기**: 중계는 `claude.cmd` 를 거치지 않고 안의 `claude.exe` 를 바로 띄웁니다(여러 줄 인자 때문, `src/chat_host.rs`).
 - **중계**: 대화 탭과 중계(`src/chat_host.rs`)는 윈도우의 유닉스 소켓(uds_windows)으로 주고받습니다.
   - 중계를 쓰려면 herdr-core 가 깔려 있어야 합니다.
   - herdr-core 가 없으면 대화 탭이 에이전트를 바로 띄웁니다.

@@ -4,7 +4,7 @@
 // 다른 회사 모델은 등급으로 짝짓지 않고, 그 회사의 설명과 기본 표시로 고르게 합니다.
 // 축 · 등급마다 다음에 맡길 모델은 턴 기록 · 맡긴 결과(turnlog.js)로 고르고, 턴이 끝날 때마다 순위 파일(RANKING_FILE)에 다시 씁니다.
 // 부를 때 쓰는 역할 템플릿(~/.config/herdr-core/templates/<에이전트>-review · -work)도 설치된 에이전트마다 씁니다.
-import { exec, knownAgents, machines, readTextFile, shared, setShared, writeTextFile } from "herdr";
+import { exec, knownAgents, machines, readTextFile, shared, setShared, writeTextFile, window } from "herdr";
 import { claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
 import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG } from "./strengths.js";
 import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_DELEGATIONS, EXPLORE_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, resolveModel, runShell, summarize, tierOf } from "./turnlog.js";
@@ -251,6 +251,8 @@ async function writeRankingFile(auto) {
 
 // 설치된 에이전트마다 검토 · 작업 템플릿을 씁니다. 사람이 고친 템플릿(managed: herdr 줄을 지운 것)은 덮어쓰지 않습니다.
 async function writeTemplates(kinds) {
+  // 템플릿의 명령은 POSIX 셸 문법이라 윈도우에서는 쓰지 않습니다.
+  if (window()?.platform === "windows") return;
   const files = [];
   for (const kind of kinds) {
     const c = COMMANDS[kind];

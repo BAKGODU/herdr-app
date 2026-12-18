@@ -13,8 +13,10 @@ try {
     $destination = Join-Path $tmp "Programs\herdr-app"
     Set-Content -LiteralPath $binary -Value "first build"
     Set-Content -LiteralPath $icon -Value "icon"
+    Set-Content -LiteralPath (Join-Path $tmp "herdr-chat-host.exe") -Value "relay"
     Install-HerdrAppFiles $binary $icon $destination
     Assert ((Get-Content "$destination\herdr-app.exe") -eq "first build") "First install lost the binary"
+    Assert ((Get-Content "$destination\herdr-chat-host.exe") -eq "relay") "First install lost the chat relay"
     Assert ((Get-Content "$destination\herdr-app.svg") -eq "icon") "First install lost the icon"
     Assert (Test-Path "$destination\uninstall.ps1") "First install lost the uninstaller"
 

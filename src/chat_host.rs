@@ -866,8 +866,15 @@ fn agent_command(argv: &[String]) -> Option<Command> {
         }
     }
     let program = rest.first()?;
-    let mut cmd = Command::new(find_program(program));
-    cmd.args(&rest[1..]).envs(envs);
+    let (program, before) = unshim(find_program(program));
+    let mut cmd = Command::new(program);
+    // 그래도 배치 파일이면(모르는 껍데기) 줄바꿈 든 인자는 거부되므로, 빈칸으로 바꿔서라도 띄웁니다.
+    let batch = cfg!(windows) && std::path::Path::new(cmd.get_program()).extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    cmd.args(before);
+    for arg in &rest[1..] {
+        if batch { cmd.arg(arg.replace("\r\n", " ").replace(['\r', '\n'], " ")) } else { cmd.arg(arg) };
+    }
+    cmd.envs(envs);
     Some(cmd)
 }
 
@@ -892,6 +899,42 @@ fn find_program(program: &str) -> std::path::PathBuf {
         }
     }
     path.into()
+}
+
+#[cfg(unix)]
+fn unshim(program: std::path::PathBuf) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
+    (program, Vec::new())
+}
+
+/// 윈도우: npm 이 만든 `.cmd` 껍데기(claude.cmd 등)는 그 안의 실제 프로그램을 바로 띄웁니다.
+/// cmd 를 거치면 줄바꿈이 든 인자(claude 의 --append-system-prompt)를 넘길 수 없습니다.
+#[cfg(windows)]
+fn unshim(program: std::path::PathBuf) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
+    if !program.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd")) {
+        return (program, Vec::new());
+    }
+    let text = std::fs::read_to_string(&program).unwrap_or_default();
+    let (Some(target), Some(dir)) = (shim_target(&text), program.parent()) else { return (program, Vec::new()) };
+    let target = dir.join(target);
+    if !target.is_file() {
+        return (program, Vec::new());
+    }
+    if target.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+        return (target, Vec::new());
+    }
+    let node = dir.join("node.exe");
+    let node = if node.is_file() { node } else { find_program("node") };
+    (node, vec![target])
+}
+
+/// npm 껍데기의 `"%dp0%\…" %*` 줄에서 실행하는 파일(껍데기 폴더 기준)을 꺼냅니다. exe 와 node 스크립트만 봅니다.
+#[cfg(windows)]
+fn shim_target(text: &str) -> Option<&str> {
+    let line = text.lines().rev().find(|line| line.trim_end().ends_with("%*"))?;
+    // npm 은 %dp0%, pnpm 은 %~dp0 로 씁니다.
+    let target = line.split('"').rev().find_map(|part| part.strip_prefix("%dp0%\\").or_else(|| part.strip_prefix("%~dp0\\")))?;
+    let lower = target.to_ascii_lowercase();
+    [".exe", ".js", ".mjs", ".cjs"].iter().any(|ext| lower.ends_with(ext)).then_some(target)
 }
 
 pub fn main(args: &[String]) -> i32 {
@@ -1150,5 +1193,45 @@ mod command_tests {
         assert_eq!(cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>(), ["-p"]);
         let envs: Vec<(String, Option<String>)> = cmd.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
         assert_eq!(envs, [("CLAUDE_CONFIG_DIR".to_owned(), Some("/x/y".to_owned()))]);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod shim_tests {
+    use super::*;
+
+    #[test]
+    fn npm_shims_name_their_real_program() {
+        let exe = "@ECHO off\r\nCALL :find_dp0\r\n\"%dp0%\\node_modules\\a\\bin\\claude.exe\"   %*\r\n";
+        assert_eq!(shim_target(exe), Some("node_modules\\a\\bin\\claude.exe"));
+        let js = "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\node_modules\\c\\codex.js\" %*\r\n";
+        assert_eq!(shim_target(js), Some("node_modules\\c\\codex.js"));
+        assert_eq!(shim_target("  node  \"%~dp0\\..\\c\\cli.js\" %*\r\n"), Some("..\\c\\cli.js"));
+        assert_eq!(shim_target("@echo off\r\nfoo %*\r\n"), None);
+    }
+
+    #[test]
+    fn an_unknown_batch_file_still_starts() {
+        let dir = std::env::temp_dir().join(format!("herdr-batch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("other.cmd");
+        std::fs::write(&file, "@exit /b 0\r\n").unwrap();
+        let status = agent_command(&[file.to_string_lossy().into_owned(), "a\r\nb".into()]).unwrap().status();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(status.unwrap().success());
+    }
+
+    #[test]
+    fn a_multiline_argument_reaches_a_program_behind_a_shim() {
+        let dir = std::env::temp_dir().join(format!("herdr-shim-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = std::env::var("SystemRoot").unwrap();
+        std::fs::copy(format!("{root}\\System32\\cmd.exe"), dir.join("real.exe")).unwrap();
+        let shim = dir.join("fake.cmd");
+        std::fs::write(&shim, "@echo off\r\n\"%dp0%\\real.exe\"   %*\r\n").unwrap();
+        let argv = [shim.to_string_lossy().into_owned(), "/c".into(), "rem".into(), "a\nb".into()];
+        let status = agent_command(&argv).unwrap().status();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(status.unwrap().success());
     }
 }
