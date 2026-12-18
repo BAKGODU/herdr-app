@@ -15,7 +15,7 @@ def node(i, v, x, y, w, h, color, fs=11):
     add(i, v, 'rounded=0;whiteSpace=wrap;html=1;fontFamily=Helvetica;fontSize=%d;fillColor=#FFFFFF;strokeColor=%s;'
         'strokeWidth=1.5;align=left;verticalAlign=middle;spacingLeft=10;fontColor=#232F3E;' % (fs, color), x, y, w, h)
 def grp(i, v, x, y, w, h, fill, stroke):
-    add(i, v, 'rounded=0;whiteSpace=wrap;html=1;fontFamily=Helvetica;fontSize=14;fontStyle=1;verticalAlign=top;'
+    add(i, v, 'rounded=0;whiteSpace=wrap;html=1;fontFamily=Helvetica;fontSize=15;fontStyle=1;verticalAlign=top;'
         'spacingTop=8;fillColor=%s;strokeColor=%s;' % (fill, stroke), x, y, w, h)
 def txt(i, v, x, y, w, h, color='#555555', fs=11):
     add(i, v, 'text;html=1;whiteSpace=wrap;fontFamily=Helvetica;align=left;verticalAlign=top;fontSize=%d;fontColor=%s;' % (fs, color), x, y, w, h)
@@ -27,7 +27,7 @@ def ed(i, s, t, label='', st=''):
 H = 'exitX=1;exitY=0.5;entryX=0;entryY=0.5;'
 APP, CORE, AG, LOG = '#2875E2', '#2E9E4F', '#D97757', '#8C4FFF'
 
-TOP, RH, GAP = 40, 52, 14
+TOP, RH, GAP = 40, 58, 14
 row = lambda n: TOP + 50 + n * (RH + GAP)
 GH = 50 + 4 * (RH + GAP) + 10
 AX, AW = 40, 360
@@ -40,28 +40,28 @@ for n, v in enumerate(['창 · 탭 그룹 · 떼어 낸 창\n끌어 나누기 ·
                        '대화 탭 (mods · JavaScript)\n대화 목록 · 계정 · 되감기 · 대기열 · 사용량',
                        '왼쪽 메뉴\n스페이스 · 파일 · 대화 · 활동 · 모델',
                        '편집기 · 언어 서버(LSP)\n코드 색 · 오류 표시 · 정의 이동']):
-    node('a%d' % n, v, AX + 15, row(n), AW - 30, RH, APP, 10)
+    node('a%d' % n, v, AX + 15, row(n), AW - 30, RH, APP, 12)
 
 # ── 코어 ──
 grp('gB', 'herdr-core (터미널 코어, 명령 hc)', BX, TOP, BW, GH, '#F1FAF4', CORE)
-node('b0', '터미널 세션\n앱을 꺼도 계속 돎', BX + 15, row(0), BW - 30, RH, CORE, 10)
-node('b1', '대화 중계 (chat host)\nhc run 으로 대화마다 터미널 주소', BX + 15, row(1), BW - 30, RH, CORE, 10)
-node('b2', 'hc send · read · wait\n에이전트끼리 글을 넣고 결과를 받음', BX + 15, row(2), BW - 30, RH, CORE, 10)
-txt('bn', '대화를 코어에서 돌려 앱 종료 · 재부팅 뒤에도 같은 대화로 돌아옵니다.', BX + 15, row(3) + 4, BW - 30, 44, '#1E6B36', 10)
+node('b0', '터미널 세션\n앱을 꺼도 계속 돎', BX + 15, row(0), BW - 30, RH, CORE, 12)
+node('b1', '대화 중계 (chat host)\nhc run 으로 대화마다 터미널 주소', BX + 15, row(1), BW - 30, RH, CORE, 12)
+node('b2', 'hc send · read · wait\n에이전트끼리 글을 넣고 결과를 받음', BX + 15, row(2), BW - 30, RH, CORE, 12)
+txt('bn', '대화를 코어에서 돌려<br>앱 종료 · 재부팅 뒤에도 같은 대화로 돌아옵니다.', BX + 15, row(3) + 4, BW - 30, 50, '#1E6B36', 12)
 
 # ── 에이전트 ──
 grp('gC', '코딩 에이전트 CLI', CX, TOP, CW, GH, '#FFF8F3', AG)
-node('c0', 'Claude Code\nclaude -p (stream-json)', CX + 15, row(0), CW - 30, RH, AG, 10)
-node('c1', 'Codex\ncodex app-server', CX + 15, row(1), CW - 30, RH, AG, 10)
-node('c2', 'Gemini CLI\ngemini --acp', CX + 15, row(2), CW - 30, RH, AG, 10)
-txt('cn', '설치 · 로그인된 다른 회사 모델을 하위 에이전트로 부릅니다.', CX + 15, row(3) + 4, CW - 30, 44, '#8A4B2E', 10)
+node('c0', 'Claude Code\nclaude -p (stream-json)', CX + 15, row(0), CW - 30, RH, AG, 12)
+node('c1', 'Codex\ncodex app-server', CX + 15, row(1), CW - 30, RH, AG, 12)
+node('c2', 'Gemini CLI\ngemini --acp', CX + 15, row(2), CW - 30, RH, AG, 12)
+txt('cn', '설치 · 로그인된 다른 회사 모델을 하위 에이전트로 부릅니다.', CX + 15, row(3) + 4, CW - 30, 50, '#8A4B2E', 12)
 
 # ── 기록 · 모델 고르기 ──
 LY = TOP + GH + 40
 grp('gD', '기록 및 모델 고르기', AX, LY, CX + CW - AX, 110, '#F7F3FF', LOG)
-node('d0', '턴 기록 · 맡긴 결과\ndelegations.log', AX + 15, LY + 45, 300, RH, LOG, 10)
-node('d1', '모델 순위 (축 · 등급별)\n공식 자료 · 독립 벤치마크 · 실측', AX + 360, LY + 45, 330, RH, LOG, 10)
-node('d2', '맡길 모델 고르기\n같은 등급이면 주간 사용량이 더 남은 회사', AX + 750, LY + 45, CX + CW - AX - 765, RH, LOG, 10)
+node('d0', '턴 기록 · 맡긴 결과\ndelegations.log', AX + 15, LY + 45, 300, RH, LOG, 12)
+node('d1', '모델 순위 (축 · 등급별)\n공식 자료 · 독립 벤치마크 · 실측', AX + 360, LY + 45, 330, RH, LOG, 12)
+node('d2', '맡길 모델 고르기\n같은 등급이면 주간 사용량이 더 남은 회사', AX + 750, LY + 45, CX + CW - AX - 765, RH, LOG, 12)
 
 ed('f1', 'gA', 'gB', '소켓', H)
 ed('f2', 'b1', 'gC', '표준 입출력 JSON', 'exitX=1;exitY=0.5;entryX=0;entryY=%.4f;' % ((row(1) + RH / 2 - TOP) / GH))
