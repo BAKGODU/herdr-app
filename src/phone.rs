@@ -95,6 +95,8 @@ struct Chat {
     /// 대화 탭의 창 id(shared.json 의 chat.relays 키)와 에이전트 세션 id 입니다.
     pane: String,
     session: Option<String>,
+    /// HERDR 한국어 판: 그 중계가 알아듣는 터미널 명령(allow · answer 등)입니다. 옛 중계는 비어 있어, 허용 · 답을 글로 넘기지 않게 막습니다.
+    caps: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -669,9 +671,11 @@ fn handle(stream: TcpStream, shared: Arc<Shared>) {
     let local = shared.tls.as_ref().and_then(|t| t.names.first()).map(|n| format!("{n}:{port}"));
     let info = json!({ "https": ca.is_some(), "ca": ca.map(|c| c.fingerprint()), "local": local }).to_string();
     let ca_der = ca.map(|c| c.der()).unwrap_or_default();
+    // HERDR 한국어 판: 화면은 지금 화면 언어로 옮겨 줍니다(page_for).
+    let page = if matches!(head.path.as_str(), "/" | "/index.html") { page_for(&crate::i18n::language()) } else { String::new() };
     let mut extra = String::new();
     let (status, kind, body): (&str, &str, &[u8]) = match (head.method.as_str(), head.path.as_str()) {
-        ("GET", "/" | "/index.html") => ("200 OK", "text/html; charset=utf-8", PAGE.as_bytes()),
+        ("GET", "/" | "/index.html") => ("200 OK", "text/html; charset=utf-8", page.as_bytes()),
         ("GET", "/nacl.js") => ("200 OK", "text/javascript; charset=utf-8", NACL.as_bytes()),
         ("GET", "/jsqr.js") => ("200 OK", "text/javascript; charset=utf-8", JSQR.as_bytes()),
         ("GET", "/icon.png" | "/apple-touch-icon.png") => ("200 OK", "image/png", ICON),
@@ -1153,6 +1157,79 @@ fn parse_time(text: Option<&str>) -> u64 {
 }
 
 /// 도구 입력을 한 줄로 줄입니다(설명 → 명령 → 파일 → 찾는 글 → 주소 순).
+/// HERDR 한국어 판: 화면(page.html)에서 번역할 영어 원문입니다. 스크립트의 `T("…")` 글과, <script> · <style> · 주석 밖 HTML 의 글 · placeholder · title · aria-label 입니다.
+/// scripts/i18n/extract.py 의 page_strings 와 같은 규칙이라, 사전 점검(scripts/i18n/check.py)이 이 글들의 번역이 있는지 봅니다.
+fn page_strings(page: &str) -> Vec<String> {
+    let unescape = |t: &str| t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
+    let mut out = Vec::new();
+    for c in regex::Regex::new(r#"\bT\("((?:[^"\\]|\\.)*)""#).unwrap().captures_iter(page) {
+        if let Ok(s) = serde_json::from_str::<String>(&format!("\"{}\"", &c[1])) {
+            out.push(s);
+        }
+    }
+    let markup = regex::Regex::new(r"(?s)<script\b.*?</script>|<style\b.*?</style>|<!--.*?-->").unwrap().replace_all(page, "");
+    for c in regex::Regex::new(r">([^<>]+)<").unwrap().captures_iter(&markup) {
+        let t = c[1].trim();
+        if t.chars().any(char::is_alphabetic) {
+            out.push(unescape(t));
+        }
+    }
+    for c in regex::Regex::new(r#"\b(?:placeholder|title|aria-label)="([^"]*)""#).unwrap().captures_iter(&markup) {
+        if c[1].chars().any(char::is_alphabetic) {
+            out.push(unescape(&c[1]));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// HERDR 한국어 판: 이 화면 언어로 옮긴 화면입니다. 원문 → 번역(같으면 뺌)을 TR 자리에 넣고, html 의 lang 을 그 언어로 둡니다. 언어마다 한 번 만들어 둡니다.
+fn page_for(lang: &str) -> String {
+    static CACHE: Mutex<Option<(String, String)>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, page)) = cache.as_ref().filter(|(l, _)| l == lang) {
+        return page.clone();
+    }
+    let tr: serde_json::Map<String, Value> = page_strings(PAGE)
+        .into_iter()
+        .filter_map(|s| {
+            let t = crate::i18n::translate(&s)?;
+            (t != s).then(|| (s, Value::String(t)))
+        })
+        .collect();
+    // 글 안의 "</" 가 스크립트를 닫지 않게 합니다.
+    let tr = Value::Object(tr).to_string().replace("</", "<\\/");
+    let code: String = lang.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
+    let page = PAGE.replacen("/*TR*/{}", &tr, 1).replacen(r#"<html lang="en">"#, &format!(r#"<html lang="{code}">"#), 1);
+    *cache = Some((lang.to_owned(), page.clone()));
+    page
+}
+
+/// HERDR 한국어 판: 질문 도구 입력에서 화면에 그릴 것만 뽑습니다(질문 · 머리 · 여럿 고르기 · 고를 것의 이름 · 설명). 질문은 4개, 고를 것은 질문마다 8개까지입니다.
+fn question_form(input: &Value) -> Value {
+    let text = |v: &Value, max: usize| v.as_str().map(|s| s.chars().take(max).collect::<String>()).unwrap_or_default();
+    let questions: Vec<Value> = input["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(4)
+        .filter(|q| q["question"].is_string())
+        .map(|q| {
+            let options: Vec<Value> = q["options"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(8)
+                .filter(|o| o["label"].is_string())
+                .map(|o| json!({ "label": text(&o["label"], 200), "description": text(&o["description"], 400) }))
+                .collect();
+            json!({ "question": text(&q["question"], 1000), "header": text(&q["header"], 40), "multi": q["multiSelect"] == true, "options": options })
+        })
+        .collect();
+    Value::Array(questions)
+}
+
 fn tool_summary(input: &Value) -> String {
     let pick = ["description", "command", "file_path", "notebook_path", "pattern", "path", "url", "query", "prompt", "skill", "subagent_type"]
         .iter()
@@ -1185,6 +1262,12 @@ fn claude_events(v: &Value) -> Vec<Value> {
     let at = parse_time(v["timestamp"].as_str());
     let content = &v["message"]["content"];
     match v["type"].as_str() {
+        // HERDR 한국어 판: 일하는 중에 보낸 글(폰 · hc send · 대화 탭 대기열)은 user 줄이 아니라 queued_command 첨부로 남습니다. 사용자 글로 보입니다.
+        Some("attachment") if v["attachment"]["type"] == "queued_command" => {
+            let text = clean_user(v["attachment"]["prompt"].as_str().unwrap_or(""));
+            let at = parse_time(v["attachment"]["timestamp"].as_str().or(v["timestamp"].as_str()));
+            if text.is_empty() { Vec::new() } else { vec![json!({ "k": "user", "t": text, "at": at })] }
+        }
         Some("user") => {
             let text = match content {
                 Value::String(s) => s.clone(),
@@ -1208,7 +1291,12 @@ fn claude_events(v: &Value) -> Vec<Value> {
                     let name = c["name"].as_str().unwrap_or("");
                     // 하위 에이전트(Agent 도구)는 고른 모델을 붙입니다(PC 대화 탭의 하위 에이전트 줄과 같음).
                     let model = c["input"]["model"].as_str().filter(|_| matches!(name, "Agent" | "Task")).map(|m| format!(" · {m}")).unwrap_or_default();
-                    Some(json!({ "k": "tool", "t": format!("{name} {}{model}", tool_summary(&c["input"])).trim(), "at": at }))
+                    let mut e = json!({ "k": "tool", "t": format!("{name} {}{model}", tool_summary(&c["input"])).trim(), "at": at });
+                    // HERDR 한국어 판: 질문 도구(AskUserQuestion)는 질문 · 고를 것을 같이 넘겨, 화면이 질문 양식으로 답하게 합니다.
+                    if name == "AskUserQuestion" {
+                        e["q"] = question_form(&c["input"]);
+                    }
+                    Some(e)
                 }
                 _ => None,
             })
@@ -1267,13 +1355,13 @@ fn codex_events(v: &Value) -> Vec<Value> {
                 Value::String(s) => s.clone(),
                 _ => args["cmd"].as_str().unwrap_or("").to_owned(),
             };
-            let text = if command.is_empty() { format!("{} {}", p["name"].as_str().unwrap_or(""), tool_summary(&args)) } else { format!("명령 {}", command.lines().next().unwrap_or("")) };
+            let text = if command.is_empty() { format!("{} {}", p["name"].as_str().unwrap_or(""), tool_summary(&args)) } else { crate::i18n::trf("Command {}", &[&command.lines().next().unwrap_or("")]) };
             vec![json!({ "k": "tool", "t": text.trim(), "at": at })]
         }
         Some("custom_tool_call") => {
             let input = p["input"].as_str().unwrap_or("");
             let files: Vec<&str> = input.lines().filter_map(|l| l.strip_prefix("*** Update File: ").or_else(|| l.strip_prefix("*** Add File: ")).or_else(|| l.strip_prefix("*** Delete File: "))).collect();
-            let text = if files.is_empty() { p["name"].as_str().unwrap_or("").to_owned() } else { format!("파일 수정 {}", files.join(", ")) };
+            let text = if files.is_empty() { p["name"].as_str().unwrap_or("").to_owned() } else { crate::i18n::trf("Edit files {}", &[&files.join(", ")]) };
             vec![json!({ "k": "tool", "t": text, "at": at })]
         }
         _ => Vec::new(),
@@ -1396,7 +1484,7 @@ fn authenticate(ws: &mut Ws, shared: &Shared, challenge: &[u8; 32]) -> Option<(C
             return None;
         }
         *pairing = None;
-        let name: String = body["name"].as_str().unwrap_or("폰").chars().filter(|c| !c.is_control()).take(40).collect();
+        let name: String = body["name"].as_str().map(str::to_owned).unwrap_or_else(|| crate::i18n::tr("Phone")).chars().filter(|c| !c.is_control()).take(40).collect();
         let d = Device { key: key.clone(), name, paired: now, seen: now, push: None };
         devices.push(d.clone());
         d
@@ -1410,7 +1498,7 @@ fn authenticate(ws: &mut Ws, shared: &Shared, challenge: &[u8; 32]) -> Option<(C
 fn set_push(shared: &Shared, key: &str, sub: &Value) -> Value {
     let error = |m: &str| json!({ "op": "error", "of": "push", "message": m });
     if shared.vapid.is_none() {
-        return error("이 컴퓨터에서 https 를 켜야 알림을 받을 수 있습니다.");
+        return error(&crate::i18n::tr("Turn on https on this computer to get notifications."));
     }
     let parsed = if sub.is_null() {
         None
@@ -1421,12 +1509,12 @@ fn set_push(shared: &Shared, key: &str, sub: &Value) -> Value {
             auth: sub["keys"]["auth"].as_str().unwrap_or("").to_owned(),
         };
         if !push::sub_ok(&s) {
-            return error("알림 구독 값이 맞지 않습니다.");
+            return error(&crate::i18n::tr("The notification subscription is not valid."));
         }
         Some(s)
     };
-    let Ok(mut devices) = shared.devices.lock() else { return error("잠금 실패") };
-    let Some(d) = devices.iter_mut().find(|d| d.key == key) else { return error("짝 맺은 기기가 아닙니다.") };
+    let Ok(mut devices) = shared.devices.lock() else { return error(&crate::i18n::tr("Could not lock the device list.")) };
+    let Some(d) = devices.iter_mut().find(|d| d.key == key) else { return error(&crate::i18n::tr("This device is not paired.")) };
     d.push = parsed;
     let on = d.push.is_some();
     drop(devices);
@@ -1447,16 +1535,16 @@ fn drop_push(shared: &Shared, key: &str, endpoint: &str) {
 fn push_test(shared: &Shared, key: &str) -> Value {
     let sub = shared.devices.lock().ok().and_then(|d| d.iter().find(|x| x.key == key).and_then(|x| x.push.clone()));
     let (Some(sub), Some(vapid)) = (sub, shared.vapid.as_deref()) else {
-        return json!({ "op": "error", "of": "push-test", "message": "이 기기는 알림을 켜지 않았습니다." });
+        return json!({ "op": "error", "of": "push-test", "message": crate::i18n::tr("Notifications are not on for this device.") });
     };
-    let payload = json!({ "title": "Herdr", "body": "알림이 이 기기로 옵니다.", "tag": "herdr-test" }).to_string();
+    let payload = json!({ "title": "Herdr", "body": crate::i18n::tr("Notifications come to this device."), "tag": "herdr-test" }).to_string();
     match (shared.send_push)(&sub, vapid, &payload) {
         push::Sent::Ok => json!({ "op": "done", "of": "push-test" }),
         push::Sent::Gone => {
             drop_push(shared, key, &sub.endpoint);
-            json!({ "op": "error", "of": "push-test", "message": "구독이 끝났습니다. 알림을 다시 켜 주세요." })
+            json!({ "op": "error", "of": "push-test", "message": crate::i18n::tr("The subscription ended. Turn notifications on again.") })
         }
-        push::Sent::Failed(e) => json!({ "op": "error", "of": "push-test", "message": format!("보내지 못했습니다: {e}") }),
+        push::Sent::Failed(e) => json!({ "op": "error", "of": "push-test", "message": crate::i18n::trf("Could not send: {}", &[&e]) }),
     }
 }
 
@@ -1485,7 +1573,7 @@ fn notify(shared: &Shared, changes: &[(String, String, bool)]) {
     let targets: Vec<(String, push::PushSub)> =
         shared.devices.lock().map(|d| d.iter().filter(|x| !visible.contains_key(&x.key)).filter_map(|x| Some((x.key.clone(), x.push.clone()?))).collect()).unwrap_or_default();
     for (t, title, blocked) in changes {
-        let payload = json!({ "title": title, "body": if *blocked { "입력을 기다립니다" } else { "작업을 마쳤습니다" }, "t": t, "tag": t }).to_string();
+        let payload = json!({ "title": title, "body": if *blocked { crate::i18n::tr("Waiting for your input") } else { crate::i18n::tr("Finished the work") }, "t": t, "tag": t }).to_string();
         for (key, sub) in &targets {
             // https 를 껐거나(서버 멈춤) 그사이 기기를 지웠으면 보내지 않습니다.
             if shared.stop.load(Ordering::Relaxed) || !shared.devices.lock().is_ok_and(|d| d.iter().any(|x| &x.key == key && x.push.as_ref() == Some(sub))) {
@@ -1550,8 +1638,8 @@ fn act(shared: &Shared, request: &Value, state: &mut State) -> Option<Value> {
         Err(e) => json!({ "op": "error", "of": op, "message": e }),
     };
     // 터미널을 고르는 요청인데 주소가 맞지 않으면 조용히 버리지 않고 알립니다.
-    if matches!(op, "send" | "keys" | "stop" | "approve" | "file-end" | "set") && target.is_none() {
-        return Some(json!({ "op": "error", "of": op, "id": request["id"], "message": "이 터미널 주소는 쓸 수 없습니다." }));
+    if matches!(op, "send" | "keys" | "stop" | "approve" | "answer" | "file-end" | "set") && target.is_none() {
+        return Some(json!({ "op": "error", "of": op, "id": request["id"], "message": crate::i18n::tr("This terminal address can't be used.") }));
     }
     // hc 는 `--` 뒤를 옵션으로 읽지 않습니다(`-` 로 시작하는 글 · `-h` 를 그대로 보냄).
     match op {
@@ -1608,13 +1696,34 @@ fn act(shared: &Shared, request: &Value, state: &mut State) -> Option<Value> {
         "approve" => {
             let t = target?;
             // 허용 · 거부는 대화 탭 중계만 알아듣습니다. 다른 터미널(화면 속 에이전트)에 치면 엉뚱한 답이 되므로 키로 답하게 합니다.
-            let chat = terminals(shared).is_some_and(|items| items.iter().any(|i| i.t == t && i.chat.is_some()));
-            if !chat {
-                return Some(json!({ "op": "error", "of": op, "message": "대화 탭만 허용 · 거부를 받습니다. 키 단추로 답해 주세요." }));
+            let Some(chat) = terminals(shared).and_then(|items| items.into_iter().find(|i| i.t == t)?.chat) else {
+                return Some(json!({ "op": "error", "of": op, "message": crate::i18n::tr("Only chat tabs take allow · deny. Answer with the key buttons.") }));
+            };
+            // 옛 중계(이 기능 전에 띄운 대화)는 /allow 를 글로 넘겨 대화에 들어가므로 보내지 않습니다.
+            if !chat.caps.iter().any(|c| c == "allow") {
+                return Some(json!({ "op": "error", "of": op, "message": crate::i18n::tr("This chat was started before phone approvals. Answer on the computer, or reopen the chat.") }));
             }
-            let word = if request["allow"] == true { "/허용" } else { "/거부" };
+            let word = if request["allow"] == true { "/allow" } else { "/deny" };
             // 승인을 기다리는 터미널은 blocked 라 hc send 가 --force 없이는 넣지 않습니다. 글 보내기는 막힌 채로 둡니다(승인 대기 중 글은 거부).
             Some(done((shared.hc)(&["send", "--force", "--", &t, word])))
+        }
+        // HERDR 한국어 판: 질문 양식의 답입니다. 대화 탭 중계에 `/답 <JSON>` 으로 보냅니다(answers 가 null 이면 넘기기).
+        "answer" => {
+            let t = target?;
+            let Some(chat) = terminals(shared).and_then(|items| items.into_iter().find(|i| i.t == t)?.chat) else {
+                return Some(json!({ "op": "error", "of": op, "message": crate::i18n::tr("Only chat tabs take answers to questions.") }));
+            };
+            if !chat.caps.iter().any(|c| c == "answer") {
+                return Some(json!({ "op": "error", "of": op, "message": crate::i18n::tr("This chat was started before phone answers. Answer on the computer, or reopen the chat.") }));
+            }
+            let answers = &request["answers"];
+            let ok = answers.is_null()
+                || answers.as_object().is_some_and(|m| !m.is_empty() && m.len() <= 4 && m.iter().all(|(k, v)| k.chars().count() <= 1000 && v.as_str().is_some_and(|a| a.chars().count() <= 2000)));
+            if !ok {
+                return Some(json!({ "op": "error", "of": op, "message": crate::i18n::tr("The answer is not in the right form.") }));
+            }
+            let word = format!("/answer {answers}");
+            Some(done((shared.hc)(&["send", "--force", "--", &t, &word])))
         }
         "file-begin" | "file-part" | "file-end" => Some(upload(shared, request, state, op, target)),
         "older" => {
@@ -1627,6 +1736,7 @@ fn act(shared: &Shared, request: &Value, state: &mut State) -> Option<Value> {
         "models" => Some(models(shared)),
         "resume" => Some(resume_chat(shared, request)),
         "set" => Some(set_remote(shared, request, target)),
+        "chat-action" => Some(chat_action(shared, request)),
         "folders" => Some(folders(shared)),
         "new" => Some(new_chat(shared, request)),
         _ => None,
@@ -1644,7 +1754,7 @@ fn folders(shared: &Shared) -> Value {
     }
     let home = crate::mods::home().to_string_lossy().into_owned();
     if seen.insert(home.clone()) {
-        list.push(json!({ "path": home, "name": "홈" }));
+        list.push(json!({ "path": home, "name": crate::i18n::tr("Home") }));
     }
     let roster = std::fs::read_to_string(crate::mods::app_dir().join("shared.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
     let mut agents: Vec<String> = roster
@@ -1669,11 +1779,11 @@ fn new_chat(shared: &Shared, request: &Value) -> Value {
         "claude" => "Claude",
         "codex" => "Codex",
         "gemini" => "Gemini",
-        _ => return fail("에이전트를 고르세요."),
+        _ => return fail(&crate::i18n::tr("Choose an agent.")),
     };
     let folder = request["folder"].as_str().unwrap_or("").trim().to_owned();
     if !std::path::Path::new(&folder).is_absolute() || !std::path::Path::new(&folder).is_dir() {
-        return fail("이 컴퓨터에 있는 폴더를 고르세요.");
+        return fail(&crate::i18n::tr("Choose a folder on this computer."));
     }
     let task: String = request["task"].as_str().unwrap_or("").chars().take(20_000).collect();
     let mut props = json!({ "agent": agent, "folder": folder });
@@ -1683,7 +1793,7 @@ fn new_chat(shared: &Shared, request: &Value) -> Value {
     let args = json!({ "mod": "chat", "name": name, "group": false, "props": props }).to_string();
     match (shared.open_tab)(&args) {
         Ok(()) => json!({ "op": "done", "of": "new" }),
-        Err(e) => fail(&format!("새 대화를 열지 못했습니다: {e}")),
+        Err(e) => fail(&crate::i18n::trf("Could not open a new chat: {}", &[&e])),
     }
 }
 
@@ -1693,20 +1803,20 @@ fn upload(shared: &Shared, request: &Value, state: &mut State, op: &str, target:
     let id = request["id"].as_str().unwrap_or("").to_owned();
     let fail = |message: &str| json!({ "op": "error", "of": "file", "id": id, "message": message });
     if id.is_empty() || id.len() > 40 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return fail("첨부 id 가 맞지 않습니다.");
+        return fail(&crate::i18n::tr("The attachment id is not valid."));
     }
     match op {
         "file-begin" => {
             let size = request["size"].as_u64().unwrap_or(u64::MAX);
             if size == 0 || size > MAX_UPLOAD {
-                return fail("첨부는 25MB 까지 보낼 수 있습니다.");
+                return fail(&crate::i18n::tr("Attachments can be up to 25 MB."));
             }
             if state.uploads.len() >= MAX_UPLOADS || state.uploads.contains_key(&id) {
-                return fail("첨부를 한 번에 너무 많이 보내고 있습니다.");
+                return fail(&crate::i18n::tr("Too many attachments are being sent at once."));
             }
             let name = safe_name(request["name"].as_str().unwrap_or(""));
             if std::fs::create_dir_all(&shared.uploads).is_err() {
-                return fail("첨부를 받을 폴더를 만들지 못했습니다.");
+                return fail(&crate::i18n::tr("Could not make the folder for attachments."));
             }
             #[cfg(unix)]
             {
@@ -1726,33 +1836,33 @@ fn upload(shared: &Shared, request: &Value, state: &mut State, op: &str, target:
                     state.uploads.insert(id.clone(), Upload { file, path, name, size, got: 0 });
                     json!({ "op": "file-ok", "id": id })
                 }
-                Err(e) => fail(&format!("첨부를 받을 파일을 만들지 못했습니다: {e}")),
+                Err(e) => fail(&crate::i18n::trf("Could not make the file for the attachment: {}", &[&e])),
             }
         }
         "file-part" => {
-            let Some(up) = state.uploads.get_mut(&id) else { return fail("받는 중인 첨부가 아닙니다.") };
-            let Some(data) = request["data"].as_str().and_then(|d| b64().decode(d).ok()) else { return fail("첨부 조각을 읽지 못했습니다.") };
+            let Some(up) = state.uploads.get_mut(&id) else { return fail(&crate::i18n::tr("This attachment is not being received.")) };
+            let Some(data) = request["data"].as_str().and_then(|d| b64().decode(d).ok()) else { return fail(&crate::i18n::tr("Could not read the attachment part.")) };
             if up.got + data.len() as u64 > up.size || up.file.write_all(&data).is_err() {
                 let up = state.uploads.remove(&id).map(|u| u.path);
                 if let Some(path) = up {
                     let _ = std::fs::remove_file(path);
                 }
-                return fail("첨부를 받다가 크기가 맞지 않거나 쓰지 못했습니다.");
+                return fail(&crate::i18n::tr("The attachment size did not match, or it could not be written."));
             }
             up.got += data.len() as u64;
             json!({ "op": "file-ack", "id": id, "got": up.got })
         }
         _ => {
-            let Some(up) = state.uploads.remove(&id) else { return fail("받는 중인 첨부가 아닙니다.") };
+            let Some(up) = state.uploads.remove(&id) else { return fail(&crate::i18n::tr("This attachment is not being received.")) };
             let Upload { file, path, name, size, got } = up;
             drop(file);
             let result = if got != size {
-                Err("첨부를 다 받지 못했습니다.".to_owned())
+                Err(crate::i18n::tr("The attachment did not arrive in full."))
             } else {
                 let t = target.unwrap_or_default();
                 let path_text = path.to_string_lossy().into_owned();
                 (shared.hc)(&["put", "--json", "--", &t, &path_text]).and_then(|out| {
-                    serde_json::from_str::<Value>(out.trim()).ok().and_then(|v| v["path"].as_str().map(str::to_owned)).ok_or_else(|| "hc put 이 놓은 경로를 알려 주지 않았습니다.".to_owned())
+                    serde_json::from_str::<Value>(out.trim()).ok().and_then(|v| v["path"].as_str().map(str::to_owned)).ok_or_else(|| crate::i18n::tr("hc put did not say where it put the file."))
                 })
             };
             let _ = std::fs::remove_file(&path);
@@ -1990,15 +2100,15 @@ fn models(shared: &Shared) -> Value {
 /// 지난 대화를 PC 에 대화 탭으로 이어 엽니다(tab.new 의 props.resume). 글(task)이 있으면 열자마자 보냅니다.
 fn resume_chat(shared: &Shared, request: &Value) -> Value {
     let fail = |message: &str| json!({ "op": "error", "of": "resume", "message": message });
-    let (Some(agent), Some(id)) = (request["agent"].as_str(), request["id"].as_str()) else { return fail("이어 열 대화를 고르세요.") };
+    let (Some(agent), Some(id)) = (request["agent"].as_str(), request["id"].as_str()) else { return fail(&crate::i18n::tr("Choose a chat to continue.")) };
     let name = match agent {
         "claude" => "Claude",
         "codex" => "Codex",
         "gemini" => "Gemini",
-        _ => return fail("에이전트를 알 수 없습니다."),
+        _ => return fail(&crate::i18n::tr("Unknown agent.")),
     };
     if id.len() < 8 || id.len() > 100 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return fail("대화 id 가 맞지 않습니다.");
+        return fail(&crate::i18n::tr("The chat id is not valid."));
     }
     let folder = request["folder"].as_str().map(str::to_owned).or_else(|| session_source(agent, id).as_ref().and_then(session_cwd));
     let mut props = json!({ "agent": agent, "resume": id });
@@ -2015,21 +2125,47 @@ fn resume_chat(shared: &Shared, request: &Value) -> Value {
     let args = json!({ "mod": "chat", "name": request["title"].as_str().unwrap_or(name), "group": false, "props": props }).to_string();
     match (shared.open_tab)(&args) {
         Ok(()) => json!({ "op": "done", "of": "resume", "id": id }),
-        Err(e) => fail(&format!("대화를 열지 못했습니다: {e}")),
+        Err(e) => fail(&crate::i18n::trf("Could not open the chat: {}", &[&e])),
     }
 }
 
 /// 폰에서 바꾼 대화 탭 설정(모델 · 추론 수준 · 권한 모드)을 그 대화 탭에 넘깁니다. 대화 탭이 1초마다 remote.json 을 읽어 적용합니다(defaults/mods/chat/main.js 의 applyRemote).
 fn set_remote(shared: &Shared, request: &Value, target: Option<String>) -> Value {
     let fail = |message: &str| json!({ "op": "error", "of": "set", "message": message });
-    let Some(pane) = target.and_then(|t| terminals(shared)?.into_iter().find(|i| i.t == t)?.chat).map(|c| c.pane) else { return fail("대화 탭만 바꿀 수 있습니다.") };
+    let Some(pane) = target.and_then(|t| terminals(shared)?.into_iter().find(|i| i.t == t)?.chat).map(|c| c.pane) else { return fail(&crate::i18n::tr("Only chat tabs can be changed.")) };
     let pick = |k: &str| request[k].as_str().filter(|v| v.len() <= 100).map(str::to_owned);
     // 대기열 동작: { action: add · edit · steer · drop · all · resume, id(대화 탭의 대기열 글 id), text(add · edit) }.
     let queue = request["queue"]["action"].as_str().filter(|a| matches!(*a, "add" | "edit" | "steer" | "drop" | "all" | "resume")).map(|a| {
         let text: Option<String> = request["queue"]["text"].as_str().map(|t| t.chars().take(20_000).collect());
         json!({ "action": a, "id": request["queue"]["id"].as_u64(), "text": text })
     });
-    // 요청은 목록으로 쌓습니다(대화 탭이 1초마다 읽음). 연달아 누른 동작이 서로 덮어쓰지 않게, 60초 안의 것 50개까지 둡니다.
+    match push_remote(shared, json!({ "pane": pane, "model": pick("model"), "effort": pick("effort"), "mode": pick("mode"), "stopTask": pick("stopTask"), "queue": queue })) {
+        Ok(()) => json!({ "op": "done", "of": "set", "queue": queue.as_ref().map(|q| q["action"].clone()) }),
+        Err(e) => fail(&crate::i18n::trf("Could not change it: {}", &[&e])),
+    }
+}
+
+/// HERDR 한국어 판: 브라우저로 보기의 대화 목록 동작입니다(이름 바꾸기 · 보관 · 보관 풀기 · 지우기). PC 의 대화 목록(defaults/mods/chat/panel.js 의 applyListRequests)이
+/// remote.json 의 list 요청을 읽어 목록 메뉴와 같은 함수로 처리합니다. 지우기도 메뉴처럼 탭 · VS Code · 터미널에 열린 대화는 지우지 않습니다.
+fn chat_action(shared: &Shared, request: &Value) -> Value {
+    let fail = |message: &str| json!({ "op": "error", "of": "chat-action", "message": message });
+    let action = request["action"].as_str().filter(|a| matches!(*a, "rename" | "archive" | "unarchive" | "delete"));
+    let kind = request["kind"].as_str().filter(|k| matches!(*k, "claude" | "codex"));
+    let id = request["id"].as_str().filter(|i| !i.is_empty() && i.len() <= 100 && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+    let name: Option<String> = request["name"].as_str().map(|n| n.trim().chars().take(200).collect());
+    let (Some(action), Some(kind), Some(id)) = (action, kind, id) else { return fail(&crate::i18n::tr("Choose a chat to change.")) };
+    if action == "rename" && name.as_deref().is_none_or(str::is_empty) {
+        return fail(&crate::i18n::tr("Write a new name."));
+    }
+    let folder = shared_values(shared)["chat.index"]["folder"].clone();
+    match push_remote(shared, json!({ "pane": null, "list": { "action": action, "kind": kind, "id": id, "name": name, "folder": folder } })) {
+        Ok(()) => json!({ "op": "done", "of": "chat-action", "action": action }),
+        Err(e) => fail(&crate::i18n::trf("Could not change it: {}", &[&e])),
+    }
+}
+
+/// 폰 요청 하나를 remote.json 에 쌓습니다. 연달아 누른 동작이 서로 덮어쓰지 않게, 60초 안의 것 50개까지 둡니다(대화 탭 · 대화 목록이 1초마다 읽음).
+fn push_remote(shared: &Shared, mut entry: Value) -> std::io::Result<()> {
     static WRITE: Mutex<()> = Mutex::new(());
     let _guard = WRITE.lock();
     let now = now_ms();
@@ -2042,17 +2178,16 @@ fn set_remote(shared: &Shared, request: &Value, target: Option<String>) -> Value
         .filter(|r| now.saturating_sub(r["at"].as_u64().unwrap_or(0)) < 60_000)
         .collect();
     let seq = list.iter().filter_map(|r| r["seq"].as_u64()).max().map_or(now, |last| last.max(now - 1) + 1);
-    list.push(json!({ "seq": seq, "at": now, "pane": pane, "model": pick("model"), "effort": pick("effort"), "mode": pick("mode"), "stopTask": pick("stopTask"), "queue": queue }));
+    entry["seq"] = json!(seq);
+    entry["at"] = json!(now);
+    list.push(entry);
     let skip = list.len().saturating_sub(50);
     let body = json!({ "requests": list.split_off(skip) });
     if let Some(dir) = shared.remote_file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     let tmp = shared.remote_file.with_extension("json.tmp");
-    match std::fs::write(&tmp, body.to_string()).and_then(|()| std::fs::rename(&tmp, &shared.remote_file)) {
-        Ok(()) => json!({ "op": "done", "of": "set", "queue": queue.as_ref().map(|q| q["action"].clone()) }),
-        Err(e) => fail(&format!("바꾸지 못했습니다: {e}")),
-    }
+    std::fs::write(&tmp, body.to_string()).and_then(|()| std::fs::rename(&tmp, &shared.remote_file))
 }
 
 /// 대화 탭 중계 이름 → 대화 정보입니다. 앱의 공유 값 파일(shared.json 의 chat.relays)에서 읽습니다.
@@ -2071,6 +2206,7 @@ fn chat_titles() -> HashMap<String, Chat> {
                 events: r["sock"].as_str().map(crate::chat_host::events_path),
                 pane: pane.clone(),
                 session: r["session"].as_str().map(str::to_owned),
+                caps: r["caps"].as_array().map(|a| a.iter().filter_map(|c| c.as_str().map(str::to_owned)).collect()).unwrap_or_default(),
             };
             Some((r["name"].as_str()?.to_owned(), chat))
         })
@@ -2243,11 +2379,11 @@ mod tests {
                 HashMap::from([
                     (
                         "claude-1a2b3c".to_owned(),
-                        Chat { kind: "claude".to_owned(), title: "Claude: app".to_owned(), events: Some(events.clone()), pane: "p1".to_owned(), session: None },
+                        Chat { kind: "claude".to_owned(), title: "Claude: app".to_owned(), events: Some(events.clone()), pane: "p1".to_owned(), session: None, caps: vec!["allow".into(), "answer".into(), "lang".into()] },
                     ),
                     (
                         "claude-old".to_owned(),
-                        Chat { kind: "claude".to_owned(), title: "Claude: 옛 대화".to_owned(), events: Some(events.with_file_name("claude-old.events.jsonl")), pane: "p2".to_owned(), session: None },
+                        Chat { kind: "claude".to_owned(), title: "Claude: 옛 대화".to_owned(), events: Some(events.with_file_name("claude-old.events.jsonl")), pane: "p2".to_owned(), session: None, caps: vec![] },
                     ),
                 ])
             }),
@@ -2287,7 +2423,7 @@ mod tests {
         assert_eq!(new_chat(&shared, &json!({ "agent": "claude", "folder": dir.join("none").to_string_lossy() }))["op"], "error");
         assert_eq!(opened.lock().unwrap().len(), 1);
         let picks = folders(&shared);
-        assert!(picks["folders"].as_array().unwrap().iter().any(|f| f["name"] == "홈"));
+        assert!(picks["folders"].as_array().unwrap().iter().any(|f| f["name"] == "Home"));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2351,14 +2487,29 @@ mod tests {
         ] } });
         let e = claude_events(&answer);
         assert_eq!((e.len(), e[0]["k"].as_str(), e[1]["t"].as_str()), (2, Some("answer"), Some("Bash 빌드")));
+        // HERDR 한국어 판: 화면 번역은 T("…") 글과 스크립트 · 스타일 · 주석 밖 HTML 의 글 · 속성만 봅니다.
+        let sample = r#"<html lang="en"><!-- 주석 --><style>.a{content:"x"}</style><button title="Back to the list">New chat</button>
+            <input placeholder="Find &amp; open"><script>const a = T("Sent {}", 3) + T("Say \"hi\""); const b = "not this";</script></html>"#;
+        assert_eq!(page_strings(sample), ["Back to the list", "Find & open", "New chat", "Say \"hi\"", "Sent {}"]);
+        assert_eq!(PAGE.matches("/*TR*/{}").count(), 1);
+        assert!(PAGE.contains(r#"<html lang="en">"#));
+        // HERDR 한국어 판: 일하는 중에 보낸 글(queued_command 첨부)도 사용자 글입니다.
+        let queued = json!({ "type": "attachment", "timestamp": "2026-12-19T02:56:20Z", "attachment": { "type": "queued_command", "prompt": "웹에서 보낸 글", "timestamp": "2026-12-19T02:56:15Z" } });
+        assert_eq!(claude_events(&queued), vec![json!({ "k": "user", "t": "웹에서 보낸 글", "at": parse_time(Some("2026-12-19T02:56:15Z")) })]);
+        // HERDR 한국어 판: 질문 도구는 질문 · 고를 것(q)을 같이 넘깁니다.
+        let asked = json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "name": "AskUserQuestion", "input": { "questions": [
+            { "question": "어디에 올릴까요?", "header": "올릴 곳", "multiSelect": false, "options": [{ "label": "GitHub", "description": "공개" }, { "label": "GitLab" }] }] } }] } });
+        let q = &claude_events(&asked)[0]["q"];
+        assert_eq!(q[0]["question"], "어디에 올릴까요?");
+        assert_eq!((q[0]["multi"].as_bool(), q[0]["options"][0]["label"].as_str(), q[0]["options"][1]["description"].as_str()), (Some(false), Some("GitHub"), Some("")));
         let env = json!({ "type": "response_item", "payload": { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "<environment_context>...</environment_context>" }] } });
         assert!(codex_events(&env).is_empty());
         let ask = json!({ "type": "response_item", "payload": { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "테스트 돌려 줘" }] } });
         assert_eq!(codex_events(&ask)[0]["k"], "user");
         let call = json!({ "type": "response_item", "payload": { "type": "function_call", "name": "shell", "arguments": "{\"command\":[\"bash\",\"-lc\",\"cargo test\"]}" } });
-        assert_eq!(codex_events(&call)[0]["t"], "명령 cargo test");
+        assert_eq!(codex_events(&call)[0]["t"], "Command cargo test");
         let patch = json!({ "type": "response_item", "payload": { "type": "custom_tool_call", "name": "apply_patch", "input": "*** Begin Patch\n*** Update File: src/a.rs\n" } });
-        assert_eq!(codex_events(&patch)[0]["t"], "파일 수정 src/a.rs");
+        assert_eq!(codex_events(&patch)[0]["t"], "Edit files src/a.rs");
         // HERDR 한국어 판: API 호출마다 토큰(use)을 붙여, 폰이 턴 끝에 시간 · 토큰 · 금액을 PC 처럼 적습니다.
         let used = json!({ "type": "assistant", "timestamp": "2026-12-18T12:00:05.000Z", "message": { "id": "msg_1", "model": "claude-opus-5-5",
             "content": [{ "type": "text", "text": "끝" }],
@@ -2401,6 +2552,27 @@ mod tests {
         assert!(list[1]["seq"].as_u64() > list[0]["seq"].as_u64());
         assert_eq!((list[0]["pane"].as_str(), list[0]["queue"]["text"].as_str(), list[1]["queue"]["id"].as_u64()), (Some("p1"), Some("하나"), Some(3)));
         assert_eq!(set_remote(&shared, &json!({ "queue": { "action": "rm -rf" } }), Some("t7".into()))["queue"], Value::Null, "unknown actions are dropped");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// HERDR 한국어 판: 옛 중계(caps 없음)에는 허용 · 질문 답을 보내지 않습니다(글로 넘어가 대화에 들어가므로).
+    /// 대화 목록 동작은 창(pane) 없는 list 요청으로 쌓이고, 이름 · id 가 맞지 않으면 거절합니다.
+    #[test]
+    fn old_relays_refuse_phone_answers_and_list_actions_stack_up() {
+        let dir = scratch("old-relay");
+        let hc: Hc = Arc::new(|_| Ok(r#"{"terminals":[{"address":"t7","name":"claude-1a2b3c","state":"live"},{"address":"t5","name":"claude-old","state":"live"}]}"#.into()));
+        let shared = shared_in(hc, dir.clone());
+        let mut state = State::default();
+        let old = act(&shared, &json!({ "op": "approve", "t": "t5", "allow": true }), &mut state).unwrap();
+        assert!(old["op"] == "error" && old["message"].as_str().unwrap().contains("reopen the chat"), "{old}");
+        assert_eq!(act(&shared, &json!({ "op": "answer", "t": "t5", "answers": null }), &mut state).unwrap()["op"], "error");
+        assert_eq!(act(&shared, &json!({ "op": "approve", "t": "t7", "allow": false }), &mut state).unwrap()["op"], "done");
+        assert_eq!(act(&shared, &json!({ "op": "chat-action", "action": "rename", "kind": "claude", "id": "abc-123", "name": " 새 이름 " }), &mut state).unwrap()["op"], "done");
+        assert_eq!(act(&shared, &json!({ "op": "chat-action", "action": "rename", "kind": "claude", "id": "abc-123", "name": " " }), &mut state).unwrap()["op"], "error");
+        assert_eq!(act(&shared, &json!({ "op": "chat-action", "action": "delete", "kind": "claude", "id": "../x" }), &mut state).unwrap()["op"], "error");
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("remote.json")).unwrap()).unwrap();
+        let last = v["requests"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!((last["pane"].clone(), last["list"]["action"].clone(), last["list"]["name"].clone()), (Value::Null, json!("rename"), json!("새 이름")));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2513,6 +2685,11 @@ mod tests {
         assert_eq!(ask(json!({ "op": "approve", "t": "t7", "allow": true }))["op"], "done");
         assert_eq!(list["items"][0]["title"], "Claude: app");
         assert_eq!(ask(json!({ "op": "approve", "t": "t8", "allow": true }))["op"], "error", "not a chat tab");
+        // HERDR 한국어 판: 질문 양식의 답은 /답 <JSON> 으로, 넘기기는 null 로 갑니다. 꼴이 틀린 답 · 대화 탭이 아닌 곳은 오류입니다.
+        assert_eq!(ask(json!({ "op": "answer", "t": "t7", "answers": { "어디?": "GitHub" } }))["op"], "done");
+        assert_eq!(ask(json!({ "op": "answer", "t": "t7", "answers": null }))["op"], "done");
+        assert_eq!(ask(json!({ "op": "answer", "t": "t7", "answers": { "어디?": 1 } }))["op"], "error");
+        assert_eq!(ask(json!({ "op": "answer", "t": "t8", "answers": null }))["op"], "error", "not a chat tab");
         assert_eq!(ask(json!({ "op": "send", "t": "t7", "text": "-h" }))["op"], "done");
         assert_eq!(ask(json!({ "op": "stop", "t": "t7;ls" }))["op"], "error", "a bad address is reported");
         assert_eq!(ask(json!({ "op": "keys", "t": "t7", "keys": ["enter", "rm -rf /"] }))["op"], "done");
@@ -2543,7 +2720,8 @@ mod tests {
         drop(next);
         let log = calls.lock().unwrap().clone();
         assert!(log.contains(&"put-content hello".to_owned()), "{log:?}");
-        assert!(log.contains(&"send -- t7 안녕".to_owned()) && log.contains(&"send --force -- t7 /허용".to_owned()) && log.contains(&"keys -- t7 enter".to_owned()) && log.contains(&"send -- t7 -h".to_owned()), "{log:?}");
+        assert!(log.contains(&r#"send --force -- t7 /answer {"어디?":"GitHub"}"#.to_owned()) && log.contains(&"send --force -- t7 /answer null".to_owned()), "{log:?}");
+        assert!(log.contains(&"send -- t7 안녕".to_owned()) && log.contains(&"send --force -- t7 /allow".to_owned()) && log.contains(&"keys -- t7 enter".to_owned()) && log.contains(&"send -- t7 -h".to_owned()), "{log:?}");
         // 같은 토큰으로 다른 폰은 짝을 맺지 못합니다(이미 쓴 토큰).
         let other = SecretKey::from([8u8; 32]);
         let (mut ws2, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}/ws")).unwrap();
@@ -2851,7 +3029,7 @@ mod tests {
         assert_eq!((on["op"].as_str(), on["on"].as_bool()), (Some("done"), Some(true)), "{on}");
         assert_eq!(shared.devices.lock().unwrap()[0].push.as_ref().unwrap().endpoint, "https://fcm.googleapis.com/fcm/send/abc");
         assert_eq!(ask(json!({ "op": "push-test" }))["of"], "push-test");
-        assert!(sent.lock().unwrap()[0].1.contains("알림이 이 기기로 옵니다"));
+        assert!(sent.lock().unwrap()[0].1.contains("Notifications come to this device"));
         // 화면을 본다고 알리면 보이는 기기로 셉니다(그 기기에는 푸시를 보내지 않음).
         ws.send(Message::Text(channel.seal(json!({ "op": "vis", "visible": true })).into())).unwrap();
         let key = b64().encode(phone.public_key().as_bytes());

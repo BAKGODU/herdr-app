@@ -4,11 +4,9 @@
 # caches can't evict the ones everybody restores. setup-zig caches separately.
 name: ci
 
+# HERDR 한국어 판: 본가(herdrdev/herdr-app)의 CI 입니다. 이 레포에서는 push · PR 로 돌지 않고 Actions 화면에서 손으로만 돌립니다.
 on:
-  push:
-    branches: [master]
-  # No paths-ignore here: CI is required to merge, so every PR needs it.
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read

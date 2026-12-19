@@ -7,9 +7,13 @@
 // - 사용량: claude 의 get_usage 제어 요청, codex app-server 의 account/rateLimits/read(둘 다 모델을 부르지 않습니다)
 // - 다른 에이전트로 이어 하기(handOff): 세션의 기록 파일에서 질문 · 답만 뽑아 <앱 폴더>/data/chat/handoff 에 나눠 쓰고, 받는 에이전트의 첫 질문에 그 경로를 넣습니다
 // 계정 바꾸기(claudeLogin · codexLogin)만 로그인을 씁니다. 로그아웃하지 않고 새 로그인으로 덮어써서, 취소하면 지금 계정이 남습니다.
-import { exec, hc, home, appHome, coreConfigDir, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors, appendTextFile, listDir, readLines, readTextFile, readSqlite, writeTextFile, removeFile, aliveProcesses } from "herdr";
+import { exec, hc, home, appHome, coreConfigDir, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors, appendTextFile, listDir, readLines, readTextFile, readSqlite, translate, writeTextFile, removeFile, aliveProcesses } from "herdr";
 import { firstLine, TITLE_LINES } from "./common.js";
 import { splitEnv, withAccount } from "./accounts.js";
+
+// HERDR 한국어 판: 다른 에이전트로 이어 하기 글은 영어 원문이고, 화면 언어가 한국어면 사전(defaults/i18n/ko.json)의 번역으로 바뀝니다.
+// 첫 인자는 큰따옴표 글자 하나(점검 스크립트가 뽑아 사전과 맞춰 봄), 값이 들어갈 자리는 "{}" 입니다. 값은 한 번에 앞에서부터 채웁니다.
+const L = (s, ...a) => { let i = 0; return translate(s).replace(/\{\}/g, () => String(a[i++])); };
 
 // VS Code 의 전역 상태 DB 입니다. macOS 는 ~/Library/Application Support, 윈도우는 %APPDATA%, 리눅스는 $XDG_CONFIG_HOME(없으면 ~/.config) 아래입니다.
 // 윈도우 · 리눅스의 그 폴더는 코어 설정 폴더(coreConfigDir 의 %APPDATA%\herdr-core · ~/.config/herdr-core)의 상위입니다. WSL 에서는 없음(null)입니다.
@@ -419,20 +423,20 @@ function* talkOf(m) {
     if (p.type === "message" && (p.role === "user" || p.role === "assistant")) {
       const text = (p.content ?? []).filter(c => c?.type === "input_text" || c?.type === "output_text").map(c => c.text ?? "").join("\n");
       if (p.role === "user" && CODEX_PREAMBLE.some(x => text.trimStart().startsWith(x))) return;
-      yield [p.role === "user" ? "사용자" : "Codex", text];
-    } else if (p.type === "function_call") yield ["도구", `${p.name} ${oneLine(p.arguments ?? "")}`];
+      yield [p.role === "user" ? L("User") : "Codex", text];
+    } else if (p.type === "function_call") yield [L("Tool"), `${p.name} ${oneLine(p.arguments ?? "")}`];
   } else if ((m.type === "user" || m.type === "assistant") && m.message && typeof m.message === "object") {
     if (m.isSidechain || m.isMeta) return;
-    const who = m.type === "user" ? "사용자" : "Claude";
+    const who = m.type === "user" ? L("User") : "Claude";
     const content = m.message.content;
     if (typeof content === "string") return yield [who, content];
     for (const b of content ?? []) {
       if (b?.type === "text" && b.text) yield [who, b.text];
-      else if (b?.type === "tool_use") yield ["도구", `${b.name} ${oneLine(b.input)}`];
+      else if (b?.type === "tool_use") yield [L("Tool"), `${b.name} ${oneLine(b.input)}`];
     }
   } else if (m.type === "user" || m.type === "gemini" || m.type === "model") {
-    yield [m.type === "user" ? "사용자" : "Gemini", textOf(m.content ?? m.text ?? m.parts)];
-    for (const call of m.toolCalls ?? []) yield ["도구", `${call.name} ${oneLine(call.args)}`];
+    yield [m.type === "user" ? L("User") : "Gemini", textOf(m.content ?? m.text ?? m.parts)];
+    for (const call of m.toolCalls ?? []) yield [L("Tool"), `${call.name} ${oneLine(call.args)}`];
   }
 }
 
@@ -454,8 +458,8 @@ export function handoffParts(whole) {
   for (let end = whole.length; end > 0 && parts.length < HANDOFF_PARTS; end -= HANDOFF_PART) {
     const start = Math.max(0, end - HANDOFF_PART);
     const n = parts.length + 1;
-    const more = start > 0 ? (n < HANDOFF_PARTS ? `더 앞은 ${n + 1}.md 입니다.` : "더 앞은 원래 기록 파일에 있습니다.") : "가장 앞부분입니다.";
-    parts.push(`(이전 대화의 질문 · 답 전체 ${whole.length}자 중 ${start}~${end}자. ${more})\n\n${whole.slice(start, end)}\n`);
+    const more = start > 0 ? (n < HANDOFF_PARTS ? L("Earlier text is in {}.md.", n + 1) : L("Earlier text is in the original history file.")) : L("This is the earliest part.");
+    parts.push(`(${L("Of {} characters of questions and answers in the earlier chat, this is {}~{}. {}", whole.length, start, end, more)})\n\n${whole.slice(start, end)}\n`);
   }
   return parts;
 }
@@ -463,12 +467,12 @@ export function handoffParts(whole) {
 // 받는 에이전트에게 보내는 첫 질문입니다. dir 은 나눈 파일이 든 폴더, count 는 파일 수입니다.
 export function handoffTask(from, file, dir, count) {
   return [
-    `이전 ${AGENT_NAMES[from] ?? from} 대화를 이어서 해 주세요.`,
-    `이전 대화에서 질문 · 답과 도구 호출 한 줄만 뽑아 아래 폴더에 나눠 두었습니다(도구 출력 · 생각은 뺐습니다).`,
-    `폴더: ${dir}`,
-    `1.md 가 가장 최근 부분입니다. 먼저 1.md 를 읽고, 더 앞이 필요하면 2.md 부터 차례로 읽어 주세요(모두 ${count}개).`,
-    `원래 기록 파일: ${file}`,
-    "읽은 뒤 지금까지 한 일과 남은 일을 짧게 정리하고, 제 지시를 기다려 주세요.",
+    L("Please continue the earlier {} chat.", AGENT_NAMES[from] ?? from),
+    L("From the earlier chat I split only the questions · answers and one line per tool call into the folder below (tool output · thinking are left out)."),
+    L("Folder: {}", dir),
+    L("1.md is the most recent part. Read 1.md first, and if you need earlier text, read 2.md onward in order ({} files in all).", count),
+    L("Original history file: {}", file),
+    L("After reading, briefly sum up what has been done and what is left, and wait for my instructions."),
   ].join("\n");
 }
 
@@ -492,7 +496,7 @@ export async function writeHandoff(from, id, file, now = Date.now()) {
   const stamp = new Date(now).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
   const dir = `${root}${sep}${stamp}-${from}-${String(id).replace(/[^0-9A-Za-z-]/g, "").slice(0, 8)}`;
   const parts = handoffParts(talkText(records));
-  if (!parts.length) parts.push("(이전 대화에서 뽑을 질문 · 답이 없습니다.)\n");
+  if (!parts.length) parts.push(`(${L("There are no questions · answers to extract from the earlier chat.")})\n`);
   for (const [i, text] of parts.entries()) await writeTextFile(`${dir}${sep}${i + 1}.md`, text, null);
   return { dir, count: parts.length };
 }

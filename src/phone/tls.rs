@@ -142,7 +142,7 @@ pub fn issue(ca: &Ca, ips: &[IpAddr], names: &[String]) -> Result<(Vec<u8>, Vec<
         sans.push(SanType::IpAddress(*ip));
     }
     if sans.is_empty() {
-        return Err("인증서에 넣을 주소가 없습니다".into());
+        return Err(crate::i18n::tr("No address to put in the certificate").into());
     }
     p.subject_alt_names = sans;
     let mut dn = DistinguishedName::new();

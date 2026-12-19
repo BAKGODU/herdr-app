@@ -29,6 +29,7 @@ use serde_json::{json, Map, Value};
 // HERDR 한국어 판: 프로그램 찾기 · npm 껍데기 풀기 · 작업 개체는 앱과 같이 씁니다(src/launch.rs).
 #[path = "launch.rs"]
 pub(crate) mod launch;
+use crate::i18n::{tr, trf};
 
 /// 에이전트 오류 출력은 끝의 이만큼만 둡니다.
 const STDERR_KEEP: usize = 16 * 1024;
@@ -256,6 +257,8 @@ impl Host {
             "init": self.init,
             "defaults": self.defaults,
             "terminal": std::env::var("HC_TERMINAL_ID").ok(),
+            // HERDR 한국어 판: 이 중계가 알아듣는 터미널 명령입니다(/allow · /deny, /answer, --lang). 대화 탭이 chat.relays 에 저장하고, 브라우저로 보기가 봅니다.
+            "caps": ["allow", "answer", "lang"],
         });
         self.host_line(hello);
         for line in self.pending.iter().map(|(_, line)| line.clone()).collect::<Vec<_>>() {
@@ -296,7 +299,7 @@ impl Host {
                 self.pending.push((id, v.to_string()));
                 let r = &v["request"];
                 record("wait", &format!("{} {}", r["tool_name"].as_str().unwrap_or(""), summary(&r["input"])));
-                show(&format!("  ⏸ 승인 대기: {} {}\n", r["tool_name"].as_str().unwrap_or(""), summary(&r["input"])));
+                show(&format!("  ⏸ {}\n", trf("Waiting for approval: {} {}", &[&r["tool_name"].as_str().unwrap_or(""), &summary(&r["input"])])));
                 self.report(State::Blocked);
             }
             "control_response" => {
@@ -326,7 +329,7 @@ impl Host {
             }
             "result" => {
                 let failed = v["is_error"] == true && v["subtype"] != "success";
-                show(if failed { "  ─ 실패\n\n" } else { "  ─ 끝\n\n" });
+                show(&format!("  ─ {}\n\n", if failed { tr("Turn failed") } else { tr("Turn done") }));
                 self.report(if failed { State::Error } else { State::Done });
                 self.drain_next = true;
             }
@@ -346,7 +349,7 @@ impl Host {
                     let p = &v["params"];
                     let what = p["command"].as_str().map(first_line).or_else(|| p["reason"].as_str().map(first_line)).unwrap_or_default();
                     record("wait", &what);
-                    show(&format!("  ⏸ 승인 대기: {what}\n"));
+                    show(&format!("  ⏸ {}\n", trf("Waiting for approval: {}", &[&what])));
                     self.report(State::Blocked);
                 }
                 return true;
@@ -402,7 +405,7 @@ impl Host {
             "turn/completed" if self.closed.is_some() && p["turn"]["id"].as_str() == self.closed.as_deref() => {}
             "thread/status/changed" if self.spawned && p["status"]["type"] == "idle" && self.state == State::Working => {
                 record("end", "");
-                show("  ─ 끝\n\n");
+                show(&format!("  ─ {}\n\n", tr("Turn done")));
                 self.closed = self.turn.take();
                 self.spawned = false;
                 self.report(State::Done);
@@ -411,15 +414,15 @@ impl Host {
             "turn/completed" => {
                 self.turn = None;
                 let failed = p["turn"]["status"] == "failed";
-                show(if failed { "  ─ 실패\n\n" } else { "  ─ 끝\n\n" });
+                show(&format!("  ─ {}\n\n", if failed { tr("Turn failed") } else { tr("Turn done") }));
                 self.report(if failed { State::Error } else { State::Done });
                 self.drain_next = true;
             }
             "item/started" if p["item"]["type"] == "subAgentActivity" => {
                 self.spawned = true;
                 let item = &p["item"];
-                record("tool", &format!("하위 에이전트 {} {}", item["agentPath"].as_str().unwrap_or(""), item["model"].as_str().unwrap_or("")));
-                show(&format!("  ▸ 하위 에이전트 {} {}\n", item["agentPath"].as_str().unwrap_or(""), item["model"].as_str().unwrap_or("")));
+                record("tool", &trf("Subagent {} {}", &[&item["agentPath"].as_str().unwrap_or(""), &item["model"].as_str().unwrap_or("")]));
+                show(&format!("  ▸ {}\n", trf("Subagent {} {}", &[&item["agentPath"].as_str().unwrap_or(""), &item["model"].as_str().unwrap_or("")])));
             }
             "item/completed" => {
                 let item = &p["item"];
@@ -429,13 +432,13 @@ impl Host {
                         show(&format!("\n{}\n", clip(item["text"].as_str().unwrap_or("").trim(), SHOW_MAX)));
                     }
                     "commandExecution" => {
-                        record("tool", &format!("명령 {}", first_line(item["command"].as_str().unwrap_or(""))));
-                        show(&format!("  ▸ 명령 {}\n", first_line(item["command"].as_str().unwrap_or(""))));
+                        record("tool", &trf("Command {}", &[&first_line(item["command"].as_str().unwrap_or(""))]));
+                        show(&format!("  ▸ {}\n", trf("Command {}", &[&first_line(item["command"].as_str().unwrap_or(""))])));
                     }
                     "fileChange" => {
                         let paths: Vec<&str> = item["changes"].as_array().into_iter().flatten().filter_map(|c| c["path"].as_str()).collect();
-                        record("tool", &format!("파일 수정 {}", paths.join(", ")));
-                        show(&format!("  ▸ 파일 수정 {}\n", paths.join(", ")));
+                        record("tool", &trf("Edit files {}", &[&paths.join(", ")]));
+                        show(&format!("  ▸ {}\n", trf("Edit files {}", &[&paths.join(", ")])));
                     }
                     _ => {}
                 }
@@ -461,7 +464,7 @@ impl Host {
                 if method == "session/request_permission" {
                     let title = v["params"]["toolCall"]["title"].as_str().map(first_line).unwrap_or_default();
                     record("wait", &title);
-                    show(&format!("  ⏸ 승인 대기: {title}\n"));
+                    show(&format!("  ⏸ {}\n", trf("Waiting for approval: {}", &[&title])));
                     self.report(State::Blocked);
                 }
                 return true;
@@ -490,7 +493,7 @@ impl Host {
                         record("error", message);
                         show(&format!("  ! {}\n", first_line(message)));
                     }
-                    show(if failed { "  ─ 실패\n\n" } else { "  ─ 끝\n\n" });
+                    show(&format!("  ─ {}\n\n", if failed { tr("Turn failed") } else { tr("Turn done") }));
                     self.report(if failed { State::Error } else { State::Done });
                     self.drain_next = true;
                     if id.starts_with("relay-") {
@@ -529,7 +532,7 @@ impl Host {
     fn on_client(&mut self, line: &str) {
         // 깨진 줄을 넘기면 claude 가 끝나므로 버립니다.
         let Ok(v) = serde_json::from_str::<Value>(line) else {
-            show(&format!("  ! 대화 탭이 보낸 줄이 JSON 이 아니라 버렸습니다: {}\n", first_line(line)));
+            show(&format!("  ! {}\n", trf("Dropped a line from the chat tab that is not JSON: {}", &[&first_line(line)])));
             return;
         };
         if let Some(command) = v.get("herdr") {
@@ -613,13 +616,31 @@ impl Host {
             approval_reply(self.kind, &v, allow).map(|(reply, original)| (id.clone(), reply, original))
         });
         let Some((id, reply, original)) = found else {
-            show("  (답을 기다리는 승인이 없습니다)\n");
+            show(&format!("  ({})\n", tr("No approval is waiting for an answer")));
             return;
         };
         self.send_agent(&reply);
-        record("note", if allow { "허용했습니다" } else { "거부했습니다" });
-        show(if allow { "  ✓ 허용했습니다\n" } else { "  ✗ 거부했습니다\n" });
+        record("note", &if allow { tr("Allowed the request") } else { tr("Denied the request") });
+        show(&if allow { format!("  ✓ {}\n", tr("Allowed the request")) } else { format!("  ✗ {}\n", tr("Denied the request")) });
         self.host_line(json!({ "type": "answered", "id": original, "allow": allow }));
+        self.answered(&id);
+    }
+
+    /// HERDR 한국어 판: 기다리는 질문(Claude 의 AskUserQuestion)에 이 중계가 직접 답합니다(터미널의 `/답 <JSON>`, 브라우저로 보기의 질문 양식).
+    /// answers 는 질문 글 → 고른 답(여럿이면 쉼표로 이음)이고, None 이면 답하지 않고 넘깁니다. 붙은 대화 탭에는 answered 로 알려 양식을 닫게 합니다.
+    fn answer_question(&mut self, answers: Option<Value>) {
+        let found = self.pending.iter().find_map(|(id, line)| {
+            let v: Value = serde_json::from_str(line).ok()?;
+            question_reply(self.kind, &v, answers.as_ref()).map(|(reply, original)| (id.clone(), reply, original))
+        });
+        let Some((id, reply, original)) = found else {
+            show(&format!("  ({})\n", tr("No question is waiting for an answer")));
+            return;
+        };
+        self.send_agent(&reply);
+        record("note", &if answers.is_some() { tr("Answered the question") } else { tr("Skipped the question") });
+        show(&if answers.is_some() { format!("  ✓ {}\n", tr("Answered the question")) } else { format!("  ✗ {}\n", tr("Skipped the question")) });
+        self.host_line(json!({ "type": "answered", "id": original, "allow": answers.is_some(), "answers": answers }));
         self.answered(&id);
     }
 
@@ -643,13 +664,20 @@ impl Host {
             self.answer_pending(allow);
             return;
         }
+        if from_terminal && let Some(answers) = question_command(&text) {
+            match answers {
+                Ok(answers) => self.answer_question(answers),
+                Err(()) => show(&format!("  ({})\n", tr("After /answer, write a JSON object of question → answer, or null"))),
+            }
+            return;
+        }
         let busy = matches!(self.state, State::Working | State::Blocked);
         if busy || (self.kind != Kind::Claude && self.session.is_none()) {
             if from_terminal {
                 // HERDR 한국어 판: 대화 탭이 붙어 있으면 이 글을 탭의 대기열로 넘깁니다. 탭에서 지금 턴에 보내기 · 고치기 · 빼기를 할 수 있고(폰에서도), 턴이 끝나면 탭이 보냅니다.
                 // 탭이 없으면 예전처럼 중계가 쥐고 있다가 턴이 끝나면 넣습니다.
                 record("queued", &text);
-                show("  (지금 턴이 끝나면 보냅니다)\n");
+                show(&format!("  ({})\n", tr("Will send when this turn ends")));
                 if self.client.is_some() {
                     self.host_line(json!({ "type": "queued", "text": text }));
                     // 보내다 탭이 끊겼으면(send_client 가 client 를 비움) 글을 잃지 않게 중계가 쥡니다.
@@ -720,8 +748,8 @@ impl Host {
         }
         // 대화 탭이 실패가 아니라 "멈춤" 으로 적게 알립니다.
         self.host_line(json!({ "type": "interrupt" }));
-        record("note", "중지했습니다");
-        show("  (중지)\n");
+        record("note", &tr("Stopped the turn"));
+        show(&format!("  ({})\n", tr("Stop")));
     }
 }
 
@@ -869,7 +897,7 @@ impl RawInput {
                 if SetConsoleMode(output, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0 {
                     kept.output = Some(mode);
                 } else {
-                    show(&format!("  ! 콘솔 출력 모드를 바꾸지 못했습니다(색 글자가 깨져 보일 수 있음): {}\n", std::io::Error::last_os_error()));
+                    show(&format!("  ! {}\n", trf("Could not change the console output mode (colored text may look broken): {}", &[&std::io::Error::last_os_error()])));
                 }
             }
             let input = GetStdHandle(STD_INPUT_HANDLE);
@@ -881,7 +909,7 @@ impl RawInput {
             if SetConsoleMode(input, raw) != 0 {
                 kept.input = Some(old);
             } else {
-                show(&format!("  ! 콘솔 입력 모드를 바꾸지 못했습니다(Esc · Ctrl+C 가 중지로 가지 않을 수 있음): {}\n", std::io::Error::last_os_error()));
+                show(&format!("  ! {}\n", trf("Could not change the console input mode (Esc · Ctrl+C may not stop the turn): {}", &[&std::io::Error::last_os_error()])));
             }
         }
         kept
@@ -994,7 +1022,7 @@ fn read_input(buf: &mut [u8]) -> isize {
     loop {
         match std::io::stdin().read(buf) {
             Ok(n) => return n as isize,
-            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => show("  ! 터미널 입력에 읽을 수 없는 글자가 있어 건너뛰었습니다.\n"),
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => show(&format!("  ! {}\n", tr("Skipped unreadable characters in the terminal input."))),
             Err(_) => return -1,
         }
     }
@@ -1030,6 +1058,7 @@ fn agent_command(argv: &[String]) -> Option<Command> {
         cmd.env("PATH", merged);
     }
     cmd.envs(envs);
+    cmd.env("HERDR_LANG", crate::i18n::language());
     Some(cmd)
 }
 
@@ -1045,6 +1074,39 @@ fn approval_command(text: &str) -> Option<bool> {
         "/거부" | "/deny" => Some(false),
         _ => None,
     }
+}
+
+/// HERDR 한국어 판: 터미널 글이 질문 답(`/답 <JSON>` · `/answer <JSON>`)이면 그 답입니다.
+/// JSON 은 질문 글 → 답(글) 객체이거나, 답하지 않고 넘길 때 null 입니다. 꼴이 틀리면 Err 이고, 질문 답 명령이 아니면 None 입니다.
+fn question_command(text: &str) -> Option<Result<Option<Value>, ()>> {
+    let rest = text.trim().strip_prefix("/답 ").or_else(|| text.trim().strip_prefix("/answer "))?;
+    Some(match serde_json::from_str::<Value>(rest.trim()) {
+        Ok(Value::Null) => Ok(None),
+        Ok(Value::Object(m)) if !m.is_empty() && m.values().all(Value::is_string) => Ok(Some(Value::Object(m))),
+        _ => Err(()),
+    })
+}
+
+/// HERDR 한국어 판: 질문 요청 한 줄(Claude 의 AskUserQuestion)에 보낼 답과 원래 id 입니다. 질문이 아니면 None 입니다.
+/// 답이 있으면 받은 입력에 answers 를 더해 허용하고(대화 탭의 질문 양식과 같은 꼴), 없으면 거부합니다.
+fn question_reply(kind: Kind, v: &Value, answers: Option<&Value>) -> Option<(Value, Value)> {
+    let r = &v["request"];
+    if kind != Kind::Claude || v["type"] != "control_request" || r["subtype"] != "can_use_tool" || r["tool_name"] != "AskUserQuestion" {
+        return None;
+    }
+    let answer = match answers {
+        Some(a) => {
+            let mut input = r["input"].clone();
+            if !input.is_object() {
+                input = json!({});
+            }
+            input["answers"] = a.clone();
+            json!({ "behavior": "allow", "updatedInput": input })
+        }
+        None => json!({ "behavior": "deny", "message": "The user declined to answer the questions." }),
+    };
+    let id = v["request_id"].clone();
+    Some((json!({ "type": "control_response", "response": { "subtype": "success", "request_id": id, "response": answer } }), id))
 }
 
 /// 승인 요청 한 줄(에이전트가 보낸 원래 줄)에 보낼 답과, 대화 탭이 그 요청을 알아볼 원래 id 입니다. 승인이 아닌 요청이면 None 입니다.
@@ -1105,7 +1167,7 @@ fn each_line(source: impl Read, from: &str, mut f: impl FnMut(&str)) {
         match std::str::from_utf8(&buf) {
             Ok(line) => f(line),
             Err(_) => {
-                show(&format!("  ! {from} 줄에 UTF-8 이 아닌 바이트가 있어 바꿔 읽었습니다.\n"));
+                show(&format!("  ! {}\n", trf("A line from the {} had non-UTF-8 bytes, so it was read with replacements.", &[&from])));
                 f(&String::from_utf8_lossy(&buf));
             }
         }
@@ -1117,6 +1179,10 @@ fn each_line(source: impl Read, from: &str, mut f: impl FnMut(&str)) {
 /// - `hook delegations <ISO 시각>`(Stop): 그 시각 뒤에 결과를 받은 맡김보다 delegations.log 에 적은 줄이 적으면 턴을 한 번 되돌립니다.
 /// 입력을 못 읽거나 볼 것이 없으면 아무것도 쓰지 않고 0 으로 끝나 막지 않습니다.
 fn hook(args: &[String]) -> i32 {
+    // HERDR 한국어 판: 훅은 에이전트가 띄우므로, 중계가 에이전트에게 넘긴 화면 언어(HERDR_LANG)로 글을 씁니다.
+    if let Ok(lang) = std::env::var("HERDR_LANG") {
+        crate::i18n::set_language(&lang);
+    }
     let mut input = String::new();
     match args.first().map(String::as_str) {
         Some("agent-model") => {
@@ -1148,7 +1214,9 @@ const NEXT_FILE: &str = ".config/herdr-core/model-next.json";
 /// 이보다 오래된 다음 모델 파일은 믿지 않습니다(Herdr 를 오래 안 켬).
 const NEXT_STALE_MS: u64 = 2 * 86_400_000;
 /// 사용자가 모델을 정했다는 표시입니다. Agent 호출의 description 에 있으면 다음 모델로 돌리지 않습니다.
-const USER_CHOSEN: &str = "[사용자 지정]";
+const USER_CHOSEN: &str = "[user chosen]";
+/// 한국어 안내가 쓰는 표시입니다. 둘 다 알아봅니다.
+const USER_CHOSEN_KO: &str = "[사용자 지정]";
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -1182,11 +1250,7 @@ fn agent_model_refusal(input: &str, next: Option<&Value>, now: u64) -> Option<St
     let model = tool["model"].as_str().map(str::trim).unwrap_or("");
     if model.is_empty() || model.eq_ignore_ascii_case("inherit") {
         return Some(
-            "Herdr: 하위 에이전트의 model 을 비우면 이 대화의 모델을 그대로 물려받습니다. \
-             일의 등급에 맞는 model 을 적어 다시 불러 주세요: 최상위 fable · 표준 opus · 경량 sonnet · 초경량 haiku. \
-             등급별 다음 모델은 모델 순위 파일(model-ranking.md)에 있고, 다른 회사 모델이 다음이면 hc 로 띄웁니다. \
-             지금 모델이 맞는 일이면 그 모델 이름을 적습니다. fork 는 model 을 적지 않아도 됩니다."
-                .to_owned(),
+            tr("Herdr: A subagent with an empty model inherits this chat's model. Call it again with a model that fits the job's tier: Top tier fable · Standard tier opus · Light tier sonnet · Mini tier haiku. The next model per tier is in the model ranking file (model-ranking.md); if it is another company's model, start it with hc. If the current model fits the job, write its name. fork does not need a model."),
         );
     }
     let next = next?;
@@ -1200,17 +1264,19 @@ fn agent_model_refusal(input: &str, next: Option<&Value>, now: u64) -> Option<St
     if tier["exploring"] != true || kind == "claude" || listed("limited", kind) || listed("pinned", "claude") {
         return None;
     }
-    if tool["description"].as_str().unwrap_or("").contains(USER_CHOSEN) {
+    if [USER_CHOSEN, USER_CHOSEN_KO].iter().any(|m| tool["description"].as_str().unwrap_or("").contains(m)) {
         return None;
     }
     let name = to["name"].as_str().unwrap_or(kind);
-    Some(format!(
-        "Herdr: {tier_ko} 등급은 탐색 중이라 다음 모델이 {name} 입니다(모델 순위 파일 model-ranking.md). 기록이 골고루 쌓이게 이 일은 hc 로 그 모델에 맡겨 주세요. \
-         읽기 전용: `hc run --bg --name <이름> --cwd <폴더> {review} \"<범위 · 볼 파일 · 결과 모양>\"`, 고치게 할 때: `hc run --bg --name <이름> --cwd <폴더> {work} \"<고칠 파일 · 할 일>\"`. \
-         사용자가 {model} 을 정했으면 description 앞에 {USER_CHOSEN} 을 붙여 다시 부릅니다. 받은 결과는 delegations.log 에 한 줄 적습니다.",
-        tier_ko = tier["ko"].as_str().unwrap_or("이"),
-        review = to["review"].as_str().unwrap_or(kind),
-        work = to["work"].as_str().unwrap_or(kind),
+    let tier_name = match claude_tier(model) {
+        Some("heavy") => tr("Top tier"),
+        Some("medium") => tr("Standard tier"),
+        Some("light") => tr("Light tier"),
+        _ => tr("Mini tier"),
+    };
+    Some(trf(
+        "Herdr: The {} is still exploring, so its next model is {} (model ranking file model-ranking.md). Hand this job to that model with hc so the records fill evenly. Read-only: `hc run --bg --name <name> --cwd <folder> {} \"<scope · files to read · result shape>\"`, to make changes: `hc run --bg --name <name> --cwd <folder> {} \"<files to change · task>\"`. If the user chose {}, put {} at the start of the description and call again. Log the result you get in delegations.log as one line.",
+        &[&tier_name, &name, &to["review"].as_str().unwrap_or(kind), &to["work"].as_str().unwrap_or(kind), &model, &tr(USER_CHOSEN)],
     ))
 }
 
@@ -1223,11 +1289,7 @@ fn unlogged_reason(input: &str, since: &str) -> Option<String> {
     let file = std::fs::File::open(v["transcript_path"].as_str()?).ok()?;
     let (received, logged) = delegation_counts(BufReader::new(file), since);
     (received > logged).then(|| {
-        format!(
-            "Herdr: 이 대화에서 결과를 받은 맡김이 {received}건인데 delegations.log 에 적은 줄은 {logged}줄입니다. \
-             받은 결과마다 한 줄씩 적어 주세요(날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 받아들임 · 고쳐 씀 · 버림 · 안 씀 | 한 줄 이유). \
-             쓰지 않고 끝난 맡김(멈춤 · 다시 띄움)은 결과를 안 씀으로 적습니다. 이미 적었으면 그대로 끝내도 됩니다."
-        )
+        trf("Herdr: {} delegations in this chat returned results, but delegations.log has {} lines for them. Write one line per result you got (date | company/model/effort | axis | task | accepted · revised · rejected · unused | one-line reason). A delegation that ended without being used (stopped · restarted) gets the result unused. If you already wrote them, you can end as is.", &[&received, &logged])
     })
 }
 
@@ -1317,6 +1379,12 @@ pub fn main(args: &[String]) -> i32 {
             "--kind" => kind = rest.next().cloned(),
             "--sock" => sock = rest.next().cloned(),
             "--token" => token = rest.next().cloned(),
+            // HERDR 한국어 판: 화면 언어입니다(대화 탭이 넘김). 중계 글을 이 언어로 쓰고, 에이전트(와 그 훅)에도 HERDR_LANG 으로 넘깁니다.
+            "--lang" => {
+                if let Some(lang) = rest.next() {
+                    crate::i18n::set_language(lang);
+                }
+            }
             "--" => break,
             other => {
                 eprintln!("herdr-app chat-host: unknown argument {other:?}");
@@ -1382,7 +1450,7 @@ pub fn main(args: &[String]) -> i32 {
             Some(job)
         }
         Err(e) => {
-            show(&format!("  ! 작업 개체를 만들지 못해, 중계가 끝날 때 에이전트의 하위 프로세스가 남을 수 있습니다: {e}\n"));
+            show(&format!("  ! {}\n", trf("Could not create a job object, so the agent's child processes may stay after the relay ends: {}", &[&e])));
             None
         }
     };
@@ -1398,7 +1466,7 @@ pub fn main(args: &[String]) -> i32 {
     if let Some(job) = &job {
         match job.adopt(&mut child) {
             Ok(None) => {}
-            Ok(Some(why)) => show(&format!("  ! 에이전트를 작업 개체에 넣지 못해, 중계가 끝날 때 하위 프로세스가 남을 수 있습니다: {why}\n")),
+            Ok(Some(why)) => show(&format!("  ! {}\n", trf("Could not put the agent in the job object, so child processes may stay after the relay ends: {}", &[&why]))),
             Err(why) => {
                 eprintln!("herdr-app chat-host: cannot start {program}: {why}");
                 let _ = std::fs::remove_file(&sock);
@@ -1437,7 +1505,7 @@ pub fn main(args: &[String]) -> i32 {
     }));
     {
         let mut h = lock(&host);
-        show(&format!("{} 대화 · 이 터미널에 hc send 로 보낸 글은 사용자 메시지로 들어갑니다.\n\n", match kind { Kind::Claude => "Claude", Kind::Codex => "Codex", Kind::Gemini => "Gemini" }));
+        show(&format!("{}\n\n", trf("{} chat · text sent to this terminal with hc send arrives as a user message.", &[&match kind { Kind::Claude => "Claude", Kind::Codex => "Codex", Kind::Gemini => "Gemini" }])));
         h.report(State::Idle);
     }
 
@@ -1446,7 +1514,7 @@ pub fn main(args: &[String]) -> i32 {
     {
         let host = host.clone();
         std::thread::spawn(move || {
-            each_line(stdout, "에이전트", |line| {
+            each_line(stdout, &tr("agent"), |line| {
                 lock(&host).on_agent(line);
             });
             let _ = read_done.send(());
@@ -1489,14 +1557,14 @@ pub fn main(args: &[String]) -> i32 {
                         // 첫 줄은 4 KB 까지만 읽습니다(확인 값 줄은 짧음).
                         let ok = (&mut reading).take(4096).read_line(&mut first).is_ok() && authorized(&first, &token);
                         if !ok {
-                            show("  ! 확인 값이 맞지 않는 연결을 끊었습니다.\n");
+                            show(&format!("  ! {}\n", tr("Closed a connection with a wrong token.")));
                             let _ = stream.shutdown(std::net::Shutdown::Both);
                             return;
                         }
                         let _ = stream.set_read_timeout(None);
                     }
                     lock(&host).attach(stream);
-                    each_line(reading, "대화 탭", |line| lock(&host).on_client(line));
+                    each_line(reading, &tr("chat tab"), |line| lock(&host).on_client(line));
                 });
             }
         });
@@ -1544,8 +1612,8 @@ pub fn main(args: &[String]) -> i32 {
     {
         let mut h = lock(&host);
         let errors = h.stderr.lock().map(|t| t.clone()).unwrap_or_default();
-        record("error", &format!("에이전트가 끝났습니다(코드 {code})"));
-        show(&format!("\n에이전트가 끝났습니다(코드 {code}).\n"));
+        record("error", &trf("The agent exited (code {})", &[&code]));
+        show(&format!("\n{}.\n", trf("The agent exited (code {})", &[&code])));
         if code != 0 && !errors.trim().is_empty() {
             show(&format!("{}\n", clip(errors.trim(), SHOW_MAX)));
         }
@@ -1639,7 +1707,7 @@ mod tests {
         };
         let sonnet = |description: &str| json!({ "tool_name": "Agent", "tool_input": { "description": description, "prompt": "…", "model": "sonnet" } }).to_string();
         let refused = agent_model_refusal(&sonnet("판정"), Some(&next("codex", true, json!({}))), 2000).unwrap();
-        assert!(refused.contains("경량 등급은 탐색 중") && refused.contains("GPT-6.1 Terra") && refused.contains("codex --no-daemon -m gpt-6.1-terra -s read-only -a never"), "{refused}");
+        assert!(refused.contains("The Light tier is still exploring") && refused.contains("GPT-6.1 Terra") && refused.contains("codex --no-daemon -m gpt-6.1-terra -s read-only -a never"), "{refused}");
         let opus = json!({ "tool_name": "Agent", "tool_input": { "prompt": "…", "model": "opus" } }).to_string();
         assert_eq!(agent_model_refusal(&opus, Some(&next("codex", true, json!({}))), 2000), None);
         assert_eq!(agent_model_refusal(&sonnet("판정"), Some(&next("codex", false, json!({}))), 2000), None);
@@ -1716,6 +1784,19 @@ mod tests {
         assert_eq!(approval_reply(Kind::Claude, &claude, false).unwrap().0["response"]["response"]["behavior"], "deny");
         let question = json!({ "type": "control_request", "request_id": "r2", "request": { "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": {} } });
         assert!(approval_reply(Kind::Claude, &question, true).is_none());
+        // HERDR 한국어 판: 질문은 /답 으로 답합니다. 받은 입력에 answers 를 더해 허용하고, null 이면 넘깁니다(거부).
+        assert_eq!(question_command(r#"/답 {"어디?":"GitHub"}"#), Some(Ok(Some(json!({ "어디?": "GitHub" })))));
+        assert_eq!(question_command("/answer null"), Some(Ok(None)));
+        assert_eq!(question_command("/답 [1]"), Some(Err(())));
+        assert_eq!(question_command(r#"/답 {"q":1}"#), Some(Err(())));
+        assert_eq!(question_command("/답장 보내기"), None);
+        let asked = json!({ "type": "control_request", "request_id": "r3", "request": { "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": { "questions": [{ "question": "어디?" }] } } });
+        let (reply, id) = question_reply(Kind::Claude, &asked, Some(&json!({ "어디?": "GitHub" }))).unwrap();
+        assert_eq!(id, json!("r3"));
+        assert_eq!(reply["response"]["response"], json!({ "behavior": "allow", "updatedInput": { "questions": [{ "question": "어디?" }], "answers": { "어디?": "GitHub" } } }));
+        assert_eq!(question_reply(Kind::Claude, &asked, None).unwrap().0["response"]["response"]["behavior"], "deny");
+        assert!(question_reply(Kind::Claude, &claude, None).is_none(), "a plain approval is not a question");
+        assert!(question_reply(Kind::Codex, &asked, None).is_none());
         let codex = json!({ "id": 7, "method": "item/commandExecution/requestApproval", "params": { "availableDecisions": ["accept", "cancel"] } });
         assert_eq!(approval_reply(Kind::Codex, &codex, true).unwrap().0, json!({ "id": 7, "result": { "decision": "accept" } }));
         assert_eq!(approval_reply(Kind::Codex, &codex, false).unwrap().0["result"]["decision"], "cancel");
@@ -1759,7 +1840,8 @@ mod command_tests {
             .filter(|(k, _)| !k.eq_ignore_ascii_case("PATH"))
             .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
             .collect();
-        assert_eq!(envs, [("CLAUDE_CONFIG_DIR".to_owned(), Some("/x/y".to_owned()))]);
+        // HERDR 한국어 판: 화면 언어(HERDR_LANG)도 에이전트에게 넘깁니다(그 훅이 같은 언어로 글을 씀).
+        assert_eq!(envs, [("CLAUDE_CONFIG_DIR".to_owned(), Some("/x/y".to_owned())), ("HERDR_LANG".to_owned(), Some(crate::i18n::language()))]);
     }
 }
 

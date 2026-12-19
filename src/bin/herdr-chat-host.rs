@@ -7,6 +7,10 @@
 //! `herdr-chat-host --kind claude|codex|gemini --sock <경로> -- <에이전트 명령…>`
 #[path = "../chat_host.rs"]
 mod chat_host;
+// 중계 글도 앱과 같은 사전(defaults/i18n)으로 옮깁니다(chat_host 의 tr · trf).
+#[path = "../i18n.rs"]
+#[allow(dead_code)]
+mod i18n;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

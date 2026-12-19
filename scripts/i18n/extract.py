@@ -104,6 +104,23 @@ def rust_strings(src):
         out.append((s.replace("\x00", "{").replace("\x01", "}"), m.start()))
     return out
 
+def page_strings(src):
+    """브라우저로 보기 화면의 번역할 글 [(글, 위치)]: T("…") 글과, <script> · <style> · 주석 밖 HTML 의 글 · placeholder · title · aria-label 입니다."""
+    unescape = lambda t: t.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", '"').replace("&#39;", "'").replace("&amp;", "&")
+    out = []
+    for m in re.finditer(r'\bT\("((?:[^"\\]|\\.)*)"', src):
+        try: out.append((json.loads('"' + m.group(1) + '"'), m.start()))
+        except ValueError: pass
+    # 빼는 구간은 같은 길이의 빈칸으로 바꿔 위치(줄 번호)를 지킵니다.
+    markup = re.sub(r"(?s)<script\b.*?</script>|<style\b.*?</style>|<!--.*?-->", lambda m: re.sub(r"[^\n]", " ", m.group(0)), src)
+    for m in re.finditer(r">([^<>]+)<", markup):
+        t = m.group(1).strip()
+        if any(c.isalpha() for c in t): out.append((unescape(t), m.start(1)))
+    for m in re.finditer(r'\b(?:placeholder|title|aria-label)="([^"]*)"', markup):
+        if any(c.isalpha() for c in m.group(1)): out.append((unescape(m.group(1)), m.start(1)))
+    return out
+
+
 def extract(root, win98=False, raw=None):
     """화면 글자 후보 {글자: [위치]}. raw 에 set 을 넘기면 거르기 전 문자열도 모두 담습니다."""
     out = {}
@@ -117,11 +134,20 @@ def extract(root, win98=False, raw=None):
             if not win98 and "/win98" in dp: continue
             for f in sorted(fn):
                 if not f.endswith(".js"): continue
-                path = os.path.join(dp, f); src = open(path, encoding="utf-8").read()
+                path = os.path.join(dp, f)
+                # chat/reasons.js 는 Claude Code 의 영어 원문 꼴과 그 한국어 문장을 담은 파일이라 사전을 지나지 않습니다
+                if os.path.relpath(path, root) == os.path.join("defaults", "mods", "chat", "reasons.js"): continue
+                src = open(path, encoding="utf-8").read()
                 for s, pos, kind in scan(src):
                     line = src[src.rfind("\n", 0, pos) + 1: src.find("\n", pos)]
                     if line.lstrip().startswith("import "): continue
                     add(unescape(s), path, src, pos)
+    # HERDR 한국어 판: 브라우저로 보기 화면(src/phone/page.html). 앱이 화면을 줄 때 이 글들을 사전으로 옮깁니다(src/phone.rs 의 page_strings 와 같은 규칙).
+    page = os.path.join(root, "src/phone/page.html")
+    if os.path.exists(page):
+        src = open(page, encoding="utf-8").read()
+        for s, pos in page_strings(src):
+            out.setdefault(s, []).append(f"src/phone/page.html:{src.count(chr(10), 0, pos) + 1}")
     # 레이아웃 옵션(defaults/layouts/*.json 의 options). 설정 › 화면에 이름 · 설명 · 고르는 값이 나옵니다
     lay = os.path.join(root, "defaults/layouts")
     for f in sorted(os.listdir(lay)) if os.path.isdir(lay) else []:
@@ -150,6 +176,18 @@ def extract(root, win98=False, raw=None):
             if m.re is drawn and re.search(r"[A-Za-z]{2,}", s) and s != "[{}]" or \
                s and (s[0].isupper() or s.startswith(("{} ", "herdr-core "))) and re.search(r"[a-z]{3,} [a-z]|^\{\} [a-z]+$", s) or s in ("Close space?", "An agent"):
                 out.setdefault(s, []).append(f"{rel}:{src.count(chr(10), 0, m.start()) + 1}")
+    # HERDR 한국어 판: Rust 가 crate::i18n::tr · trf 로 옮기는 글(브라우저로 보기 서버 · 대화 중계의 안내 · 오류)입니다.
+    called = re.compile(r'\btrf?\(\s*"((?:[^"\\]|\\.)*)"')
+    for f in rust_files(root):
+        rel = os.path.relpath(f, root)
+        if rel == "src/macos.rs": continue
+        src = open(f, encoding="utf-8").read()
+        cut = re.search(r"^#\[cfg\(test\)\]\s*\nmod tests", src, re.M)
+        if cut: src = src[:cut.start()]
+        src = re.sub(r"(?m)^\s*//.*$", "", src)  # 주석 줄의 예시는 빼되 줄 번호는 지킵니다
+        for m in called.finditer(src):
+            s = m.group(1).replace('\\"', '"').replace("\\n", "\n").replace("\\\\", "\\")
+            out.setdefault(s, []).append(f"{rel}:{src.count(chr(10), 0, m.start()) + 1}")
     for s in ("Restart", "What changed", "Open Updates"):
         out.setdefault(s, []).append("src/window.rs (render_update_pill)")
     # macOS 메뉴 막대(src/macos.rs). 사전을 거치는 것은 command(...) · tr(...) 의 글자입니다

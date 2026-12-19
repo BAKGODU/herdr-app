@@ -19,29 +19,8 @@ name: build and release
 # Master pushes only build (to keep the cache warm); tags publish.
 run-name: ${{ github.ref_type == 'tag' && format('release {0}', github.ref_name) || format('build {0}', github.ref_name) }}
 
+# HERDR 한국어 판: 본가의 공식 배포(Cloudflare R2 · 서명) 워크플로입니다. 이 레포에서는 돌지 않게 손으로만 둡니다. 한국어 판 릴리스는 scripts/release-ko 입니다.
 on:
-  push:
-    tags: ["v*"]
-    branches: [master]
-    paths:
-      - Cargo.lock
-      - Cargo.toml
-      - vendor/**
-      - crates/**
-      - scripts/package
-      - scripts/notices.*
-      - tests/notices.rs
-      - about.toml
-      - licenses/**
-      - LICENSE
-      - THIRD-PARTY-NOTICES
-      - scripts/mac-sign
-      - scripts/macos-entitlements.plist
-      - scripts/mac-dmg
-      - distribution/macos/dmg/**
-      - scripts/ci-sources
-      - .github/workflows/release.yml
-  # Builds only; publishing needs a tag.
   workflow_dispatch:
 
 permissions:

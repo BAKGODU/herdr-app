@@ -1,5 +1,5 @@
 // HERDR 한국어 판: 왼쪽 메뉴 모델 탭(props {part: "models"})입니다. 등급별 탐색 진행과 축 · 등급마다 다음에 맡길 모델을 그림으로 보입니다.
-// - 맨 위: 전체 탐색 진행 막대 · 백분율, 탐색을 마친 등급 수, 내 기록 건수, 결과가 적히지 않은 맡김 수, 등급을 몰라 빠진 모델
+// - 맨 위: 전체 탐색 진행 막대 · 백분율, 탐색을 마친 등급 수, 내 기록 건수, 결과가 적히지 않은 맡김 수, 새 판으로 바뀐 모델, 등급을 몰라 빠진 모델
 // - 등급별 탐색: 등급(최상위 · 표준 · 경량 · 초경량)마다 맡길 일, 후보마다 맡긴 결과 진행(n/10) 또는 받아들임 비율 막대
 // - 칸 지도: 축(행) × 등급(열). 칸마다 다음 모델의 짧은 이름과 그 칸의 진행 막대입니다. 행을 누르면 그 축을 아래에 펼칩니다.
 // - 축별 판정: 고른 축에서 탐색을 마친 등급의 후보별 받아들임 비율(그 축 기록 또는 등급 전체 기록). 탐색 중인 등급은 등급별 탐색에만 보입니다.
@@ -28,7 +28,10 @@ const STATE = { explore: "Exploring", refill: "Refilling records", check: "Check
 const stateOf = tier => (tier.state === "mine" ? (tier.basis === "axis" ? "By this axis" : "By the whole tier") : STATE[tier.state] ?? tier.state);
 const RESET = "chat.model-reset";
 // 결과가 안 적힌 맡김을 넘긴 때입니다(mods/chat/roster.js 의 UNLOGGED_ACK). 덜 적힌 수는 그 뒤부터 다시 셉니다.
+// counting 은 defaults/mods/chat/roster.js 의 UNLOGGED_COUNTING 과 같게 둡니다(넘기기도 지금 세는 방식의 기준점).
 const ACK = "chat.unlogged-ack";
+// HERDR 한국어 판: 새 판 알림을 확인한 때입니다(mods/chat/roster.js 의 MODEL_CHANGES_ACK). 그 뒤에 바뀐 판만 보입니다.
+const CHANGES_ACK = "chat.model-changes-ack";
 // 다시 쌓기를 누른 날(MM-DD)입니다.
 const day = ms => { const d = new Date(ms); return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
@@ -97,9 +100,13 @@ function candidate(t, m, next, exploring, per, where) {
 
 // 맨 위 요약입니다: 전체 탐색 진행 막대 · 백분율(탐색은 등급 단위), 탐색을 마친 등급 수, 내 기록, 결과가 적히지 않은 맡김.
 // 결과가 안 적힌 맡김 줄의 넘기기를 누르면 그 뒤부터 다시 셉니다. 순위를 다시 매길 때까지(30초 안) 그 줄을 숨깁니다.
+// HERDR 한국어 판: 같은 계열이 새 판으로 바뀌었으면(순위 값의 changes, 최근 14일) 한 줄씩 보이고, 확인을 누르면 다음 새 판까지 숨깁니다.
+// 공개 수치가 이전 판 것이면 그 판을 덧붙입니다. 등급을 몰라 빠진 모델 줄은 마우스를 올리면 strengths.json 에 적는 안내가 뜹니다.
 function overview(t, auto, width) {
   const { need = 0, got = 0, settled = 0, total = 0 } = auto.explore ?? {};
   const acked = (shared(ACK)?.at ?? 0) > (auto.at ?? 0);
+  const seen = shared(CHANGES_ACK)?.at ?? 0;
+  const changes = (auto.changes ?? []).filter(c => (c.at ?? 0) > seen);
   return v_flex().flex_none().mx(10).mb(8).px(10).py(8).gap(6).rounded(7).bg(t.raised)
     .child(h_flex().items_center().justify_between()
       .child(div().text_size(12).font_medium().text_color(t.foreground).child("Exploration"))
@@ -113,11 +120,20 @@ function overview(t, auto, width) {
       .child(div().flex_1().min_w(0).text_color(t.blocked).child(`${auto.unlogged} delegations have no result logged`))
       .child(div().id("models-unlogged-ack").flex_none().text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground))
         .tooltip("Count again from now. Delegations missed so far are no longer counted.")
-        .on_click((_e, cx) => { setShared(ACK, { at: Date.now() }); cx.notify(); })
+        .on_click((_e, cx) => { setShared(ACK, { at: Date.now(), counting: 2 }); cx.notify(); })
         .child("Skip these"))))
     .when(Boolean(auto.inherited), el => el.child(div().text_size(11).text_color(t.blocked).child(`${auto.inherited} subagents ran on the chat's own model (no model given)`)))
     .when(Boolean(auto.unparsed), el => el.child(div().text_size(11).text_color(t.blocked).child(`${auto.unparsed} lines of the results log could not be read`)))
-    .when(Boolean(auto.unknown?.length), el => el.child(div().text_size(11).text_color(t.blocked)
+    .when(changes.length > 0, el => el.child(h_flex().gap(6).items_start().text_size(11)
+      .child(v_flex().flex_1().min_w(0).gap(2).text_color(t.foreground).children(changes.map(c => div().child(c.numbersFrom
+        ? `New version: ${c.fromName} → ${c.toName} (public numbers from ${c.numbersFrom})`
+        : `New version: ${c.fromName} → ${c.toName}`))))
+      .child(div().id("models-changes-ack").flex_none().text_color(t.dim).cursor_pointer().hover(s => s.text_color(t.foreground))
+        .tooltip("Hide these until the next new version.")
+        .on_click((_e, cx) => { setShared(CHANGES_ACK, { at: Date.now() }); cx.notify(); })
+        .child("Got it"))))
+    .when(Boolean(auto.unknown?.length), el => el.child(div().id("models-unknown").text_size(11).text_color(t.blocked)
+      .tooltip("Write its family and tier in ~/.config/herdr-core/strengths.json to rank it.")
       .child(`Not ranked (no tier yet): ${auto.unknown.map(m => m.name).join(", ")}`)));
 }
 

@@ -10,7 +10,7 @@
      첨부: 사진은 긴 변 2048px JPEG 로 줄여 64KB 조각으로 올리고, 앱이 hc put 으로 에이전트 옆에 놓은 경로를 보낼 글 끝에 붙입니다.
      https(컴퓨터에서 켰을 때): http 로 열리면 https 로 붙어지는지 보고, 되면 https 로 옮깁니다(짝 맺은 값은 #m= 로 넘김). 안 되면 인증서 설치 안내를 보입니다.
      https 에서는 서비스 워커(/sw.js)를 두고, 알림 켜기를 누르면 웹 푸시를 구독해 컴퓨터에 넘깁니다. 화면을 보고 있는지(vis)도 알려, 보는 동안은 푸시가 오지 않습니다. -->
-<html lang="ko">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -32,7 +32,7 @@
   html { height: 100%; overflow: hidden; overscroll-behavior: none; }
   html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
   /* 아이폰 Safari 는 키보드가 오르거나 화면을 끌 때 페이지 전체를 밀어 올려 머리줄이 가려집니다.
-     body 를 화면에 고정하고, 보이는 영역(visualViewport)의 높이 · 위치에 맞춰 둡니다(아래 fitViewport). */
+     body 를 화면에 Pinned하고, 보이는 영역(visualViewport)의 높이 · 위치에 맞춰 둡니다(아래 fitViewport). */
   body { position: fixed; top: 0; left: 0; right: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; overscroll-behavior: none;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
   button { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
@@ -57,7 +57,7 @@
   body.live .dot { background: var(--done); }
   main { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   .note-box { margin: 28px 18px; color: var(--muted); line-height: 1.6; }
-  /* https 로 옮기기 안내 · 알림 켜기 줄 */
+  /* https 로 옮기기 Guide · 알림 Enable 줄 */
   .install { margin: 18px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
   .sheet.install { margin: 0; border: none; border-radius: 18px 18px 0 0; background: var(--bg); }
   .scan { position: fixed; inset: 0; z-index: 20; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px; }
@@ -84,12 +84,12 @@
   .pastePair input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); color: var(--ink); font: inherit; }
   #pushbar span { flex: 1; min-width: 0; }
   #pushbar button { padding: 4px 10px; font-size: 13px; }
-  /* 목록 탭(아래) */
+  /* List 탭(아래) */
   #tabs { flex: none; display: flex; border-top: 1px solid var(--line); background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
   #tabs button { flex: 1; border: none; border-radius: 0; background: none; padding: 9px 0 10px; font-size: 13px; color: var(--muted); position: relative; }
   #tabs button.on { color: var(--accent); font-weight: 650; }
   #tabs button .n { position: absolute; top: 4px; margin-left: 3px; font-size: 10px; background: var(--need); color: #fff; border-radius: 8px; padding: 0 5px; }
-  /* 큰 화면: 왼쪽 목록 · 오른쪽 대화 */
+  /* 큰 화면: 왼쪽 List · 오른쪽 Chats */
   @media (min-width: 720px) {
     #listPane { flex: 0 0 min(380px, 40vw); display: flex !important; border-right: 1px solid var(--line); }
     #chatPane { display: flex !important; }
@@ -97,12 +97,12 @@
     #chatPane .dot { display: none; }
     #chat, #screen, #bar > * { max-width: 860px; width: 100%; margin-left: auto; margin-right: auto; }
   }
-  /* 화면이 둘인 기기: 경첩 왼쪽에 목록, 오른쪽에 대화 */
+  /* 화면이 둘인 기기: 경첩 왼쪽에 List, 오른쪽에 Chats */
   @media (horizontal-viewport-segments: 2) {
     #listPane { flex: 0 0 env(viewport-segment-width 0 0) !important; border-right: none; }
     #chatPane { margin-left: calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0)); }
   }
-  /* 목록 */
+  /* List */
   #find { flex: none; padding: 8px 10px 0; display: none; }
   #find.on { display: block; }
   #search { width: 100%; padding: 8px 12px; border-radius: 10px; }
@@ -124,7 +124,7 @@
   .pill { flex: none; font-size: 11.5px; font-weight: 650; padding: 1px 7px; border-radius: 999px; background: var(--raised); color: var(--muted); }
   .pill.working { color: var(--work); } .pill.blocked { color: var(--need); } .pill.done { color: var(--done); } .pill.open { color: var(--accent); }
   .item.blocked { border-color: var(--need); }
-  /* 하위 에이전트(hc 로 띄운 터미널 · 대화 탭 안 Agent 도구)는 부모 아래에 들여 씁니다. */
+  /* Subagent(hc 로 띄운 Terminal · Chats 탭 안 Agent Tool)는 부모 아래에 들여 씁니다. */
   .item.child { margin: 3px 10px 3px 30px; width: calc(100% - 40px); padding: 8px 12px; gap: 8px; align-items: center; }
   .item.child .arrow { flex: none; color: var(--dim); }
   details.group > summary { list-style: none; cursor: pointer; }
@@ -137,7 +137,7 @@
   .tier { margin: 6px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
   .tier b { font-size: 13.5px; } .tier .m { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); margin-top: 4px; }
   .tier .m.next { color: var(--ink); font-weight: 600; }
-  /* 대화 */
+  /* Chats */
   #chat { padding: 12px 12px 6px; display: flex; flex-direction: column; gap: 10px; }
   .banner { margin: 10px 12px 0; padding: 9px 12px; border-radius: 12px; background: var(--raised); color: var(--muted); font-size: 13px; }
   #more { align-self: center; font-size: 13px; padding: 6px 12px; }
@@ -161,7 +161,7 @@
   .code .copy { position: absolute; top: 5px; right: 5px; background: var(--card); }
   .msg.answer > .copy { display: block; margin: 8px 0 0 auto; }
   .msg.error { color: var(--err); font-size: 13.5px; padding: 0 4px; }
-  /* 도구: PC 대화 탭처럼 한 줄 카드(✓ 실행 · 읽기 …). 이어진 도구가 많으면 마지막 3개만 두고 앞은 접습니다. 누르면 전체 글을 폅니다. */
+  /* Tool: PC Chats 탭처럼 한 줄 카드(✓ Run · Read …). 이어진 Tool가 많으면 마지막 3개만 두고 앞은 접습니다. 누르면 전체 글을 폅니다. */
   .run { display: flex; flex-direction: column; gap: 4px; }
   .tool { display: flex; gap: 8px; align-items: center; min-width: 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 13px; cursor: pointer; }
   .tool .ok { flex: none; color: var(--done); font-size: 12px; }
@@ -179,6 +179,22 @@
   .wait .what { font: 12.5px/1.5 ui-monospace, Menlo, monospace; word-break: break-all; }
   .wait .row { display: flex; gap: 8px; margin-top: 10px; }
   .wait .row button { flex: 1; font-weight: 600; }
+  /* Question 양식(AskUserQuestion): Question마다 고를 것을 단추로, Type your own 칸을 아래에 둡니다. */
+  /* 대화 목록 줄 옆의 ⋯(이름 바꾸기 · 보관 · 지우기) 단추입니다. 줄 단추 안에 단추를 넣지 않으려고 옆에 둡니다. */
+  .chatRow { display: flex; align-items: stretch; gap: 6px; }
+  .chatRow > .item { flex: 1; min-width: 0; width: auto; margin-right: 0; }
+  .chatRow > .more { flex: none; width: 40px; margin: 4px 10px 4px 0; padding: 0; font-size: 18px; color: var(--muted); }
+  .sheet .options button.danger { color: #ff6b6b; border-color: #ff6b6b; }
+  .sheet .options .note { font-size: 12.5px; color: var(--muted); margin: 4px 2px; }
+  .sheet .options input.name { width: 100%; font: inherit; font-size: 15px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; }
+  .wait.ask .q { margin-top: 10px; }
+  .wait.ask .chip { display: inline-block; font-size: 11.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; margin-right: 6px; }
+  .wait.ask .hint { font-size: 11.5px; color: var(--muted); }
+  .wait.ask .qtext { margin: 6px 0 8px; font-size: 14px; line-height: 1.5; }
+  .wait.ask .opt { display: block; width: 100%; box-sizing: border-box; text-align: left; margin-top: 6px; padding: 9px 11px; }
+  .wait.ask .opt .d { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .wait.ask .opt.on { border-color: var(--need); background: color-mix(in srgb, var(--need) 14%, var(--card)); }
+  .wait.ask .own { width: 100%; margin-top: 6px; font: inherit; font-size: 14px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; box-sizing: border-box; }
   button.yes { background: var(--need); border-color: var(--need); color: #fff; font-weight: 600; }
   .sep { display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 11.5px; }
   .sep::before, .sep::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
@@ -192,7 +208,7 @@
   /* 입력 */
   #bar { flex: none; display: none; flex-direction: column; gap: 7px; border-top: 1px solid var(--line); padding: 8px 10px calc(6px + env(safe-area-inset-bottom)); background: var(--bg); }
   body.watching #bar { display: flex; }
-  /* 백그라운드 작업(PC 대화 탭의 작업 목록과 같음): 종류 · 설명 · 걸린 시간 · 중지 */
+  /* 백그라운드 Task(PC Chats 탭의 Task List과 같음): 종류 · 설명 · 걸린 시간 · Stop task */
   #tasks { display: flex; flex-direction: column; gap: 4px; max-height: 30vh; overflow-y: auto; }
   #tasks:empty { display: none; }
   .task { display: flex; gap: 8px; align-items: center; padding: 6px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 13px; }
@@ -218,7 +234,7 @@
   #attach { flex: none; width: 42px; height: 42px; padding: 0; font-size: 22px; line-height: 1; border-radius: 50%; }
   #text { flex: 1; min-width: 0; line-height: 1.4; border-radius: 21px; padding: 10px 14px; resize: none; max-height: 35vh; }
   #send { flex: none; height: 42px; border-radius: 21px; padding: 0 16px; background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 650; }
-  /* 입력 아래 줄: PC 대화 탭과 같은 모델 · 추론 · 모드 · 컨텍스트 · 상태 · 세션 */
+  /* 입력 아래 줄: PC Chats 탭과 같은 Models · 추론 · 모드 · 컨텍스트 · 상태 · 세션 */
   #status { display: flex; gap: 4px 6px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--muted); min-height: 0; }
   #status:empty { display: none; }
   #status .chip { padding: 3px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); font-size: 12px; color: var(--muted); }
@@ -226,7 +242,7 @@
   #status .ctx { width: 28px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; display: inline-block; }
   #status .ctx i { display: block; height: 100%; background: var(--dim); }
   #status .sid { margin-left: auto; font: 11.5px ui-monospace, Menlo, monospace; color: var(--dim); }
-  /* 고르기 · 새 대화 창 */
+  /* 고르기 · New chat 창 */
   .sheetWrap { position: fixed; inset: 0; z-index: 10; display: none; align-items: flex-end; justify-content: center; background: rgba(0,0,0,.45); }
   .sheetWrap.on { display: flex; }
   @media (min-width: 720px) { .sheetWrap { align-items: center; } }
@@ -244,7 +260,7 @@
   #folderPath { padding: 9px 12px; }
   #task, #editText { padding: 10px 12px; min-height: 90px; resize: vertical; }
   .sheet .row { display: flex; gap: 8px; justify-content: flex-end; }
-  /* 알림 · 안내 */
+  /* 알림 · Guide */
   #alert { position: fixed; left: 50%; top: calc(64px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 6; display: none; align-items: center; gap: 10px;
     width: min(520px, calc(100% - 20px)); padding: 10px 12px; border-radius: 14px; background: var(--card); border: 1.5px solid var(--need); box-shadow: 0 6px 24px rgba(0,0,0,.25); }
   #alert.on { display: flex; }
@@ -257,28 +273,28 @@
 </style>
 </head>
 <body>
-<div id="offline">연결이 끊겼습니다 · 다시 연결하는 중</div>
+<div id="offline">Disconnected · Reconnecting</div>
 <div id="app">
   <section id="listPane" class="pane">
     <header>
-      <div class="titles"><div class="h1" id="listHead">에이전트</div></div>
-      <button id="newBtn">새 대화</button>
-      <span class="dot" title="연결 상태"></span>
+      <div class="titles"><div class="h1" id="listHead">Agents</div></div>
+      <button id="newBtn">New chat</button>
+      <span class="dot" title="Connection status"></span>
     </header>
-    <div id="pushbar"><span id="pushText"></span><button id="pushGo" class="yes"></button><button id="pushClose" aria-label="닫기">✕</button></div>
-    <div id="find"><input id="search" type="search" placeholder="제목 · 폴더 · 내용 찾기" autocomplete="off"></div>
-    <main id="list"><p class="note-box">연결하는 중입니다.</p></main>
+    <div id="pushbar"><span id="pushText"></span><button id="pushGo" class="yes"></button><button id="pushClose" aria-label="Close">✕</button></div>
+    <div id="find"><input id="search" type="search" placeholder="Search titles, folders and content" autocomplete="off"></div>
+    <main id="list"><p class="note-box">Connecting.</p></main>
     <nav id="tabs">
-      <button data-tab="agents" class="on">에이전트</button><button data-tab="chats">대화</button><button data-tab="activity">활동</button><button data-tab="models">모델</button>
+      <button data-tab="agents" class="on">Agents</button><button data-tab="chats">Chats</button><button data-tab="activity">Activity</button><button data-tab="models">Models</button>
     </nav>
   </section>
   <section id="chatPane" class="pane">
     <header>
-      <button id="back" aria-label="목록으로">‹</button>
+      <button id="back" aria-label="Back to list">‹</button>
       <div class="titles"><div id="head"></div><div id="sub"></div></div>
-      <span class="dot" title="연결 상태"></span>
+      <span class="dot" title="Connection status"></span>
     </header>
-    <main id="main"><p class="note-box">왼쪽에서 대화를 고르세요.</p></main>
+    <main id="main"><p class="note-box">Choose a chat on the left.</p></main>
     <div id="bar">
       <div id="tasks"></div>
       <div id="tools"></div>
@@ -288,9 +304,9 @@
       </div>
       <div id="files"></div>
       <div class="compose">
-        <button id="attach" aria-label="사진 · 파일 첨부">+</button>
-        <textarea id="text" rows="1" placeholder="에이전트에게 보낼 글"></textarea>
-        <button id="send">보내기</button>
+        <button id="attach" aria-label="Attach photo or file">+</button>
+        <textarea id="text" rows="1" placeholder="Message to agent"></textarea>
+        <button id="send">Send</button>
       </div>
       <div id="status"></div>
       <input id="pick" type="file" multiple>
@@ -298,34 +314,48 @@
   </section>
 </div>
 <div id="sheet" class="sheetWrap">
-  <div class="sheet" role="dialog" aria-label="새 대화">
-    <h3>새 대화</h3>
-    <label>에이전트</label>
+  <div class="sheet" role="dialog" aria-label="New chat">
+    <h3>New chat</h3>
+    <label>Agents</label>
     <div class="choices" id="agents"></div>
-    <label>폴더</label>
+    <label>Folder</label>
     <div class="folders" id="folders"></div>
-    <input id="folderPath" placeholder="다른 폴더(전체 경로)" autocomplete="off" autocapitalize="off" spellcheck="false">
-    <label>첫 질문(비워도 됨)</label>
-    <textarea id="task" placeholder="무엇을 할지 적으세요"></textarea>
-    <div class="row"><button id="cancelNew">닫기</button><button id="startNew" class="yes">열기</button></div>
+    <input id="folderPath" placeholder="Other folder (full path)" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <label>First message (optional)</label>
+    <textarea id="task" placeholder="What would you like to do?"></textarea>
+    <div class="row"><button id="cancelNew">Close</button><button id="startNew" class="yes">Open</button></div>
   </div>
 </div>
 <div id="picker" class="sheetWrap">
-  <div class="sheet" role="dialog"><h3 id="pickerTitle"></h3><div class="options" id="pickerOptions"></div><div class="row"><button id="pickerClose">닫기</button></div></div>
+  <div class="sheet" role="dialog"><h3 id="pickerTitle"></h3><div class="options" id="pickerOptions"></div><div class="row"><button id="pickerClose">Close</button></div></div>
 </div>
 <div id="editSheet" class="sheetWrap">
-  <div class="sheet" role="dialog" aria-label="대기 글 고치기">
-    <h3>대기 글 고치기</h3>
+  <div class="sheet" role="dialog" aria-label="Edit queued message">
+    <h3>Edit queued message</h3>
     <textarea id="editText"></textarea>
-    <div class="row"><button id="editClose">닫기</button><button id="editSave" class="yes">저장</button></div>
+    <div class="row"><button id="editClose">Close</button><button id="editSave" class="yes">Save</button></div>
   </div>
 </div>
-<div id="alert"><span id="alertText"></span><button id="alertOpen" class="yes">열기</button><button id="alertClose">✕</button></div>
+<div id="alert"><span id="alertText"></span><button id="alertOpen" class="yes">Open</button><button id="alertClose">✕</button></div>
 <div id="toast"></div>
 <script src="/nacl.js"></script>
 <script>
 "use strict";
 (() => {
+  // 화면 글은 영어 원문입니다. 앱이 이 페이지를 줄 때 지금 화면 언어의 번역(원문 → 번역)을 TR 에 넣습니다(src/phone.rs 의 page_for, 사전은 defaults/i18n/<코드>.json).
+  // 스크립트의 글은 T 로 감싸고(첫 인자는 큰따옴표 원문 하나), "{}" 자리는 뒤 인자로 차례로 채웁니다. HTML 의 글 · placeholder · title · aria-label 은 아래에서 한 번 바꿉니다.
+  const TR = /*TR*/{};
+  const T = (s, ...a) => { let r = TR[s] ?? s; for (const x of a) r = r.replace("{}", String(x)); return r; };
+  (function translateStatic() {
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const k = n.nodeValue.trim();
+      if (k && TR[k] && n.parentElement?.tagName !== "SCRIPT") n.nodeValue = n.nodeValue.replace(k, TR[k]);
+    }
+    for (const a of ["placeholder", "title", "aria-label"]) {
+      for (const e of document.querySelectorAll(`[${a}]`)) { const k = e.getAttribute(a); if (TR[k]) e.setAttribute(a, TR[k]); }
+    }
+  })();
   const $ = id => document.getElementById(id);
   const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); for (const k of kids) if (k != null) n.append(k); return n; };
   const enc = new TextEncoder(), dec = new TextDecoder();
@@ -335,7 +365,7 @@
   const unb64url = text => unb64(text.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((text.length + 3) % 4));
   const b64url = bytes => b64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const wide = () => matchMedia("(min-width: 720px), (horizontal-viewport-segments: 2)").matches;
-  const STATUS = { working: "작업 중", blocked: "입력 필요", done: "끝남", idle: "대기 중" };
+  const STATUS = { working: T("Working"), blocked: T("Needs input"), done: T("Done"), idle: T("Idle") };
   // 에이전트 표시(이름 · 글자 · 색)입니다. 대화 탭이 아닌 터미널은 회색 T 입니다.
   const KINDS = { claude: ["Claude", "C", "#d97757"], codex: ["Codex", "X", "#0f9d74"], gemini: ["Gemini", "G", "#4f7cf7"] };
   const kindOf = it => it.chat || ({ "claude-code": "claude", codex: "codex", gemini: "gemini" })[it.agent] || null;
@@ -343,22 +373,22 @@
   const ago = ms => {
     if (!ms) return "";
     const s = (Date.now() - ms) / 1000;
-    if (s < 60) return "방금";
-    if (s < 3600) return `${Math.floor(s / 60)}분 전`;
-    if (s < 86400) return `${Math.floor(s / 3600)}시간 전`;
+    if (s < 60) return T("Just now");
+    if (s < 3600) return T("{} min ago", Math.floor(s / 60));
+    if (s < 86400) return T("{} hr ago", Math.floor(s / 3600));
     const d = new Date(ms);
     return `${d.getMonth() + 1}/${d.getDate()}`;
   };
   const toast = text => { const t = $("toast"); t.textContent = text; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2400); };
   // http 주소에서는 navigator.clipboard 가 없어, 화면에 안 보이는 읽기 전용 글 칸을 골라 execCommand 로 복사합니다(아이폰에서도 됨).
   const copy = text => {
-    const done = () => toast("복사했습니다");
-    if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).then(done, () => toast("복사하지 못했습니다")); return; }
+    const done = () => toast(T("Copied"));
+    if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(text).then(done, () => toast(T("Could not copy"))); return; }
     const box = el("textarea", { value: text, style: "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px" });
     box.setAttribute("readonly", "");
     document.body.append(box);
     box.select(); box.setSelectionRange(0, text.length);
-    try { document.execCommand("copy") ? done() : toast("복사하지 못했습니다"); } catch { toast("복사하지 못했습니다"); }
+    try { document.execCommand("copy") ? done() : toast(T("Could not copy")); } catch { toast(T("Could not copy")); }
     box.remove();
   };
 
@@ -403,25 +433,25 @@
   // 붙여 넣은 링크의 #p=(새 짝) · #m=(짝 맺은 값)만 이 주소에 붙여 다시 엽니다.
   if (!cred) {
     dropHash();
-    const input = el("input", { type: "url", placeholder: "짝 맺기 링크(…/#p=…)", autocomplete: "off", autocapitalize: "off", spellcheck: false });
-    const go = el("button", { textContent: "짝 맺기" });
+    const input = el("input", { type: "url", placeholder: T("Pairing link (…/#p=…)"), autocomplete: "off", autocapitalize: "off", spellcheck: false });
+    const go = el("button", { textContent: T("Pair") });
     go.onclick = () => {
       const m = input.value.trim().match(/#([pm])=([A-Za-z0-9_.-]+)/);
-      if (!m) { input.value = ""; input.placeholder = "링크에 #p= 가 없습니다"; return; }
+      if (!m) { input.value = ""; input.placeholder = T("The link has no #p="); return; }
       history.replaceState(history.state, "", `${location.pathname}#${m[1]}=${m[2]}`);
       location.reload();
     };
     // QR 이 주된 길입니다. 카메라는 https 화면에서만 켜져(브라우저 규칙), http 화면은 폰 카메라 앱으로 찍습니다.
     // 링크 붙여넣기(카메라가 없는 컴퓨터 등)는 작은 글자를 눌러야 펼칩니다.
-    const camera = navigator.mediaDevices?.getUserMedia ? el("button", { className: "yes bigBtn", textContent: "QR 찍기" }) : null;
+    const camera = navigator.mediaDevices?.getUserMedia ? el("button", { className: "yes bigBtn", textContent: T("Scan QR code") }) : null;
     if (camera) camera.onclick = () => scanQR();
     const paste = el("div", { className: "pastePair", hidden: true }, input, go);
-    const more = el("button", { className: "linkBtn", textContent: "QR 대신 링크로 짝 맺기" });
+    const more = el("button", { className: "linkBtn", textContent: T("Pair with a link instead") });
     more.onclick = () => { paste.hidden = false; more.remove(); input.focus(); };
     $("list").replaceChildren(
       el("p", { className: "note-box", textContent: camera
-        ? "이 기기는 아직 짝을 맺지 않았습니다. QR 찍기를 누르고 컴퓨터의 브라우저 팝업이나 설정 › 브라우저로 보기의 QR 을 비추세요."
-        : "이 기기는 아직 짝을 맺지 않았습니다. 컴퓨터의 브라우저 팝업이나 설정 › 브라우저로 보기의 QR 을 폰 카메라 앱으로 찍으세요." }),
+        ? T("This device is not paired yet. Tap Scan QR code and scan the code in the computer's browser popup or Settings › View in browser.")
+        : T("This device is not paired yet. Use your phone's camera to scan the code in the computer's browser popup or Settings › View in browser.") }),
       ...(camera ? [camera] : []),
       more,
       paste);
@@ -430,7 +460,7 @@
   const me = nacl.box.keyPair.fromSecretKey(unb64(cred.sk));
   const shared = nacl.box.before(unb64(cred.server), me.secretKey);
   const ua = navigator.userAgent;
-  const device = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "iPad" : /iPhone/.test(ua) ? "iPhone" : /Android/.test(ua) ? (/Mobile/.test(ua) ? "Android" : "Android 태블릿") : "브라우저";
+  const device = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "iPad" : /iPhone/.test(ua) ? "iPhone" : /Android/.test(ua) ? (/Mobile/.test(ua) ? "Android" : "Android \ud0dc\ube14\ub9bf") : "\ube0c\ub77c\uc6b0\uc800";
 
   // 상자 키는 두 방향 · 모든 연결에 같아서, 본문에 이 연결의 도전 값(s)과 방향(d: 기기 "p", 앱 "s")을 넣고 맞는 것만 받습니다.
   let ws = null, session = null, sent = 0, received = 0, ready = false, retry = 0, timer = 0, everReady = false;
@@ -456,7 +486,7 @@
     return body;
   };
   const isLive = () => ready && ws && ws.readyState === 1;
-  const ask = body => { if (isLive()) { ws.send(seal(body)); return true; } toast("연결되지 않았습니다"); return false; };
+  const ask = body => { if (isLive()) { ws.send(seal(body)); return true; } toast(T("Not connected")); return false; };
   const setLive = on => { document.body.classList.toggle("live", on); document.body.classList.toggle("offline", !on && everReady); };
 
   function connect() {
@@ -468,7 +498,7 @@
       try { v = JSON.parse(e.data); } catch { return; }
       if (v.t === "hello") {
         // 인증 상자는 QR 에서 받은 컴퓨터 키로 만듭니다. 중간에서 키를 바꿔 끼워도 그 키로는 열 수 없습니다.
-        if (v.k !== cred.server) { note("list", "컴퓨터의 키가 짝을 맺을 때와 다릅니다. 컴퓨터의 Herdr 설정 › 브라우저에서 QR 을 다시 찍어 주세요."); ws.close(); ws = null; return; }
+        if (v.k !== cred.server) { note("list", T("The computer's key differs from the one used for pairing. Scan the QR code again in Herdr Settings › Browser on the computer.")); ws.close(); ws = null; return; }
         session = v.c;
         const n = nacl.randomBytes(24);
         const body = { c: v.c, name: device };
@@ -477,7 +507,7 @@
         return;
       }
       if (v.t === "denied") {
-        note("list", cred.token ? "코드가 지났거나 이미 쓰였습니다. 컴퓨터에서 새 QR 을 보이고 다시 찍어 주세요." : "이 기기는 짝 맺은 기기에서 빠졌습니다. 컴퓨터에서 새 QR 을 보이고 다시 찍어 주세요.");
+        note("list", cred.token ? T("The code has expired or already been used. Show a new QR code on the computer and scan it again.") : T("This device was removed from paired devices. Show a new QR code on the computer and scan it again."));
         dropHash(); ws.close(); ws = null; return;
       }
       const body = v.n ? unseal(v) : null;
@@ -485,12 +515,12 @@
     };
     ws.onclose = () => {
       ready = false; setLive(false);
-      for (const [, w] of waiters) w.reject(new Error("연결이 끊겼습니다"));
+      for (const [, w] of waiters) w.reject(new Error(T("Disconnected")));
       waiters.clear();
       if (!ws) return;
       ws = null;
       const wait = [1000, 2000, 5000][Math.min(retry++, 2)];
-      if (!items.length) note("list", "컴퓨터에 연결하지 못했습니다. 같은 와이파이 · 핫스팟인지, 컴퓨터가 켜져 있는지 봐 주세요. 다시 시도하는 중입니다.");
+      if (!items.length) note("list", T("Could not connect to the computer. Check that both devices use the same Wi-Fi or hotspot and that the computer is on. Retrying."));
       timer = setTimeout(connect, wait);
     };
   }
@@ -519,7 +549,7 @@
       if (openFirst) {
         const t = openFirst;
         openFirst = null;
-        if (items.some(it => it.t === t)) show(t); else toast("그 대화는 이미 끝났습니다");
+        if (items.some(it => it.t === t)) show(t); else toast(T("That chat has already ended"));
       }
       followResumed();
       if (tab === "agents") drawList();
@@ -538,7 +568,7 @@
       if ($("chat")) { drawPending($("chat")); drawBusy(); }
     } else if (op === "past" && body.t === open) {
       if (past) past.folder = body.folder || past.folder;
-      if (!body.found) $("main").replaceChildren(...pastBanner(), el("p", { className: "note-box", textContent: "이 대화의 기록 파일을 찾지 못했습니다. 글을 보내면 PC 에서 이어서 엽니다." }));
+      if (!body.found) $("main").replaceChildren(...pastBanner(), el("p", { className: "note-box", textContent: T("Could not find this chat's history file. Send a message to resume it on the computer.") }));
     } else if (op === "folders") {
       drawSheet(body);
     } else if (["index", "activity", "models"].includes(op)) {
@@ -548,20 +578,20 @@
       const w = waiters.get(body.id);
       if (w) { waiters.delete(body.id); op === "error" ? w.reject(new Error(body.message)) : w.resolve(body); }
     } else if (op === "error") {
-      toast(body.message || "실패했습니다");
+      toast(body.message || T("Failed"));
     } else if (op === "done") {
-      if (body.of === "new") { closeSheet("sheet"); $("task").value = ""; toast("컴퓨터에 새 대화를 열었습니다. 곧 목록에 나옵니다."); return; }
-      if (body.of === "resume") { toast("PC 에 이어서 열었습니다. 열리면 이 화면이 그 대화로 바뀝니다."); return; }
-      if (body.of === "set") { toast(body.queue === "add" ? "보냈습니다" : "PC 대화 탭에 넘겼습니다. 곧 반영됩니다."); return; }
+      if (body.of === "new") { closeSheet("sheet"); $("task").value = ""; toast(T("Opened a new chat on the computer. It will appear in the list shortly.")); return; }
+      if (body.of === "resume") { toast(T("Resumed on the computer. This screen will switch to the chat when it opens.")); return; }
+      if (body.of === "set") { toast(body.queue === "add" ? T("Sent") : T("Sent to the computer's chat tab. It will update shortly.")); return; }
       if (body.of === "push") {
         pushOn = Boolean(body.on);
         drawPushbar();
         // 시험 알림은 켜기를 눌렀을 때만 보냅니다(다시 붙을 때마다 구독을 넘겨도 보내지 않음).
-        if (body.on && justEnabled) { justEnabled = false; toast("알림을 켰습니다. 시험 알림을 보냅니다."); ask({ op: "push-test" }); }
+        if (body.on && justEnabled) { justEnabled = false; toast(T("Notifications enabled. Sending a test notification.")); ask({ op: "push-test" }); }
         return;
       }
-      if (body.of === "push-test") { toast("시험 알림을 보냈습니다. 화면을 닫으면 알림으로 옵니다."); return; }
-      toast({ send: "보냈습니다", stop: "멈췄습니다", approve: "답했습니다", keys: "눌렀습니다" }[body.of] || "했습니다");
+      if (body.of === "push-test") { toast(T("Test notification sent. Close this screen to receive it.")); return; }
+      toast({ send: T("Sent"), stop: T("Stopped"), approve: T("Responded"), answer: T("Answer sent"), "chat-action": T("Sent to the computer's chat list"), keys: T("Pressed") }[body.of] || T("Done successfully"));
     }
   }
 
@@ -581,9 +611,9 @@
     const blocked = items.filter(it => it.status === "blocked").length;
     document.title = blocked ? `(${blocked}) Herdr` : "Herdr";
     const n = document.querySelector('#tabs [data-tab="agents"]');
-    n.replaceChildren("에이전트", ...(blocked ? [el("span", { className: "n", textContent: String(blocked) })] : []));
+    n.replaceChildren(T("Agents"), ...(blocked ? [el("span", { className: "n", textContent: String(blocked) })] : []));
     if (!shown) return;
-    $("alertText").textContent = `${titleOf(shown.it)} · ${shown.status === "blocked" ? "입력을 기다립니다" : "작업을 마쳤습니다"}`;
+    $("alertText").textContent = `${titleOf(shown.it)} · ${shown.status === "blocked" ? T("Waiting for input") : T("Finished working")}`;
     $("alert").classList.toggle("done", shown.status === "done");
     $("alertOpen").onclick = () => { $("alert").classList.remove("on"); show(shown.it.t); };
     $("alert").classList.add("on");
@@ -594,7 +624,7 @@
   $("alertClose").onclick = () => $("alert").classList.remove("on");
 
   // ---- 목록 탭 ----
-  const TAB_NAMES = { agents: "에이전트", chats: "대화", activity: "활동", models: "모델" };
+  const TAB_NAMES = { agents: T("Agents"), chats: T("Chats"), activity: T("Activity"), models: T("Models") };
   $("tabs").onclick = e => {
     const b = e.target.closest("button");
     if (!b) return;
@@ -622,7 +652,7 @@
     if (tab === "chats") return drawChats();
     if (tab === "activity") return drawActivity();
     if (tab === "models") return drawModels();
-    if (!items.length) { note("list", "열린 에이전트가 없습니다. 위의 새 대화로 시작하거나 대화 탭에서 지난 대화를 이어 갈 수 있습니다."); return; }
+    if (!items.length) { note("list", T("No agents are open. Start a new chat above or resume a past chat from the Chats tab.")); return; }
     // 멀티 에이전트: hc 로 띄운 하위 터미널(parent)과 대화 탭 안 하위 에이전트(subs)를 부모 아래에 묶습니다(PC 왼쪽 에이전트 목록과 같음).
     // 부모의 묶음은 자기와 하위 가운데 가장 급한 상태(입력 필요 > 작업 중 > 끝남 > 대기 중)로 정합니다.
     const byT = new Map(items.map(it => [it.t, it]));
@@ -633,7 +663,7 @@
     const family = it => [...(kids.get(it.t) ?? []).map(k => k.status), ...((it.subs || []).length ? ["working"] : [])]
       .reduce((top, s) => (URG[s] ?? 0) > (URG[top] ?? 0) ? s : top, it.status);
     const shown = items.filter(it => !nested.has(it.t) && [it, ...(kids.get(it.t) ?? [])].some(x => matches(titleOf(x), x.folder, x.preview, x.name, x.model)));
-    const groups = [["입력 필요", it => family(it) === "blocked"], ["작업 중", it => family(it) === "working"], ["그 밖", it => family(it) !== "blocked" && family(it) !== "working"]];
+    const groups = [[T("Needs input"), it => family(it) === "blocked"], [T("Working"), it => family(it) === "working"], [T("Other agents"), it => family(it) !== "blocked" && family(it) !== "working"]];
     const out = [];
     const child = (name, model, status, kind, onclick) => {
       const b = el("button", { className: "item child" }, el("span", { className: "arrow", textContent: "↳" }), avatar(kind, true),
@@ -649,10 +679,10 @@
       out.push(el("div", { className: "section", textContent: `${label} ${list.length}` }));
       for (const it of list) {
         const k = KINDS[kindOf(it)];
-        const extra = [it.model, it.context != null ? `컨텍스트 ${it.context}%` : null].filter(Boolean).join(" · ");
+        const extra = [it.model, it.context != null ? T("Context {}%", it.context) : null].filter(Boolean).join(" · ");
         const meta = el("div", { className: "meta" },
           el("span", { className: "pill " + (STATUS[it.status] ? it.status : ""), textContent: STATUS[it.status] || it.status }),
-          el("span", { textContent: [k ? k[0] : "터미널", it.folder, extra].filter(Boolean).join(" · ") }));
+          el("span", { textContent: [k ? k[0] : T("Terminal"), it.folder, extra].filter(Boolean).join(" · ") }));
         const b = el("button", { className: "item" + (it.status === "blocked" ? " blocked" : "") + (it.t === open ? " selected" : "") }, avatar(kindOf(it)),
           el("div", { className: "body" },
             el("div", { className: "top" }, el("span", { className: "title", textContent: titleOf(it) }), el("span", { className: "time", textContent: ago(it.at) })),
@@ -660,83 +690,109 @@
             it.preview ? el("div", { className: "preview", textContent: it.preview }) : null));
         b.onclick = () => show(it.t);
         out.push(b);
-        for (const sub of it.subs || []) out.push(child(sub.name || "하위 에이전트", sub.model, "working", kindOf(it), () => show(it.t)));
+        for (const sub of it.subs || []) out.push(child(sub.name || T("Subagent"), sub.model, "working", kindOf(it), () => show(it.t)));
         for (const k of kids.get(it.t) ?? []) out.push(child(titleOf(k), k.model, k.status, kindOf(k), () => show(k.t)));
       }
     }
-    if (!out.length) { note("list", "찾는 것이 없습니다."); return; }
+    if (!out.length) { note("list", T("No results.")); return; }
     $("list").replaceChildren(...out);
   }
   // 대화: PC 대화 목록과 같은 묶음(묶음 이름 · 묶이지 않음 · 보관됨)입니다. 열려 있는 대화는 "열림" 으로, 누르면 그 대화로 갑니다.
   function drawChats() {
     const data = tabData.chats;
-    if (!data) { note("list", "불러오는 중입니다."); return; }
-    if (!data.sections?.length) { note("list", "대화 목록이 아직 없습니다. PC 에서 왼쪽 메뉴의 대화 탭을 한 번 열면 생깁니다."); return; }
+    if (!data) { note("list", T("Loading.")); return; }
+    if (!data.sections?.length) { note("list", T("No chats yet. Open the Chats tab in the computer's sidebar to load them.")); return; }
     const out = [];
-    if (data.folder) out.push(el("div", { className: "small", style: "margin:10px 16px 0;text-align:left", textContent: `${data.folder} · ${ago(data.at)} 기준` }));
+    if (data.folder) out.push(el("div", { className: "small", style: "margin:10px 16px 0;text-align:left", textContent: T("{} · as of {}", data.folder, ago(data.at)) }));
     for (const sec of data.sections) {
       out.push(el("div", { className: "section" }, avatar(sec.kind, true), el("span", { textContent: KINDS[sec.kind]?.[0] ?? sec.kind })));
       for (const g of sec.groups) {
         const list = g.items.filter(x => matches(x.title));
         if (!list.length) continue;
-        const name = g.archived ? "보관됨" : g.name === "Pinned" ? "고정" : g.name || "묶이지 않음";
+        const name = g.archived ? T("Archived") : g.name === "Pinned" ? T("Pinned") : g.name || T("Ungrouped");
         const details = el("details", { className: "group", open: !g.archived || Boolean(query) },
           el("summary", {}, el("div", { className: "section" }, el("span", { textContent: ` ${name}` }), el("small", { textContent: String(list.length) }))));
         for (const x of list) {
           const b = el("button", { className: "item slim" + (x.t && x.t === open ? " selected" : "") },
             el("div", { className: "body" }, el("div", { className: "top" }, el("span", { className: "title", textContent: x.title || x.id }),
-              x.t ? el("span", { className: "pill open", textContent: "열림" }) : null, el("span", { className: "time", textContent: ago(x.at) }))));
+              x.t ? el("span", { className: "pill open", textContent: T("Open now") }) : null, el("span", { className: "time", textContent: ago(x.at) }))));
           b.onclick = () => openChat({ kind: sec.kind, id: x.id, title: x.title, t: x.t });
-          details.append(b);
+          const more = button("⋯", () => openChatMenu(sec.kind, x, g.archived), "more");
+          more.setAttribute("aria-label", T("Chat menu"));
+          details.append(el("div", { className: "chatRow" }, b, more));
         }
         out.push(details);
       }
     }
     $("list").replaceChildren(...out);
   }
+  // HERDR 한국어 판: 대화 목록 줄의 메뉴입니다(PC 대화 목록의 오른쪽 클릭 메뉴와 같음). 컴퓨터의 대화 목록이 같은 함수로 처리합니다(op chat-action).
+  // 지우기는 한 번 더 눌러야 지우고, 지금 열린 대화는 컴퓨터처럼 지우지 않습니다.
+  function openChatMenu(kind, x, archived) {
+    const act = (action, name) => { closeSheet("picker"); if (ask({ op: "chat-action", action, kind, id: x.id, name })) setTimeout(() => ask({ op: "index" }), 2500); };
+    const rename = button(T("Rename"), () => {
+      const input = el("input", { className: "name", value: x.title || "", maxLength: 200 });
+      const save = button(T("Save"), () => { const name = input.value.trim(); if (name && name !== x.title) act("rename", name); else closeSheet("picker"); }, "yes");
+      input.onkeydown = e => { if (e.key === "Enter") save.click(); };
+      $("pickerOptions").replaceChildren(input, save);
+      input.focus();
+      input.select();
+    });
+    const archive = button(archived ? T("Unarchive") : T("Archive"), () => act(archived ? "unarchive" : "archive"));
+    let sure = false;
+    const del = button(T("Delete"), () => {
+      if (!sure) { sure = true; del.textContent = T("Tap again to delete"); del.classList.add("danger"); return; }
+      act("delete");
+    });
+    const opts = [rename, archive, del];
+    if (x.t) { del.disabled = true; opts.push(el("div", { className: "note", textContent: T("It is open now. Close it on the computer, then delete it.") })); }
+    $("pickerTitle").textContent = x.title || x.id;
+    $("pickerOptions").replaceChildren(...opts);
+    $("picker").classList.add("on");
+  }
   // 활동: PC 활동 피드입니다(끝남 · 입력 필요 · 오류와 마지막 답).
   function drawActivity() {
     const data = tabData.activity;
-    if (!data) { note("list", "불러오는 중입니다."); return; }
+    if (!data) { note("list", T("Loading.")); return; }
     const list = (data.items || []).filter(x => matches(x.title, x.preview, x.folder));
-    if (!list.length) { note("list", "활동이 없습니다."); return; }
-    const KIND = { done: ["끝남", "done"], blocked: ["입력 필요", "blocked"], error: ["오류", "blocked"], question: ["질문", "blocked"] };
+    if (!list.length) { note("list", T("No activity.")); return; }
+    const KIND = { done: [T("Done"), "done"], blocked: [T("Needs input"), "blocked"], error: [T("Error"), "blocked"], question: [T("Question"), "blocked"] };
     $("list").replaceChildren(...list.map(x => {
       const [label, cls] = KIND[x.kind] || [x.kind, ""];
       const b = el("button", { className: "item" }, avatar(x.agent),
         el("div", { className: "body" },
           el("div", { className: "top" }, el("span", { className: "title", textContent: titleOf(x) }), el("span", { className: "time", textContent: ago(x.at) })),
-          el("div", { className: "meta" }, el("span", { className: "pill " + cls, textContent: label }), x.t ? el("span", { className: "pill open", textContent: "열림" }) : null),
+          el("div", { className: "meta" }, el("span", { className: "pill " + cls, textContent: label }), x.t ? el("span", { className: "pill open", textContent: T("Open now") }) : null),
           x.preview ? el("div", { className: "preview", textContent: x.preview }) : null));
-      b.onclick = () => x.session && x.agent ? openChat({ kind: x.agent, id: x.session, title: titleOf(x), t: x.t, folder: x.folder }) : toast("열 수 있는 대화가 아닙니다");
+      b.onclick = () => x.session && x.agent ? openChat({ kind: x.agent, id: x.session, title: titleOf(x), t: x.t, folder: x.folder }) : toast(T("This chat cannot be opened"));
       return b;
     }));
   }
   // 모델: 계정 사용량과 등급별 다음 모델(PC 왼쪽 메뉴의 모델 탭과 같은 값)입니다.
   function drawModels() {
     const data = tabData.models;
-    if (!data) { note("list", "불러오는 중입니다."); return; }
-    const out = [el("div", { className: "section", textContent: "계정 사용량" })];
+    if (!data) { note("list", T("Loading.")); return; }
+    const out = [el("div", { className: "section", textContent: T("Account usage") })];
     for (const a of data.accounts || []) {
       const box = el("div", { className: "usage" }, el("div", { className: "top", style: "display:flex;gap:8px;align-items:center" }, avatar(a.kind, true),
         el("b", { textContent: KINDS[a.kind]?.[0] ?? a.kind }), el("span", { className: "time", textContent: [a.email, a.plan].filter(Boolean).join(" · ") })));
       for (const u of a.usage || []) {
         const resets = u.resets ? new Date(u.resets) : null;
-        box.append(el("div", { className: "row" }, el("span", { textContent: { Weekly: "주간", "5-hour": "5시간", "Weekly Fable": "주간 Fable" }[u.label] || u.label }),
-          el("span", { textContent: `${u.percent}%${resets ? ` · ${resets.getMonth() + 1}/${resets.getDate()} ${String(resets.getHours()).padStart(2, "0")}:${String(resets.getMinutes()).padStart(2, "0")} 초기화` : ""}` })));
+        box.append(el("div", { className: "row" }, el("span", { textContent: { Weekly: T("Weekly"), "5-hour": T("5 hours"), "Weekly Fable": T("Weekly Fable") }[u.label] || u.label }),
+          el("span", { textContent: `${u.percent}%${resets ? " · " + T("Resets {}/{} {}:{}", resets.getMonth() + 1, resets.getDate(), String(resets.getHours()).padStart(2, "0"), String(resets.getMinutes()).padStart(2, "0")) : ""}` })));
         box.append(el("div", { className: "meter" }, el("div", { style: `width:${Math.min(100, u.percent || 0)}%;${u.percent >= 90 ? "background:var(--err)" : ""}` })));
       }
       out.push(box);
     }
     const ex = data.explore || {};
-    out.push(el("div", { className: "section" }, el("span", { textContent: "다음 모델" }), el("small", { textContent: `탐색 ${ex.got ?? 0}/${ex.need ?? 0} · 턴 ${data.turns ?? 0} · 맡김 ${data.delegations ?? 0}` })));
-    const TIER = { heavy: "최상위", medium: "표준", light: "경량", lightest: "초경량" };
+    out.push(el("div", { className: "section" }, el("span", { textContent: T("Next model") }), el("small", { textContent: T("Explored {}/{} · Turns {} · Delegations {}", ex.got ?? 0, ex.need ?? 0, data.turns ?? 0, data.delegations ?? 0) })));
+    const TIER = { heavy: T("Top tier"), medium: T("Standard tier"), light: T("Light tier"), lightest: T("Mini tier") };
     for (const t of data.tiers || []) {
-      const box = el("div", { className: "tier" }, el("b", { textContent: `${TIER[t.id] ?? t.id}${t.exploring ? " · 탐색 중" : ""}` }));
+      const box = el("div", { className: "tier" }, el("b", { textContent: t.exploring ? T("{} · Exploring", TIER[t.id] ?? t.id) : (TIER[t.id] ?? t.id) }));
       for (const m of t.order || []) {
         const next = m.id === t.next;
-        box.append(el("div", { className: "m" + (next ? " next" : "") }, el("span", { textContent: `${next ? "다음 · " : ""}${m.name}` }),
-          el("span", { textContent: `맡김 ${m.delegations ?? 0}${typeof m.accepted === "number" ? ` · 받아들임 ${Math.round(m.accepted * 100)}%` : ""}` })));
+        box.append(el("div", { className: "m" + (next ? " next" : "") }, el("span", { textContent: next ? T("Next · {}", m.name) : m.name }),
+          el("span", { textContent: typeof m.accepted === "number" ? T("Delegations {} · Accepted {}%", m.delegations ?? 0, Math.round(m.accepted * 100)) : T("Delegations {}", m.delegations ?? 0) })));
       }
       out.push(box);
     }
@@ -759,26 +815,26 @@
     if (it) { past = null; show(it.t, true); }
   }
   const current = () => items.find(x => x.t === open);
-  const pastBanner = () => past ? [el("div", { className: "banner", textContent: past.resumed ? "PC 에 이어서 여는 중입니다." : "지난 대화입니다. 글을 보내면 PC 에서 이 대화를 이어서 열고 보냅니다." })] : [];
+  const pastBanner = () => past ? [el("div", { className: "banner", textContent: past.resumed ? T("Resuming on the computer.") : T("This is a past chat. Send a message to resume it on the computer.") })] : [];
   function drawHead() {
     if (past) {
-      $("head").textContent = past.title || "지난 대화";
-      $("sub").textContent = ["지난 대화", KINDS[past.kind]?.[0], past.folder?.split(/[\\/]/).pop()].filter(Boolean).join(" · ");
+      $("head").textContent = past.title || T("Past chat");
+      $("sub").textContent = [T("Past chat"), KINDS[past.kind]?.[0], past.folder?.split(/[\\/]/).pop()].filter(Boolean).join(" · ");
       return;
     }
     const it = current();
     if (!it) return;
     $("head").textContent = titleOf(it);
     const k = KINDS[kindOf(it)];
-    $("sub").textContent = [STATUS[it.status] || it.status, k ? k[0] : "터미널", it.folder].filter(Boolean).join(" · ");
+    $("sub").textContent = [STATUS[it.status] || it.status, k ? k[0] : T("Terminal"), it.folder].filter(Boolean).join(" · ");
   }
   const button = (text, onclick, className) => { const b = el("button", { textContent: text, className: className || "" }); b.onclick = onclick; return b; };
   function drawTools() {
     const it = current();
     const out = [];
     // 대화 탭은 멈추기만 둡니다(허용 · 거부는 대화 안의 승인 카드에). 키 단추는 대화 탭이 아닌 터미널에만 둡니다.
-    if (it && it.status === "working") out.push(button("멈추기", () => ask({ op: "stop", t: open })));
-    if (it && !it.chat) out.push(button(keysOn ? "키 숨기기" : "키 누르기", () => { keysOn = !keysOn; $("keys").classList.toggle("on", keysOn); drawTools(); }));
+    if (it && it.status === "working") out.push(button(T("Stop"), () => ask({ op: "stop", t: open })));
+    if (it && !it.chat) out.push(button(keysOn ? T("Hide keys") : T("Press keys"), () => { keysOn = !keysOn; $("keys").classList.toggle("on", keysOn); drawTools(); }));
     $("tools").replaceChildren(...out);
   }
   // 입력 아래 줄: 모델 · 추론 수준 · 권한 모드(누르면 고르기) · 컨텍스트 · 상태 · 세션(PC 대화 탭과 같은 줄).
@@ -787,21 +843,21 @@
     const out = [];
     if (live) {
       const label = (list, v) => list?.find(o => o.value === v)?.label ?? v;
-      out.push(button(live.modelLabel || live.model || "모델", () => openPicker("모델", "model", live.models, live.model), "chip"));
-      if (live.efforts?.length) out.push(button(`추론 ${label(live.efforts, live.effort) ?? ""}`.trim(), () => openPicker("추론 수준", "effort", live.efforts, live.effort), "chip"));
-      if (live.modes?.length) out.push(button(label(live.modes, live.mode) || "권한 모드", () => openPicker("권한 모드", "mode", live.modes, live.mode), "chip"));
+      out.push(button(live.modelLabel || live.model || T("Model"), () => openPicker(T("Model"), "model", live.models, live.model), "chip"));
+      if (live.efforts?.length) out.push(button(T("Reasoning {}", label(live.efforts, live.effort) ?? "").trim(), () => openPicker(T("Reasoning effort"), "effort", live.efforts, live.effort), "chip"));
+      if (live.modes?.length) out.push(button(label(live.modes, live.mode) || T("Permission mode"), () => openPicker(T("Permission mode"), "mode", live.modes, live.mode), "chip"));
       if (typeof live.context === "number") {
         const pct = Math.max(0, Math.min(100, live.context));
         const color = pct >= 90 ? "var(--err)" : pct >= 75 ? "var(--need)" : "var(--dim)";
-        out.push(el("span", { className: "fact", style: `color:${color}` }, el("span", { className: "ctx" }, el("i", { style: `width:${pct}%;background:${color}` })), `컨텍스트 ${pct}%`));
+        out.push(el("span", { className: "fact", style: `color:${color}` }, el("span", { className: "ctx" }, el("i", { style: `width:${pct}%;background:${color}` })), T("Context {}%", pct)));
       }
     }
     // 일하는 중은 PC 처럼 대화 맨 아래 "작업 중… 4:14" 한 곳에만 둡니다. 여기에는 그 밖의 상태(입력 필요 · 대기 중 · 끝남)만 씁니다.
     if (it && it.status !== "working") out.push(el("span", { className: "fact", textContent: STATUS[it.status] || it.status }));
     // 이 대화가 띄운 하위 에이전트 수입니다(대화 안 하위 에이전트 · hc 로 맡긴 터미널).
     const helpers = it ? (it.subs || []).length + items.filter(x => x.parent === it.t).length : 0;
-    if (helpers) out.push(el("span", { className: "fact", style: "color:var(--work)", textContent: `하위 에이전트 ${helpers}` }));
-    if (past) out.push(el("span", { className: "fact", textContent: "지난 대화" }));
+    if (helpers) out.push(el("span", { className: "fact", style: "color:var(--work)", textContent: T("Subagents {}", helpers) }));
+    if (past) out.push(el("span", { className: "fact", textContent: T("Past chat") }));
     if (it) out.push(el("span", { className: "fact sid", textContent: [it.t, it.name].filter(Boolean).join(" · ") }));
     $("status").replaceChildren(...out);
   }
@@ -814,13 +870,13 @@
   function drawTasks() {
     const list = live?.tasks ?? [];
     $("tasks").replaceChildren(...list.map(x => {
-      const stop = button(x.stopping ? "멈추는 중" : "중지", () => { x.stopping = true; ask({ op: "set", t: open, stopTask: x.id }); drawTasks(); });
+      const stop = button(x.stopping ? T("Stopping") : T("Stop task"), () => { x.stopping = true; ask({ op: "set", t: open, stopTask: x.id }); drawTasks(); });
       stop.disabled = Boolean(x.stopping);
-      return el("div", { className: "task" }, el("span", { className: "kind", textContent: x.kind === "local_agent" ? "에이전트" : x.kind === "local_bash" ? "명령" : "작업" }),
+      return el("div", { className: "task" }, el("span", { className: "kind", textContent: x.kind === "local_agent" ? T("Agent") : x.kind === "local_bash" ? T("Command") : T("Task") }),
         el("span", { className: "what", textContent: x.description }), el("span", { className: "clock", textContent: clock(Date.now() - (x.started || Date.now())) }), stop);
     }));
   }
-  const busyText = () => live?.busySince ? `작업 중… ${clock(Date.now() - live.busySince)}` : "작업 중";
+  const busyText = () => live?.busySince ? T("Working… {}", clock(Date.now() - live.busySince)) : T("Working");
   // 작업 중 · 작업 목록의 걸린 시간을 1초마다 고칩니다.
   setInterval(() => {
     if (!open || !live || !(live.busySince || live.tasks?.length)) return;
@@ -845,14 +901,14 @@
   const toBottom = () => { const m = $("main"); m.scrollTop = m.scrollHeight; };
 
   // 도구 이름을 PC 대화 탭과 같은 우리말 이름으로 바꿉니다. Codex 는 "명령 …" · "파일 수정 …" · "하위 에이전트 …" 로 옵니다.
-  const TOOL = { Bash: "실행", Read: "읽기", Edit: "편집", MultiEdit: "편집", Write: "쓰기", Grep: "찾기", Glob: "파일 찾기", LS: "목록",
-    WebFetch: "웹 읽기", WebSearch: "웹 검색", Agent: "에이전트", Task: "에이전트", TodoWrite: "할 일", NotebookEdit: "노트 편집", Skill: "스킬", ToolSearch: "도구 찾기" };
+  const TOOL = { Bash: T("Run"), Read: T("Read"), Edit: T("Edit"), MultiEdit: T("Edit"), Write: T("Write"), Grep: T("Search"), Glob: T("Find files"), LS: T("List"),
+    WebFetch: T("Fetch web page"), WebSearch: T("Web search"), Agent: T("Agent"), Task: T("Agent"), TodoWrite: T("To-do"), NotebookEdit: T("Edit notebook"), Skill: T("Skill"), ToolSearch: T("Find tools") };
   function toolParts(t) {
-    for (const [head, label] of [["명령 ", "실행"], ["파일 수정 ", "편집"], ["하위 에이전트 ", "에이전트"]]) if (t.startsWith(head)) return [label, t.slice(head.length)];
+    for (const [head, label] of [["\uba85\ub839 ", T("Run")], ["\ud30c\uc77c \uc218\uc815 ", T("Edit")], ["\ud558\uc704 \uc5d0\uc774\uc804\ud2b8 ", T("Agent")]]) if (t.startsWith(head)) return [label, t.slice(head.length)];
     const m = t.match(/^(\S+)\s*([\s\S]*)$/);
     if (m && TOOL[m[1]]) return [TOOL[m[1]], m[2]];
     if (m && /^mcp__/.test(m[1])) return [m[1].split("__").pop(), m[2]];
-    return m ? [m[1], m[2]] : ["도구", t];
+    return m ? [m[1], m[2]] : [T("Tool"), t];
   }
   function toolRow(t) {
     const [label, what] = toolParts(t);
@@ -868,7 +924,7 @@
     if (!more) { more = el("details", { className: "more" }, el("summary"), el("div", { className: "old" })); run.prepend(more); }
     const old = more.querySelector(".old");
     for (const row of rows.slice(0, -3)) old.append(row);
-    more.querySelector("summary").textContent = `앞 도구 ${old.children.length}개`;
+    more.querySelector("summary").textContent = T("Earlier tools: {}", old.children.length);
   }
   // 대화 사건 하나를 요소로 만듭니다. 도구는 앞의 도구 줄 묶음에 더하고(그때는 null), 나머지는 새 요소입니다.
   function render(e, last) {
@@ -877,15 +933,15 @@
       return el("div", { className: "run" }, toolRow(e.t));
     }
     if (e.k === "user") return el("div", { className: "msg user", textContent: e.t });
-    if (e.k === "queued") return el("div", { className: "msg user queued", textContent: e.t }, el("span", { className: "q", textContent: "대기 중 · 지금 턴이 끝나면 들어갑니다" }));
+    if (e.k === "queued") return el("div", { className: "msg user queued", textContent: e.t }, el("span", { className: "q", textContent: T("Queued · Will enter after the current turn") }));
     if (e.k === "answer") {
       const box = el("div", { className: "msg answer" }, markdown(e.t));
-      box.append(button("복사", () => copy(e.t), "copy"));
+      box.append(button(T("Copy"), () => copy(e.t), "copy"));
       return box;
     }
     if (e.k === "error") return el("div", { className: "msg error", textContent: "! " + e.t });
     if (e.k === "wait") return waitCard(e.t);
-    if (e.k === "end") return el("div", { className: "sep", textContent: ago(e.at) || "끝" });
+    if (e.k === "end") return el("div", { className: "sep", textContent: ago(e.at) || T("End") });
     return el("div", { className: "small", textContent: e.t });
   }
   function addEvents(list, reset) {
@@ -905,7 +961,7 @@
     }
     drawMore();
     drawPending(box);
-    if (!events.length && !box.querySelector(".local")) box.append(el("p", { className: "small empty", textContent: "아직 주고받은 글이 없습니다." }));
+    if (!events.length && !box.querySelector(".local")) box.append(el("p", { className: "small empty", textContent: T("No messages yet.") }));
     drawWaits();
     drawBusy();
     drawMeta();
@@ -932,7 +988,7 @@
   }
   function drawMore() {
     $("more")?.remove();
-    if (start > 0 && $("chat")) { const b = button("앞 기록 더 보기", () => ask({ op: "older", t: open, before: start })); b.id = "more"; $("chat").prepend(b); }
+    if (start > 0 && $("chat")) { const b = button(T("Load earlier messages"), () => ask({ op: "older", t: open, before: start })); b.id = "more"; $("chat").prepend(b); }
   }
   // 폰에서 보냈지만 아직 기록에 없는 글(일하는 중이라 기다리는 글)을 흐리게 둡니다. 기록에 그 글이 들어오면 뺍니다.
   function dropPending(text, queued) {
@@ -962,44 +1018,93 @@
     for (const q of queue) dropPending(q.text, true);
     const busy = ["working", "blocked"].includes(current()?.status);
     for (const q of queue) {
-      const actions = el("span", { className: "qa" }, busy ? button("지금 보내기", () => queueAct("steer", q.id)) : null,
-        button("고치기", () => openEdit(q)), button("빼기", () => queueAct("drop", q.id)));
-      box.append(el("div", { className: "msg user queued local" }, q.text || `파일 ${q.files}개`,
-        el("span", { className: "q", textContent: live.queuePaused ? "대기열 · 멈춤" : "대기열 · 지금 턴이 끝나면 보냅니다" }), actions));
+      const actions = el("span", { className: "qa" }, busy ? button(T("Send now"), () => queueAct("steer", q.id)) : null,
+        button(T("Edit message"), () => openEdit(q)), button(T("Remove"), () => queueAct("drop", q.id)));
+      box.append(el("div", { className: "msg user queued local" }, q.text || T("Files: {}", q.files),
+        el("span", { className: "q", textContent: live.queuePaused ? T("Queue · Paused") : T("Queue · Sends after the current turn") }), actions));
     }
     if (queue.length > 1 || live?.queuePaused) {
-      box.append(el("div", { className: "queueRow local" }, queue.length > 1 ? button("모두 하나로 보내기", () => queueAct("all")) : null,
-        live?.queuePaused ? button("이어 보내기", () => queueAct("resume")) : null));
+      box.append(el("div", { className: "queueRow local" }, queue.length > 1 ? button(T("Send all as one"), () => queueAct("all")) : null,
+        live?.queuePaused ? button(T("Resume sending"), () => queueAct("resume")) : null));
     }
     for (const p of pendingSent.filter(p => p.t === open)) {
-      const node = el("div", { className: "msg user queued local", textContent: p.text }, el("span", { className: "q", textContent: p.working ? "대기 중 · 지금 턴이 끝나면 들어갑니다" : "보내는 중" }));
+      const node = el("div", { className: "msg user queued local", textContent: p.text }, el("span", { className: "q", textContent: p.working ? T("Queued · Will enter after the current turn") : T("Sending") }));
       box.append(node);
     }
   }
   // 승인 카드는 마지막 사건이 그 승인일 때만 단추를 켭니다. 세션 파일에는 승인 요청이 없어, 입력 필요 상태에서 마지막 도구를 승인 카드로 보입니다.
   function waitCard(t) {
     const [label, what] = toolParts(t);
-    const yes = button("허용", () => ask({ op: "approve", t: open, allow: true }), "yes");
-    const no = button("거부", () => ask({ op: "approve", t: open, allow: false }));
-    return el("div", { className: "wait" }, el("b", { textContent: `승인 요청 · ${label}` }), el("div", { className: "what", textContent: what || t }), el("div", { className: "row" }, yes, no));
+    const yes = button(T("Allow"), () => ask({ op: "approve", t: open, allow: true }), "yes");
+    const no = button(T("Deny"), () => ask({ op: "approve", t: open, allow: false }));
+    return el("div", { className: "wait" }, el("b", { textContent: T("Approval requested · {}", label) }), el("div", { className: "what", textContent: what || t }), el("div", { className: "row" }, yes, no));
+  }
+  // HERDR 한국어 판: 질문 도구(AskUserQuestion)는 허용 · 거부 대신 질문 양식으로 답합니다(PC 대화 탭의 질문 양식과 같은 답).
+  // 답은 질문 글 → 고른 이름(여럿이면 쉼표로 이음, 직접 쓴 글 포함)이고, 넘기기는 답 없이(null) 보냅니다.
+  function questionCard(qs) {
+    const state = qs.map(() => ({ picked: [], own: "" }));
+    const send = button(T("Send answer"), () => {
+      const answers = {};
+      qs.forEach((q, i) => { answers[q.question] = [...state[i].picked, ...(state[i].own.trim() ? [state[i].own.trim()] : [])].join(", "); });
+      if (ask({ op: "answer", t: open, answers })) { send.disabled = skip.disabled = true; }
+    }, "yes");
+    const skip = button(T("Skip"), () => { if (ask({ op: "answer", t: open, answers: null })) { send.disabled = skip.disabled = true; } });
+    const ready = () => { send.disabled = !state.every(a => a.picked.length || a.own.trim()); };
+    const card = el("div", { className: "wait ask" }, el("b", { textContent: T("Question · Choose an answer") }));
+    qs.forEach((q, i) => {
+      const box = el("div", { className: "q" });
+      if (q.header) box.append(el("span", { className: "chip", textContent: q.header }));
+      if (q.multi) box.append(el("span", { className: "hint", textContent: T("Select multiple") }));
+      box.append(el("div", { className: "qtext", textContent: q.question }));
+      const opts = (q.options || []).map(o => {
+        const b = el("button", { className: "opt" }, el("span", { className: "l", textContent: o.label }), o.description ? el("span", { className: "d", textContent: o.description }) : null);
+        b.onclick = () => {
+          const a = state[i];
+          const on = a.picked.includes(o.label);
+          if (q.multi) a.picked = on ? a.picked.filter(x => x !== o.label) : [...a.picked, o.label];
+          else { a.picked = on ? [] : [o.label]; if (!on) { a.own = ""; own.value = ""; } }
+          opts.forEach((x, j) => x.classList.toggle("on", a.picked.includes(q.options[j].label)));
+          ready();
+        };
+        return b;
+      });
+      const own = el("input", { className: "own", placeholder: T("Type your own") });
+      own.oninput = () => {
+        const a = state[i];
+        a.own = own.value;
+        if (!q.multi && own.value.trim()) { a.picked = []; opts.forEach(x => x.classList.remove("on")); }
+        ready();
+      };
+      box.append(...opts, own);
+      card.append(box);
+    });
+    card.append(el("div", { className: "row" }, send, skip));
+    ready();
+    return card;
   }
   function drawWaits() {
     const box = $("chat");
     if (!box) return;
-    box.querySelector(".wait.synthetic")?.remove();
     const last = events[events.length - 1];
+    const it = current();
+    const pending = it?.chat && it.status === "blocked" && last?.k === "tool";
+    // 같은 질문이 아직 기다리는 중이면 양식을 그대로 둡니다(고른 것 · 쓴 글이 다시 그리기로 지워지지 않게).
+    const key = pending ? `${last.at}|${last.t}` : "";
+    const kept = box.querySelector(".wait.synthetic");
+    if (kept && kept.dataset.key === key && kept.classList.contains("ask")) return;
+    kept?.remove();
     const cards = [...box.querySelectorAll(".wait")];
     cards.forEach((card, i) => { card.querySelector(".row").style.display = i === cards.length - 1 && last?.k === "wait" ? "" : "none"; });
-    const it = current();
-    if (it?.chat && it.status === "blocked" && last?.k === "tool") {
-      const card = waitCard(last.t);
+    if (pending) {
+      const card = Array.isArray(last.q) && last.q.length ? questionCard(last.q) : waitCard(last.t);
       card.classList.add("synthetic");
+      card.dataset.key = key;
       box.append(card);
     }
   }
   // PC 대화 탭처럼 끝난 턴마다 걸린 시간 · 입력 · 출력 토큰 · 금액을 턴 끝에 붙입니다(호출별 토큰 use 를 질문 사이마다 더함).
   // 금액은 모델 단가로 셉니다. Codex 는 PC 처럼 금액 없이 시간과 토큰만입니다. 일하는 중인 마지막 턴은 붙이지 않습니다.
-  const tokens = n => n >= 10000 ? `${(n / 10000).toFixed(1).replace(/\.0$/, "")}만` : String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const tokens = n => document.documentElement.lang === "ko" && n >= 10000 ? `${(n / 10000).toFixed(1).replace(/\.0$/, "")}\ub9cc` : document.documentElement.lang !== "ko" && n >= 10000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   function turnMeta(from, to) {
     let input = 0, output = 0, cost = 0, priced = true, any = false, end = from;
     for (const u of uses.values()) {
@@ -1015,8 +1120,8 @@
     if (!any) return null;
     for (const e of events) if (e.at >= from && e.at < to) end = Math.max(end, e.at);
     const parts = [];
-    if (end > from) parts.push(`${((end - from) / 1000).toFixed(1)}초`);
-    parts.push(`입력 ${tokens(input)} · 출력 ${tokens(output)} 토큰`);
+    if (end > from) parts.push(T("{} sec", ((end - from) / 1000).toFixed(1)));
+    parts.push(T("Input {} · Output {} tokens", tokens(input), tokens(output)));
     if (priced) parts.push(`$${cost.toFixed(cost < 1 ? 3 : 2)}`);
     return el("div", { className: "turnmeta", textContent: parts.join(" · ") });
   }
@@ -1060,13 +1165,13 @@
     for (const raw of text.split("\n")) {
       const line = raw.replace(/\s+$/, "");
       let m;
-      if (/^(Claude|Codex|Gemini) 대화 · /.test(line)) { flush(); continue; }
+      if (/^(Claude|Codex|Gemini) \ub300\ud654 · /.test(line)) { flush(); continue; }
       if ((m = line.match(/^  ▸ (.*)$/))) { flush(); out.push({ k: "tool", t: m[1] }); continue; }
-      if ((m = line.match(/^  ⏸ 승인 대기: (.*)$/))) { flush(); out.push({ k: "wait", t: m[1] }); continue; }
+      if ((m = line.match(/^  ⏸ \uc2b9\uc778 \ub300\uae30: (.*)$/))) { flush(); out.push({ k: "wait", t: m[1] }); continue; }
       if ((m = line.match(/^  ! (.*)$/))) { flush(); out.push({ k: "error", t: m[1] }); continue; }
-      if (/^  ─ 끝$/.test(line)) { flush(); out.push({ k: "end", t: "" }); continue; }
+      if (/^  ─ \ub05d$/.test(line)) { flush(); out.push({ k: "end", t: "" }); continue; }
       if ((m = line.match(/^  [✓✗] (.*)$/) || line.match(/^  \((.*)\)$/))) { flush(); out.push({ k: "note", t: m[1] }); continue; }
-      if (/^에이전트가 끝났습니다/.test(line)) { flush(); out.push({ k: "error", t: line }); continue; }
+      if (/^\uc5d0\uc774\uc804\ud2b8\uac00 \ub05d\ub0ac\uc2b5\ub2c8\ub2e4/.test(line)) { flush(); out.push({ k: "error", t: line }); continue; }
       if ((m = line.match(/^> (.*)$/))) { flush(); cur = { k: "user", lines: [m[1]] }; continue; }
       // 질문은 빈 줄까지, 답은 다음 표시 줄까지입니다(답 안의 빈 줄은 문단 사이).
       if (cur && cur.k === "user") { if (!line) flush(); else cur.lines.push(line); continue; }
@@ -1115,7 +1220,7 @@
     if (at < text.length) frag.append(text.slice(at));
     return frag;
   }
-  const codeBlock = text => el("div", { className: "code" }, el("pre", {}, el("code", { textContent: text })), button("복사", () => copy(text), "copy"));
+  const codeBlock = text => el("div", { className: "code" }, el("pre", {}, el("code", { textContent: text })), button(T("Copy"), () => copy(text), "copy"));
   function markdown(text) {
     const frag = document.createDocumentFragment();
     const lines = text.split("\n");
@@ -1179,13 +1284,13 @@
     document.body.classList.toggle("open", Boolean(t));
     document.body.classList.toggle("watching", Boolean(t));
     if (t) {
-      if (!keepView) $("main").replaceChildren(...pastBanner(), el("p", { className: "note-box", textContent: "불러오는 중입니다." }));
+      if (!keepView) $("main").replaceChildren(...pastBanner(), el("p", { className: "note-box", textContent: T("Loading.") }));
       if (!wide() && !was) history.pushState({ t }, "");
       drawHead(); drawTools(); drawStatus();
       watch();
     } else {
       $("head").textContent = ""; $("sub").textContent = ""; $("status").replaceChildren();
-      $("main").replaceChildren(el("p", { className: "note-box", textContent: "왼쪽에서 대화를 고르세요." }));
+      $("main").replaceChildren(el("p", { className: "note-box", textContent: T("Choose a chat on the left.") }));
       ask({ op: "watch" });
     }
     drawList();
@@ -1220,14 +1325,14 @@
   }
   $("startNew").onclick = () => {
     const folder = $("folderPath").value.trim() || pickFolder;
-    if (!pickAgent || !folder) { toast("에이전트와 폴더를 고르세요"); return; }
+    if (!pickAgent || !folder) { toast(T("Choose an agent and folder")); return; }
     ask({ op: "new", agent: pickAgent, folder, task: $("task").value });
   };
 
   // ---- 첨부 ----
   const attachments = [];
   const CHUNK = 64 * 1024;
-  $("attach").onclick = () => { if (open?.startsWith("s:")) { toast("지난 대화는 먼저 글을 보내 이어 연 뒤 첨부할 수 있습니다"); return; } $("pick").click(); };
+  $("attach").onclick = () => { if (open?.startsWith("s:")) { toast(T("Send a message to resume the past chat before attaching files")); return; } $("pick").click(); };
   $("pick").onchange = async () => {
     const files = [...$("pick").files];
     $("pick").value = "";
@@ -1243,7 +1348,7 @@
         a.path = await upload(a, blob);
         a.state = "done";
       } catch (err) {
-        if (a.state !== "removed") { a.state = "failed"; toast(`첨부 실패: ${err.message || err}`); }
+        if (a.state !== "removed") { a.state = "failed"; toast(T("Attachment failed: {}", err.message || err)); }
       }
       drawFiles();
     }
@@ -1262,13 +1367,13 @@
     }
     return { blob: file, name: file.name || "file" };
   }
-  const reply = (body, id) => new Promise((resolve, reject) => { waiters.set(id, { resolve, reject }); if (!ask(body)) { waiters.delete(id); reject(new Error("연결되지 않았습니다")); } });
+  const reply = (body, id) => new Promise((resolve, reject) => { waiters.set(id, { resolve, reject }); if (!ask(body)) { waiters.delete(id); reject(new Error(T("Not connected"))); } });
   async function upload(a, blob) {
-    if (blob.size > 25 * 1024 * 1024) throw new Error("25MB 까지 보낼 수 있습니다");
+    if (blob.size > 25 * 1024 * 1024) throw new Error(T("You can send up to 25 MB"));
     await reply({ op: "file-begin", id: a.id, name: a.name, size: blob.size }, a.id);
     const bytes = new Uint8Array(await blob.arrayBuffer());
     for (let i = 0; i < bytes.length; i += CHUNK) {
-      if (a.state === "removed") throw new Error("뺐습니다");
+      if (a.state === "removed") throw new Error(T("Removed"));
       const ack = await reply({ op: "file-part", id: a.id, data: b64(bytes.subarray(i, i + CHUNK)) }, a.id);
       a.got = ack.got; drawFiles();
     }
@@ -1295,8 +1400,8 @@
     const text = $("text").value.trim();
     const files = attachments.filter(a => a.state === "done" && a.path);
     if (!text && !files.length) return;
-    const parts = [text || "첨부한 파일을 봐 주세요."];
-    if (files.length) parts.push("첨부 파일:\n" + files.map(a => `- ${a.path}`).join("\n"));
+    const parts = [text || T("Please see the attached files.")];
+    if (files.length) parts.push(T("Attached files:") + "\n" + files.map(a => `- ${a.path}`).join("\n"));
     const message = parts.join("\n\n");
     if (past) {
       if (!ask({ op: "resume", agent: past.kind, id: past.id, title: past.title, folder: past.folder, task: message })) return;
@@ -1405,56 +1510,56 @@
   async function recheck(quiet) {
     const box = $("installCheck"), btn = $("recheckBtn");
     const at = () => new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-    if (btn && !quiet) { btn.disabled = true; btn.textContent = "확인하는 중…"; }
-    if (box) { box.className = "check"; box.textContent = `https 로 붙어 보는 중: ${httpsHosts().join(" · ")}`; }
+    if (btn && !quiet) { btn.disabled = true; btn.textContent = T("Checking…"); }
+    if (box) { box.className = "check"; box.textContent = T("Connecting over HTTPS: {}", httpsHosts().join(" · ")); }
     const host = await httpsHost();
     if (host) {
-      if (box) { box.className = "check ok"; box.textContent = `${at()} https 로 붙었습니다. ${host} 로 옮깁니다.`; }
+      if (box) { box.className = "check ok"; box.textContent = T("{} Connected over HTTPS. Moving to {}.", at(), host); }
       moveToHttps(host);
       return;
     }
-    if (btn) { btn.disabled = false; btn.textContent = "다시 확인"; }
+    if (btn) { btn.disabled = false; btn.textContent = T("Check again"); }
     const why = /iPhone|iPad/.test(device)
-      ? "설정 › 일반 › 정보 › 인증서 신뢰 설정의 Herdr local CA 스위치를 켰는지 봐 주세요."
-      : "인증서를 CA 인증서로 설치했는지 봐 주세요.";
-    if (box) { box.className = "check err"; box.textContent = `${at()} 아직 https 로 붙지 않습니다. ${why}`; }
+      ? T("Check that Herdr local CA is enabled in Settings › General › About › Certificate Trust Settings.")
+      : T("Check that the certificate is installed as a CA certificate.");
+    if (box) { box.className = "check err"; box.textContent = T("{} Still unable to connect over HTTPS. {}", at(), why); }
   }
   function showInstall() {
     const os = /iPhone|iPad/.test(device) ? "ios" : /Android/.test(device) ? "android" : "pc";
     const steps = {
       android: [
-        "아래 인증서 받기를 누릅니다(파일로 내려받습니다).",
-        "설정 앱 맨 위 검색창에 '인증서' 를 쳐서 CA 인증서(또는 인증서 설치)를 열고, 받은 herdr-local-ca.crt 를 고릅니다.",
-        "설치한 인증서(사용자 인증서)의 SHA-256 지문이 컴퓨터 설정 › 브라우저의 지문과 같은지 봅니다.",
-        "이 화면으로 돌아오면 저절로 확인해 https 로 옮깁니다.",
+        T("Tap Get certificate below to download the file."),
+        T("Search for 'certificate' in Settings, open CA certificate (or Install certificate), and select the downloaded herdr-local-ca.crt."),
+        T("Check that the installed user certificate's SHA-256 fingerprint matches the fingerprint in the computer's Settings › Browser."),
+        T("Return to this screen to check automatically and switch to HTTPS."),
       ],
       ios: [
-        "아래 인증서 받기를 누르고 허용을 누릅니다.",
-        "설정 앱을 열면 맨 위에 보이는 '프로파일이 다운로드됨' 을 눌러 설치합니다.",
-        "설치 화면의 자세히 보기에서 SHA-256 지문이 아래 지문과 같은지 봅니다.",
-        "설정 앱 맨 위 검색창에 '신뢰' 를 쳐서 인증서 신뢰 설정을 열고, Herdr local CA 스위치를 켭니다. 이것을 켜야 https 가 열립니다.",
-        "이 화면으로 돌아오면 저절로 확인해 https 로 옮깁니다.",
-        "알림은 https 화면에서 공유 › 홈 화면에 추가 뒤, 홈 화면 아이콘으로 열어야 받습니다.",
+        T("Tap Get certificate below, then tap Allow."),
+        T("Open Settings and tap 'Profile Downloaded' at the top to install it."),
+        T("In More Details on the install screen, check that the SHA-256 fingerprint matches the one below."),
+        T("Search for 'trust' in Settings, open Certificate Trust Settings, and enable Herdr local CA. This is required for HTTPS."),
+        T("Return to this screen to check automatically and switch to HTTPS."),
+        T("To receive notifications, use Share › Add to Home Screen on the HTTPS page, then open it from the home screen icon."),
       ],
       pc: [
-        "인증서 받기로 받은 파일을 이 컴퓨터의 신뢰할 수 있는 루트 인증 기관에 넣습니다.",
-        "윈도우는 파일을 열어 인증서 설치, macOS 는 키체인 접근에 넣고 항상 신뢰로 둡니다.",
-        "브라우저를 다시 연 뒤 다시 확인을 누릅니다.",
+        T("Add the file downloaded with Get certificate to this computer's trusted root certificate authorities."),
+        T("On Windows, open the file and install the certificate. On macOS, add it to Keychain Access and set it to Always Trust."),
+        T("Reopen the browser and tap Check again."),
       ],
     }[os];
     // 아이폰은 받기가 아니라 열어야 프로파일 설치로 이어집니다(/ca.cer). 그 밖은 파일로 받습니다(/ca.crt).
-    const get = el("a", { className: "btn yes", href: os === "ios" ? "/ca.cer" : "/ca.crt", textContent: "인증서 받기" });
+    const get = el("a", { className: "btn yes", href: os === "ios" ? "/ca.cer" : "/ca.crt", textContent: T("Get certificate") });
     if (os !== "ios") get.setAttribute("download", "herdr-local-ca.crt");
     const card = el("div", { className: "install" },
-      el("h3", { textContent: "https 로 열기 · 알림 받기" }),
-      el("p", { textContent: "컴퓨터가 만든 인증서를 이 기기에 한 번 설치하면 https 로 열리고, 화면을 닫아도 작업 끝 · 입력 필요 알림이 옵니다." }),
+      el("h3", { textContent: T("Open over HTTPS · Receive notifications") }),
+      el("p", { textContent: T("Install the computer's certificate on this device once to use HTTPS and receive notifications when work finishes or input is needed, even with this screen closed.") }),
       el("ol", {}, ...steps.map(t => el("li", { textContent: t }))),
-      el("p", { className: "fp", textContent: `인증서 지문(SHA-256): ${httpsInfo?.ca || ""}` }),
-      el("div", { className: "row" }, get, Object.assign(button("다시 확인", () => recheck(false)), { id: "recheckBtn" }),
-        button("나중에(http 로 계속)", () => { localStorage.setItem(SKIP, "1"); closeInstall(); drawPushbar(); })),
+      el("p", { className: "fp", textContent: T("Certificate fingerprint (SHA-256): {}", httpsInfo?.ca || "") }),
+      el("div", { className: "row" }, get, Object.assign(button(T("Check again"), () => recheck(false)), { id: "recheckBtn" }),
+        button(T("Later (continue over HTTP)"), () => { localStorage.setItem(SKIP, "1"); closeInstall(); drawPushbar(); })),
       el("p", { id: "installCheck", className: "check" }),
       // https 주소를 직접 열면, 아직 믿지 않을 때 브라우저가 경고 화면을 보여 무엇이 막혔는지 알 수 있습니다(믿으면 ok 만 보임).
-      el("p", {}, el("a", { className: "direct", href: `https://${location.host}/ping`, target: "_blank", rel: "noopener", textContent: "https 로 직접 열어 보기(경고 없이 ok 가 보이면 설치 · 신뢰가 된 것)" })));
+      el("p", {}, el("a", { className: "direct", href: `https://${location.host}/ping`, target: "_blank", rel: "noopener", textContent: T("Open HTTPS directly (if you see ok without a warning, the certificate is installed and trusted)") })));
     // 짝은 이미 맺어 목록이 뒤에서 계속 바뀌므로, 안내는 목록 칸이 아니라 시트로 띄웁니다.
     closeInstall();
     holding = true;
@@ -1489,27 +1594,27 @@
   }
   // 아이폰은 사용자가 누른 그 처리 안에서 바로 subscribe 를 불러야 권한을 물어, 기다림 없이 부릅니다.
   function enablePush() {
-    if (!swReg?.active) { toast("알림 준비가 아직입니다. 잠시 뒤 다시 눌러 주세요."); return; }
+    if (!swReg?.active) { toast(T("Notifications are not ready yet. Please try again shortly.")); return; }
     justEnabled = true;
     swReg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64url(pushKey) })
       .then(sub => ask({ op: "push", sub: sub.toJSON() }))
       .catch(e => {
         justEnabled = false;
-        toast(Notification.permission === "denied" ? "브라우저에서 알림이 막혀 있습니다. 사이트 설정에서 알림을 허용해 주세요." : `알림을 켜지 못했습니다: ${e?.message || e}`);
+        toast(Notification.permission === "denied" ? T("Notifications are blocked in the browser. Allow them in site settings.") : T("Could not enable notifications: {}", e?.message || e));
       });
   }
   function drawPushbar() {
     const bar = $("pushbar");
     let text = "", go = null;
-    if (location.protocol === "http:" && httpsInfo?.https) { text = "인증서를 설치하면 화면을 닫아도 알림을 받습니다"; go = ["안내", showInstall]; }
+    if (location.protocol === "http:" && httpsInfo?.https) { text = T("Install the certificate to receive notifications when this screen is closed"); go = [T("Guide"), showInstall]; }
     else if (pushKey && /iPhone|iPad/.test(device) && !standalone()) {
       // 아이폰은 홈 화면에 추가한 앱에서만 알림을 받습니다. 방법은 시트로 단계별로 보입니다.
-      text = "홈 화면에 앱처럼 추가해야 알림을 받습니다";
-      go = ["방법", showHomeSteps];
+      text = T("Add to the home screen as an app to receive notifications");
+      go = [T("How"), showHomeSteps];
     }
-    else if (pushKey && !pushOn && pushReady()) { text = "이 기기로 작업 끝 · 입력 필요 알림 받기"; go = ["켜기", enablePush]; }
+    else if (pushKey && !pushOn && pushReady()) { text = T("Receive work finished and input needed notifications on this device"); go = [T("Enable"), enablePush]; }
     // 안드로이드 Chrome 은 앱처럼 설치할 수 있으면 설치 단추를 둡니다(알림은 설치하지 않아도 옴).
-    else if (installPrompt && !standalone()) { text = "앱처럼 설치하면 홈 화면 아이콘으로 바로 엽니다"; go = ["설치", installApp]; }
+    else if (installPrompt && !standalone()) { text = T("Install as an app to open directly from the home screen"); go = [T("Install"), installApp]; }
     bar.classList.toggle("on", Boolean(text) && !pushHidden);
     $("pushText").textContent = text;
     $("pushGo").style.display = go ? "" : "none";
@@ -1521,7 +1626,7 @@
   // 안드로이드 Chrome 이 앱처럼 설치할 수 있다고 알리면(https · 앱 정보 · 서비스 워커) 설치 단추를 둡니다.
   let installPrompt = null;
   window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installPrompt = e; drawPushbar(); });
-  window.addEventListener("appinstalled", () => { installPrompt = null; drawPushbar(); toast("설치했습니다. 홈 화면의 Herdr 아이콘으로 엽니다."); });
+  window.addEventListener("appinstalled", () => { installPrompt = null; drawPushbar(); toast(T("Installed. Open Herdr from its home screen icon.")); });
   async function installApp() {
     const p = installPrompt;
     if (!p) return;
@@ -1538,20 +1643,20 @@
   }
   function showHomeSteps() {
     const steps = [
-      "Safari 아래쪽의 공유 단추(□↑)를 누르고 '홈 화면에 추가' 를 누릅니다.",
-      "홈 화면에 생긴 Herdr 아이콘으로 엽니다.",
-      "홈 화면 앱은 Safari 와 따로라 짝을 한 번 더 맺습니다. 'QR 찍기' 를 눌러 컴퓨터의 QR 을 비춥니다.",
-      "앱 위 줄의 '켜기' 를 누르고 알림을 허용합니다.",
+      T("Tap the Share button (□↑) at the bottom of Safari, then tap 'Add to Home Screen'."),
+      T("Open Herdr from its home screen icon."),
+      T("The home screen app is separate from Safari, so pair it again. Tap 'Scan QR code' and scan the computer's code."),
+      T("Tap 'Enable' at the top of the app and allow notifications."),
     ];
-    const copy = el("button", { className: "linkBtn", textContent: "QR 대신 링크로 넘기기(이 기기 링크 복사)" });
+    const copy = el("button", { className: "linkBtn", textContent: T("Use a link instead of QR (copy this device's link)") });
     copy.onclick = async () => {
       const link = `https://${location.host}/#m=` + b64url(enc.encode(JSON.stringify({ server: cred.server, sk: cred.sk })));
-      try { await navigator.clipboard.writeText(link); toast("복사했습니다. 홈 화면 앱의 붙여넣기 칸에 넣으세요."); } catch { toast("복사하지 못했습니다"); }
+      try { await navigator.clipboard.writeText(link); toast(T("Copied. Paste it into the home screen app.")); } catch { toast(T("Could not copy")); }
     };
-    const close = el("button", { className: "yes", textContent: "닫기" });
+    const close = el("button", { className: "yes", textContent: T("Close") });
     const wrap = el("div", { className: "sheetWrap on" }, el("div", { className: "sheet install" },
-      el("h3", { textContent: "홈 화면에 앱처럼 추가하기" }),
-      el("p", { textContent: "아이폰은 홈 화면에 추가한 Herdr 앱에서만 알림을 받습니다. 한 번 추가하면 다른 앱처럼 아이콘으로 엽니다." }),
+      el("h3", { textContent: T("Add to home screen as an app") }),
+      el("p", { textContent: T("On iPhone, notifications are available only in the Herdr app added to the home screen. Once added, open it from its icon like any other app.") }),
       el("ol", {}, ...steps.map(t => el("li", { textContent: t }))),
       el("div", { className: "row" }, close),
       copy));
@@ -1568,14 +1673,14 @@
     return window.jsQR ? Promise.resolve() : new Promise((ok, no) => { const sc = el("script", { src: "/jsqr.js" }); sc.onload = ok; sc.onerror = no; document.head.append(sc); });
   }
   async function scanQR() {
-    try { await loadJsQR(); } catch { toast("QR 읽기를 불러오지 못했습니다"); return; }
+    try { await loadJsQR(); } catch { toast(T("Could not load the QR scanner")); return; }
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false }); } catch { toast("카메라를 켜지 못했습니다. 카메라 권한을 허용해 주세요."); return; }
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false }); } catch { toast(T("Could not start the camera. Please allow camera access.")); return; }
     const video = el("video", { muted: true, autoplay: true });
     video.setAttribute("playsinline", "");
     video.srcObject = stream;
-    const shut = el("button", { textContent: "닫기" });
-    const wrap = el("div", { className: "scan" }, video, el("p", { textContent: "컴퓨터 화면의 QR 을 비추세요" }), shut);
+    const shut = el("button", { textContent: T("Close") });
+    const wrap = el("div", { className: "scan" }, video, el("p", { textContent: T("Scan the QR code on the computer screen") }), shut);
     const close = () => { stream.getTracks().forEach(t => t.stop()); wrap.remove(); };
     shut.onclick = close;
     document.body.append(wrap);

@@ -1,8 +1,9 @@
-"""한국어 사전(defaults/i18n/ko.json) 점검.
+"""화면 언어 사전(defaults/i18n/<코드>.json, 기본 ko) 점검.
 
 본가를 병합한 뒤 돌려 무엇을 번역해야 하는지 봅니다.
 
-  python3 -I scripts/i18n/check.py                 # 저장소 루트에서
+  python3 -I scripts/i18n/check.py                 # 저장소 루트에서(한국어)
+  python3 -I scripts/i18n/check.py --lang ja       # 다른 언어(defaults/i18n/ja.json)
   python3 -I scripts/i18n/check.py --seen 수집.txt   # 실행 중 모은 글자도 함께 봄
   python3 -I scripts/i18n/check.py --mods ~/.config/herdr-app/mods          # 따로 설치한 모드도 봄
   python3 -I scripts/i18n/check.py --mods ~/.config/herdr-app/mods --save   # 그 글자 목록(ko.mods.txt)을 새로 씀
@@ -14,10 +15,10 @@
   실행 중 빠진 글자  HERDR_I18N_DUMP 로 모은 파일(--seen)에서 아직 없는 것
   조립 글자  ko.samples.txt 의 화면 예시(코드가 조각을 이어 만드는 글자)가 한글로 바뀌는지
 
-같이 쓰는 파일(scripts/i18n/)
-  ko.ignore.txt   번역하지 않는 글자(명령 · 식별자 · 고유 이름 · 조립 글자의 조각)
-  ko.samples.txt  코드가 조각을 이어 만드는 글자의 화면 예시. 그 틀이 쓰이는 것으로 칩니다
-  ko.mods.txt     따로 설치하는 모드(Power Tools)의 화면 글자 목록. --mods 없이 돌릴 때 이 목록을 봅니다
+같이 쓰는 파일(scripts/i18n/, <코드> 는 언어 코드. 그 언어 파일이 없으면 ko 것을 씀)
+  <코드>.ignore.txt   번역하지 않는 글자(명령 · 식별자 · 고유 이름 · 조립 글자의 조각)
+  <코드>.samples.txt  코드가 조각을 이어 만드는 글자의 화면 예시. 그 틀이 쓰이는 것으로 칩니다
+  <코드>.mods.txt     따로 설치하는 모드(Power Tools)의 화면 글자 목록. --mods 없이 돌릴 때 이 목록을 봅니다
 
 조회 규칙은 src/i18n.rs 와 같습니다. 정확 일치 → 대문자 제목 → 틀(글자가 긴 것부터).
 틀의 {} 는 아무 글자, {#} 는 숫자에만 맞습니다.
@@ -29,12 +30,24 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from extract import extract, extract_mods, extract_rust, rust_bypass  # noqa: E402
 
 ROOT = "."
-TABLE = "defaults/i18n/ko.json"
-IGNORE = "scripts/i18n/ko.ignore.txt"
-SAMPLES = "scripts/i18n/ko.samples.txt"
-MODS = "scripts/i18n/ko.mods.txt"
-# 번역문에 남으면 안 되는 표기: (찾을 글자, 이유)
-BANNED = [("패널(pane)", "pane 은 창으로 씁니다"), ("—", "em dash 대신 마침표 · 쌍점 · 괄호")]
+LANG = sys.argv[sys.argv.index("--lang") + 1] if "--lang" in sys.argv else "ko"
+TABLE = f"defaults/i18n/{LANG}.json"
+
+
+def shared_file(kind):
+    """언어별 목록 파일입니다. 그 언어 것이 없으면 한국어 것(명령 · 식별자 등은 언어와 상관없음)을 씁니다."""
+    own = f"scripts/i18n/{LANG}.{kind}.txt"
+    return own if LANG == "ko" or os.path.exists(os.path.join(ROOT, own)) else f"scripts/i18n/ko.{kind}.txt"
+
+
+IGNORE = shared_file("ignore")
+SAMPLES = shared_file("samples")
+MODS = f"scripts/i18n/{LANG}.mods.txt"
+# 번역문에 그 언어 글자가 있는지 보는 글자 범위입니다. 없는 언어(라틴 문자 등)는 원문과 다른지로만 봅니다.
+SCRIPTS = {"ko": r"[가-힣]", "ja": r"[ぁ-んァ-ン一-龯]", "zh": r"[一-龯]", "ru": r"[А-Яа-я]", "uk": r"[А-Яа-яІіЇїЄє]"}
+SCRIPT = SCRIPTS.get(LANG.split("-")[0])
+# 번역문에 남으면 안 되는 표기: (찾을 글자, 이유). 한국어 판 표기 규칙입니다.
+BANNED = [("패널(pane)", "pane 은 창으로 씁니다"), ("—", "em dash 대신 마침표 · 쌍점 · 괄호")] if LANG == "ko" else [("—", "em dash 대신 마침표 · 쌍점 · 괄호")]
 
 
 def split_holes(key):
@@ -139,6 +152,9 @@ def main(argv):
     if "--seen" in argv:
         seen = argv[argv.index("--seen") + 1]
     mods_dir = os.path.expanduser(argv[argv.index("--mods") + 1]) if "--mods" in argv else None
+    if not os.path.exists(os.path.join(ROOT, TABLE)):
+        print(f"{TABLE} 가 없습니다. 언어 파일을 먼저 만듭니다(docs/i18n-ko.md 「다른 언어 더하기」).")
+        return 1
     d = json.load(open(os.path.join(ROOT, TABLE), encoding="utf-8"))
     table = Table(d)
     ignored = load_ignore(os.path.join(ROOT, IGNORE))
@@ -203,8 +219,8 @@ def main(argv):
     bad = []
     for s in samples:
         r = table.lookup(s.strip(), used)
-        if r is None or not re.search(r"[가-힣]", r): bad.append((s, r))
-    print(f"\n## 조립 글자 {len(bad)} (ko.samples.txt 예시 중 한글로 안 바뀌는 것)")
+        if r is None or (re.search(SCRIPT, r) is None if SCRIPT else r == s.strip()): bad.append((s, r))
+    print(f"\n## 조립 글자 {len(bad)} ({SAMPLES} 예시 중 {LANG} 로 안 바뀌는 것)")
     for s, r in bad: print(f"- {json.dumps(s, ensure_ascii=False)} → {json.dumps(r, ensure_ascii=False)}")
     problems += len(bad)
 
@@ -224,8 +240,8 @@ def main(argv):
                 lint.append((k, v, f"틀 자리 수 다름({holes} → {v.count('{}')})"))
             for word, why in BANNED:
                 if word in v: lint.append((k, v, why))
-            if re.search(r"[A-Za-z]{3,}", v) and not re.search(r"[가-힣]", v):
-                lint.append((k, v, "번역문에 한글이 없음(영어 그대로면 제외 목록으로)"))
+            if SCRIPT and re.search(r"[A-Za-z]{3,}", v) and not re.search(SCRIPT, v):
+                lint.append((k, v, f"번역문에 {LANG} 글자가 없음(영어 그대로면 제외 목록으로)"))
     print(f"\n## 번역 점검 {len(lint)}")
     for k, v, why in lint: print(f"- {why}\t{json.dumps(k, ensure_ascii=False)} → {json.dumps(v, ensure_ascii=False)}")
     problems += len(lint)

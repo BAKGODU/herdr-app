@@ -125,7 +125,8 @@ export class Codex {
   async hello(pid, cx) {
     let h = null;
     try { h = JSON.parse(await helloLine(pid, cx) ?? "null")?.herdr_host ?? null; } catch { /* 아래에서 다룹니다 */ }
-    if (h?.type === "hello") return h;
+    // HERDR 한국어 판: 중계가 알아듣는 터미널 명령(caps: allow · answer · lang)을 저장해 둡니다(chat.relays). 옛 중계는 없어서, 브라우저로 보기가 그 대화의 허용 · 답을 막고 안내합니다.
+    if (h?.type === "hello") { if (this.relay) this.relay = { ...this.relay, caps: Array.isArray(h.caps) ? h.caps : [] }; return h; }
     stopProcess(pid);
     this.pid = null;
     throw relayError("the chat relay did not answer");

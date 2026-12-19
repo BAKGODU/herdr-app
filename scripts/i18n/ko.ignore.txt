@@ -226,9 +226,6 @@ Google Cloud 모델 고르기 안내(docs.cloud.google.com/gemini/platform/model
 표준: 기본 추론(medium)에서는 GPT-6.2 Sol(52)이 Opus 5.5(48)보다 높고 과제당 비용은 약 10분의 1입니다. 출력 속도는 Opus 가 빠릅니다(113 대 67).
 초경량: Haiku 5.5 가 GPT-6 Luna 보다 지능(37 대 28) · 코딩(33.3% 대 12.6%) · 속도(255 대 148) 모두 높고, Luna 는 과제당 비용이 약 9분의 1입니다.
 회사 발표(같은 조건이 아님): OpenAI 는 Terminal-Bench 4.1 에서 Astra 67.3%, Fable 5.2 · Opus 5.5 65.8% 라고 했고(openai.com/index/introducing-gpt-6-3-astra), Anthropic 은 OSWorld 2.1 일부 과제에서 Fable 5.2 89.3%, Opus 5.5 87.2% 라고 했습니다(anthropic.com/claude-fable-and-mythos-5-2).
-번역(추론 low): 줄마다 2.0~3.3초, 로컬 Gemma 를 예비로 두고 GPT 를 먼저 씀(2026-12-14, 내부 시험)
-질문 분류 · 짧은 글 · 근거 검사(GPT-6 Luna, 추론 medium): 근거 없는 답 0/85, 출력 길이 제한을 두면 추론이 다 써서 빈 답이 남(2026-11-27, 내부 시험)
-답 다시 쓰기는 GPT-6 Sol(low) 유지: Luna 로 바꿔도 10초를 못 줄임(2026-11-27, 내부 시험, 이전 판 Sol 기준)
 모델을 바꾸거나 나누기 전에, 같은 모델의 낮은 추론 수준으로 충분한지 먼저 봅니다(Anthropic 비용 · 성능 안내, OpenAI 모델 고르기 안내).
 같은 입력으로 두 설정을 견줘 품질을 채우는 가장 가벼운 설정을 남깁니다(OpenAI 모델 고르기 안내).
 Anthropic 모델 안내(platform.claude.com/docs/en/about-claude/models/overview), Claude API 스킬의 모델 표 2026-11-03 판
@@ -563,3 +560,10 @@ select id from threads where is_pinned = 1;
 threadSection/list
 # 대화 탭이 에이전트에게 붙이는 맡긴 결과 예시(defaults/mods/chat/roster.js)입니다. 화면에 나오지 않습니다
 - 회사는 claude · codex · gemini 로 적습니다. 예: `2026-12-18 | codex/gpt-6.2-sol/medium | 추론 · 판단 | diff 검토 | 받아들임 | 찾은 문제가 맞음`
+# 브라우저로 보기 화면(src/phone/page.html)의 키 이름 · 앱 이름(번역하지 않음)
+Enter
+n
+y
+# 대화 탭이 claude 에 보내는 명령 · Claude Code 의 합성 답 모델 이름(화면 글 아님)
+/rename {}
+<synthetic>

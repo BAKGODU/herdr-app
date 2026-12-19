@@ -38,6 +38,8 @@ fn main() {
     embed(&base, "defaults/mods", "DEFAULT_MODS", "default_mods.rs");
     embed(&base, "defaults/icons", "DEFAULT_ICONS", "default_icons.rs");
     embed(&base, "defaults/frame", "FRAME_MODS", "frame_mods.rs");
+    // HERDR 한국어 판: 화면 언어 표(defaults/i18n/<코드>.json)입니다. 파일을 더하면 그 언어가 설정 목록에 나옵니다(src/i18n.rs).
+    embed(&base, "defaults/i18n", "LANGUAGE_TABLES", "language_tables.rs");
 
     // Windows takes the window, taskbar and Start menu icon from the program file.
     #[cfg(windows)]

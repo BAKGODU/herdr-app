@@ -6,6 +6,9 @@ import { readFile } from "node:fs/promises";
 const strip = (s: string) => s.replace(/^import [\s\S]*?;\n/gm, "").replace(/^export /gm, "");
 const common = strip(await readFile(new URL("../defaults/mods/chat/common.js", import.meta.url), "utf8"));
 const sessions = strip(await readFile(new URL("../defaults/mods/chat/sessions.js", import.meta.url), "utf8"));
+// 이어 하기 글은 영어 원문이고 사전(defaults/i18n/ko.json)으로 한국어가 됩니다.
+const ko = JSON.parse(await readFile(new URL("../defaults/i18n/ko.json", import.meta.url), "utf8")).exact as Record<string, string>;
+const translate = (s: string) => ko[s] ?? s;
 
 type File = { text: string; modified: number };
 type Lines = { from?: string; count?: number; prefix?: string; contains?: string[]; cut?: number };
@@ -57,8 +60,8 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
       return null;
     },
   };
-  Object.assign(herdr, extra);
-  const names = ["exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "withAccount", "splitEnv"];
+  Object.assign(herdr, { translate }, extra);
+  const names = ["exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "withAccount", "splitEnv", "translate"];
   const values = names.map(n => herdr[n] ?? (() => { throw new Error(`${n} is not in this test`); }));
   const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, handoffParts, handoffTask, writeHandoff };`)(...values);
   return { api, calls };

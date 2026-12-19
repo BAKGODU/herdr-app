@@ -1,17 +1,22 @@
 // HERDR 한국어 판: 대화 탭 에이전트 안내(defaults/mods/chat/roster.js 의 hcGuide)가 근거 있는 강점(strengths.js)을
 // 이 컴퓨터의 모델 목록에 있는 모델만 골라 넣고, 맡긴 결과 기록의 글은 넣지 않고 순위 파일을 가리키는지 봅니다.
-import { test, expect } from "bun:test";
+// 에이전트 목록을 모을 때(refreshRoster) 새 판을 남기는 것과 앱 밖 표 파일(~/.config/herdr-core/strengths.json)을 읽는 것도 봅니다.
+import { test, expect, setSystemTime } from "bun:test";
 import { readFile } from "node:fs/promises";
 
 const strip = (s: string) => s.replace(/^import [\s\S]*?;\n/gm, "").replace(/^export /gm, "");
 const strengths = strip(await readFile(new URL("../defaults/mods/chat/strengths.js", import.meta.url), "utf8"));
 const turnlog = strip(await readFile(new URL("../defaults/mods/chat/turnlog.js", import.meta.url), "utf8"));
 const roster = strip(await readFile(new URL("../defaults/mods/chat/roster.js", import.meta.url), "utf8"));
+// 안내의 글은 영어 원문이고 사전(defaults/i18n/ko.json)으로 한국어가 됩니다. lang 이 en 이면 원문 그대로입니다.
+const ko = JSON.parse(await readFile(new URL("../defaults/i18n/ko.json", import.meta.url), "utf8")).exact as Record<string, string>;
+const tr = (lang: string) => (s: string) => (lang === "ko" ? ko[s] ?? s : s);
 
-function guide(value: unknown) {
+// measured 는 이 컴퓨터의 실측 기록(~/.config/herdr-core/measured.json)을 refreshRoster 가 읽어 둔 목록입니다.
+function guide(value: unknown, measured: unknown[] = [], lang = "ko") {
   const stub = () => { throw new Error("not in this test"); };
-  return new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile",
-    `${strengths}\n${turnlog}\n${roster}; return hcGuide;`)(stub, stub, stub, stub, stub, () => value, stub, stub, stub, stub, stub, stub);
+  return new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile", "measured", "translate",
+    `${strengths}\n${turnlog}\n${roster}; localMeasured = measured; return hcGuide;`)(stub, stub, stub, stub, stub, () => value, stub, stub, stub, stub, stub, stub, measured, tr(lang));
 }
 
 const model = (value: string) => ({ value, description: value, efforts: [] });
@@ -24,11 +29,13 @@ test("evidence covers the models this computer lists, and the delegation log's t
       { kind: "codex", plan: "Team", usage: [], models: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"].map(model) },
     ],
     log: ["2026-12-17 | codex/gpt-6-luna/low | 목록 뽑기 | 받아들임 | 빠르고 맞음"],
-  })("claude");
+  }, [{ kind: "codex", model: "gpt-6.1-terra", text: "번역 시험: 줄마다 2~3초" }, { kind: "codex", model: "gpt-9", text: "목록에 없는 모델" }])("claude");
   expect(text).toContain("## 근거 있는 강점");
   expect(text).toContain("Codex gpt-6.1-terra · 경량 · 차트 · 스크린샷 같은 그림 해석");
   expect(text).toContain("Claude fable · 최상위");
-  expect(text).toContain("Codex gpt-6.1-terra: 번역");
+  // 실측은 레포에 없고, 이 컴퓨터의 기록 가운데 목록에 있는 모델 것만 붙습니다.
+  expect(text).toContain("우리가 같은 일을 시켜 본 실측입니다.\n- Codex gpt-6.1-terra: 번역 시험: 줄마다 2~3초");
+  expect(text).not.toContain("gpt-9");
   expect(text).toContain("- Claude sonnet: 지능 55(가장 높은 설정) · 31(medium), 과제당 $10.02, 초당 146토큰, 코딩 Terminal-Bench 4.1 65.2% · FrontierCode 41.9%, 그림 MMMU-Pro 없음 · VIALS 60% · MKA 52%");
   expect(text).toContain("터미널 에이전트 코딩(Terminal-Bench 4.1)은 Gemini 4 Carbon(66.2%), Sonnet 5.5 · Gemini 4 Neon(65.2%)이");
   // Gemini 를 깔지 않은 컴퓨터에는 Gemini 모델 줄이 없습니다.
@@ -63,4 +70,90 @@ test("Gemini, whose model list can't be read, gets every Gemini model in the tab
   expect(text).toContain("Gemini gemini-3.5-flash-lite · 초경량");
   expect(text).toContain("- Gemini gemini-4-carbon: 지능 60(가장 높은 설정) · 58(medium)");
   expect(text).not.toContain("gpt-6.1-terra");
+});
+
+// HERDR 한국어 판: refreshRoster 를 앱 기능 흉내로 돌립니다. 공유 값은 앱처럼 JSON 으로 복사해 두고, 파일은 files(읽기) · written(쓴 것)에 둡니다.
+// codexModels 는 부를 때마다 Codex CLI 가 알려 줄 모델 목록입니다.
+const RANKING = "/home/me/.config/herdr-core/model-ranking.md";
+const STRENGTHS_JSON = "/home/me/.config/herdr-core/strengths.json";
+function app(files: Record<string, string>, codexModels: () => string[]) {
+  const store = new Map<string, unknown>();
+  const written = new Map<string, string>();
+  const values: Record<string, unknown> = {
+    appHome: () => "/home/me/.config/herdr-app", home: () => "/home/me", coreConfigDir: () => "/home/me/.config/herdr-core", window: () => ({ platform: "macos" }),
+    readTextFile: async (p: string) => written.get(p) ?? files[p] ?? null,
+    writeTextFile: async (p: string, text: string) => { written.set(p, text); },
+    listDir: async () => [], readLines: async () => { throw new Error("no file"); }, removeFile: async () => true, appendTextFile: async () => {},
+    knownAgents: async () => [{ key: "codex", installed: true }], machines: () => [],
+    shared: (k: string) => (store.has(k) ? store.get(k) : null),
+    setShared: (k: string, v: unknown) => { store.set(k, v == null ? null : JSON.parse(JSON.stringify(v))); },
+    claudeAccount: async () => null, claudeFacts: async () => null,
+    codexAccount: async () => ({ plan: "Team", usage: [], models: codexModels().map(model) }),
+    translate: tr("ko"),
+  };
+  const names = Object.keys(values);
+  const api = new Function(...names, `${strengths}\n${turnlog}\n${roster}; return { refreshRoster, refreshRanking, rankingStale, hcGuide };`)(...names.map(n => values[n]));
+  return { api, store, written, files };
+}
+
+test("refreshRoster records a family's new version against the last one it saw, but not on the first run", async () => {
+  let list = ["gpt-6.2-sol", "gpt-6.3-astra"];
+  const { api, store, written } = app({}, () => list);
+  await api.refreshRoster(true);
+  expect(store.get("chat.model-versions")).toEqual({ "codex:sol": "gpt-6.2-sol", "codex:astra": "gpt-6.3-astra" });
+  expect(store.get("chat.model-changes")).toBeNull();
+  expect((store.get("chat.model-priority-auto") as any).changes).toEqual([]);
+  expect(written.get(RANKING)).not.toContain("새 판으로 바뀐");
+  // 다음에 모을 때 Sol 이 새 판이면 { kind, from, to, at } 을 남기고, 순위 값 · 순위 파일에 보입니다(공개 수치는 이전 판 것).
+  list = ["gpt-6.4-sol", "gpt-6.3-astra"];
+  await api.refreshRoster(true);
+  const changes = store.get("chat.model-changes") as any[];
+  expect(changes).toEqual([{ kind: "codex", from: "gpt-6.2-sol", to: "gpt-6.4-sol", at: expect.any(Number) }]);
+  expect((store.get("chat.model-priority-auto") as any).changes).toEqual([{ ...changes[0], fromName: "GPT-6.2 Sol", toName: "GPT-6.4 Sol", numbersFrom: "GPT-6.2 Sol" }]);
+  expect(written.get(RANKING)).toContain("최근 14일 안에 새 판으로 바뀐 모델: GPT-6.2 Sol → GPT-6.4 Sol(공개 수치는 GPT-6.2 Sol 기준).");
+  // 같은 목록으로 다시 모아도 추가하지 않습니다.
+  await api.refreshRoster(true);
+  expect(store.get("chat.model-changes")).toEqual(changes);
+});
+
+test("refreshRoster reads ~/.config/herdr-core/strengths.json so a new family becomes a candidate, rereads it after a minute, and ignores a broken file", async () => {
+  const list = () => ["gpt-6.3-astra", "gpt-7-nova"];
+  const file = JSON.stringify({
+    strengths: [{ kind: "codex", model: "gpt-7-nova", tier: "Top tier", good: "New family" }],
+    bench: [{ kind: "codex", id: "gpt-7-nova", iq: [70, 61] }],
+    prices: { "gpt-7-nova": { in: 5, out: 25 } },
+  });
+  const good = app({ [STRENGTHS_JSON]: file }, list);
+  try {
+    setSystemTime(new Date(Date.UTC(2026, 11, 19, 3)));
+    await good.api.refreshRoster(true);
+    const auto = good.store.get("chat.model-priority-auto") as any;
+    expect(auto.unknown).toEqual([]);
+    expect(auto.tiers.find((t: any) => t.id === "heavy").order.map((m: any) => m.id).sort()).toEqual(["gpt-6.3-astra", "gpt-7-nova"]);
+    expect((good.store.get("chat.prices") as any)["gpt-7-nova"]).toEqual({ in: 5, out: 25 });
+    expect(good.api.hcGuide("codex")).toContain("- Codex gpt-7-nova · 최상위 · New family");
+    expect(good.api.hcGuide("codex")).toContain("- Codex gpt-7-nova: 지능 70(가장 높은 설정) · 61(medium), 과제당 $없음");
+    // 대화 탭의 30초 고리(main.js)처럼, 첫 순위 매기기가 바꾼 값(넘기기 기준점)으로 한 번 더 매기면 안정됩니다.
+    if (await good.api.rankingStale()) await good.api.refreshRanking();
+    expect(await good.api.rankingStale()).toBe(false);
+    // 1분 안에는 다시 읽지 않고, 1분이 지나면 목록이 새것이어도(신선도 검사 앞에서) 다시 읽어 30초 안에 다시 매기게 합니다.
+    good.files[STRENGTHS_JSON] = "{";
+    await good.api.refreshRoster();
+    expect(await good.api.rankingStale()).toBe(false);
+    setSystemTime(new Date(Date.UTC(2026, 11, 19, 3, 1, 1)));
+    await good.api.refreshRoster();
+    expect(await good.api.rankingStale()).toBe(true);
+    // 다시 매기면 깨진 파일이라 내장 표로 돌아가 Nova 는 등급 모름입니다.
+    await good.api.refreshRanking();
+    expect((good.store.get("chat.model-priority-auto") as any).unknown.map((m: any) => m.id)).toEqual(["gpt-7-nova"]);
+  } finally {
+    setSystemTime();
+  }
+  // 깨진 파일 · 객체가 아닌 값이면 내장 표 그대로라, 처음 보는 계열은 등급 모름으로 남고 strengths.json 에 적으라고 알립니다.
+  for (const text of ["{", "[1, 2]", "null"]) {
+    const broken = app({ [STRENGTHS_JSON]: text }, list);
+    await broken.api.refreshRoster(true);
+    expect((broken.store.get("chat.model-priority-auto") as any).unknown.map((m: any) => m.id)).toEqual(["gpt-7-nova"]);
+    expect(broken.written.get(RANKING)).toContain("`~/.config/herdr-core/strengths.json` 에 계열과 등급을 적으면");
+  }
 });

@@ -75,7 +75,12 @@ $notes = @()
 if (-not $portable) {
     # 시작 메뉴 폴더를 못 얻으면 바로가기만 빼고 이어 갑니다(앱 파일은 이미 바뀌었음).
     $programs = [Environment]::GetFolderPath("Programs")
-    $menu = if ($programs) { Join-Path $programs "Herdr.lnk" } else { $null }
+    # 본가 앱과 구분하려고 시작 메뉴 이름은 "Herdr KO" 입니다. 예전 한국어 판이 만든 "Herdr" 바로 가기(이 exe 를 가리킴)는 지웁니다.
+    $menu = if ($programs) { Join-Path $programs "Herdr KO.lnk" } else { $null }
+    $old = if ($programs) { Join-Path $programs "Herdr.lnk" } else { $null }
+    if ($old -and (Test-Path -LiteralPath $old)) {
+        try { if ((New-Object -ComObject WScript.Shell).CreateShortcut($old).TargetPath -ieq $exe) { Remove-Item -LiteralPath $old -Force } } catch {}
+    }
     if ($menu) {
         try {
             $link = (New-Object -ComObject WScript.Shell).CreateShortcut($menu)
@@ -85,7 +90,7 @@ if (-not $portable) {
             $link.Save()
         } catch { Write-Warning "The Start menu shortcut could not be made: $_" }
     }
-    if ($menu -and (Test-Path -LiteralPath $menu)) { $notes += "Start menu: Herdr" } else { $notes += "Start menu: no shortcut (open $exe directly)" }
+    if ($menu -and (Test-Path -LiteralPath $menu)) { $notes += "Start menu: Herdr KO" } else { $notes += "Start menu: no shortcut (open $exe directly)" }
 
     $uninstaller = Join-Path $dir "uninstall.ps1"
     if (Test-Path -LiteralPath $uninstaller) {
@@ -94,6 +99,13 @@ if (-not $portable) {
         $powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
         & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $uninstaller -RegisterVersion $version
         if ($LASTEXITCODE) { Write-Warning "Herdr was installed, but its Installed Apps entry could not be registered (exit $LASTEXITCODE)." }
+        # 설치된 앱 목록에는 본가 이름 · 회사가 아니라 비공식 한국어 판으로 적습니다(등록은 본가 uninstall.ps1 이 하고 이름만 바꿈).
+        $entry = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\Uninstall\Herdr", $true)
+        if ($entry) {
+            $entry.SetValue("DisplayName", "Herdr KO")
+            $entry.SetValue("Publisher", "Herdr KO (unofficial Korean edition)")
+            $entry.Close()
+        }
     }
 
     # 사용자 PATH 는 %변수% 를 펼치지 않은 날 값으로 읽어, 값의 종류를 그대로 둡니다(본가 install.ps1 과 같음).

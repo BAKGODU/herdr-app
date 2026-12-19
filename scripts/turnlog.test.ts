@@ -7,11 +7,13 @@ const strip = (s: string) => s.replace(/^import [\s\S]*?;\n/gm, "").replace(/^ex
 const strengths = strip(await readFile(new URL("../defaults/mods/chat/strengths.js", import.meta.url), "utf8"));
 const turnlog = strip(await readFile(new URL("../defaults/mods/chat/turnlog.js", import.meta.url), "utf8"));
 const roster = strip(await readFile(new URL("../defaults/mods/chat/roster.js", import.meta.url), "utf8"));
+const ko = JSON.parse(await readFile(new URL("../defaults/i18n/ko.json", import.meta.url), "utf8")).exact as Record<string, string>;
+const translate = (s: string) => ko[s] ?? s;
 
 const stub = () => { throw new Error("not in this test"); };
-const api = new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile",
-  `${strengths}\n${turnlog}\n${roster}; return { signalsOf, axisOf, shellKind, launchesAgent, agentLaunches, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, nextModels, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, MIN_DELEGATIONS, EXPLORE_EVERY };`)(
-  stub, stub, stub, stub, stub, () => null, stub, stub, stub, stub, stub, stub);
+const api = new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile", "translate",
+  `${strengths}\n${turnlog}\n${roster}; return { signalsOf, axisOf, shellKind, launchesAgent, agentLaunches, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, nextModels, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, TIERS, MIN_DELEGATIONS, EXPLORE_EVERY, overrideTables, rebuildTiers, versionChanges, recentChanges, PRICES, STRENGTHS, BENCH };`)(
+  stub, stub, stub, stub, stub, () => null, stub, stub, stub, stub, stub, stub, translate);
 
 const DAY = 86400000;
 const NOW = Date.UTC(2026, 11, 17, 12);
@@ -261,6 +263,8 @@ test("a model the CLI lists from a family the strengths table doesn't know is le
   expect(api.unknownModels(listed, null)).toEqual([{ kind: "codex", launch: "gpt-7-nova", id: "gpt-7-nova", name: "GPT-7 Nova" }]);
   const auto = { ...api.rank(api.candidatesOf(listed, null), api.summarize([], [], NOW), {}, NOW), unknown: api.unknownModels(listed, null) };
   expect(api.rankingText(auto)).toContain("등급을 몰라 순위에서 빠진 모델: Codex gpt-7-nova");
+  // HERDR 한국어 판: 앱 밖 파일(~/.config/herdr-core/strengths.json)에 적으라고, 그 모델로 만든 예시와 함께 알립니다.
+  expect(api.rankingText(auto)).toContain("`~/.config/herdr-core/strengths.json` 에 계열과 등급을 적으면(예: `{\"strengths\":[{\"kind\":\"codex\",\"model\":\"gpt-7-nova\",\"tier\":\"Top tier | Standard tier | Light tier | Mini tier\"}]}`) 후보가 됩니다.");
 });
 
 test("turn records and delegation results use only the app's file functions, the same on macOS and Windows without sh", async () => {
@@ -410,7 +414,8 @@ test("skipping missing results counts again only the turns and result lines afte
   const old = { ...turn("claude-opus-5-5", "reason", "ok", 1), v: 3, signals: { delegated: 5, inherited: 2 } };
   const fresh = { ...turn("claude-opus-5-5", "reason", "ok", 0), at: new Date(NOW - 2 * 3600000).toISOString(), v: 3, signals: { delegated: 2 } };
   const dels = [{ ...del("codex", "gpt-6.2-sol", "reason", 1, 1), line: 0 }, { ...del("codex", "gpt-6.2-sol", "reason", 1, 0), line: 1 }];
-  expect(api.summarize([old, fresh], dels, NOW).unlogged).toBe(5);
+  // 모델 없이 띄운 하위 에이전트 2번은 맡김으로 세지 않습니다: 모델을 정한 맡김 3 + 2 = 5번에 결과 2줄이라 3건입니다.
+  expect(api.summarize([old, fresh], dels, NOW).unlogged).toBe(3);
   const ack = { at: NOW - 3 * 3600000, line: 1 };
   const s = api.summarize([old, fresh], dels, NOW, {}, ack);
   // 넘긴 뒤 맡김 2번 가운데 1줄이 적혔습니다. 물려받은 수 · 맡긴 결과 수는 넘기기와 상관없습니다.
@@ -507,4 +512,103 @@ test("the next-model file names each tier's next model with the hc commands to l
     review: "codex --no-daemon -m gpt-6.1-terra -s read-only -a never", work: "codex --no-daemon -m gpt-6.1-terra -s workspace-write -a never" } });
   // 탐색을 마쳐 축마다 다른 등급은 다음이 없습니다(훅이 돌리지 않음).
   expect(n.tiers.medium).toEqual({ ko: "표준", exploring: false, next: null });
+});
+
+// HERDR 한국어 판: 앱 밖 파일(~/.config/herdr-core/strengths.json)로 강점 · 공개 수치 · 단가 표를 덮는 것(strengths.js 의 overrideTables)과
+// 같은 계열의 새 판을 알리는 것(roster.js 의 versionChanges · recentChanges)입니다.
+test("the strengths file adds a new family as a candidate, changes only the fields it gives, and skips entries in the wrong shape", () => {
+  const listed = [
+    { kind: "codex", models: [model("gpt-6.2-sol"), model("gpt-7-nova")] },
+    { kind: "claude", models: [model("mythos", "claude-mythos-5-2")] },
+  ];
+  expect(api.candidatesOf(listed, null).map((c: any) => c.id)).toEqual(["gpt-6.2-sol"]);
+  try {
+    const taken = api.overrideTables({
+      strengths: [
+        { kind: "codex", model: "gpt-7-nova", tier: "Top tier", good: "New family" },
+        // Claude 는 정확한 id 로도 적습니다.
+        { kind: "claude", model: "claude-mythos-5-2", tier: "Top tier" },
+        { kind: "codex", model: "gpt-6.2-sol", tier: "Light tier" },
+        // 등급 이름 · 회사가 틀렸거나 꼴이 아닌 항목은 건너뜁니다.
+        { kind: "codex", model: "gpt-7-x", tier: "Huge tier" }, { kind: "openai", model: "gpt-7-y", tier: "Top tier" }, "bad",
+      ],
+      bench: [{ kind: "codex", id: "gpt-7-nova", iq: [70, 60], tb: 70, fc: "high" }, { kind: "codex", id: "gpt-6.2-sol", speed: 99 }],
+      prices: { "gpt-7-nova": { in: 5, out: 25 }, "gpt-6.2-sol": { in: 3 }, "half-price": { in: 1 } },
+    });
+    api.rebuildTiers();
+    expect(taken).toBe(7);
+    const cands = api.candidatesOf(listed, null);
+    expect(cands.map((c: any) => c.id).sort()).toEqual(["claude-mythos-5-2", "gpt-6.2-sol", "gpt-7-nova"]);
+    expect(api.unknownModels(listed, null)).toEqual([]);
+    const nova = cands.find((c: any) => c.id === "gpt-7-nova");
+    expect(nova).toMatchObject({ tier: "heavy", benchOther: null, bench: { model: "gpt-7-nova", iq: [70, 60], tb: 70, fc: null } });
+    expect(api.tierOf("claude", "claude-mythos-5-2")).toBe("heavy");
+    // 이미 있는 행은 적은 칸만 바뀝니다(Sol 의 등급 · 속도 · 입력 단가).
+    expect(api.tierOf("codex", "gpt-6.2-sol")).toBe("light");
+    expect(cands.find((c: any) => c.id === "gpt-6.2-sol").bench).toMatchObject({ speed: 99, iq: [57, 52], task: 1.01 });
+    expect(api.STRENGTHS.find((x: any) => x.model === "gpt-6.2-sol").good).toBe("Writing and testing code, document drafts, multi-step work");
+    expect(api.PRICES["gpt-6.2-sol"]).toEqual({ in: 3, out: 10, read: 0.1, write: 2 });
+    expect(api.costOf({ model: "gpt-7-nova", tokens: { uncached: 1e6, output: 1e6 } })).toBeCloseTo(30, 9);
+    // 입력 · 출력 단가가 다 없는 새 단가는 넣지 않습니다.
+    expect(api.PRICES["half-price"]).toBeUndefined();
+  } finally {
+    api.overrideTables(null);
+    api.rebuildTiers();
+  }
+  // 파일이 없거나 깨졌으면(객체가 아님) 내장 표로 돌아갑니다.
+  for (const broken of [null, "not json", [1, 2], { strengths: "x", bench: 3, prices: [] }]) {
+    expect(api.overrideTables(broken)).toBe(0);
+    api.rebuildTiers();
+    expect(api.candidatesOf(listed, null).map((c: any) => c.id)).toEqual(["gpt-6.2-sol"]);
+    expect(api.tierOf("codex", "gpt-6.2-sol")).toBe("medium");
+    expect(api.PRICES["gpt-7-nova"]).toBeUndefined();
+    expect(api.PRICES["gpt-6.2-sol"].in).toBe(2);
+    expect(api.BENCH.find((b: any) => b.id === "gpt-6.2-sol").speed).toBe(67);
+  }
+  // 파일이 받는 등급 이름은 turnlog.js 의 등급 이름과 같습니다.
+  expect([...new Set(api.STRENGTHS.map((x: any) => x.tier))].sort()).toEqual(api.TIERS.map((t: any) => t.name).sort());
+});
+
+test("a newer version in a family is recorded, but not on the first run, for a family seen for the first time or for going back to an older version", () => {
+  const codex = (ids: string[]) => api.candidatesOf([{ kind: "codex", models: ids.map(v => model(v)) }], null);
+  // 처음 켤 때(지난 값 없음)는 적어만 둡니다.
+  const first = api.versionChanges(codex(["gpt-6.2-sol", "gpt-6.3-astra"]), null, null, NOW);
+  expect(first).toEqual({ versions: { "codex:sol": "gpt-6.2-sol", "codex:astra": "gpt-6.3-astra" }, changes: [] });
+  // Sol 이 새 판이 되고 Luna 계열이 처음 보이면, Sol 만 남깁니다.
+  const next = api.versionChanges(codex(["gpt-6.4-sol", "gpt-6.3-astra", "gpt-6-luna"]), first.versions, first.changes, NOW + 1000);
+  expect(next.changes).toEqual([{ kind: "codex", from: "gpt-6.2-sol", to: "gpt-6.4-sol", at: NOW + 1000 }]);
+  expect(next.versions).toEqual({ "codex:sol": "gpt-6.4-sol", "codex:astra": "gpt-6.3-astra", "codex:luna": "gpt-6-luna" });
+  // 같은 목록이면 추가하지 않습니다.
+  expect(api.versionChanges(codex(["gpt-6.4-sol"]), next.versions, next.changes, NOW + 2000).changes).toEqual(next.changes);
+  // 옛 판으로 돌아가면(계정을 바꿔 옛 판만 보임) 알리지 않고, 빠진 계열(Astra)도 지난 값을 둡니다.
+  const back = api.versionChanges(codex(["gpt-6.2-sol"]), next.versions, next.changes, NOW + 3000);
+  expect(back.changes).toEqual(next.changes);
+  expect(back.versions).toEqual(next.versions);
+  // 다시 새 판이 보여도 이미 본 판이라 또 알리지 않습니다.
+  expect(api.versionChanges(codex(["gpt-6.4-sol"]), back.versions, back.changes, NOW + 4000).changes).toEqual(next.changes);
+  // 14일이 지난 기록은 빠지고, 최근 10개만 남습니다.
+  const old = { kind: "codex", from: "gpt-6-terra", to: "gpt-6.1-terra", at: NOW - 15 * DAY };
+  const many = Array.from({ length: 12 }, (_, i) => ({ kind: "codex", from: `gpt-6.${i}-sol`, to: `gpt-6.${i + 1}-sol`, at: NOW - (12 - i) * 1000 }));
+  const kept = api.versionChanges([], next.versions, [old, ...many], NOW).changes;
+  expect(kept.length).toBe(10);
+  expect(kept[0].to).toBe("gpt-6.3-sol");
+  expect(kept).not.toContainEqual(old);
+});
+
+test("recent new versions say where the public numbers come from, and the ranking file lists them", () => {
+  const cands = api.candidatesOf([{ kind: "claude", models: [model("opus", "claude-opus-5-6")] }, { kind: "codex", models: [model("gpt-6.3-astra")] }], null);
+  const changes = [
+    { kind: "claude", from: "claude-opus-5-5", to: "claude-opus-5-6", at: NOW - DAY },
+    { kind: "codex", from: "gpt-6.2-astra", to: "gpt-6.3-astra", at: NOW - 2 * DAY },
+    { kind: "codex", from: "gpt-6-luna", to: "gpt-6.1-luna", at: NOW - 20 * DAY },
+  ];
+  const shown = api.recentChanges(changes, cands, NOW);
+  // Opus 5.6 은 표에 수치가 없어 Opus 5.5 수치를 쓰고, Astra 6.3 은 자기 수치가 있습니다.
+  expect(shown).toEqual([
+    { ...changes[0], fromName: "Opus 5.5", toName: "Opus 5.6", numbersFrom: "Opus 5.5" },
+    { ...changes[1], fromName: "GPT-6.2 Astra", toName: "GPT-6.3 Astra", numbersFrom: null },
+  ]);
+  const ranked = api.rank(cands, api.summarize([], [], NOW), {}, NOW);
+  expect(api.rankingText({ ...ranked, changes: shown })).toContain("최근 14일 안에 새 판으로 바뀐 모델: Opus 5.5 → Opus 5.6(공개 수치는 Opus 5.5 기준), GPT-6.2 Astra → GPT-6.3 Astra. 새 판은 그 계열의 등급을 그대로 쓰고 기록은 새로 쌓습니다.");
+  expect(api.rankingText({ ...ranked, changes: [] })).not.toContain("새 판으로 바뀐");
 });

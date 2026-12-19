@@ -29,9 +29,9 @@ const MARK = { running: "…", done: "✓", error: "✗", denied: "⊘", stopped
 const CHOICE = { allow: "Allow", deny: "Deny" };
 const PICKED = { allow: "Allowed", session: "Allowed", deny: "Denied", expired: "Not answered" };
 // 한도가 풀린 뒤 에이전트에게 보내는 글입니다.
-const CONTINUE_TEXT = "한도가 풀렸습니다. 멈춘 곳에서 이어서 하세요.";
+const CONTINUE_TEXT = "The usage limit has reset. Continue from where you stopped.";
 // HERDR 한국어 판: 앱이 꺼진 사이 끊긴 턴을 이어 하라고 보낼 글입니다.
-const RESUME_TEXT = "응답이 중간에 끊겼습니다. 멈춘 곳에서 이어서 하세요.";
+const RESUME_TEXT = "The response was cut off. Continue from where you stopped.";
 // 대화마다 돌고 있는 하위 에이전트입니다(publishSubagents). 왼쪽 에이전트 목록이 읽습니다.
 const SUBAGENTS = "chat.subagents";
 // HERDR 한국어 판: 새 대화가 처음 쓸 권한 모드입니다(에이전트마다): { claude: "acceptEdits", codex: "full" }. 없으면 각 에이전트 기본값입니다.
@@ -123,7 +123,7 @@ export default class Chat extends View {
               else await this.chat.start(cx);
               this.save();
               this.notice("Usage limit reached, so this chat moved to the next account and continues.", "dim");
-              this.submit(cx, CONTINUE_TEXT);
+              this.submit(cx, translate(CONTINUE_TEXT));
             } finally {
               this.switching = false;
             }
@@ -141,7 +141,7 @@ export default class Chat extends View {
         // 한도가 풀릴 시각이 지났고 일하는 중이 아니면 멈춘 곳에서 이어 하라고 보냅니다.
         if (this.continueAt && Date.now() >= this.continueAt && !this.busy) {
           this.continueAt = null;
-          this.submit(cx, CONTINUE_TEXT);
+          this.submit(cx, translate(CONTINUE_TEXT));
         }
       }
     });
@@ -874,6 +874,16 @@ export default class Chat extends View {
     this.retitle();
   }
 
+  // HERDR 한국어 판: 중계 터미널(브라우저로 보기 · hc send 의 /답)에서 답한 질문입니다. 양식을 그 답으로 닫고 다시 답하지 않습니다(넘겼으면 null).
+  formAnsweredElsewhere(tool, answers) {
+    const f = tool?.form;
+    if (!f || f.done) return;
+    f.done = answers && typeof answers === "object" ? answers : "skipped";
+    f.elsewhere = true;
+    this.waited(f.at);
+    this.retitle();
+  }
+
   openMenu(name, cx) {
     this.menu = this.menu === name ? null : name;
     if (this.menu === "handoff") cx.spawn(async cx => { await checkTargets(); cx.notify(); });
@@ -1501,6 +1511,8 @@ export default class Chat extends View {
     if (renamed && renamed.at !== this.renamedAt && renamed.key === `${this.chat.kind}:${this.chat.session ?? this.chat.thread}`) {
       this.renamedAt = renamed.at;
       this.title = `${this.chat.name}: ${short(renamed.title)}`;
+      // HERDR 한국어 판: 도는 claude 에도 새 이름을 알립니다(안 그러면 claude 가 옛 이름을 다시 써서 목록 이름이 되돌아감).
+      this.chat.renameLive?.(renamed.title);
       this.save();
       cx?.timer.after(0, () => this.retitle());
     }
@@ -1783,7 +1795,7 @@ export default class Chat extends View {
         if (e.resumeTurn) return h_flex().gap(6).items_center().text_size(12).text_color(t.dim).child(div().child(e.text))
           .child(div().id(`resume-turn-${e.key}`).px(6).rounded(4).border_1().border_color(t.border).cursor_pointer().text_color(t.foreground)
             .hover(s => s.bg(t.hover))
-            .on_click((_e, cx) => { e.resumeTurn = false; this.submit(cx, RESUME_TEXT); cx.notify(); })
+            .on_click((_e, cx) => { e.resumeTurn = false; this.submit(cx, translate(RESUME_TEXT)); cx.notify(); })
             .child("Continue"));
         // HERDR 한국어 판: 맡긴 일(하위 터미널) 알림에는 결과 읽기 · 열기 단추를 달고, 읽은 결과를 아래에 펼칩니다.
         if (e.child) return v_flex().gap(4)
@@ -1962,6 +1974,42 @@ export default class Chat extends View {
       .when(Boolean(a.picked === "deny" && a.said), el => el.child(div().text_size(11.5).text_color(t.dim).child(raw(`“${a.said}”`))));
   }
 
+  // HERDR 한국어 판: 옛 중계(이 판 전에 띄워 caps 가 없음)에 붙은 대화입니다. 브라우저로 보기의 허용 · 질문 답 · 화면 언어를 쓰려면 새 중계로 다시 엽니다.
+  oldRelay() {
+    return Boolean(this.started && this.chat.relay && !this.chat.relay.caps?.length && (this.chat.session ?? this.chat.thread));
+  }
+
+  // 같은 대화(세션)를 새 중계로 다시 엽니다. 지금 중계 · 에이전트를 끝내고 이어 열어, 기록은 그대로입니다. 일하는 중에는 하지 않습니다.
+  reopenRelay(cx) {
+    if (this.busy || this.reopening || !this.oldRelay()) return;
+    const id = this.chat.session ?? this.chat.thread;
+    this.reopening = true;
+    cx.notify();
+    this.launch(cx, async cx => {
+      try {
+        this.chat.end();
+        this.entries = [];
+        this.tasks = [];
+        this.planSteps = [];
+        await this.chat.resume(String(id), cx);
+        this.save();
+        this.notice("Reopened this chat on the new relay.", "dim");
+      } finally {
+        this.reopening = false;
+        cx.notify();
+      }
+    });
+  }
+
+  oldRelayView(t) {
+    const ready = !this.busy && !this.reopening;
+    return h_flex().gap(8).items_center().px(10).py(6).rounded(7).border_1().border_color(t.border).bg(t.raised)
+      .child(div().flex_1().min_w(0).text_size(11.5).text_color(t.dim).child("This chat runs on an older relay. Reopen it to answer approvals and questions from the browser."))
+      .child(h_flex().id("chat-reopen-relay").h(24).px(10).flex_none().items_center().rounded(6).border_1().border_color(t.input).bg(t.background)
+        .text_size(11.5).text_color(ready ? t.foreground : t.dim).when(ready, el => el.cursor_pointer().hover(st => st.opacity(0.88)))
+        .on_click((_e, cx) => this.reopenRelay(cx)).child(this.reopening ? "Reopening…" : this.busy ? "Reopen after this turn" : "Reopen"));
+  }
+
   composer(t) {
     const hint = !this.started ? "Starting…"
       : this.entries.some(e => e.form && !e.form.done) ? "Answer the questions above"
@@ -1982,6 +2030,7 @@ export default class Chat extends View {
     return v_flex().flex_none().px(12).pt(8).pb(10).gap(6).border_t_1().border_color(t.border).bg(t.chrome)
       .when(this.menu === "model" || this.menu === "mode", el => el.child(this.menuView(t)))
       .when(this.planSteps.some(s => s.status !== "completed"), el => el.child(this.planView(t)))
+      .when(this.oldRelay(), el => el.child(this.oldRelayView(t)))
       .when(this.queue.length > 0, el => el.child(this.queueView(t)))
       .when(!this.tasksFolded && this.tasks.length > 0, el => el.child(this.tasksView(t)))
       .when(this.menu === "handoff", el => el.child(this.handoffView(t)))

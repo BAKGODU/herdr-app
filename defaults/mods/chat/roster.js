@@ -3,11 +3,12 @@
 // 모으는 데 몇 초 걸려 shared("chat.roster")에 두고 10분마다 다시 모읍니다(모두 모델을 부르지 않는 요청). 안내는 띄울 때 그 값으로 바로 만듭니다.
 // 다른 회사 모델은 등급으로 짝짓지 않고, 그 회사의 설명과 기본 표시로 고르게 합니다.
 // 축 · 등급마다 다음에 맡길 모델은 턴 기록 · 맡긴 결과(turnlog.js)로 고르고, 턴이 끝날 때마다 순위 파일(RANKING_FILE)에 다시 씁니다.
+// 모을 때마다 같은 계열이 새 판으로 바뀌었는지 보고(versionChanges), 강점 · 공개 수치 · 단가 표는 앱 밖 파일(STRENGTHS_FILE)로 덮을 수 있습니다(loadStrengths).
 // 부를 때 쓰는 역할 템플릿(~/.config/herdr-core/templates/<에이전트>-review · -work)도 설치된 에이전트마다 씁니다.
-import { coreConfigDir, knownAgents, listDir, machines, readTextFile, shared, setShared, writeTextFile, window } from "herdr";
+import { coreConfigDir, knownAgents, listDir, machines, readTextFile, shared, setShared, translate, writeTextFile, window } from "herdr";
 import { claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
-import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES } from "./strengths.js";
-import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_DELEGATIONS, EXPLORE_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, resolveModel, summarize, tierOf } from "./turnlog.js";
+import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES, STRENGTHS_FILE, overrideTables } from "./strengths.js";
+import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_DELEGATIONS, EXPLORE_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, rebuildTiers, resolveModel, summarize, tierOf } from "./turnlog.js";
 
 const KEY = "chat.roster";
 // HERDR 한국어 판: 축 · 등급마다 자동으로 고른 모델(turnlog.js 의 rank, 왼쪽 메뉴 모델 탭 · 설정 › 모델이 읽음)과,
@@ -25,8 +26,19 @@ export const MODEL_RESET = "chat.model-reset";
 // HERDR 한국어 판: 결과가 안 적힌 맡김을 넘긴 때입니다({ at(누른 시각 ms), line(그때 맡긴 결과 기록의 줄 수, 순위를 매길 때 채움) }).
 // 모델 탭의 "결과가 안 적힌 맡김" 줄을 누르면 씁니다. 덜 적힌 수는 그 뒤의 턴 · 결과 줄만 견줍니다.
 export const UNLOGGED_ACK = "chat.unlogged-ack";
+// 덜 적힌 맡김을 세는 방식의 판입니다. 올리면 그 판을 처음 켠 때부터 다시 셉니다.
+export const UNLOGGED_COUNTING = 2;
 // HERDR 한국어 판: 모델 단가(100만 토큰당 달러, strengths.js 의 PRICES)입니다. 브라우저로 보기(src/phone.rs)가 턴 금액을 PC 처럼 셀 때 읽습니다.
 export const PRICES_KEY = "chat.prices";
+// HERDR 한국어 판: 후보의 계열마다 지난번에 본 정확한 id 입니다({ "claude:opus": "claude-opus-5-5" }). 에이전트 목록을 모을 때 견줍니다(versionChanges).
+export const MODEL_VERSIONS = "chat.model-versions";
+// HERDR 한국어 판: 같은 계열이 새 판으로 바뀐 기록입니다([{ kind, from, to, at(ms) }], 최근 CHANGE_DAYS 일 · 최대 CHANGE_MAX 개).
+// 모델 탭 · 설정 › 모델 · 순위 파일이 순위 값의 changes(recentChanges)로 보입니다.
+export const MODEL_CHANGES = "chat.model-changes";
+// HERDR 한국어 판: 모델 탭에서 새 판 알림을 확인한 때입니다({ at(ms) }). 그 뒤에 바뀐 것만 모델 탭에 보입니다(설정 › 모델 · 순위 파일은 모두 보임).
+export const MODEL_CHANGES_ACK = "chat.model-changes-ack";
+export const CHANGE_DAYS = 14;
+export const CHANGE_MAX = 10;
 // HERDR 한국어 판: 에이전트가 맡기기 직전에 읽는 순위 파일입니다. 턴이 끝날 때마다 다시 씁니다.
 export const RANKING_FILE = "~/.config/herdr-core/model-ranking.md";
 // HERDR 한국어 판: 등급별 다음 모델을 담은 파일입니다. 대화 탭 claude 의 Agent 훅(src/chat_host.rs 의 agent_model_refusal)이 읽습니다.
@@ -34,32 +46,35 @@ export const NEXT_FILE = "~/.config/herdr-core/model-next.json";
 // 다시 모으는 간격(밀리초)입니다.
 const FRESH = 10 * 60 * 1000;
 const NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
+// HERDR 한국어 판: 에이전트 안내의 글은 영어 원문이고, 화면 언어가 한국어면 사전(defaults/i18n/ko.json)의 번역으로 바뀝니다.
+// 첫 인자는 큰따옴표 글자 하나(점검 스크립트가 뽑아 사전과 맞춰 봄), 값이 들어갈 자리는 "{}" 입니다. 값은 한 번에 앞에서부터 채웁니다.
+const L = (s, ...a) => { let i = 0; return translate(s).replace(/\{\}/g, () => String(a[i++])); };
 
 // 역할 템플릿의 명령입니다: 프로그램 · 모델 옵션 · 추론 수준 옵션 · 검토(읽기 전용) 옵션 · 작업 옵션.
 // Codex 는 --no-daemon 이 있어야 명령이 hc 안에서 돕니다(hc --skill). Gemini 의 승인 방식 값은 실제 CLI 로 확인하지 못했습니다.
 const COMMANDS = {
-  claude: { bin: "claude", model: "--model", effort: "--effort <수준>", review: "--permission-mode plan", work: "--permission-mode acceptEdits" },
-  codex: { bin: "codex --no-daemon", model: "-m", effort: "-c model_reasoning_effort=<수준>", review: "-s read-only -a never", work: "-s workspace-write -a never" },
+  claude: { bin: "claude", model: "--model", effort: "--effort <level>", review: "--permission-mode plan", work: "--permission-mode acceptEdits" },
+  codex: { bin: "codex --no-daemon", model: "-m", effort: "-c model_reasoning_effort=<level>", review: "-s read-only -a never", work: "-s workspace-write -a never" },
   gemini: { bin: "gemini", model: "-m", review: "--approval-mode plan", work: "--approval-mode auto_edit" },
 };
 const REVIEW = [
-  "다른 에이전트가 띄운 검토자입니다.",
-  "맡긴 범위만 읽고, 파일을 고치거나 다른 에이전트를 띄우지 않습니다.",
-  "찾은 문제를 심각한 것부터 파일:줄 · 무엇이 틀렸는지 · 왜 그런지로 적고, 확인하지 못한 것은 따로 적습니다.",
-  "문제가 없으면 없다고 적습니다.",
-  "모든 결과는 마지막 답에 적습니다. 띄운 쪽이 hc read 로 읽습니다.",
+  "You are a reviewer started by another agent.",
+  "Read only the scope you were given, and do not edit files or start other agents.",
+  "List the problems you find, most serious first, as file:line · what is wrong · why. List what you could not check separately.",
+  "If there are no problems, say so.",
+  "Put all results in your final answer. The agent that started you reads it with hc read.",
 ];
 // 새 worktree 작업자의 지시입니다. 끝나면 브랜치와 바꾼 것을 알려, 띄운 쪽이 확인하고 합치게 합니다.
 const WORK_WT = [
-  "다른 에이전트가 띄운 작업자이고, 새 git worktree(브랜치 herdr/<자기 주소>)에서 일합니다.",
-  "맡긴 파일과 목표 안에서만 고치고, 다른 에이전트를 띄우지 않습니다. 원래 작업 폴더는 건드리지 않습니다.",
-  "끝나면 바꾼 것을 이 브랜치에 커밋하고, 브랜치 이름 · 바꾼 파일 · 확인한 방법을 마지막 답에 적습니다. 띄운 쪽이 hc read 로 읽고 합칩니다.",
+  "You are a worker started by another agent, working in a new git worktree (branch herdr/<your address>).",
+  "Edit only the files and goal you were given, and do not start other agents. Do not touch the original working folder.",
+  "When done, commit your changes to this branch and give the branch name · changed files · how you checked in your final answer. The agent that started you reads it with hc read and merges it.",
 ];
 const WORK = [
-  "다른 에이전트가 띄운 작업자입니다.",
-  "맡긴 파일과 목표 안에서만 고치고, 다른 에이전트를 띄우지 않습니다.",
-  "범위가 불분명하면 고치기 전에 마지막 답으로 묻습니다.",
-  "끝나면 바꾼 파일 · 무엇을 왜 바꿨는지 · 어떻게 확인했는지를 마지막 답에 적습니다. 띄운 쪽이 hc read 로 읽습니다.",
+  "You are a worker started by another agent.",
+  "Edit only the files and goal you were given, and do not start other agents.",
+  "If the scope is unclear, ask in your final answer before editing.",
+  "When done, give the changed files · what you changed and why · how you checked in your final answer. The agent that started you reads it with hc read.",
 ];
 
 let busy = false;
@@ -71,7 +86,43 @@ export function coreReady() {
 }
 
 // 모은 지 10분이 지났으면 다시 모읍니다. 대화 탭 · 대화 목록이 열릴 때 부르고, 기다리지 않아도 됩니다.
+// HERDR 한국어 판: 이 컴퓨터에서 직접 잰 실측(~/.config/herdr-core/measured.json)입니다. 레포에는 두지 않고 에이전트 안내에만 붙입니다.
+const MEASURED_FILE = "~/.config/herdr-core/measured.json";
+let localMeasured = [];
+let measuredAt = 0;
+
+// 실측 파일은 목록 모으기(10분)와 따로 1분마다 다시 읽습니다. 앱을 다시 켠 뒤 목록이 아직 새것이어도 실측이 빠지지 않게 합니다.
+async function loadMeasured() {
+  if (Date.now() - measuredAt < 60000) return;
+  measuredAt = Date.now();
+  localMeasured = await readTextFile(homePath(MEASURED_FILE))
+    .then(text => JSON.parse(text))
+    .then(v => (Array.isArray(v) ? v.filter(x => ["kind", "model", "text"].every(k => typeof x?.[k] === "string")) : []))
+    .catch(() => []);
+}
+
+// HERDR 한국어 판: 강점 · 공개 수치 · 단가 표를 앱 밖에서 덮는 파일(strengths.js 의 STRENGTHS_FILE)도 실측 파일처럼 1분마다 다시 읽습니다.
+// 글이 바뀌었을 때만 표와 계열별 등급을 다시 만들고 tablesSeq 를 올려, 순위를 30초 안에 다시 매기게 합니다(signature).
+// 파일이 없거나 · 못 읽거나 · JSON 이 깨졌으면 내장 표로 돌아갑니다.
+let strengthsText;
+let strengthsAt = 0;
+let tablesSeq = 0;
+export async function loadStrengths() {
+  if (Date.now() - strengthsAt < 60000) return;
+  strengthsAt = Date.now();
+  const text = await readTextFile(homePath(STRENGTHS_FILE)).catch(() => null);
+  if (text === strengthsText) return;
+  strengthsText = text;
+  let value = null;
+  try { value = text ? JSON.parse(text) : null; } catch { value = null; }
+  overrideTables(value);
+  rebuildTiers();
+  tablesSeq++;
+}
+
 export async function refreshRoster(force = false) {
+  await loadMeasured();
+  await loadStrengths();
   const now = shared(KEY);
   if (busy || (!force && now?.at && Date.now() - now.at < FRESH)) return;
   busy = true;
@@ -108,6 +159,10 @@ export async function refreshRoster(force = false) {
     if (has("gemini")) agents.push({ kind: "gemini", plan: null, usage: [], models: [] });
     // 실패가 있었으면 모은 시각을 9분 앞당겨 1분 뒤 다시 모읍니다.
     setShared(KEY, { at: Date.now() - (failed ? FRESH - 60000 : 0), agents });
+    // HERDR 한국어 판: 같은 계열이 새 판으로 바뀌었는지 봅니다. 아래 순위 매기기가 그 기록을 모델 탭 · 설정 › 모델 · 순위 파일에 넣습니다.
+    const noted = versionChanges(candidatesOf(agents, shared(GEMINI_MODELS)?.models), shared(MODEL_VERSIONS), shared(MODEL_CHANGES), Date.now());
+    setShared(MODEL_VERSIONS, noted.versions);
+    setShared(MODEL_CHANGES, noted.changes.length ? noted.changes : null);
     await writeTemplates(agents.map(a => a.kind));
   } finally {
     busy = false;
@@ -139,6 +194,12 @@ export async function refreshRanking() {
         setShared(MODEL_RESET, resets);
       }
       let ack = shared(UNLOGGED_ACK) ?? null;
+      // 지금 세는 방식(모델을 정한 맡김만, 턴 끝 훅이 결과 적기를 챙김)은 이 판을 처음 켠 때부터 셉니다.
+      // 그 전 맡김은 지금 와서 결과를 적을 수 없어, 처음 한 번 기준점을 저절로 잡습니다(넘기기와 같음).
+      if ((ack?.counting ?? 0) < UNLOGGED_COUNTING) {
+        ack = { at: Date.now(), counting: UNLOGGED_COUNTING };
+        setShared(UNLOGGED_ACK, ack);
+      }
       if (ack?.at && typeof ack.line !== "number" && typeof delegations.total === "number") {
         ack = { ...ack, line: delegations.total };
         setShared(UNLOGGED_ACK, ack);
@@ -146,9 +207,11 @@ export async function refreshRanking() {
       const manual = shared(PRIORITY_MANUAL) ?? {};
       // Gemini 는 대화 탭에서 세션을 열었거나(받은 모델 목록) 받아들이거나 고쳐 쓴 맡긴 결과가 있으면 로그인 · 실행을 확인한 것으로 봅니다.
       const geminiRan = delegations.some(d => d.kind === "gemini" && d.outcome > 0);
+      const cands = candidatesOf(agents, shared(GEMINI_MODELS)?.models, geminiRan);
       const auto = {
-        ...rank(candidatesOf(agents, shared(GEMINI_MODELS)?.models, geminiRan), summarize(records, delegations, Date.now(), resets, ack), manual, Date.now(), resets),
+        ...rank(cands, summarize(records, delegations, Date.now(), resets, ack), manual, Date.now(), resets),
         unknown: unknownModels(agents, shared(GEMINI_MODELS)?.models, geminiRan),
+        changes: recentChanges(shared(MODEL_CHANGES), cands, Date.now()),
       };
       // 순위 값은 먼저 넣고, 순위 파일을 못 쓰면 이 표시를 남기지 않아 30초 뒤 다시 매깁니다.
       setShared(PRIORITY_AUTO, auto);
@@ -164,11 +227,11 @@ export async function refreshRanking() {
 }
 
 // HERDR 한국어 판: 순위에 들어가는 것 가운데 턴 기록 밖에서 바뀌는 것들의 표시입니다.
-// 설정에서 고른 회사 · Gemini 모델 목록 · 에이전트 목록 · 맡긴 결과 파일의 크기 · 고친 시각(에이전트가 덧붙임)입니다.
+// 설정에서 고른 회사 · Gemini 모델 목록 · 에이전트 목록 · 맡긴 결과 파일의 크기 · 고친 시각(에이전트가 덧붙임) · 표를 덮는 파일을 다시 읽은 횟수입니다.
 async function signature() {
   const path = homePath(DELEGATION_LOG), parent = path.replace(/\/[^/]*$/, "");
   const log = (await listDir(parent).catch(() => null))?.find(e => e.name === path.slice(parent.length + 1));
-  return JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, shared(GEMINI_MODELS)?.at ?? null, shared(KEY)?.at ?? null, log ? [log.size, log.modified] : null, shared(MODEL_RESET) ?? {}, shared(UNLOGGED_ACK) ?? null]);
+  return JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, shared(GEMINI_MODELS)?.at ?? null, shared(KEY)?.at ?? null, log ? [log.size, log.modified] : null, shared(MODEL_RESET) ?? {}, shared(UNLOGGED_ACK) ?? null, tablesSeq]);
 }
 
 // HERDR 한국어 판: 이 창에서 아직 순위를 매기지 않았거나, 위 표시가 바뀌었거나, 한 시간이 지났는지입니다(대화 탭이 30초마다 봄).
@@ -205,8 +268,8 @@ export function candidatesOf(agents, geminiModels, geminiRan = false) {
   return out;
 }
 
-// HERDR 한국어 판: CLI 목록에 있지만 계열을 strengths.js 표에서 찾지 못해 등급을 정할 수 없는 모델입니다({ kind, launch, id, name }).
-// 순위에서는 빠지고, 모델 탭 · 설정 › 모델 · 순위 파일에 "등급 모름" 으로 알려 표에 넣게 합니다(넣으면 그때부터 후보).
+// HERDR 한국어 판: CLI 목록에 있지만 계열을 strengths.js 표(덮는 파일 포함)에서 찾지 못해 등급을 정할 수 없는 모델입니다({ kind, launch, id, name }).
+// 순위에서는 빠지고, 모델 탭 · 설정 › 모델 · 순위 파일에 "등급 모름" 으로 알려 ~/.config/herdr-core/strengths.json 에 적게 합니다(적으면 loadStrengths 가 다시 읽은 뒤 후보).
 export function unknownModels(agents, geminiModels, geminiRan = false) {
   return listedModels(agents, geminiModels, geminiRan).filter(x => !x.tier).map(({ kind, launch, id, name }) => ({ kind, launch, id, name }));
 }
@@ -227,25 +290,67 @@ function listedModels(agents, geminiModels, geminiRan) {
   return out.filter(c => !out.some(o => o !== c && o.kind === c.kind && familyOf(o.id).family === familyOf(c.id).family && newer(familyOf(o.id).version, familyOf(c.id).version)));
 }
 
+const CHANGE_MS = CHANGE_DAYS * 86400000;
+const recent = (changes, now) => (Array.isArray(changes) ? changes : [])
+  .filter(c => c && typeof c.kind === "string" && typeof c.from === "string" && typeof c.to === "string" && typeof c.at === "number" && now - c.at < CHANGE_MS);
+
+// HERDR 한국어 판: 후보(candidatesOf)의 계열마다 정확한 id 를 지난번 값(versions, MODEL_VERSIONS)과 견줍니다.
+// 같은 계열이 더 새 판이 됐으면 changes 끝에 { kind, from, to, at } 을 추가하고, 최근 CHANGE_DAYS 일 · 최대 CHANGE_MAX 개만 남깁니다.
+// 지난 값이 없으면(처음 켤 때) · 처음 보는 계열이면 알리지 않고 적어만 둡니다. 목록에서 잠깐 빠진 계열(로그아웃 등)은 지난 값을 그대로 둡니다.
+// 옛 판으로 돌아간 것(계정을 바꿔 옛 판만 보임)은 알리지 않고 지난 값도 두어, 계정을 오갈 때마다 다시 알리지 않습니다.
+export function versionChanges(cands, versions, changes, now) {
+  const first = !versions || typeof versions !== "object" || Array.isArray(versions);
+  const next = first ? {} : { ...versions };
+  const out = recent(changes, now);
+  for (const c of cands ?? []) {
+    const key = `${c.kind}:${familyOf(c.id).family}`;
+    const was = typeof next[key] === "string" ? next[key] : null;
+    if (was === c.id || (was && !newer(familyOf(c.id).version, familyOf(was).version))) continue;
+    next[key] = c.id;
+    if (!first && was) out.push({ kind: c.kind, from: was, to: c.id, at: now });
+  }
+  return { versions: next, changes: out.slice(-CHANGE_MAX) };
+}
+
+// 보이는 짧은 이름입니다(claude-opus-5-6 → Opus 5.6, gpt-6.4-astra → GPT-6.4 Astra). 공개 수치 요약(FINDINGS)과 같은 표기입니다.
+const brief = id => displayName(id).replace(/^Claude /, "");
+
+// HERDR 한국어 판: 모델 탭 · 설정 › 모델 · 순위 파일에 보일 최근 새 판입니다. 이름과, 새 판의 공개 수치가 다른 판 것이면 그 판(numbersFrom)을 붙입니다.
+// numbersFrom 은 지금 표로 셉니다(표를 덮는 파일에 새 판 수치를 넣으면 그때부터 빠짐).
+export function recentChanges(changes, cands, now) {
+  return recent(changes, now).map(c => {
+    const row = (cands ?? []).find(x => x.kind === c.kind && x.id === c.to);
+    return { ...c, fromName: brief(c.from), toName: brief(c.to), numbersFrom: row?.benchOther && row.bench?.id ? brief(row.bench.id) : null };
+  });
+}
+
 const AXIS_KO = Object.fromEntries(AXES.map(a => [a.id, a.ko]));
 const TIER_KO = Object.fromEntries(TIERS.map(t => [t.id, t.ko]));
-const STATE_KO = { pinned: "사용자 지정", only: "후보 하나", explore: "탐색 중", refill: "기록 채우는 중(최근 90일 결과가 5건 안 되는 후보부터)", check: "2위 아래 확인 차례" };
-// 기록으로 고른 칸이 그 축 기록을 썼는지, 그 등급의 모든 축 기록을 썼는지입니다.
-const stateKo = t => (t.state === "mine" ? (t.basis === "axis" ? "이 축 기록으로 고름" : "등급 전체 기록으로 고름") : STATE_KO[t.state]);
+// 안내 · 순위 파일에 쓰는 축 · 등급 이름입니다(영어 원문을 사전으로 옮김).
+const AXIS_NAME = Object.fromEntries(AXES.map(a => [a.id, a.name]));
+const TIER_NAME = Object.fromEntries(TIERS.map(t => [t.id, t.name]));
+const axisName = id => L(AXIS_NAME[id]);
+const tierName = id => L(TIER_NAME[id]);
+const stateText = t => {
+  if (t.state === "mine") return t.basis === "axis" ? L("Chosen by this axis's records") : L("Chosen by the whole tier's records");
+  return { pinned: () => L("Set by user"), only: () => L("Only candidate"), explore: () => L("Exploring"), refill: () => L("Filling records (candidates with under 5 results in the last 90 days first)"), check: () => L("Next to check below 2nd place") }[t.state]?.();
+};
 
 // 순위 한 모델의 근거입니다(맡긴 결과 · 턴 · 환산 금액 · 공개 수치).
 function basis(m) {
   const pc = x => `${Math.round((x ?? 0) * 100)}%`;
   const parts = [];
-  parts.push(m.delegations ? `맡긴 결과 ${m.delegations}건 · 받아들임 ${pc(m.accepted)}` : "맡긴 결과 없음");
-  if (m.axisDelegations != null && m.axisDelegations !== m.delegations) parts.push(`그중 이 축 ${m.axisDelegations}건`);
-  if (m.judged) parts.push(`턴 ${m.judged}건 · 정상 ${pc(m.reliable)}`);
-  if (m.cost != null) parts.push(`턴당 $${m.cost.toFixed(3)}`);
-  if (m.values?.length) parts.push(`공개 ${m.values.map(([k, v]) => `${k} ${v}`).join(" · ")}${m.benchOther ? `(${m.benchOther} 수치)` : ""}`);
-  else parts.push("공개 수치 없음");
-  if (m.shifted) parts.push("최근 달라짐");
-  if (m.older) parts.push("받아들임 비율에 이전 판 기록 포함(순서에는 안 씀)");
-  if (m.reset) parts.push(`${when(m.reset).slice(0, 5)} 부터 다시 쌓는 중`);
+  parts.push(m.delegations ? L("{} delegated results · {} accepted", m.delegations, pc(m.accepted)) : L("no delegated results"));
+  if (m.axisDelegations != null && m.axisDelegations !== m.delegations) parts.push(L("{} of them on this axis", m.axisDelegations));
+  if (m.judged) parts.push(L("{} turns · {} normal", m.judged, pc(m.reliable)));
+  if (m.cost != null) parts.push(L("${} per turn", m.cost.toFixed(3)));
+  if (m.values?.length) {
+    const shown = m.values.map(([k, v]) => `${k} ${v}`).join(" · ");
+    parts.push(m.benchOther ? L("public {} ({} figures)", shown, m.benchOther) : L("public {}", shown));
+  } else parts.push(L("no public figures"));
+  if (m.shifted) parts.push(L("changed lately"));
+  if (m.older) parts.push(L("accepted rate includes records of an earlier version (not used for the order)"));
+  if (m.reset) parts.push(L("rebuilding since {}", when(m.reset).slice(0, 5)));
   return parts.join(", ");
 }
 
@@ -254,33 +359,40 @@ export function rankingText(auto) {
   const pc = x => `${Math.round((x ?? 0) * 100)}%`;
   const who = m => `${NAMES[m.kind]} ${m.launch}`;
   const lines = [
-    `# 축 · 등급별 다음 모델(${when(auto.at)} 기준)`,
-    "Herdr 가 턴이 끝날 때마다 다시 씁니다. 맡길 조각의 축과 등급을 정하고, 그 칸의 \"다음\" 모델에 맡깁니다.",
-    "그 회사가 한도이거나 쓸 수 없으면 같은 칸의 그다음 모델로 갑니다. 사용자가 모델을 정하면 그것을 따릅니다.",
-    `- 탐색 중: 등급마다 모델별 맡긴 결과가 축과 상관없이 ${EXPLORE_DELEGATIONS}건이 될 때까지, 그 등급에서 가장 적게 맡긴 모델이 다음입니다.`,
-    `- 기록으로 고름: 그 칸의 모델이 모두 그 축 결과 ${MIN_DELEGATIONS}건 이상이면 그 축 기록, 아니면 그 등급의 모든 축 기록으로 받아들임 비율(표본이 적으면 낮춰 봄)이 높은 모델이 다음입니다.`,
-    `- ${EXPLORE_EVERY}번에 한 번은 2위 아래가 다음입니다(2위 아래 확인 차례, 후보가 셋 이상이면 차례로).`,
-    "- 축: 고치고 실행까지 하면 에이전트 코딩, 고치기만 하면 코드 작성, 고치지 않고 그림을 다루면 그림 이해, 그 밖은 추론 · 판단입니다.",
-    "- 등급: 최상위(막힌 원인 진단 · 어려운 설계 판단), 표준(겹치지 않는 고칠 일 · 위험한 변경의 diff 검토), 경량(정해진 반복 수정 · 여러 파일 정리 · 스크린샷 읽기), 초경량(찾기 · 짧은 요약 · 목록 뽑기).",
+    L("# Next model by axis and tier (as of {})", when(auto.at)),
+    L("Herdr rewrites this every time a turn ends. Pick the axis and tier of the piece you delegate, and give it to the \"next\" model in that cell."),
+    L("If that company is at its limit or unavailable, go to the next model in the same cell. If the user picked a model, follow that."),
+    L("- Exploring: until each model in a tier has {} delegated results on any axis, the model with the fewest in that tier is next.", EXPLORE_DELEGATIONS),
+    L("- Chosen by records: if every model in the cell has {} or more results on that axis, use that axis's records, otherwise all of the tier's records; the model with the higher accepted rate (lowered when samples are few) is next.", MIN_DELEGATIONS),
+    L("- One in every {} goes below 2nd place (next to check below 2nd place; in turn when there are three or more candidates).", EXPLORE_EVERY),
+    L("- Axis: Agent coding if it edits and also runs, Code writing if it only edits, Image understanding if it handles pictures without editing, Reasoning otherwise."),
+    L("- Tier: Top tier (diagnosing a stuck cause · hard design calls), Standard tier (non-overlapping edits · diff review of risky changes), Light tier (fixed repetitive edits · tidying many files · reading screenshots), Mini tier (searching · short summaries · listing)."),
   ];
-  if (auto.turns || auto.delegations) lines.push(`내 기록: ${auto.since ?? ""} 부터 턴 ${auto.turns}건 · 맡긴 결과 ${auto.delegations}건(최근 90일).`);
-  if (auto.explore?.total) lines.push(`탐색 진행: ${Math.round(auto.explore.got / auto.explore.need * 100)}%(맡긴 결과 ${auto.explore.got}/${auto.explore.need}건), 탐색을 마친 등급 ${auto.explore.settled}/${auto.explore.total}.`);
-  const exploring = (auto.tiers ?? []).filter(t => t.exploring).map(t => TIER_KO[t.id]);
-  if (exploring.length) lines.push(`탐색 중인 등급(${exploring.join(" · ")})에 맞는 조각이 생기면, 작은 일이라도 그 등급의 "다음" 모델에 맡겨 기록을 쌓습니다. 사용자가 서두르거나 맡기지 말라고 하면 그 말을 따릅니다.`);
-  if (auto.unparsed) lines.push(`맡긴 결과 기록에 읽지 못한 줄이 ${auto.unparsed}개 있습니다. 형식(날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 결과 | 이유)에 맞춰 적습니다.`);
-  if (auto.inherited) lines.push(`하위 에이전트를 model 없이 띄워 대화의 모델을 그대로 물려받은 것이 ${auto.inherited}번 있습니다(최근 90일). 하위 에이전트에는 등급에 맞는 model 을 꼭 적습니다.`);
-  if (auto.unlogged) lines.push(`턴 기록에는 맡김(hc run · Agent 도구)이 ${auto.delegatedTurns}번 있는데 맡긴 결과가 ${auto.unlogged}건 덜 적혔습니다. 맡긴 결과를 받으면 꼭 한 줄 적고, 쓰지 않고 끝난 맡김도 결과를 안 씀으로 적습니다.`);
-  if (auto.stale) lines.push(`공개 수치를 확인한 지 60일이 지났습니다(${auto.checked} 확인). 사용자에게 다시 확인하자고 알립니다.`);
-  if (auto.unknown?.length) lines.push(`등급을 몰라 순위에서 빠진 모델: ${auto.unknown.map(who).join(", ")}. defaults/mods/chat/strengths.js 의 STRENGTHS · BENCH 표에 넣어야 후보가 됩니다. 사용자에게 알립니다.`);
+  if (auto.turns || auto.delegations) lines.push(L("My records since {}: {} turns · {} delegated results (last 90 days).", auto.since ?? "", auto.turns, auto.delegations));
+  if (auto.explore?.total) lines.push(L("Exploration: {}% ({}/{} delegated results), tiers done exploring {}/{}.", Math.round(auto.explore.got / auto.explore.need * 100), auto.explore.got, auto.explore.need, auto.explore.settled, auto.explore.total));
+  const exploring = (auto.tiers ?? []).filter(t => t.exploring).map(t => tierName(t.id));
+  if (exploring.length) lines.push(L("When a piece fits a tier that is still exploring ({}), give it to that tier's \"next\" model even if it is small, to build records. If the user is in a hurry or says not to delegate, follow that.", exploring.join(" · ")));
+  if (auto.unparsed) lines.push(L("The delegation log has {} lines that could not be read. Write them in the format ({}).", auto.unparsed, L("date | company/model/effort | axis | task | result | reason")));
+  if (auto.inherited) lines.push(L("{} sub-agents were started without a model and inherited the chat's model (last 90 days). Always give a sub-agent a model that fits its tier.", auto.inherited));
+  if (auto.unlogged) lines.push(L("The turn records show {} delegations (hc run · Agent tool), but {} delegated results are not logged. Always log one line when you receive a result, and log delegations that ended unused as unused.", auto.delegatedTurns, auto.unlogged));
+  if (auto.stale) lines.push(L("The public figures were last checked over 60 days ago ({}). Tell the user to check them again.", auto.checked));
+  if (auto.changes?.length) {
+    const change = c => (c.numbersFrom ? L("{} → {} (public numbers from {})", c.fromName, c.toName, c.numbersFrom) : `${c.fromName} → ${c.toName}`);
+    lines.push(L("New versions in the last {} days: {}. A new version keeps its family's tier and builds its own records again.", CHANGE_DAYS, auto.changes.map(change).join(", ")));
+  }
+  if (auto.unknown?.length) {
+    const sample = { strengths: [{ kind: auto.unknown[0].kind, model: auto.unknown[0].launch, tier: TIERS.map(t => t.name).join(" | ") }] };
+    lines.push(L("Models left out of the ranking because their tier is unknown: {}. Writing their family and tier in `{}` (for example `{}`) makes them candidates. Tell the user.", auto.unknown.map(who).join(", "), STRENGTHS_FILE, JSON.stringify(sample)));
+  }
   for (const a of auto.axes) {
-    lines.push("", `## ${AXIS_KO[a.id]}(내 턴의 ${pc(a.share)})`);
-    if (a.pinned) lines.push(`사용자가 ${NAMES[a.pinned] ?? a.pinned} 를 먼저 쓰라고 정했습니다.`);
+    lines.push("", L("## {} ({} of my turns)", axisName(a.id), pc(a.share)));
+    if (a.pinned) lines.push(L("The user chose {} to use first.", NAMES[a.pinned] ?? a.pinned));
     for (const t of a.tiers) {
       if (!t.order.length) continue;
       const [next, ...rest] = t.order;
-      const state = t.state === "explore" ? `탐색 중 ${Math.min(next.explored ?? 0, EXPLORE_DELEGATIONS)}/${EXPLORE_DELEGATIONS}` : stateKo(t);
-      lines.push(`- ${TIER_KO[t.id]}: 다음 ${who(next)} [${state}] (${basis(next)})`);
-      for (const m of rest) lines.push(`  - 그다음 ${who(m)} (${basis(m)})`);
+      const state = t.state === "explore" ? L("Exploring {}/{}", Math.min(next.explored ?? 0, EXPLORE_DELEGATIONS), EXPLORE_DELEGATIONS) : stateText(t);
+      lines.push("- " + L("{}: next {} [{}] ({})", tierName(t.id), who(next), state, basis(next)));
+      for (const m of rest) lines.push("  - " + L("then {} ({})", who(m), basis(m)));
     }
   }
   return lines.join("\n") + "\n";
@@ -338,7 +450,7 @@ async function writeTemplates(kinds) {
   for (const kind of kinds) {
     const c = COMMANDS[kind];
     if (!c) continue;
-    for (const [role, body, about] of [["review", REVIEW, "읽기 전용 검토"], ["work", WORK, "범위를 정한 작업자"], ["work-wt", WORK_WT, "새 git worktree 에서 일하는 작업자"]]) {
+    for (const [role, body, about] of [["review", REVIEW, "read-only review"], ["work", WORK, "worker with a set scope"], ["work-wt", WORK_WT, "worker in a new git worktree"]]) {
       if (windows && role === "work-wt") continue;
       const name = `${kind}-${role}`;
       // work-wt 는 띄울 때 새 worktree(브랜치 herdr/<터미널 주소>, 레포 옆 .worktrees 폴더)를 만들고 그 안에서 작업자로 뜹니다. git 레포가 아니면 그 폴더에서 뜹니다.
@@ -346,8 +458,8 @@ async function writeTemplates(kinds) {
         ? `top=$(git rev-parse --show-toplevel 2>/dev/null) && wt="$(dirname "$top")/.worktrees/$(basename "$top")-$HC_TERMINAL_ID" && git -C "$top" worktree add -q -b "herdr/$HC_TERMINAL_ID" "$wt" HEAD && cd "$wt"; exec ${c.bin} ${c.work}`
         : `${c.bin} ${c[role]}`;
       files.push(name, [
-        "---", `name: ${name}`, `description: ${NAMES[kind]} ${about}(그 CLI 의 기본 모델). Herdr 가 설치된 에이전트마다 만듭니다.`,
-        `command: ${command}`, "managed: herdr", "---", ...body, "",
+        "---", `name: ${name}`, "description: " + L("{} {} (the CLI's default model). Herdr writes one for each installed agent.", NAMES[kind], L(about)),
+        `command: ${command}`, "managed: herdr", "---", ...body.map(l => L(l)), "",
       ].join("\n"));
     }
   }
@@ -366,79 +478,83 @@ async function writeTemplates(kinds) {
 const pct = n => `${Math.round(n)}%`;
 const two = n => String(n).padStart(2, "0");
 const when = t => { const d = new Date(t); return `${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
-const limits = usage => usage.map(u => `${u.label === "Weekly" ? "주간" : u.label === "5-hour" ? "5시간" : u.label.replace(/^Weekly /, "주간 ")} ${pct(u.percent)} 사용`).join(" · ");
+const limitLabel = label => (label === "Weekly" ? L("Weekly") : label === "5-hour" ? L("5-hour") : /^Weekly /.test(label) ? L("Weekly {}", label.slice(7)) : label);
+const limits = usage => usage.map(u => L("{} {} used", limitLabel(u.label), pct(u.percent))).join(" · ");
 
 // 대화 탭 에이전트에게 붙이는 안내입니다. me: 지금 대화의 에이전트(claude · codex · gemini).
 export function hcGuide(me) {
   const roster = shared(KEY);
   const lines = [
-    "이 대화는 Herdr 대화 탭이고 herdr-core 터미널 안에서 돕니다. 자기 주소는 환경 변수 HC_TERMINAL_ID 에 있습니다.",
-    "다른 에이전트와 일할 때는 hc 명령을 씁니다. 처음 쓰기 전에 `hc --skill` 로 규칙을 읽습니다.",
-    "- 띄우기: `hc run --bg --name <이름> --cwd <폴더> <역할 템플릿 또는 프로그램> \"<정확한 범위와 할 일>\"`",
-    "- 기다리기: `hc wait --children all` (도구 호출 한 번에 하나만), 결과 읽기: `hc read --lines 200 <이름>`",
-    "- 읽기 전용으로 띄운 에이전트는 `hc send` 로 보고하지 못합니다. 보고하라고 하지 말고 기다린 뒤 `hc read` 로 마지막 답을 읽습니다.",
-    "- 더 쓸 일이 없는 에이전트는 `hc kill <이름>` 으로 끝냅니다.",
-    "- 다른 대화 · 터미널은 `hc ls` 로 보고 `hc send <이름> \"<글>\"` 로 보냅니다. 남이 보낸 글은 보낸 쪽이 적힌 사용자 메시지로 들어옵니다.",
-    "- Claude 를 처음 여는 폴더에 띄우면 \"이 폴더를 믿습니까\" 확인(기본 선택 No, exit)에서 멈추고 할 일이 들어가지 않습니다(hc run 답의 first_message.sent 가 false). `hc read` 로 화면을 보고, 지금 대화의 폴더와 같을 때만 `hc keys <이름> down enter` 로 믿음을 고른 뒤 `hc send` 로 할 일을 보냅니다. 다른 폴더면 사용자에게 묻습니다.",
+    L("This chat is a Herdr chat tab and runs inside a herdr-core terminal. Your own address is in the environment variable HC_TERMINAL_ID."),
+    L("To work with other agents, use the hc command. Before first use, read its rules with `hc --skill`."),
+    L("- Start: `hc run --bg --name <name> --cwd <folder> <role template or program> \"<exact scope and task>\"`"),
+    L("- Wait: `hc wait --children all` (one per tool call). Read the result: `hc read --lines 200 <name>`"),
+    L("- An agent started read-only cannot report with `hc send`. Do not ask it to report: wait, then read its final answer with `hc read`."),
+    L("- End an agent you no longer need with `hc kill <name>`."),
+    L("- See other chats and terminals with `hc ls` and send to them with `hc send <name> \"<text>\"`. Text from others arrives as a user message that names the sender."),
+    L("- If you start Claude in a folder it opens for the first time, it stops at the \"Do you trust this folder?\" check (default No, exit) and the task is not delivered (first_message.sent is false in the hc run reply). Look at the screen with `hc read`, and only when the folder is the same as this chat's, choose trust with `hc keys <name> down enter`, then send the task with `hc send`. If it is a different folder, ask the user."),
   ];
-  if (me === "codex") lines.push("- hc 는 샌드박스 안에서 코어에 붙지 못합니다. hc 명령은 샌드박스 밖 실행을 요청해 돌리고, 다른 명령과 잇지 않고 hc 만 따로 돌립니다. 사용자가 \"이번 대화 동안 hc 허용\" 을 고르면 다음 hc 명령은 다시 묻지 않습니다.");
-  lines.push("", "## 다른 모델에 맡기기");
+  if (me === "codex") lines.push(L("- hc cannot reach the core from inside the sandbox. Ask to run hc commands outside the sandbox, and run hc alone, not chained with other commands. If the user chooses \"allow hc for this chat\", the next hc commands are not asked about again."));
+  lines.push("", L("## Delegating to other models"));
   const agents = withGemini(roster?.agents ?? []);
   if (agents.length) {
-    lines.push(`이 컴퓨터에서 부를 수 있는 에이전트입니다(설치 · 로그인 기준, ${when(roster.at)} 확인).`);
+    lines.push(L("Agents you can call on this computer (installed and logged in, checked {}).", when(roster.at)));
     for (const a of agents) {
       const c = COMMANDS[a.kind];
-      const head = [`${NAMES[a.kind]}${a.kind === me ? "(지금 대화)" : ""}`, a.plan, limits(a.usage)].filter(Boolean).join(" · ");
+      const head = [a.kind === me ? L("{} (this chat)", NAMES[a.kind]) : NAMES[a.kind], a.plan, limits(a.usage)].filter(Boolean).join(" · ");
       lines.push(`- ${head}`);
       if (a.models.length) {
         // 모델마다 받는 추론 수준을 붙입니다(Codex 는 그 모델의 기본 수준도). 수준이 없는 모델은 고를 수 없는 것입니다.
-        const levels = m => (m.efforts?.length ? ` [수준 ${m.efforts.join("/")}${m.defaultEffort ? `, 기본 ${m.defaultEffort}` : ""}]` : "");
-        lines.push(`  - 모델(${NAMES[a.kind]} 가 알려 준 설명): ${a.models.map(m => `${m.value}${m.isDefault ? "(기본)" : ""} "${m.description || m.label}"${levels(m)}`).join(", ")}`);
+        const levels = m => (m.efforts?.length ? ` [${L("level {}", m.efforts.join("/"))}${m.defaultEffort ? `, ${L("default {}", m.defaultEffort)}` : ""}]` : "");
+        lines.push("  - " + L("Models (as described by {}): {}", NAMES[a.kind], a.models.map(m => `${m.value}${m.isDefault ? L("(default)") : ""} "${m.description || m.label}"${levels(m)}`).join(", ")));
       } else if (a.kind === "gemini") {
-        lines.push("  - 모델 목록과 아래 승인 방식 값은 확인하지 못했습니다. 띄우기 전에 `gemini --help` 로 봅니다.");
+        lines.push("  - " + L("The model list and the approval-mode values below could not be checked. Look at `gemini --help` before starting it."));
       }
-      if (c) lines.push(`  - 역할 템플릿: \`${a.kind}-review\`(읽기 전용) · \`${a.kind}-work\`(작업), 그 CLI 의 기본 모델로 뜹니다. 모델을 고를 때는 직접 띄웁니다: 검토 \`${c.bin} ${c.model} <모델>${c.effort ? ` ${c.effort}` : ""} ${c.review}\`, 작업 \`${c.bin} ${c.model} <모델>${c.effort ? ` ${c.effort}` : ""} ${c.work}\``);
+      if (c) {
+        const start = mode => `${c.bin} ${c.model} ${L("<model>")}${c.effort ? ` ${L(c.effort)}` : ""} ${mode}`;
+        lines.push("  - " + L("Role templates: `{}-review` (read-only) · `{}-work` (work). They start with that CLI's default model. To choose a model, start it yourself: review `{}`, work `{}`", a.kind, a.kind, start(c.review), start(c.work)));
+      }
     }
-    lines.push("- 직접 띄울 때는 할 일 앞에 역할(읽기 전용인지, 고칠 범위, 결과는 마지막 답에)을 적습니다.");
-    lines.push("- 추론 수준(<수준>)은 모델을 정했을 때만, 그 모델 줄의 [수준 …] 에 있는 값으로 넣습니다. 없거나 모르면 빼서 그 모델의 기본 수준으로 띄웁니다.");
-    lines.push("- 고칠 일을 여럿에게 나눠 맡기거나 지금 고치는 파일과 겹칠 수 있으면 `<에이전트>-work-wt` 로 띄웁니다. 새 git worktree(브랜치 herdr/<주소>)에서 일하므로, 끝나면 그 브랜치의 커밋을 확인하고 합칩니다(git merge 또는 cherry-pick). 다 합치면 git worktree remove 로 정리합니다.");
-    lines.push("- `<에이전트>-work-wt` 는 그 CLI 의 기본 모델로 뜹니다. 모델을 정해 worktree 에서 일하게 할 때는 먼저 `git -C <레포> worktree add -b herdr/<이름> <레포 옆 .worktrees/<레포 이름>-<이름>> HEAD` 로 만들고, 그 폴더를 --cwd 로 해서 위 작업 명령을 직접 띄웁니다.");
+    lines.push(L("- When you start one yourself, put its role (read-only or not, the scope it may edit, results in the final answer) before the task."));
+    lines.push(L("- Give the effort level (<level>) only when you chose a model, using a value from [level …] on that model's line. If there is none or you do not know it, leave it out and the model starts at its default level."));
+    lines.push(L("- If you split edits among several agents, or they may overlap with the files you are editing, start `<agent>-work-wt`. It works in a new git worktree (branch herdr/<address>), so when it ends, check that branch's commits and merge them (git merge or cherry-pick). When all are merged, clean up with git worktree remove."));
+    lines.push(L("- `<agent>-work-wt` starts with that CLI's default model. To choose a model and work in a worktree, first create it with `git -C <repo> worktree add -b herdr/<name> <.worktrees/<repo name>-<name> next to the repo> HEAD`, then start the work command above yourself with that folder as --cwd."));
   } else {
-    lines.push("부를 수 있는 에이전트를 아직 모르면 `hc templates` 와 각 CLI 의 설치 여부를 보고 고릅니다.");
+    lines.push(L("If you do not yet know which agents you can call, check `hc templates` and whether each CLI is installed, then choose."));
   }
   lines.push(
     "",
-    "본 작업(설계 · 고치기 · 시험 · 커밋 · 보고)은 지금 대화가 하고, 아래 조각만 등급에 맞는 모델에 나눠 맡깁니다.",
-    "등급과 강점은 아래 \"근거 있는 강점\" 을 먼저 보고, 거기 없는 모델만 위 목록의 설명과 (기본) 표시로 고릅니다.",
-    "- 최상위(그 회사가 가장 뛰어나다고 한 모델): 막힌 원인 진단, 어려운 설계 판단. 첫 짐작이 틀렸거나 원인이 확실하지 않을 때만 쓰고, 증상만 주고 내 짐작은 주지 않습니다.",
-    "- 표준(그 회사의 기본 모델): 서로 안 겹치는 고칠 일 하나를 `<에이전트>-work-wt` 로 맡기기, 위험한 변경의 diff 만 읽기 전용 검토(vendor 패치 · 저장된 상태를 바꾸는 코드 · 창 · 스레드를 넘나드는 처리 · 보안).",
-    "- 경량(효율적이라고 한 모델): 정해진 반복 수정, 여러 파일 읽고 정리, 스크린샷 읽기 · 화면 견주기(그림 이해에 강하다고 한 모델).",
-    "- 초경량(빠르다 · 쉬운 일에 싸다고 한 모델): 찾기 · 짧은 요약 · 목록 뽑기.",
-    `모델 고르는 순서: 사용자가 정한 모델 > 순위 파일(\`${RANKING_FILE}\`)에서 그 축 · 등급의 "다음" 모델 > 할 일이 근거 있는 강점과 맞는 모델 > 같은 등급에서 주간 사용량이 더 남은 회사.`,
-    "- 순위 파일은 Herdr 가 턴이 끝날 때마다 내 기록(맡긴 결과 · 턴)으로 다시 씁니다. 맡기기 직전에 읽고, 이 안내를 받은 때의 기억으로 고르지 않습니다.",
-    "- 처음에는 등급마다 모델을 돌아가며 맡겨(탐색) 기록을 쌓습니다. 탐색 중인 칸은 공개 수치가 낮은 모델이 \"다음\" 이어도 그대로 맡깁니다.",
-    "- 같은 회사는 자기 하위 에이전트 기능(Claude 는 Agent 도구의 model, Codex 는 spawn_agent 의 model)으로, 다른 회사는 hc 로 부릅니다. 하위 에이전트 기능이 없거나 확인되지 않은 에이전트(Gemini)는 같은 회사 모델도 hc 로 띄웁니다.",
-    "- 하위 에이전트의 model 은 비우지 않습니다. 비우면 이 대화의 모델(Opus · Sol 등)을 그대로 물려받아 등급이 무시됩니다. 지금 모델이 맞는 일도 그 이름을 적습니다(fork 는 예외).",
-    "  - Herdr 대화 탭의 Claude 는 model 을 비운 Agent 호출이 되돌아오니, 등급에 맞는 model(fable · opus · sonnet · haiku)을 적어 다시 부릅니다.",
-    "- 탐색 중인 등급은 순위 파일의 \"다음\" 모델에 맡겨 기록을 골고루 쌓습니다. 같은 회사라 부르기 쉽다고 다른 모델로 바꾸지 않습니다.",
-    "  - Herdr 대화 탭의 Claude 는 탐색 중인 등급의 다음이 다른 회사 모델이면 Agent 호출이 되돌아오니, 알려 준 hc 명령으로 그 모델에 맡깁니다. 사용자가 모델을 정했으면 description 앞에 [사용자 지정] 을 붙입니다.",
-    "  - 결과를 받은 맡김을 delegations.log 에 적지 않고 턴을 끝내면 한 번 되돌아옵니다.",
-    "- 한도에 닿은 회사에는 풀릴 때까지 맡기지 않습니다.",
-    "- 등급이 비슷해 보여도 다른 회사 모델을 같은 모델로 보지 않습니다.",
-    "- 추론 수준 고르기: 사용자가 정한 수준 > 무거운 일은 그 모델이 받는 높은 수준 > 가벼운 일은 낮은 수준 > 모르면 기본",
-    "맡기는 법과 받은 뒤:",
-    "- 할 일 · 볼 파일 · 결과 모양을 좁게 줍니다. 읽기 전용이 기본이고, 고치게 할 때는 고칠 파일을 정하며 같은 파일을 둘이 동시에 고치지 않습니다.",
-    "- 맡은 쪽은 그 일을 다른 모델에 다시 넘기지 않습니다. 시크릿 · 개인 정보는 넘기지 않습니다.",
-    "- 받은 결과는 직접 확인하고 맞는 것만 씁니다. 보고에 누구에게 무엇을 맡겼고 무엇을 받아들였는지 적습니다.",
-    "- 작은 수정 · 이미 확인한 것은 맡기지 않습니다. 다만 순위 파일에 탐색 중인 등급이 있으면, 그 등급에 맞는 조각(찾기 · 요약 · 목록 뽑기 · diff 검토 등)은 작은 일이라도 맡겨 기록을 쌓습니다.",
-    "- 사용자가 맡기라고 하거나 맡기지 말라고 하면 이 기준보다 그 말을 따릅니다.",
-    `- 맡긴 결과를 받으면 \`${DELEGATION_LOG}\` 에 한 줄을 덧붙입니다: \`날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 받아들임 · 고쳐 씀 · 버림 · 안 씀 | 한 줄 이유\`.`,
-    "  - 결과는 받은 것을 직접 확인한 뒤 적습니다. 받아들임은 확인하고 그대로 쓴 것, 고쳐 씀은 일부를 고치거나 보태서 쓴 것, 버림은 틀렸거나 못 써서 내가 다시 한 것입니다.",
-    "  - 확인하지 않았거나 쓰지 않고 끝난 일(사용자가 멈춤 · 멈추고 다시 띄움 등)은 결과를 안 씀으로 적습니다. 순위에는 넣지 않고, 덜 적힌 맡김을 세는 데만 씁니다.",
-    "  - 축은 넷(에이전트 코딩 · 코드 작성 · 그림 이해 · 추론 · 판단) 가운데 맡길 때 정한 것입니다. 추론 · 판단은 한 축입니다.",
-    "  - 회사는 claude · codex · gemini 로 적습니다. 예: `2026-12-18 | codex/gpt-6.2-sol/medium | 추론 · 판단 | diff 검토 | 받아들임 | 찾은 문제가 맞음`",
-    "  - 모델은 결과에 보인 실제 id(claude-sonnet-5-5 처럼)를 적고, 모르면 띄울 때 쓴 값을 적습니다. 날짜는 YYYY-MM-DD 입니다.",
-    "  - 순위는 날짜 · 모델 · 축 · 결과만 읽습니다. 맡긴 일 · 이유에는 시크릿 · 개인 정보 · 고객 이름을 적지 않습니다.",
+    L("The main work (design · editing · testing · commits · reports) is done by this chat; only the pieces below are split off to a model that fits their tier."),
+    L("Look at \"Strengths with sources\" below first for tiers and strengths. Choose by the list's descriptions and (default) marks above only for models that are not there."),
+    L("- Top tier (the model the company calls its strongest): diagnosing a stuck cause, hard design calls. Use it only when the first guess was wrong or the cause is unclear, and give it the symptoms, not your guess."),
+    L("- Standard tier (the company's default model): handing one non-overlapping edit to `<agent>-work-wt`, and read-only review of the diff of a risky change (vendor patches · code that changes saved state · work across windows and threads · security)."),
+    L("- Light tier (the model called efficient): fixed repetitive edits, reading and tidying many files, reading screenshots · comparing screens (the model called strong at image understanding)."),
+    L("- Mini tier (the model called fast · cheap for easy work): searching · short summaries · listing."),
+    L("Order for choosing a model: the model the user chose > the \"next\" model for that axis and tier in the ranking file (`{}`) > the model that fits the task in the strengths with sources > the company with more weekly usage left in the same tier.", RANKING_FILE),
+    L("- Herdr rewrites the ranking file from my records (delegated results · turns) every time a turn ends. Read it right before delegating, and do not choose from what you remember of this guide."),
+    L("- At first, delegate to the models of each tier in turn (exploring) to build records. For a cell that is exploring, delegate to the \"next\" model even if its public figures are lower."),
+    L("- Call the same company through its own sub-agent feature (Claude: the Agent tool's model, Codex: spawn_agent's model), and other companies with hc. For an agent whose sub-agent feature is missing or unconfirmed (Gemini), start even the same company's models with hc."),
+    L("- Never leave a sub-agent's model empty. If empty, it inherits this chat's model (Opus · Sol, etc.) and the tier is ignored. Name it even when the current model fits (fork is the exception)."),
+    "  " + L("- Claude in a Herdr chat tab gets an Agent call with an empty model sent back, so call it again with a model that fits the tier (fable · opus · sonnet · haiku)."),
+    L("- Give a tier that is exploring to the \"next\" model in the ranking file so records build evenly. Do not switch to another model because the same company is easier to call."),
+    "  " + L("- Claude in a Herdr chat tab gets an Agent call sent back when the next model of an exploring tier is another company's, so delegate to that model with the hc command you were given. If the user chose the model, put {} before the description.", L("[user chosen]")),
+    "  " + L("- If you end a turn without logging a delegation whose result you received in delegations.log, it is sent back once."),
+    L("- Do not delegate to a company that has reached its limit until it resets."),
+    L("- Even when tiers look alike, do not treat another company's model as the same model."),
+    L("- Choosing the effort level: the level the user chose > a high level the model accepts for heavy work > a low level for light work > the default if unsure"),
+    L("How to delegate and what to do after:"),
+    L("- Give a narrow task · files to look at · result shape. Read-only is the default; when it may edit, name the files, and never have two edit the same file at once."),
+    L("- The one who is delegated to does not pass the task on to another model. Do not pass on secrets · personal information."),
+    L("- Check the result you receive yourself and use only what is right. In your report, say who you delegated what to and what you accepted."),
+    L("- Do not delegate small edits or things you already checked. But if the ranking file has a tier that is exploring, delegate pieces that fit that tier (searching · summaries · listing · diff review, etc.) even when small, to build records."),
+    L("- If the user says to delegate or not to delegate, follow that over these rules."),
+    L("- When you receive a delegated result, append one line to `{}`: `{}`.", DELEGATION_LOG, L("date | company/model/effort | axis | task | accepted · revised · rejected · unused | one-line reason")),
+    "  " + L("- Log the result after you check what you received. accepted is checked and used as is, revised is used after fixing or adding some, rejected is wrong or unusable so I redid it."),
+    "  " + L("- Log work you did not check or that ended unused (the user stopped it · it was stopped and started again, etc.) as unused. It is not counted in the ranking and is used only to count unlogged delegations."),
+    "  " + L("- The axis is one of four (Agent coding · Code writing · Image understanding · Reasoning), the one you chose when you delegated. Reasoning is a single axis."),
+    "  " + L("- Write the company as claude · codex · gemini. Example: `{}`", L("2026-12-18 | codex/gpt-6.2-sol/medium | Reasoning | diff review | accepted | the problems found were right")),
+    "  " + L("- Write the model as the actual id shown in the result (like claude-sonnet-5-5); if you do not know it, write the value you used to start it. The date is YYYY-MM-DD."),
+    "  " + L("- The ranking reads only the date · model · axis · result. Do not write secrets · personal information · customer names in the task · reason."),
   );
   lines.push(...evidence({ ...roster, agents }));
   return lines.join("\n");
@@ -457,34 +573,35 @@ function evidence(roster) {
   const listed = new Set(agents.flatMap(a => (a.models ?? []).map(m => `${a.kind}:${m.value}`)));
   const unlisted = new Set(agents.filter(a => !(a.models ?? []).length).map(a => a.kind));
   const has = x => listed.has(`${x.kind}:${x.model}`) || unlisted.has(x.kind);
-  const out = ["", "## 근거 있는 강점"];
+  const out = ["", L("## Strengths with sources")];
   if (unlisted.size) {
-    out.push(`${[...unlisted].map(k => NAMES[k]).join(" · ")} 는 모델 목록 · 사용량을 읽지 못해, 아래 표의 모델 이름으로 띄웁니다(-m <모델>). 사용량을 모르므로 근거가 분명히 나을 때나 다른 회사가 한도일 때 맡깁니다.`);
-    out.push("로그인 · 모델 접근을 확인하지 못한 회사는 순위 파일에 없습니다. 그 회사에 맡겨 실패하면 맡긴 결과에 버림으로 적고 다른 회사로 갑니다.");
+    out.push(L("{} could not read the model list · usage, so start it with the model names in the table below (-m <model>). Its usage is unknown, so delegate to it only when the evidence is clearly better or the other companies are at their limit.", [...unlisted].map(k => NAMES[k]).join(" · ")));
+    out.push(L("Companies whose login · model access could not be checked are not in the ranking file. If you delegate to one and it fails, log rejected in the delegation results and go to another company."));
   }
   const strengths = STRENGTHS.filter(has);
   if (strengths.length) {
-    out.push("공식 자료에 적힌 것입니다(모델 · 등급 · 강점 · 참고 · 출처).");
-    for (const x of strengths) out.push(`- ${NAMES[x.kind]} ${x.model} · ${x.tier} · ${x.good} · ${x.note} · ${x.source}`);
+    out.push(L("What the official sources say (model · tier · strengths · notes · source)."));
+    for (const x of strengths) out.push(`- ${NAMES[x.kind]} ${x.model} · ${L(x.tier)} · ${L(x.good)} · ${L(x.note)} · ${L(x.source)}`);
   } else {
-    out.push("이 컴퓨터의 모델 목록과 맞는 공식 자료가 아직 없습니다. 위 목록의 설명으로 고릅니다.");
+    out.push(L("There are no official sources yet that match this computer's model list. Choose by the descriptions in the list above."));
   }
   const bench = BENCH.filter(has);
   if (bench.length) {
-    const v = (x, unit = "") => (x == null ? "없음" : `${x}${unit}`);
-    out.push("독립 기관(Artificial Analysis)이 같은 시험으로 잰 수치입니다(2026-12-17 확인, 그 모델의 가장 높은 추론 설정 기준).");
+    const v = (x, unit = "") => (x == null ? L("none") : `${x}${unit}`);
+    out.push(L("Figures measured on the same tests by an independent body (Artificial Analysis), checked 2026-12-17, at the model's highest reasoning setting."));
+    // 표를 덮는 파일에서 더한 행은 수치가 빠져 있을 수 있어(null) 모든 칸을 v 로 씁니다.
     for (const x of bench) {
-      out.push(`- ${NAMES[x.kind]} ${x.model}: 지능 ${x.iq[0]}(가장 높은 설정) · ${x.iq[1]}(medium), 과제당 $${x.task}, 초당 ${x.speed}토큰, `
-        + `코딩 Terminal-Bench 4.1 ${v(x.tb, "%")} · FrontierCode ${v(x.fc, "%")}, 그림 MMMU-Pro ${v(x.mmmu, "%")} · VIALS ${v(x.vials, "%")} · MKA ${v(x.mka, "%")}`);
+      out.push(`- ${NAMES[x.kind]} ${x.model}: ` + L("intelligence {} (highest setting) · {} (medium), ${} per task, {} tokens per second,", v(x.iq?.[0]), v(x.iq?.[1]), v(x.task), v(x.speed))
+        + " " + L("coding Terminal-Bench 4.1 {} · FrontierCode {}, images MMMU-Pro {} · VIALS {} · MKA {}", v(x.tb, "%"), v(x.fc, "%"), v(x.mmmu, "%"), v(x.vials, "%"), v(x.mka, "%")));
     }
-    out.push("수치를 읽은 요약:", ...FINDINGS.map(f => `- ${f}`));
+    out.push(L("Summary of the figures:"), ...FINDINGS.map(f => `- ${L(f)}`));
   }
-  const measured = MEASURED.filter(has);
+  const measured = [...MEASURED, ...localMeasured].filter(has);
   if (measured.length) {
-    out.push("우리가 같은 일을 시켜 본 실측입니다.");
+    out.push(L("Our own measurements of giving the same work."));
     for (const x of measured) out.push(`- ${NAMES[x.kind]} ${x.model}: ${x.text}`);
   }
-  out.push("고르는 요령:", ...ADVICE.map(a => `- ${a}`));
+  out.push(L("How to choose:"), ...ADVICE.map(a => `- ${L(a)}`));
   return out;
 }
 

@@ -264,7 +264,12 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>, phone_mod:
         module = module.async_function(name, move |a| {
             let first = a.get(0).map(from_host).unwrap_or(Value::Null);
             let reply = match name {
-                "readTextFile" if first == "/fixture/app/settings.json" || first == "/fixture/.ssh/config" => Some(Value::Null),
+                // HERDR 한국어 판: 대화 탭은 이 컴퓨터의 실측 기록(~/.config/herdr-core/measured.json)을 읽고, 없으면 빈 목록으로 둡니다.
+                "readTextFile"
+                    if first == "/fixture/app/settings.json" || first == "/fixture/.ssh/config" || first == "/fixture/.config/herdr-core/measured.json" =>
+                {
+                    Some(Value::Null)
+                }
                 "writeTextFile" if first == "/fixture/app/settings.json" => Some(Value::Null),
                 "readTextFile" => first
                     .as_str()
@@ -336,6 +341,13 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>, phone_mod:
     let status = json!({"enabled":true,"running":true,"port":6790,"error":null,"https":true,"ca":{"name":"Herdr local CA test 0a1b2c","fingerprint":"AB:CD"},
         "addresses":[{"ip":"192.168.0.5","name":"en0","virtual":false},{"ip":"10.211.55.2","name":"bridge100","virtual":true}],
         "devices":[{"key":"k1","name":"iPhone","paired":1700000000000i64,"seen":1700000000000i64,"online":true,"push":true}]});
+    // HERDR 한국어 판: 설정의 언어 목록은 앱의 언어 표(src/i18n.rs 의 languages)를 그대로 씁니다.
+    if settings_frame {
+        module = module.function("languages", |_| {
+            let list: Vec<Value> = crate::i18n::languages().iter().map(|(code, name)| json!({ "code": code, "name": name })).collect();
+            Ok(to_host(&Value::Array(list)))
+        });
+    }
     if settings_frame || phone_mod {
         for name in ["phoneStatus", "phoneSet", "phoneForget", "phoneHttps"] {
             let status = status.clone();
@@ -868,6 +880,8 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
       const fable = { kind: "claude", launch: "fable", id: "claude-fable-5-2", name: "Claude Fable 5.2", delegations: 5, accepted: 0.6, judged: 0 };
       herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 7, since: "2026-12-01", stale: true, delegatedTurns: 10, unlogged: 3, inherited: 6, unparsed: 2,
       unknown: [{ kind: "codex", launch: "gpt-7-nova", id: "gpt-7-nova", name: "GPT-7 Nova" }],
+      changes: [{ kind: "claude", from: "claude-opus-5-5", to: "claude-opus-5-6", at: 5, fromName: "Opus 5.5", toName: "Opus 5.6", numbersFrom: "Opus 5.5" },
+        { kind: "codex", from: "gpt-6.2-astra", to: "gpt-6.3-astra", at: 6, fromName: "GPT-6.2 Astra", toName: "GPT-6.3 Astra", numbersFrom: null }],
       explore: { need: 20, got: 7, settled: 0, total: 1, per: 10 },
       tiers: [{ id: "light", exploring: true, needed: true, next: "gpt-6.1-terra", order: [terra, sonnet] }],
       axes: [
@@ -890,16 +904,26 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
         // HERDR 한국어 판: model 없이 띄워 대화 모델로 돈 하위 에이전트 수입니다.
         "6 subagents ran on the chat's own model (no model given)",
         // HERDR 한국어 판: 결과가 안 적힌 맡김을 넘기는 단추입니다.
-        "models-unlogged-ack", "Skip these"] {
+        "models-unlogged-ack", "Skip these",
+        // HERDR 한국어 판: 같은 계열의 새 판(공개 수치가 이전 판 것이면 그 판)과 확인 단추, 등급 모름 줄(마우스를 올리면 strengths.json 안내)입니다.
+        "New version: Opus 5.5 → Opus 5.6 (public numbers from Opus 5.5)", "New version: GPT-6.2 Astra → GPT-6.3 Astra", "models-changes-ack", "Got it", "models-unknown"] {
         assert!(tree.contains(text), "{text}: {tree}");
     }
+    // HERDR 한국어 판: 확인을 누른 뒤(chat.model-changes-ack)에 바뀐 판만 보입니다.
+    let acked = format!("{auto} herdr.setShared(\"chat.model-changes-ack\", {{ at: 5 }});");
+    let mut values = fixture(true, json!({"part":"models"}), updates("current", "current"));
+    values.insert("checking".into(), json!(true));
+    let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, Some(&acked)).unwrap();
+    assert!(tree.contains("New version: GPT-6.2 Astra → GPT-6.3 Astra") && !tree.contains("Opus 5.6"), "{tree}");
     let settings = format!("{auto} this.selectSection(\"models\", cx);");
     let tree = describe(cx, &staged, "frame/settings", true, json!({"section":"models"}), updates("current", "current"), Some(&settings)).unwrap();
     assert!(tree.contains("st-turnlog") && tree.contains("Keep turn records"), "{tree}");
     // 칸마다 판정 상태(탐색 중 · 다음 모델 · 맡긴 결과 n/5)와 탐색을 마친 칸 수가 보입니다.
     for text in ["st-tier-light", "st-model-agent-heavy", "Exploration", "35%", "Results not logged", "Not ranked", "GPT-7 Nova", "Exploring", "Next", "2/10", "5/10", "0/1",
         "Unreadable result lines", "Since 12-18", "↻", "Next marks the model to delegate to next",
-        "Use first", "ok 95%", "6 delegated", "By this axis", "Axis judgments appear once a tier finishes exploring."] {
+        "Use first", "ok 95%", "6 delegated", "By this axis", "Axis judgments appear once a tier finishes exploring.",
+        // HERDR 한국어 판: 최근 새 판은 모델 탭에서 확인했어도 여기 남습니다.
+        "New versions", "Opus 5.5 → Opus 5.6 (public numbers from Opus 5.5)", "GPT-6.2 Astra → GPT-6.3 Astra", "~/.config/herdr-core/strengths.json"] {
         assert!(tree.contains(text), "{text}: {tree}");
     }
     assert!(tree.contains("st-model-agent") && tree.contains("Model priority"), "{tree}");
@@ -1711,6 +1735,11 @@ fn settings_sections_and_updates(cx: &mut TestAppContext) {
         p["section"] = json!(section);
         describe(cx, &staged, "frame/settings", true, p, updates("current", "current"), None).unwrap();
     }
+    // HERDR 한국어 판: 언어 고르기는 앱의 언어 표(defaults/i18n 의 파일)마다 하나씩, 그 언어로 쓴 이름을 보입니다.
+    let mut p = props();
+    p["section"] = json!("look");
+    let tree = describe(cx, &staged, "frame/settings", true, p, updates("current", "current"), None).unwrap();
+    assert!(tree.contains("st-lang") && tree.contains("English") && tree.contains("한국어"), "{tree}");
     // HERDR 한국어 판: 폰 화면은 짝 맺은 폰을 보이고, 코드를 누르면 QR 과 주소를 그립니다.
     let mut p = props();
     p["section"] = json!("phone");

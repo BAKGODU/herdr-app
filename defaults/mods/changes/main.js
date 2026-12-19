@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, shared, setShared, hc, run } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, shared, setShared, hc, run, translate } from "herdr";
 import { reviewStatus, collectFailures, fixTask, createCommand } from "./review.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
@@ -95,16 +95,18 @@ function diffRows(lines) {
 // { <레포>: [{ id, path, number, kind("+" 추가 · "-" 지움 · " " 그대로), text(그 줄), note, sent(보낸 적 있음) }] }.
 // "에이전트에게 보내기" 는 해결하지 않은 메모를 줄 위치째 한 질문으로 묶어 열린 대화(hc send)나 새 대화로 보냅니다.
 const NOTES = "review.notes";
-const KIND_KO = { "+": "추가된 줄", "-": "지운 줄", " ": "그대로인 줄" };
+// 에이전트에게 보내는 글은 영어 원문이고 화면 언어로 옮깁니다(defaults/i18n).
+const KIND = { "+": "added line", "-": "removed line", " ": "unchanged line" };
 
 function reviewPrompt(notes) {
+  const kind = k => translate(KIND[k] ?? "line");
   return [
-    "아래는 변경 사항(git diff)에 단 검토 메모입니다. 메모마다 확인하고 고쳐 주세요. 다 고치면 메모 번호마다 무엇을 바꿨는지 알려 주세요.",
+    translate("Below are review notes on the changes (git diff). Check and fix each note. When you are done, tell me what you changed for each note number."),
     "",
     ...notes.flatMap((n, i) => [
-      `${i + 1}. ${n.path}:${n.number} (${KIND_KO[n.kind] ?? "줄"})`,
+      `${i + 1}. ${n.path}:${n.number} (${kind(n.kind)})`,
       `   \`${String(n.text).trim().slice(0, 300)}\``,
-      `   메모: ${n.note}`,
+      `   ${translate("Note:")} ${n.note}`,
     ]),
   ].join("\n");
 }

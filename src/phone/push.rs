@@ -107,7 +107,7 @@ pub fn encrypt_with(ecdh: &[u8], ua_public: &[u8], as_public: &[u8], auth: &[u8]
     let mut data = plaintext.to_vec();
     data.push(2);
     if 16 + 4 + 1 + as_public.len() + data.len() + 16 > MAX_BODY {
-        return Err("알림 내용이 너무 깁니다".into());
+        return Err(crate::i18n::tr("The notification is too long"));
     }
     let key = ring::aead::LessSafeKey::new(ring::aead::UnboundKey::new(&ring::aead::AES_128_GCM, &cek).map_err(|e| e.to_string())?);
     let nonce = ring::aead::Nonce::try_assume_unique_for_key(&nonce).map_err(|e| e.to_string())?;
@@ -123,13 +123,13 @@ pub fn encrypt_with(ecdh: &[u8], ua_public: &[u8], as_public: &[u8], auth: &[u8]
 
 /// 기기 공개키 · 인증 비밀로 내용을 암호화합니다. 보낼 때마다 새 임시 키와 salt 를 씁니다.
 pub fn encrypt(sub: &PushSub, plaintext: &[u8]) -> Result<Vec<u8>, String> {
-    let ua_public = unb64url(&sub.p256dh).ok_or("구독 공개키를 읽지 못했습니다")?;
-    let auth = unb64url(&sub.auth).ok_or("구독 인증 비밀을 읽지 못했습니다")?;
+    let ua_public = unb64url(&sub.p256dh).ok_or_else(|| crate::i18n::tr("Could not read the subscription public key"))?;
+    let auth = unb64url(&sub.auth).ok_or_else(|| crate::i18n::tr("Could not read the subscription auth secret"))?;
     let rng = SystemRandom::new();
     let private = ring::agreement::EphemeralPrivateKey::generate(&ring::agreement::ECDH_P256, &rng).map_err(|e| e.to_string())?;
     let as_public = private.compute_public_key().map_err(|e| e.to_string())?.as_ref().to_vec();
     let peer = ring::agreement::UnparsedPublicKey::new(&ring::agreement::ECDH_P256, &ua_public);
-    let ecdh = ring::agreement::agree_ephemeral(private, &peer, |k| k.to_vec()).map_err(|_| "기기 공개키로 ECDH 를 하지 못했습니다".to_owned())?;
+    let ecdh = ring::agreement::agree_ephemeral(private, &peer, |k| k.to_vec()).map_err(|_| crate::i18n::tr("Could not do ECDH with the device public key"))?;
     let mut salt = [0u8; 16];
     ring::rand::SecureRandom::fill(&rng, &mut salt).map_err(|e| e.to_string())?;
     encrypt_with(&ecdh, &ua_public, &as_public, &auth, &salt, plaintext)
@@ -157,7 +157,7 @@ pub enum Sent {
 /// 알림 하나를 보냅니다(내용은 JSON 글). 푸시 서비스는 201(받음)을 돌려줍니다.
 pub fn send(sub: &PushSub, vapid: &[u8], payload: &str) -> Sent {
     let Some(url) = endpoint_url(&sub.endpoint) else {
-        return Sent::Failed("푸시 서비스 주소가 아닙니다".into());
+        return Sent::Failed(crate::i18n::tr("Not a push service address"));
     };
     let body = match encrypt(sub, payload.as_bytes()) {
         Ok(b) => b,
@@ -168,14 +168,14 @@ pub fn send(sub: &PushSub, vapid: &[u8], payload: &str) -> Sent {
     let (token, public) = match (jwt(vapid, &origin, exp), vapid_public(vapid)) {
         (Ok(t), Some(k)) => (t, k),
         (Err(e), _) => return Sent::Failed(e),
-        _ => return Sent::Failed("VAPID 키를 읽지 못했습니다".into()),
+        _ => return Sent::Failed(crate::i18n::tr("Could not read the VAPID key")),
     };
     static CLIENT: std::sync::OnceLock<Option<reqwest::blocking::Client>> = std::sync::OnceLock::new();
     // 리디렉션은 따라가지 않습니다(검사하지 않은 주소로 가지 않게).
     let Some(client) =
         CLIENT.get_or_init(|| reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(15)).redirect(reqwest::redirect::Policy::none()).build().ok())
     else {
-        return Sent::Failed("HTTPS 클라이언트를 만들지 못했습니다".into());
+        return Sent::Failed(crate::i18n::tr("Could not make the HTTPS client"));
     };
     let reply = client
         .post(url)

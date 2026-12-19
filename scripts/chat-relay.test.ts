@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 const source = (await readFile(new URL("../defaults/mods/chat/relay.js", import.meta.url), "utf8"))
   .replace(/^import [\s\S]*?;\n/gm, "").replace(/^export /gm, "");
 
-const NAMES = ["hc", "home", "appHome", "appExecutable", "programPath", "connectProcess", "writeProcess", "readProcess", "stopProcess", "shared", "setShared", "window"];
+const NAMES = ["hc", "home", "appHome", "appExecutable", "programPath", "connectProcess", "writeProcess", "readProcess", "stopProcess", "shared", "setShared", "window", "settings"];
 
 function relay(given: Record<string, unknown>) {
   const stub = (name: string) => () => { throw new Error(`${name} is not in this test`); };
@@ -19,7 +19,7 @@ const cx = { sleep: async () => {} };
 test("the socket path is measured in UTF-8 bytes and moves somewhere shorter when too long", () => {
   const r = relay({});
   expect(r.utf8Bytes("abc")).toBe(3);
-  expect(r.utf8Bytes("한웅")).toBe(6);
+  expect(r.utf8Bytes("가나")).toBe(6);
   expect(r.utf8Bytes("😀")).toBe(4);
   expect(r.socketPath("claude-abcdef", false, "/Users/me/.config/herdr-app", "/Users/me")).toBe("/Users/me/.config/herdr-app/data/chat/claude-abcdef.sock");
   // JS 글자 수로는 100 이 안 돼도 한글 사용자 이름은 바이트로 넘습니다.
@@ -70,8 +70,11 @@ test("launching passes a token to the relay and returns it with the socket", asy
     appExecutable: () => "/Applications/Herdr.app/Contents/MacOS/herdr-app",
     programPath: () => "/usr/bin:/bin",
     hc: async (args: string[]) => { argv = args; return { code: 0, stdout: "{}", stderr: "" }; },
+    settings: () => ({ language: "ko" }),
   });
   const got = await r.launch("claude", ["claude", "-p"], "/work");
+  // HERDR 한국어 판: 화면 언어를 중계에 넘깁니다(중계 · 훅의 글을 그 언어로 씀).
+  expect(argv.slice(argv.indexOf("--lang"), argv.indexOf("--lang") + 2)).toEqual(["--lang", "ko"]);
   expect(got.sock).toBe(`/Users/me/.config/herdr-app/data/chat/${got.name}.sock`);
   expect(got.token).toMatch(/^[0-9a-f]{32}$/);
   const at = argv.indexOf("--token");

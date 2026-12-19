@@ -1,5 +1,9 @@
 # Contributing
 
+> **한국어 판(비공식):** 이 레포는 본가(herdrdev/herdr-app)와 관계없는 비공식 한국어 판입니다.
+> 한국어 판의 번역 · 기능은 이 레포에 이슈 · PR 을 올리고, 본가에 관한 것은 본가에 올립니다.
+> 아래는 본가의 기여 안내입니다.
+
 Herdr is built to be changed by your agent. If what you want can be done with a mod or a layout, build it, there is no need to wait for us.
 
 Issues that ask for a custom mod, or for a feature a mod can already do, get closed.
@@ -16,7 +20,7 @@ Show what you built in [Discord](https://discord.gg/PsgRfzmUDg) or share it as a
 
 Discuss bigger changes in an issue first. Keep PRs small and focused.
 
-See [build from source](README.en.md#build-from-source) for setup. Run `just build` and `just check` (or `cargo test --locked`). On Linux, test UI changes with `scripts/sandbox up`, `scripts/sandbox shot` and `scripts/sandbox down`; it uses its own app home, core and display. Don't test against someone else's running app or core.
+See [build from source](README.upstream.md#build-from-source) for setup. Run `just build` and `just check` (or `cargo test --locked`). On Linux, test UI changes with `scripts/sandbox up`, `scripts/sandbox shot` and `scripts/sandbox down`; it uses its own app home, core and display. Don't test against someone else's running app or core.
 
 Keep OS-specific code only where the OS really differs. Keep small quirks near their use; put larger differences behind one small module per concern. Test Windows and macOS changes on those systems.
 

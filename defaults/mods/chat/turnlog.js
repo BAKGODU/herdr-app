@@ -34,12 +34,12 @@ export const AXES = [
   { id: "reason", name: "Reasoning", ko: "추론 · 판단", metrics: ["iq"] },
 ];
 export const METRICS = { tb: "Terminal-Bench 4.1", fc: "FrontierCode", mmmu: "MMMU-Pro", vials: "VIALS", mka: "MKA", iq: "Intelligence index" };
-// 등급입니다. 모델의 등급은 strengths.js 의 STRENGTHS 에서 계열로 찾습니다(새 판도 같은 계열이면 같은 등급).
+// 등급입니다. 모델의 등급은 strengths.js 의 STRENGTHS(표를 덮는 파일 strengths.json 포함)에서 계열로 찾습니다(새 판도 같은 계열이면 같은 등급).
 export const TIERS = [
-  { id: "heavy", ko: "최상위" },
-  { id: "medium", ko: "표준" },
-  { id: "light", ko: "경량" },
-  { id: "lightest", ko: "초경량" },
+  { id: "heavy", name: "Top tier", ko: "최상위" },
+  { id: "medium", name: "Standard tier", ko: "표준" },
+  { id: "light", name: "Light tier", ko: "경량" },
+  { id: "lightest", name: "Mini tier", ko: "초경량" },
 ];
 // 턴이 끝난 상태입니다. 안정성에는 ok(되감지 않은 것)만 성공으로 세고, stopped(사용자가 멈춤)는 빼고, 나머지는 실패로 셉니다.
 // limit: 토큰 · 턴 · 사용량 한도, refused: 모델이 거절, error: 요청 · 턴 오류, exited: 프로세스가 끝남.
@@ -238,8 +238,15 @@ export function newer(a, b) {
 }
 
 // STRENGTHS 의 모델 이름(fable · gpt-6.2-sol · gemini-4-neon)을 계열로 바꿔 등급을 찾습니다.
-const TIER_BY_KO = Object.fromEntries(TIERS.map(t => [t.ko, t.id]));
-const TIER_BY_FAMILY = new Map(STRENGTHS.map(x => [`${x.kind}:${familyOf(x.kind === "claude" ? `claude-${x.model}-0` : x.model).family}`, TIER_BY_KO[x.tier]]));
+const TIER_BY_NAME = Object.fromEntries(TIERS.map(t => [t.name, t.id]));
+// HERDR 한국어 판: Claude 는 별칭(opus)이나 정확한 id(claude-opus-5-6)를 받습니다(표를 덮는 파일에는 id 로 적을 수 있음).
+const familyKey = x => `${x.kind}:${familyOf(x.kind === "claude" && !/^claude-/.test(x.model) ? `claude-${x.model}-0` : x.model).family}`;
+let TIER_BY_FAMILY = new Map();
+// HERDR 한국어 판: 계열 → 등급을 STRENGTHS 로 다시 만듭니다. 표를 덮는 파일(strengths.js 의 overrideTables)을 읽은 뒤 roster.js 가 부릅니다.
+export function rebuildTiers() {
+  TIER_BY_FAMILY = new Map(STRENGTHS.filter(x => TIER_BY_NAME[x.tier]).map(x => [familyKey(x), TIER_BY_NAME[x.tier]]));
+}
+rebuildTiers();
 export const tierOf = (kind, id) => TIER_BY_FAMILY.get(`${kind}:${familyOf(id).family}`) ?? null;
 
 // 모델 id 끝의 날짜(-20261201) · 문맥 표시([1m])를 떼어 가격표 · 공개 수치와 같은 id 로 맞춥니다.
@@ -441,10 +448,12 @@ export function summarize(records, delegations = [], now = Date.now(), resets = 
   };
   const counting = turns.filter(t => (t.v ?? 0) >= 3 && afterAck(t));
   const firstTurn = counting.reduce((m, t) => Math.min(m, Date.parse(t.at) || m), Infinity);
-  const delegatedTurns = counting.reduce((a, t) => a + (t.signals?.delegated ?? 0), 0);
+  // 모델을 정해 맡긴 것만 셉니다. 모델 없이 띄운 하위 에이전트(inherited)는 등급별 맡김이 아니라 따로 셉니다(이 대화의 모델이 그대로 돎).
+  const named = t => Math.max(0, (t.signals?.delegated ?? 0) - (t.signals?.inherited ?? 0));
+  const delegatedTurns = counting.reduce((a, t) => a + named(t), 0);
   // 하위 에이전트를 model 없이 띄워 대화의 모델을 물려받은 수입니다(이 값을 세기 전 기록은 0 으로 셈).
   const inherited = turns.filter(t => (t.v ?? 0) >= 3).reduce((a, t) => a + (t.signals?.inherited ?? 0), 0);
-  const settledTurns = counting.filter(t => Date.parse(t.at) < now - HOUR).reduce((a, t) => a + (t.signals?.delegated ?? 0), 0);
+  const settledTurns = counting.filter(t => Date.parse(t.at) < now - HOUR).reduce((a, t) => a + named(t), 0);
   const loggedSince = delegations.filter(d => d && inWindow(d) && lineAfterAck(d) && Date.parse(d.at) >= firstTurn - DAY).length;
   const first = [...turns, ...counted].reduce((m, t) => Math.min(m, Date.parse(t.at) || m), Infinity);
   return {

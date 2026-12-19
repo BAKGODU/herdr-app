@@ -1462,8 +1462,12 @@ fn exec_future(command: String, args: Vec<String>, cwd: Option<String>, on: Opti
 }
 
 fn settings_frame_declarations() -> String {
-    format!("{DECLARATIONS}\nexport function unavailableLayoutOptions(): unknown;\n{PHONE_DECLARATIONS}")
+    format!("{DECLARATIONS}\nexport function unavailableLayoutOptions(): unknown;\n{LANGUAGE_DECLARATIONS}\n{PHONE_DECLARATIONS}")
 }
+
+/// HERDR 한국어 판: 설정의 언어 목록입니다(src/i18n.rs 의 languages, defaults/i18n 의 파일마다 하나).
+pub(crate) const LANGUAGE_DECLARATIONS: &str = "/** The interface languages: English first, then one per defaults/i18n/<code>.json (name in its own language). */
+export function languages(): { code: string; name: string }[];";
 
 /// HERDR 한국어 판: 폰에서 보기(src/phone.rs)는 설정 화면만 켜고 끄고 짝을 맺습니다.
 pub(crate) const PHONE_DECLARATIONS: &str = "export type PhoneStatus = { enabled: boolean; running: boolean; port: number; error: string | null; \
@@ -1961,6 +1965,10 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
     };
     if settings_frame {
         phone(module.function("unavailableLayoutOptions", reader(reads, "unavailableLayoutOptions", |s| &s.unavailable_layout_options)))
+            .function("languages", |_| {
+                let list: Vec<Value> = crate::i18n::languages().iter().map(|(code, name)| serde_json::json!({ "code": code, "name": name })).collect();
+                Ok(to_host(&Value::Array(list)))
+            })
             .declarations(settings_frame_declarations())
     } else if phone_mod {
         phone(module).declarations(format!("{DECLARATIONS}\n{PHONE_DECLARATIONS}"))

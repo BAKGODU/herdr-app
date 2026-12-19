@@ -8,14 +8,33 @@
 //! English is the default and the fallback: a string with no entry is drawn as
 //! written. Set `HERDR_I18N_DUMP=<file>` to append every string that has no
 //! entry in the chosen language to that file (one JSON string per line).
+//!
+//! HERDR 한국어 판: 언어는 defaults/i18n 의 파일마다 하나입니다(build.rs 가 앱에 넣음). 파일 이름이 settings.json 의 코드이고,
+//! 파일 안 "name" 이 그 언어로 쓴 이름입니다. 파일을 더하면 설정의 언어 목록에 나오고, 점검은 scripts/i18n/check.py --lang <코드> 입니다.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock, RwLock};
 
-/// The languages the settings offer: (code in settings.json, name in its own language).
-pub const LANGUAGES: &[(&str, &str)] = &[("en", "English"), ("ko", "한국어")];
+// 앱에 넣은 언어 표입니다: (파일 이름 `<코드>.json`, 내용).
+include!(concat!(env!("OUT_DIR"), "/language_tables.rs"));
 
-const KO: &str = include_str!("../defaults/i18n/ko.json");
+/// 설정이 보이는 언어입니다: (settings.json 의 코드, 그 언어로 쓴 이름). 영어(기본)가 먼저이고, 나머지는 언어 표 파일마다 하나입니다.
+pub fn languages() -> &'static [(String, String)] {
+    static LIST: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    LIST.get_or_init(|| {
+        let mut list = vec![("en".to_owned(), "English".to_owned())];
+        for (code, bytes) in table_files() {
+            if code == "en" {
+                continue;
+            }
+            // 깨진 표는 목록에 넣지 않습니다(table_for 도 그 언어를 빼서 영어로 보임).
+            let Ok(v) = serde_json::from_slice::<serde_json::Value>(bytes) else { continue };
+            let name = v["name"].as_str().map(str::to_owned).unwrap_or_else(|| code.to_owned());
+            list.push((code.to_owned(), name));
+        }
+        list
+    })
+}
 
 static CURRENT: RwLock<String> = RwLock::new(String::new());
 
@@ -66,7 +85,12 @@ struct Table {
 }
 
 fn load(json: &str) -> Table {
-    let v: serde_json::Value = serde_json::from_str(json).expect("defaults/i18n table is valid JSON");
+    parse(json).expect("defaults/i18n table is valid JSON")
+}
+
+/// HERDR 한국어 판: 언어 표 하나를 읽습니다. 깨진 JSON 이면 None 이라, 그 언어만 빠지고 앱은 영어로 계속 돕니다.
+fn parse(json: &str) -> Option<Table> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
     let strings = |key: &str| -> Vec<(String, String)> {
         v.get(key)
             .and_then(|m| m.as_object())
@@ -85,20 +109,34 @@ fn load(json: &str) -> Table {
     // The most specific first: more literal text wins.
     patterns.sort_by_key(|p| std::cmp::Reverse(p.parts.iter().map(String::len).sum::<usize>()));
     let pieces = strings("pieces").into_iter().collect();
-    Table { exact, folded, pieces, patterns }
+    Some(Table { exact, folded, pieces, patterns })
+}
+
+/// HERDR 한국어 판: 앱에 넣은 언어 표 가운데 `<코드>.json` 인 것입니다(하위 폴더 · .DS_Store 같은 다른 파일은 뺌).
+fn table_files() -> impl Iterator<Item = (&'static str, &'static [u8])> {
+    LANGUAGE_TABLES.iter().filter_map(|(file, bytes)| Some((file.strip_suffix(".json").filter(|c| !c.contains('/') && !c.is_empty())?, *bytes)))
 }
 
 fn table_for(code: &str) -> Option<&'static Table> {
-    static KO_TABLE: OnceLock<Table> = OnceLock::new();
-    match code {
-        "ko" => Some(KO_TABLE.get_or_init(|| load(KO))),
-        _ => None,
-    }
+    static TABLES: OnceLock<HashMap<String, Table>> = OnceLock::new();
+    TABLES
+        .get_or_init(|| {
+            table_files()
+                .filter_map(|(code, bytes)| {
+                    let table = std::str::from_utf8(bytes).ok().and_then(parse);
+                    if table.is_none() {
+                        tracing::warn!("defaults/i18n/{code}.json is not a valid language table; that language falls back to English");
+                    }
+                    Some((code.to_owned(), table?))
+                })
+                .collect()
+        })
+        .get(code)
 }
 
 /// A language code the app knows, else English.
 pub fn normalize(code: &str) -> &'static str {
-    LANGUAGES.iter().map(|(c, _)| *c).find(|c| c.eq_ignore_ascii_case(code)).unwrap_or("en")
+    languages().iter().map(|(c, _)| c.as_str()).find(|c| c.eq_ignore_ascii_case(code)).unwrap_or("en")
 }
 
 pub fn set_language(code: &str) {
@@ -108,6 +146,23 @@ pub fn set_language(code: &str) {
 pub fn language() -> String {
     let c = CURRENT.read().unwrap();
     if c.is_empty() { "en".into() } else { c.clone() }
+}
+
+/// HERDR 한국어 판: Rust 가 만드는 글(브라우저로 보기 · 대화 중계의 안내 · 오류)을 지금 화면 언어로 옮깁니다. 사전에 없으면 원문(영어)입니다.
+/// 점검 스크립트(scripts/i18n/extract.py)가 `tr("…")` · `trf("…", …)` 의 글을 뽑아 사전과 대조합니다.
+pub fn tr(text: &str) -> String {
+    translate(text).unwrap_or_else(|| text.to_owned())
+}
+
+/// HERDR 한국어 판: 틀(`"… {} …"`)을 옮긴 뒤 `{}` 자리를 앞에서부터 args 로 채웁니다. 번역문에서도 `{}` 순서는 원문과 같습니다.
+pub fn trf(template: &str, args: &[&dyn std::fmt::Display]) -> String {
+    let mut out = tr(template);
+    for a in args {
+        if let Some(at) = out.find("{}") {
+            out.replace_range(at..at + 2, &a.to_string());
+        }
+    }
+    out
 }
 
 /// Puts the translator where mods' text goes through it.
@@ -243,6 +298,17 @@ mod tests {
     #[test]
     fn other_languages_fall_back_to_english() {
         assert_eq!(normalize("fr"), "en");
+    }
+
+    /// HERDR 한국어 판: 언어 목록은 영어와 defaults/i18n 의 파일들이고, 이름은 파일 안 "name" 입니다.
+    #[test]
+    fn languages_come_from_the_table_files() {
+        let list = languages();
+        assert_eq!(list[0], ("en".to_owned(), "English".to_owned()));
+        assert!(list.iter().any(|(c, n)| c == "ko" && n == "한국어"), "{list:?}");
+        assert_eq!(list.len(), 1 + table_files().filter(|(c, _)| *c != "en").count());
+        // 깨진 표는 None 이라 그 언어만 빠집니다(앱이 멈추지 않음).
+        assert!(parse("{ not json").is_none());
     }
 
     #[test]

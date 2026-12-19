@@ -4,7 +4,7 @@
 // 같은 클래스가 왼쪽 메뉴의 사용량 칸(props {panel: "usage"})도 그립니다. 사용량 칸이 따로 있는 레이아웃은 목록에 {usage: false} 를 줍니다.
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Popup, InputState, Input } from "gpui-base";
-import { spaces, run, openOverlay, layout, home, focused, panes, setShared, shared, settings } from "herdr";
+import { spaces, run, openOverlay, layout, home, focused, panes, setShared, shared, settings, readTextFile, appHome } from "herdr";
 import { when, raw } from "./common.js";
 import { saved, markMoving } from "./relay.js";
 import { coreReady } from "./roster.js";
@@ -14,6 +14,8 @@ import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHer
 // 목록은 30초, 상태(점)는 4초마다 다시 읽습니다. 패널이 보일 때만 읽습니다.
 const LIST_MS = 30000;
 const STATUS_MS = 4000;
+// HERDR 한국어 판: 브라우저로 보기의 목록 요청을 마지막으로 처리한 번호입니다(창마다 목록이 있어 한 곳만 처리).
+const LIST_SEQ = "chat.remote-list-seq";
 // 계정 · 사용량은 처음, ↻, 그리고 패널이 보이는 동안 5분마다 읽습니다.
 const ACCOUNT_MS = 300000;
 // 목록 · 사용량 칸이 같이 보일 때 계정을 두 번 읽지 않게, 읽은 값을 여기 둡니다: { at, accounts, usage }.
@@ -68,6 +70,38 @@ export class SessionPanel {
         await cx.sleep(STATUS_MS);
       }
     });
+    // HERDR 한국어 판: 브라우저로 보기의 대화 목록 동작(이름 바꾸기 · 보관 · 보관 풀기 · 지우기)을 이 목록이 처리합니다.
+    if (this.kind === "sessions") {
+      cx.spawn(async cx => {
+        for (;;) {
+          await this.applyListRequests(cx).catch(() => {});
+          await cx.sleep(1500);
+        }
+      });
+    }
+  }
+
+  // HERDR 한국어 판: src/phone.rs 가 <앱 폴더>/data/phone/remote.json 에 쌓은 목록 요청({ seq, at, list: { action, kind, id, name, folder } })입니다.
+  // 창이 여럿이면 목록도 여럿이라, 공유 값 chat.remote-list-seq 로 한 곳만 처리합니다. 메뉴와 같은 함수를 쓰고, 지우기도 메뉴처럼 열린 대화는 지우지 않습니다.
+  async applyListRequests(cx) {
+    if (!this.claude && !this.codex) return;
+    const text = await readTextFile(`${appHome()}/data/phone/remote.json`).catch(() => null);
+    if (!text || text === this.listRemoteText) return;
+    this.listRemoteText = text;
+    let all;
+    try { all = JSON.parse(text)?.requests ?? []; } catch { return; }
+    const fresh = all.filter(r => r?.list && Date.now() - (r.at ?? 0) <= 60000).sort((a, b) => a.seq - b.seq);
+    for (const r of fresh) {
+      const l = r.list;
+      if ((shared(LIST_SEQ) ?? 0) >= r.seq || (l.folder && l.folder !== this.folder)) continue;
+      const item = l.kind === "claude" ? this.claude?.list.find(x => x.id === l.id) : this.codex?.threads.find(x => x.id === l.id);
+      if (!item) continue;
+      setShared(LIST_SEQ, r.seq);
+      const key = `${item.kind}:${item.id}`;
+      if (l.action === "rename" && typeof l.name === "string" && l.name.trim()) this.applyRename(item, key, item.title, l.name.trim(), cx);
+      else if (l.action === "archive" || l.action === "unarchive") this.archive(item, l.action === "archive", cx);
+      else if (l.action === "delete") { this.confirmDelete = key; this.remove(item, key, cx); }
+    }
   }
 
   // 사용량 칸은 목록을 읽지 않고 계정 · 사용량만 읽습니다. 목록 쪽이 더 새로 읽었으면(계정 바꾸기 등) 그 값으로 바꿉니다.
@@ -296,9 +330,12 @@ export class SessionPanel {
     const r = this.renaming;
     if (!r) return;
     this.renaming = null;
-    const name = r.state.value().trim();
-    if (!name || name === r.title) return cx.notify();
-    const { item, key } = r;
+    this.applyRename(r.item, r.key, r.title, r.state.value().trim(), cx);
+  }
+
+  // 이름 바꾸기입니다(목록의 입력 칸 · 브라우저로 보기).
+  applyRename(item, key, old, name, cx) {
+    if (!name || name === old) return cx.notify();
     this.titles.set(key, name);
     cx.notify();
     cx.spawn(async cx => {

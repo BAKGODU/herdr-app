@@ -4,7 +4,7 @@
 |---|---|
 | 본가 | `herdrdev/herdr-app` 의 `master` |
 | 갈라진 커밋 | `3b155aa`(2026-12-12, macos-x86_64 패키지) |
-| 한국어 판 브랜치 | `ko`(gitlab · repo26 두 원격) |
+| 한국어 판 브랜치 | `ko` |
 | 커밋 기록 | [history.md](history.md) |
 | 참고한 다른 앱 | [Orca 비교](../orca/README.md) |
 | 구성도 | [architecture.png](architecture.png)(`gen_arch.py` 로 다시 뽑음) |

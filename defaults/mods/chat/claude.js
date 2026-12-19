@@ -2,11 +2,12 @@
 // claude -p --input-format stream-json --output-format stream-json 이 주고받는 줄 형식을 따릅니다.
 // 승인은 --permission-prompt-tool stdio 로 control_request(can_use_tool)가 와서 대화 탭이 답합니다.
 // claude 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
-import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, home, listDir, readLines, readTextFile } from "herdr";
+import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, home, listDir, readLines, readTextFile, settings } from "herdr";
 import { fence, relative, firstLine, diff, language, limitResetFromText, looksLimited, TITLE_LINES } from "./common.js";
 import { launch, connect, end, moving, relayError, helloLine, chatHooks } from "./relay.js";
 import { hcGuide } from "./roster.js";
 import { splitEnv, withAccount, activeAccount } from "./accounts.js";
+import { koReason } from "./reasons.js";
 
 // 권한 모드입니다. 이름 · 설명은 VS Code 확장의 모드 메뉴를 따릅니다. default 는 CLI 에 넘기지 않습니다(claude 의 기본값).
 // bypassPermissions 는 --dangerously-skip-permissions 로 띄운 세션에서만 바꿀 수 있어 넣지 않습니다.
@@ -129,6 +130,8 @@ export class Claude {
       this.pid = null;
       throw relayError("the chat relay did not answer");
     }
+    // HERDR 한국어 판: 중계가 알아듣는 터미널 명령(caps: allow · answer · lang)을 저장해 둡니다(chat.relays). 옛 중계는 없어서, 브라우저로 보기가 그 대화의 허용 · 답을 막고 안내합니다.
+    this.relay = { ...relay, caps: Array.isArray(hello.caps) ? hello.caps : [] };
     // 이어 연 claude 는 첫 질문 전까지 세션 id 를 알리지 않아, 중계가 모를 때는 저장해 둔 id 를 씁니다.
     if (again && relay.session) this.session = relay.session;
     this.host(hello);
@@ -284,7 +287,9 @@ export class Claude {
         // HERDR 한국어 판: 중계 터미널(폰 · hc send 의 /허용 · /거부)이 이 승인에 답했습니다. 카드를 답한 상태로 닫습니다.
         const t = this.asked?.get(String(h.id));
         this.asked?.delete(String(h.id));
-        if (t) this.ui.answeredElsewhere?.(t, Boolean(h.allow));
+        // 질문 양식은 받은 답(answers, 넘겼으면 null)으로 닫습니다(브라우저로 보기 · hc send 의 /답).
+        if (t?.form) this.ui.formAnsweredElsewhere?.(t, h.answers ?? null);
+        else if (t) this.ui.answeredElsewhere?.(t, Boolean(h.allow));
         return;
       }
     }
@@ -317,6 +322,18 @@ export class Claude {
     const pictures = images.map(i => ({ type: "image", source: { type: "base64", media_type: i.mediaType, data: i.data } }));
     const content = pictures.length ? [...pictures, ...(text ? [{ type: "text", text }] : [])] : text;
     this.write({ type: "user", message: { role: "user", content } });
+  }
+
+  // HERDR 한국어 판: 대화 목록에서 이름을 바꾸면 도는 claude 에도 /rename 으로 알립니다.
+  // 기록 파일에만 쓰면 claude 가 들고 있는 옛 이름을 턴마다 다시 써서(세션 머리 정보 custom-title) 이름이 되돌아갑니다.
+  // 일하는 중이면 턴이 끝난 뒤 보냅니다. /rename 은 모델을 부르지 않고, 그 합성 답 · 결과는 대화와 턴 기록에 넣지 않습니다.
+  renameLive(name) {
+    const clean = String(name ?? "").replace(/\s+/g, " ").trim();
+    if (this.pid === null || !clean) return;
+    if (this.turning) { this.pendingRename = clean; return; }
+    this.pendingRename = null;
+    this.silentRename = true;
+    this.write({ type: "user", message: { role: "user", content: `/rename ${clean}` } });
   }
 
   // 쉬고 있을 때 보낸 중단은 다음 턴을 끊으므로, 응답 중일 때만 보냅니다.
@@ -405,6 +422,8 @@ export class Claude {
         return;
       case "stream_event": return this.stream(m.event ?? {});
       case "assistant":
+        // HERDR 한국어 판: 이름 바꾸기(/rename)의 합성 답("Session renamed to: …")은 대화에 넣지 않습니다.
+        if (this.silentRename && m.message?.model === "<synthetic>") return;
         // HERDR 한국어 판: API 오류 · 한도 · 로그인 만료 · 거절 때 Claude Code 가 만든 답은 모델이 <synthetic> 이라 모델로 쓰지 않습니다
         // (그 턴의 실패가 고른 모델의 기록에서 빠져 정상 비율이 부풀지 않게).
         if (m.message?.model && !m.message.model.startsWith("<")) {
@@ -414,7 +433,10 @@ export class Claude {
         }
         return this.assistant(m.message ?? {}, m.uuid);
       case "user": return this.results(m.message ?? {}, m.tool_use_result);
-      case "result": return this.finish(m);
+      case "result":
+        // 이름 바꾸기의 결과는 턴이 아니라 턴 기록 · 화면에 넣지 않습니다.
+        if (this.silentRename) { this.silentRename = false; return; }
+        return this.finish(m);
       // HERDR 한국어 판: 한도 상태입니다. 막혔으면(rejected) 초기화 시각(초)을 기억했다가 실패한 턴 끝에 화면에 알립니다.
       case "rate_limit_event": {
         const info = m.rate_limit_info ?? {};
@@ -519,6 +541,8 @@ export class Claude {
       end: stopped ? "stopped" : limited ? "limit" : failed ? "error" : "ok" });
     this.ui.relayed(this.saved());
     this.contextLater();
+    // 일하는 중에 바꾼 이름은 턴이 끝난 지금 보냅니다.
+    if (this.pendingRename) this.renameLive(this.pendingRename);
   }
 
   control(m) {
@@ -531,6 +555,8 @@ export class Claude {
     if (r.input) this.describe(t, r.input);
     // 질문 도구(AskUserQuestion)는 고른 답을 updatedInput 의 answers(질문 글 → 고른 이름, 여럿이면 쉼표로 이음)로 돌려줍니다.
     if (r.tool_name === "AskUserQuestion") {
+      // 중계 터미널(브라우저로 보기 · /답)에서 답하면(answered) 이 양식을 찾아 닫습니다.
+      (this.asked ??= new Map()).set(String(m.request_id), t);
       this.ui.question(t, r.input?.questions ?? [], answers => {
         if (!answers) this.reply(m.request_id, { behavior: "deny", message: "The user declined to answer the questions." });
         else this.reply(m.request_id, { behavior: "allow", updatedInput: { ...(r.input ?? {}), answers } });
@@ -545,7 +571,9 @@ export class Claude {
     // HERDR 한국어 판: 거부하며 쓴 말(reason)은 거부 응답에 넣어 모델이 바로 읽습니다. 넣었으면 true 를 돌려줍니다.
     // 중계 터미널에서 답하면(answered) 이 카드를 찾아 닫습니다.
     (this.asked ??= new Map()).set(String(m.request_id), t);
-    this.ui.ask(t, choices, r.decision_reason ?? r.description ?? "", label, (choice, reason) => {
+    // HERDR 한국어 판: 화면이 한국어면 Claude Code 의 이유 글을 한국어로 바꿔 보입니다(아는 문장만, 모르면 원문).
+    const why = r.decision_reason ?? r.description ?? "";
+    this.ui.ask(t, choices, settings()?.language === "ko" ? koReason(why) : why, label, (choice, reason) => {
       if (choice === "deny") {
         this.reply(m.request_id, { behavior: "deny", message: reason ? `The user declined this tool use and said: ${reason}` : "The user declined this tool use." });
         return Boolean(reason);
@@ -766,7 +794,14 @@ export class Claude {
     for (const line of read) {
       let o;
       try { o = JSON.parse(line); } catch { continue; }
-      if (o.isSidechain || o.isMeta || (o.type !== "user" && o.type !== "assistant")) continue;
+      if (o.isSidechain || o.isMeta) continue;
+      // HERDR 한국어 판: 일하는 중에 보낸 글(대기열 · 폰 · hc send)은 user 줄이 아니라 queued_command 첨부로 남습니다. 사용자 글로 보입니다.
+      if (o.type === "attachment" && o.attachment?.type === "queued_command") {
+        if (typed(o.attachment.prompt ?? "")) this.ui.add({ kind: "user", text: o.attachment.prompt });
+        last = null;
+        continue;
+      }
+      if (o.type !== "user" && o.type !== "assistant") continue;
       const c = o.message?.content;
       if (o.type === "user") {
         if (typeof c === "string") {

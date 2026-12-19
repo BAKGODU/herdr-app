@@ -17,6 +17,7 @@
 | `scripts/i18n/ko.ignore.txt` | 번역하지 않는 글자 |
 | `scripts/i18n/ko.samples.txt` | 조각을 이어 만드는 글자의 화면 예시 |
 | `scripts/i18n/ko.mods.txt` | 따로 설치하는 모드(Power Tools)의 화면 글자 목록 |
+| `defaults/mods/chat/reasons.js` | 승인 카드의 이유 글을 한국어로 바꿈 |
 | `assets/icons/Herdr-ko.icns` | 색을 반전한 앱 아이콘 |
 | `scripts/i18n/invert-icon.swift` | 아이콘 색 반전 도구 |
 
@@ -44,7 +45,7 @@
   - `src/macos.rs` 의 `tr(...)`
   - `src/window.rs` 의 `render_update_pill` 과 `apply_look`(언어가 바뀌면 메뉴 막대를 다시 만듦)
 - `README.md` 는 한국어 판 소개와 본가 사용법 번역이라 본가 README 로 덮지 않습니다.
-  - 본가 README 의 변경은 `README.en.md` 에 옮기고, `README.md` 의 번역 절도 맞춥니다.
+  - 본가 README 의 변경은 `README.upstream.md` 에 옮기고, 한국어 판 소개(`README.md` 영어 · `README.ko.md` 한국어)의 해당 절도 맞춥니다.
 
 <br>
 
@@ -216,9 +217,77 @@
 | hc · git 이 돌려준 오류 원문 | 바깥 프로그램의 글자 |
 | 새로운 기능의 릴리스 노트 본문 | 버전마다 바뀌는 `CHANGELOG.md` |
 | 명령 팔레트 검색 | 영어 제목 · 검색 낱말로만 찾음 |
+| 승인 카드의 모르는 이유 글 | `reasons.js` 에 없는 Claude Code 문장 |
 
 - Rust 가 직접 그리는 글자는 사전을 따로 거쳐야 번역됩니다.
   - 메뉴 막대(`src/macos.rs`)는 `tr`, 업데이트 알약(`src/window.rs` 의 `render_update_pill`)은 `crate::i18n::translate` 로 거칩니다.
   - 그 밖에 Rust 가 `.child(…)` 로 그리는 글자는 `herdr_shell::translate_text` 로 감쌉니다.
     - 감싸지 않은 곳은 `check.py` 가 잡습니다.
   - Rust 가 띄우는 알림 · 확인 창은 토스트 모드를 거쳐 그려지므로 사전만 있으면 됩니다.
+- 승인 카드의 이유 글은 `defaults/mods/chat/reasons.js` 가 아는 문장만 한국어로 바꿉니다.
+  - 한 문장이라도 모르면 반만 번역하지 않고 원문을 그대로 보입니다.
+  - Claude Code 가 문구를 바꾸면 `SENTENCES` 에 새 꼴을 추가하고 `scripts/chat-reasons.test.ts` 에 예시를 둡니다.
+
+<br>
+<br>
+
+## 5. 번역이 닿는 곳
+
+한국어 판이 더한 코드도 글은 영어 원문으로 쓰고, 화면 언어에 맞춰 같은 사전으로 옮깁니다.
+
+| 자리 | 옮기는 방법 | 코드 |
+|---|---|---|
+| 앱 화면(모드) | 그리는 글을 앱이 저절로 옮김 | `defaults` |
+| Rust 가 그리는 글 | `translate_text` · `tr` | `src` |
+| 브라우저로 보기 화면 | 앱이 화면을 줄 때 `TR` 에 넣음 | `src/phone/page.html` |
+| 대화 중계 · 훅 | `tr` · `trf`, 언어는 `--lang` | `src/chat_host.rs` |
+| 에이전트 안내 · 순위 파일 | `translate` 로 감싼 `L` | `defaults/mods/chat` |
+
+- **브라우저로 보기 화면**
+  - 스크립트의 글은 `T("원문", 값…)` 으로 감싸고, HTML 의 글 · `placeholder` · `title` · `aria-label` 은 원문을 그대로 둡니다.
+  - 앱(`src/phone.rs` 의 `page_for`)이 화면을 줄 때 그 글들을 지금 화면 언어로 옮겨 넣습니다.
+- **대화 중계 · 훅**
+  - 대화 탭이 중계를 띄울 때 `--lang <코드>` 를 넘기고, 중계는 에이전트에게 `HERDR_LANG` 으로 넘겨 훅도 같은 언어로 씁니다.
+  - 윈도우의 중계 프로그램(`herdr-chat-host.exe`)도 같은 사전을 품습니다.
+- **에이전트 안내**
+  - 대화 탭이 에이전트에게 주는 안내 · 순위 파일 · 이어 하기 글이 화면 언어를 따릅니다.
+  - 맡긴 결과 기록(`delegations.log`)은 한국어 · 영어 낱말을 모두 읽습니다(받아들임 · accepted 등).
+- **틀**
+  - `{}` 자리가 든 글은 사전의 `patterns` 에 넣고, 번역문의 `{}` 순서는 원문과 같게 둡니다.
+- **점검**
+  - `check.py` 가 위 다섯 자리의 글을 모두 뽑아 사전과 대조합니다.
+
+<br>
+<br>
+
+## 6. 다른 언어 더하기
+
+- **언어 파일 하나를 추가하면 그 언어가 설정 › 화면 › 모양 › 언어에 나옵니다.**
+  - `build.rs` 가 `defaults/i18n/` 의 파일을 모두 앱에 넣으므로 Rust 코드는 고치지 않습니다.
+  - 파일 이름이 `settings.json` 의 `"language"` 값이 됩니다(`ja.json` 이면 `"ja"`).
+  - 파일 안 `"name"` 이 목록에 보이는 이름입니다.
+
+<br>
+
+**순서**
+
+| # | 하는 일 | 파일 · 명령 |
+|---|---|---|
+| 1 | 빈 언어 파일을 만듦 | `defaults/i18n/<코드>.json` |
+| 2 | 빠진 글자 목록을 뽑음 | `check.py --lang <코드>` |
+| 3 | `exact` · `patterns` 에 번역을 채움 | `defaults/i18n/<코드>.json` |
+| 4 | 빌드해 설정에서 언어를 고름 | `cargo build --release` |
+
+- 빈 언어 파일은 아래 꼴로 시작합니다.
+
+  ```json
+  { "name": "日本語", "exact": {}, "pieces": {}, "patterns": {} }
+  ```
+
+- 점검은 레포 최상위에서 `python3 -I scripts/i18n/check.py --lang <코드>` 로 돌립니다.
+  - 그 언어의 `scripts/i18n/<코드>.ignore.txt` · `<코드>.samples.txt` 가 없으면 한국어 것을 같이 씁니다.
+  - 번역됐는지는 그 언어의 글자(가나 · 한자 · 키릴 문자)가 들어 있는지로 봅니다.
+  - 라틴 문자 언어는 원문과 다른지로만 봅니다.
+  - `패널(pane)` 같은 표기 규칙은 한국어에만 걸립니다.
+- 틀(`patterns`)의 `{}` 는 아무 글자, `{#}` 는 숫자에만 맞습니다.
+- 승인 카드의 이유 글 번역(`reasons.js`)은 한국어 전용이라, 다른 언어에서는 원문으로 보입니다.

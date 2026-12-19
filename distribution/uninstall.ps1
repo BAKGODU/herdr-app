@@ -100,8 +100,12 @@ Set-Location -LiteralPath ([IO.Path]::GetTempPath())
 [IO.Directory]::SetCurrentDirectory((Get-Location).ProviderPath)
 $programs = [Environment]::GetFolderPath('Programs')
 $menu = if ($programs) { Join-Path $programs 'Herdr.lnk' }
+# HERDR Korean edition: also remove the "Herdr KO" Start menu shortcut made by install-local.ps1.
+# (English only: this file has no BOM, so Windows PowerShell 5.1 reads it in the system code page.)
+$koMenu = if ($programs) { Join-Path $programs 'Herdr KO.lnk' }
 try {
     Remove-HerdrApp $dir $menu $herdrUninstallKey 'Environment'
+    if ($koMenu -and (Test-Path -LiteralPath $koMenu)) { Remove-Item -LiteralPath $koMenu -Force }
     if (-not $Quiet) {
         Write-Host 'Herdr was uninstalled. herdr-core is still installed so your terminals can keep running. To remove it too, close your terminals and delete %LOCALAPPDATA%\Programs\herdr-core.'
     }

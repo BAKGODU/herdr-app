@@ -1,27 +1,27 @@
-// HERDR 한국어 판: 모델마다 근거가 있는 강점입니다. 대화 탭 에이전트가 맡길 모델을 고를 때 씁니다(roster.js 의 hcGuide).
+// HERDR 한국어 판: 모델마다 근거가 있는 강점입니다. 글은 영어 원문이고 roster.js 가 사전(defaults/i18n/ko.json)으로 옮겨 안내에 넣습니다. 대화 탭 에이전트가 맡길 모델을 고를 때 씁니다(roster.js 의 hcGuide).
 // 근거는 두 가지만 적습니다: 그 회사의 공식 자료(모델 안내 · 가격 · 시스템 카드)와 우리가 같은 일을 시켜 본 실측.
 // 모델 설명 한 줄만으로 강점을 정하지 않습니다. 이 표에 없는 모델은 그 CLI 가 알려 준 설명을 씁니다.
 // 고칠 때는 확인한 날짜와 출처를 같이 적습니다. model 은 각 CLI 의 모델 목록에 나오는 값(roster.js 의 models[].value)입니다.
 
-const ANTHROPIC = "Anthropic 모델 안내(platform.claude.com/docs/en/about-claude/models/overview), Claude API 스킬의 모델 표 2026-11-03 판";
-const OPENAI = "OpenAI 모델 고르기 안내(developers.openai.com/api/docs/guides/model-selection) 2026-12-17 확인, 가격은 가격 페이지(developers.openai.com/api/docs/pricing)의 첫 표";
-const GOOGLE = "Google Cloud 모델 고르기 안내(docs.cloud.google.com/gemini/platform/models/gemini/choosing-a-model) 2026-12-17 확인";
+const ANTHROPIC = "Anthropic model overview (platform.claude.com/docs/en/about-claude/models/overview), model table of the Claude API skill, 2026-11-03 version";
+const OPENAI = "OpenAI model selection guide (developers.openai.com/api/docs/guides/model-selection) checked 2026-12-17; prices from the first table on the pricing page (developers.openai.com/api/docs/pricing)";
+const GOOGLE = "Google Cloud model selection guide (docs.cloud.google.com/gemini/platform/models/gemini/choosing-a-model) checked 2026-12-17";
 
-// 공식 자료에 적힌 강점입니다. tier 는 최상위 · 표준 · 경량 · 초경량 가운데 하나입니다.
+// 공식 자료에 적힌 강점입니다. tier 는 Top tier · Standard tier · Light tier · Mini tier 가운데 하나입니다(turnlog.js 의 TIERS name 과 같은 글자).
 export const STRENGTHS = [
-  { kind: "claude", model: "fable", tier: "최상위", good: "가장 어려운 추론 · 오래 걸리는 에이전트 일", note: "추론 수준은 high 부터, 입력 · 출력 100만 토큰당 $8 · $40", source: ANTHROPIC },
-  { kind: "claude", model: "opus", tier: "표준", good: "기본 모델, 일상 · 복잡한 일 전반", note: "기본 추론 수준 medium, $4 · $20", source: ANTHROPIC },
-  { kind: "claude", model: "sonnet", tier: "경량", good: "일상 코딩 · 에이전트 일을 빠르게, 판단이 더 필요한 하위 작업", note: "에이전트 코딩은 medium 부터, $2 · $10", source: ANTHROPIC },
-  { kind: "claude", model: "haiku", tier: "초경량", good: "빠른 답, 읽기 위주의 하위 작업", note: "$0.10 · $0.50", source: ANTHROPIC },
-  { kind: "codex", model: "gpt-6.3-astra", tier: "최상위", good: "여러 서비스를 넘는 버그 추적, 목업으로 화면 만들기, 가설을 코드로 시험", note: "최대 24시간 이어 가는 추론(persistent), $8 · $40", source: OPENAI },
-  { kind: "codex", model: "gpt-6.2-sol", tier: "표준", good: "코드 쓰고 시험하기, 문서 초안, 여러 단계 작업", note: "대부분은 sol medium 부터 시작하라고 함, $2 · $10", source: OPENAI },
-  { kind: "codex", model: "gpt-6.1-terra", tier: "경량", good: "차트 · 스크린샷 같은 그림 해석, 데스크톱 앱 조작, 짧은 요약, 범위가 좁은 버그", note: "$1 · $5", source: OPENAI },
-  { kind: "codex", model: "gpt-6-luna", tier: "초경량", good: "작은 반복 일, 파일 작은 수정, 필드 뽑기, 분류", note: "$0.10 · $0.50", source: OPENAI },
-  { kind: "gemini", model: "gemini-4-carbon", tier: "최상위", good: "가장 어려운 장기 엔지니어링 · 금융 · 법률 · 과학 연구, 깊이가 속도보다 중요할 때", note: "기본 생각 수준 medium(low · high 도 됨)", source: GOOGLE },
-  { kind: "gemini", model: "gemini-4-neon", tier: "표준", good: "복잡한 코딩 · 분석 추론 · 에이전트 일, 응답이 빨라야 할 때. 복잡한 일은 여기서 시작", note: "기본 생각 수준 high(xhigh 까지), 입력 · 출력 $3 · $15", source: GOOGLE },
-  { kind: "gemini", model: "gemini-4-argon", tier: "표준", good: "깊은 추론을 지역 · 판 유지 조건으로 쓸 때", note: "", source: GOOGLE },
-  { kind: "gemini", model: "gemini-4-hydrogen", tier: "경량", good: "빠른 일상 코딩 · 도구 사용 · 하위 작업자", note: "$1.50 · $7.50(Artificial Analysis 표기)", source: GOOGLE },
-  { kind: "gemini", model: "gemini-3.5-flash-lite", tier: "초경량", good: "많은 양의 분류 · 라우팅 · 뽑기, 가벼운 하위 작업자", note: "", source: GOOGLE },
+  { kind: "claude", model: "fable", tier: "Top tier", good: "The hardest reasoning · long-running agent work", note: "Reasoning level from high, $8 · $40 per million input · output tokens", source: ANTHROPIC },
+  { kind: "claude", model: "opus", tier: "Standard tier", good: "Default model, everyday and complex work in general", note: "Default reasoning level medium, $4 · $20", source: ANTHROPIC },
+  { kind: "claude", model: "sonnet", tier: "Light tier", good: "Everyday coding · agent work, fast; subtasks that need more judgment", note: "Agent coding from medium, $2 · $10", source: ANTHROPIC },
+  { kind: "claude", model: "haiku", tier: "Mini tier", good: "Quick answers, read-mostly subtasks", note: "$0.10 · $0.50", source: ANTHROPIC },
+  { kind: "codex", model: "gpt-6.3-astra", tier: "Top tier", good: "Tracing bugs across services, building screens from mockups, testing hypotheses in code", note: "Reasoning that runs up to 24 hours (persistent), $8 · $40", source: OPENAI },
+  { kind: "codex", model: "gpt-6.2-sol", tier: "Standard tier", good: "Writing and testing code, document drafts, multi-step work", note: "Says to start most work at sol medium, $2 · $10", source: OPENAI },
+  { kind: "codex", model: "gpt-6.1-terra", tier: "Light tier", good: "Reading charts · screenshots, operating desktop apps, short summaries, narrowly scoped bugs", note: "$1 · $5", source: OPENAI },
+  { kind: "codex", model: "gpt-6-luna", tier: "Mini tier", good: "Small repetitive work, small file edits, extracting fields, classifying", note: "$0.10 · $0.50", source: OPENAI },
+  { kind: "gemini", model: "gemini-4-carbon", tier: "Top tier", good: "The hardest long-term engineering · finance · law · science research, when depth matters more than speed", note: "Default thinking level medium (low · high also work)", source: GOOGLE },
+  { kind: "gemini", model: "gemini-4-neon", tier: "Standard tier", good: "Complex coding · analytical reasoning · agent work, when responses must be fast. Start complex work here", note: "Default thinking level high (up to xhigh), $3 · $15 per input · output", source: GOOGLE },
+  { kind: "gemini", model: "gemini-4-argon", tier: "Standard tier", good: "Deep reasoning under region · version pinning conditions", note: "", source: GOOGLE },
+  { kind: "gemini", model: "gemini-4-hydrogen", tier: "Light tier", good: "Fast everyday coding · tool use · sub-task workers", note: "$1.50 · $7.50 (as listed by Artificial Analysis)", source: GOOGLE },
+  { kind: "gemini", model: "gemini-3.5-flash-lite", tier: "Mini tier", good: "High-volume classifying · routing · extracting, light sub-task workers", note: "", source: GOOGLE },
 ];
 
 // 독립 기관이 같은 시험으로 잰 수치입니다(Artificial Analysis, artificialanalysis.ai/models/<모델>, 2026-12-17 확인).
@@ -47,13 +47,13 @@ export const BENCH = [
 
 // 위 독립 수치와 회사 발표를 읽은 요약입니다. 수치가 바뀌면 같이 고칩니다.
 export const FINDINGS = [
-  "최상위: Fable 5.2(지능 65)와 GPT-6.3 Astra(64)가 거의 같고, 과제당 비용은 Astra 가 약 4분의 1입니다. 그림 · 여러 매체 업무는 Fable 이 조금 높습니다.",
-  "표준: 기본 추론(medium)에서는 GPT-6.2 Sol(52)이 Opus 5.5(48)보다 높고 과제당 비용은 약 10분의 1입니다. 출력 속도는 Opus 가 빠릅니다(113 대 67).",
-  "터미널 에이전트 코딩(Terminal-Bench 4.1)은 Gemini 4 Carbon(66.2%), Sonnet 5.5 · Gemini 4 Neon(65.2%)이 가장 높습니다. 나눠 맡기는 코딩 조각은 이 셋 가운데 쓸 수 있는 모델을 먼저 봅니다.",
-  "그림 이해는 OpenAI 가 terra 를 권하지만 독립 수치로는 Gemini 4 Carbon(MMMU-Pro 89), Opus 5.5 · Astra · Gemini 4 Argon(88)이 terra(85)보다 높고, 과학 그림 추론(VIALS-AA)은 Sonnet 과 terra 가 같습니다(60). terra 의 장점은 싼 값입니다.",
-  "Gemini 4: Google 은 Carbon 을 가장 어려운 일에 권하지만 지능 지수는 Neon(62, xhigh)이 Carbon(60)보다 높고 과제당 비용도 낮습니다($6.44 대 $7.76). Hydrogen 은 초당 195토큰으로 빠르고 지수 54(xhigh)로 Sonnet 5.5(55)와 비슷합니다.",
-  "초경량: Haiku 5.5 가 GPT-6 Luna 보다 지능(37 대 28) · 코딩(33.3% 대 12.6%) · 속도(255 대 148) 모두 높고, Luna 는 과제당 비용이 약 9분의 1입니다.",
-  "회사 발표(같은 조건이 아님): OpenAI 는 Terminal-Bench 4.1 에서 Astra 67.3%, Fable 5.2 · Opus 5.5 65.8% 라고 했고(openai.com/index/introducing-gpt-6-3-astra), Anthropic 은 OSWorld 2.1 일부 과제에서 Fable 5.2 89.3%, Opus 5.5 87.2% 라고 했습니다(anthropic.com/claude-fable-and-mythos-5-2).",
+  "Top tier: Fable 5.2 (intelligence 65) and GPT-6.3 Astra (64) are almost equal, and Astra's cost per task is about a quarter. Fable is slightly higher on images and multi-media work.",
+  "Standard tier: at default reasoning (medium), GPT-6.2 Sol (52) is higher than Opus 5.5 (48) and its cost per task is about a tenth. Opus outputs faster (113 vs 67).",
+  "Terminal agent coding (Terminal-Bench 4.1) is highest for Gemini 4 Carbon (66.2%) and Sonnet 5.5 · Gemini 4 Neon (65.2%). For coding pieces you delegate, look first at whichever of these three you can use.",
+  "For image understanding OpenAI recommends terra, but on independent figures Gemini 4 Carbon (MMMU-Pro 89) and Opus 5.5 · Astra · Gemini 4 Argon (88) are higher than terra (85), and on science-image reasoning (VIALS-AA) Sonnet and terra are equal (60). terra's advantage is its low price.",
+  "Gemini 4: Google recommends Carbon for the hardest work, but Neon (62, xhigh) has a higher intelligence index than Carbon (60) and a lower cost per task ($6.44 vs $7.76). Hydrogen is fast at 195 tokens per second, and its index of 54 (xhigh) is close to Sonnet 5.5 (55).",
+  "Mini tier: Haiku 5.5 is higher than GPT-6 Luna on intelligence (37 vs 28), coding (33.3% vs 12.6%) and speed (255 vs 148), and Luna's cost per task is about a ninth.",
+  "Company announcements (not the same conditions): OpenAI said Astra scored 67.3% and Fable 5.2 · Opus 5.5 65.8% on Terminal-Bench 4.1 (openai.com/index/introducing-gpt-6-3-astra), and Anthropic said Fable 5.2 scored 89.3% and Opus 5.5 87.2% on some OSWorld 2.1 tasks (anthropic.com/claude-fable-and-mythos-5-2).",
 ];
 
 // 정확한 모델 id 별 API 단가입니다(100만 토큰당 달러, 2026-12-17 각 회사 가격 문서에서 확인).
@@ -79,18 +79,82 @@ export const PRICES = {
 };
 
 // 우리가 같은 일을 시켜 본 실측입니다. 모델 · 일 · 결과 · 언제 · 어디서를 적습니다.
-export const MEASURED = [
-  { kind: "codex", model: "gpt-6.1-terra", text: "번역(추론 low): 줄마다 2.0~3.3초, 로컬 Gemma 를 예비로 두고 GPT 를 먼저 씀(2026-12-14, 내부 시험)" },
-  { kind: "codex", model: "gpt-6-luna", text: "질문 분류 · 짧은 글 · 근거 검사(GPT-6 Luna, 추론 medium): 근거 없는 답 0/85, 출력 길이 제한을 두면 추론이 다 써서 빈 답이 남(2026-11-27, 내부 시험)" },
-  { kind: "codex", model: "gpt-6.2-sol", text: "답 다시 쓰기는 GPT-6 Sol(low) 유지: Luna 로 바꿔도 10초를 못 줄임(2026-11-27, 내부 시험, 이전 판 Sol 기준)" },
-];
+// 우리가 같은 일을 시켜 본 실측은 컴퓨터마다 다르고 사내 · 고객 일이 들어가므로 레포에 두지 않습니다.
+// 각자 ~/.config/herdr-core/measured.json([{ "kind": "codex", "model": "gpt-6.2-sol", "text": "…" }])에 적으면 roster.js 가 안내에 붙입니다.
+export const MEASURED = [];
 
 // 여러 회사 안내가 같은 말을 하는 고르는 요령입니다.
 export const ADVICE = [
-  "모델을 바꾸거나 나누기 전에, 같은 모델의 낮은 추론 수준으로 충분한지 먼저 봅니다(Anthropic 비용 · 성능 안내, OpenAI 모델 고르기 안내).",
-  "같은 입력으로 두 설정을 견줘 품질을 채우는 가장 가벼운 설정을 남깁니다(OpenAI 모델 고르기 안내).",
+  "Before switching or splitting models, first check whether a lower reasoning level of the same model is enough (Anthropic cost · performance guide, OpenAI model selection guide).",
+  "Compare two settings on the same input and keep the lightest one whose quality is enough (OpenAI model selection guide).",
 ];
 
 // 맡긴 결과를 한 줄씩 남기는 파일입니다(`날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 결과 | 이유`).
 // turnlog.js 가 날짜 · 모델 · 축 · 결과만 읽어 축 · 등급마다 받아들임 비율로 씁니다. 맡긴 일 · 이유 글은 읽지 않습니다.
 export const DELEGATION_LOG = "~/.config/herdr-core/delegations.log";
+
+// HERDR 한국어 판: 앱 밖에서 위 STRENGTHS · BENCH · PRICES 를 덮는 파일입니다. 앱을 새로 내지 않고 새 계열 · 새 판 · 수치 · 단가를 넣습니다.
+// 꼴: { "strengths": [{ kind, model, tier, … }], "bench": [{ kind, id, … }], "prices": { "<id>": { in, out, … } } }(항목마다 위 표와 같은 꼴).
+// 같은 키(strengths 는 kind + model, bench 는 kind + id, prices 는 id)는 적은 칸만 바꾸고, 새 키는 추가합니다. 꼴이 틀린 항목은 건너뜁니다.
+// roster.js 의 loadStrengths 가 1분마다 읽어 overrideTables 에 넘깁니다. 파일이 없거나 깨졌으면 내장 표 그대로입니다.
+export const STRENGTHS_FILE = "~/.config/herdr-core/strengths.json";
+const KINDS = ["claude", "codex", "gemini"];
+// turnlog.js 의 TIERS name 과 같은 글자입니다.
+const TIER_NAMES = ["Top tier", "Standard tier", "Light tier", "Mini tier"];
+const BENCH_NUMBERS = ["task", "speed", "tb", "fc", "mmmu", "vials", "mka"];
+const PRICE_NUMBERS = ["in", "out", "read", "write", "write1h"];
+const BUILTIN = {
+  strengths: STRENGTHS.map(x => ({ ...x })),
+  bench: BENCH.map(x => ({ ...x })),
+  prices: Object.fromEntries(Object.entries(PRICES).map(([k, v]) => [k, { ...v }])),
+};
+const isObject = x => Boolean(x) && typeof x === "object" && !Array.isArray(x);
+const isNumber = x => typeof x === "number" && Number.isFinite(x);
+
+// 파일의 값(JSON.parse 한 것, 없거나 깨졌으면 null)으로 표를 다시 만듭니다. 늘 내장 표에서 시작해, 파일에서 지운 항목은 내장 값으로 돌아갑니다.
+// 다른 모듈이 가져간 표를 그대로 쓰도록 배열 · 객체를 제자리에서 바꿉니다. 바꾼 뒤 turnlog.js 의 rebuildTiers 로 계열별 등급도 다시 만듭니다.
+// 돌려주는 값은 파일에서 받아들인 항목 수입니다.
+export function overrideTables(v) {
+  const strengths = BUILTIN.strengths.map(x => ({ ...x }));
+  const bench = BUILTIN.bench.map(x => ({ ...x }));
+  const prices = Object.fromEntries(Object.entries(BUILTIN.prices).map(([k, p]) => [k, { ...p }]));
+  let taken = 0;
+  const file = isObject(v) ? v : {};
+  for (const x of Array.isArray(file.strengths) ? file.strengths : []) {
+    if (!isObject(x) || !KINDS.includes(x.kind) || typeof x.model !== "string" || !x.model) continue;
+    const i = strengths.findIndex(s => s.kind === x.kind && s.model === x.model);
+    const row = { ...(i >= 0 ? strengths[i] : { good: "", note: "", source: STRENGTHS_FILE }) };
+    for (const k of ["tier", "good", "note", "source"]) if (typeof x[k] === "string") row[k] = x[k];
+    if (!TIER_NAMES.includes(row.tier)) continue;
+    Object.assign(row, { kind: x.kind, model: x.model });
+    if (i >= 0) strengths[i] = row;
+    else strengths.push(row);
+    taken++;
+  }
+  for (const x of Array.isArray(file.bench) ? file.bench : []) {
+    if (!isObject(x) || !KINDS.includes(x.kind) || typeof x.id !== "string" || !x.id) continue;
+    const i = bench.findIndex(b => b.kind === x.kind && b.id === x.id);
+    // 새 행의 model(CLI 목록의 값)은 적지 않으면 id 입니다. 수치는 숫자나 null(모름)만 받습니다.
+    const row = { ...(i >= 0 ? bench[i] : { model: x.id, iq: [null, null], ...Object.fromEntries(BENCH_NUMBERS.map(k => [k, null])) }), kind: x.kind, id: x.id };
+    if (typeof x.model === "string" && x.model) row.model = x.model;
+    if (Array.isArray(x.iq)) row.iq = [0, 1].map(n => (isNumber(x.iq[n]) ? x.iq[n] : null));
+    for (const k of BENCH_NUMBERS) if (isNumber(x[k]) || x[k] === null) row[k] = x[k];
+    if (i >= 0) bench[i] = row;
+    else bench.push(row);
+    taken++;
+  }
+  for (const [id, p] of Object.entries(isObject(file.prices) ? file.prices : {})) {
+    if (!isObject(p)) continue;
+    const row = { ...(prices[id] ?? {}) };
+    for (const k of PRICE_NUMBERS) if (isNumber(p[k]) && p[k] >= 0) row[k] = p[k];
+    // 입력 · 출력 단가가 없으면 금액을 셀 수 없어 넣지 않습니다.
+    if (!isNumber(row.in) || !isNumber(row.out)) continue;
+    prices[id] = row;
+    taken++;
+  }
+  STRENGTHS.splice(0, STRENGTHS.length, ...strengths);
+  BENCH.splice(0, BENCH.length, ...bench);
+  for (const k of Object.keys(PRICES)) delete PRICES[k];
+  Object.assign(PRICES, prices);
+  return taken;
+}

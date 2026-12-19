@@ -55,7 +55,12 @@ export const modelsPage = {
         this.figure(t, String(auto.inherited))) : null,
       auto.unparsed ? this.row(t, "Unreadable result lines", "Lines in the delegation results log that don't follow its format. Agents are reminded through the ranking file.",
         this.figure(t, String(auto.unparsed))) : null,
-      auto.unknown?.length ? this.row(t, "Not ranked", "Listed by the CLI but missing from the strengths table (defaults/mods/chat/strengths.js), so its tier is unknown. Add it there to rank it.",
+      // HERDR 한국어 판: 최근 14일에 같은 계열이 새 판으로 바뀐 모델입니다(순위 값의 changes). 모델 탭에서 확인을 눌러도 여기에는 남습니다.
+      auto.changes?.length ? this.row(t, "New versions", "The CLI now lists a newer version of the same family (last 14 days). It keeps the tier and builds its own records again. Public numbers stay the earlier version's until the built-in table or ~/.config/herdr-core/strengths.json has the new one.",
+        v_flex().items_end().gap(2).text_size(12).text_color(t.muted).children(auto.changes.map(c => div().child(c.numbersFrom
+          ? `${c.fromName} → ${c.toName} (public numbers from ${c.numbersFrom})`
+          : `${c.fromName} → ${c.toName}`)))) : null,
+      auto.unknown?.length ? this.row(t, "Not ranked", "Listed by the CLI but its family is in neither the built-in strengths table nor ~/.config/herdr-core/strengths.json, so its tier is unknown. Write its family and tier in that file to rank it.",
         v_flex().items_end().gap(2).text_size(12).text_color(t.muted).children(auto.unknown.map(m => div().child(m.name)))) : null,
     ]);
     // 등급별 탐색입니다. 등급마다 이름 · 맡기는 일 · 상태와 후보별 진행(그 등급의 모든 축 기록)입니다.

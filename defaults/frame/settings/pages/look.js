@@ -1,6 +1,6 @@
 import { div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
-import { run, theme, themes, fonts, settings, layout, layoutOptions, unavailableLayoutOptions, layouts, shared, appHome, readTextFile } from "herdr";
+import { run, theme, themes, fonts, settings, layout, layoutOptions, unavailableLayoutOptions, layouts, shared, appHome, readTextFile, languages } from "herdr";
 
 const I = (name) => `frame/settings/${name}.svg`;
 
@@ -10,11 +10,13 @@ const APPEARANCES = [
   ["light", "Light"],
   ["dark", "Dark"],
 ];
-// 화면 언어: settings.json 에 적는 코드와, 그 언어로 쓴 이름입니다(src/i18n.rs).
-const LANGUAGES = [
-  [null, "English"],
-  ["ko", "한국어"],
-];
+// 화면 언어: settings.json 에 적는 코드와, 그 언어로 쓴 이름입니다. 앱이 defaults/i18n 의 언어 파일마다 하나씩 알려 줍니다(src/i18n.rs).
+// 영어는 기본값이라 코드 없이(null) 둡니다.
+const languageChoices = () => {
+  let list = [];
+  try { list = languages(); } catch {}
+  return [[null, "English"], ...list.filter(l => l.code !== "en").map(l => [l.code, l.name])];
+};
 
 // What the app uses when settings.json names no font (settings.rs).
 const DEFAULT_FONT = "JetBrains Mono";
@@ -232,7 +234,7 @@ export const lookPage = {
   },
 
   languagePicker(t) {
-    return this.segmented(t, "st-lang", LANGUAGES, this.person.language ?? null, (value, cx) =>
+    return this.segmented(t, "st-lang", languageChoices(), this.person.language ?? null, (value, cx) =>
       this.change((p) => {
         if (value === null) delete p.language;
         else p.language = value;

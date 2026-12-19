@@ -124,6 +124,7 @@ mock.module("herdr", () => ({
   phoneSet: () => ({ enabled: false, running: false, port: 6790, error: null, addresses: [], devices: [] }),
   phonePair: () => { throw new Error("Turn on browser access first"); },
   phoneForget: () => ({ enabled: false, running: false, port: 6790, error: null, addresses: [], devices: [] }),
+  languages: () => [{ code: "en", name: "English" }, { code: "ko", name: "한국어" }],
   phoneHttps: () => ({ enabled: false, running: false, port: 6790, error: null, https: false, ca: null, addresses: [], devices: [] }),
   shared: (key: string) => key === "herd.enabled" ? herdEnabled : shown.name,
   home: () => "/home", appHome: () => "/home", setShared: () => {},
