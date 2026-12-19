@@ -837,7 +837,7 @@
     const it = current();
     const out = [];
     // 대화 탭은 멈추기만 둡니다(허용 · 거부는 대화 안의 승인 카드에). 키 단추는 대화 탭이 아닌 터미널에만 둡니다.
-    if (it && it.status === "working") out.push(button(T("Stop"), () => ask({ op: "stop", t: open })));
+    if (it && it.status === "working") out.push(button(T("Stop turn"), () => ask({ op: "stop", t: open })));
     if (it && !it.chat) out.push(button(keysOn ? T("Hide keys") : T("Press keys"), () => { keysOn = !keysOn; $("keys").classList.toggle("on", keysOn); drawTools(); }));
     $("tools").replaceChildren(...out);
   }
@@ -874,8 +874,9 @@
   function drawTasks() {
     const list = live?.tasks ?? [];
     $("tasks").replaceChildren(...list.map(x => {
-      const stop = button(x.stopping ? T("Stopping") : T("Stop task"), () => { x.stopping = true; ask({ op: "set", t: open, stopTask: x.id }); drawTasks(); });
-      stop.disabled = Boolean(x.stopping);
+      // 중지는 백그라운드 작업에만 둡니다(PC 와 같음). 앞에서 도는 명령은 아래 턴 멈추기로 같이 멈춥니다.
+      const stop = x.background ? button(x.stopping ? T("Stopping") : T("Stop task"), () => { x.stopping = true; ask({ op: "set", t: open, stopTask: x.id }); drawTasks(); }) : null;
+      if (stop) stop.disabled = Boolean(x.stopping);
       return el("div", { className: "task" }, el("span", { className: "kind", textContent: x.kind === "local_agent" ? T("Agent") : x.kind === "local_bash" ? T("Command") : T("Task") }),
         el("span", { className: "what", textContent: x.description }), el("span", { className: "clock", textContent: clock(Date.now() - (x.started || Date.now())) }), stop);
     }));

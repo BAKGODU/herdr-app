@@ -537,6 +537,8 @@ export default class Chat extends View {
     const ids = new Set(list.map(x => x.id));
     this.tasks = this.tasks.filter(x => !x.background || ids.has(x.id));
     for (const x of list) this.taskStarted({ ...x, background: true });
+    // HERDR 한국어 판: 앞에서 돌다 백그라운드로 넘어간 작업도 백그라운드로 표시합니다(따로 중지할 수 있게).
+    for (const x of this.tasks) if (ids.has(x.id)) x.background = true;
     if (!this.tasks.length) this.tasksFolded = false;
   }
 
@@ -806,7 +808,7 @@ export default class Chat extends View {
       context: typeof this.ctx?.percent === "number" ? Math.round(this.ctx.percent) : null, busy: this.busy,
       // 일하기 시작한 때(폰이 "작업 중 4:14" 로 셈)와 백그라운드 작업(명령 · 하위 에이전트, 폰에서 중지 가능)입니다.
       busySince: this.busy ? (this.busySince ??= Date.now()) : null,
-      tasks: this.tasks.map(x => ({ id: x.id, kind: x.kind ?? null, description: x.description || x.agent || x.id, started: x.started, stopping: Boolean(x.stopping) })),
+      tasks: this.tasks.map(x => ({ id: x.id, kind: x.kind ?? null, description: x.description || x.agent || x.id, started: x.started, stopping: Boolean(x.stopping), background: Boolean(x.background) })),
       // 보낼 차례를 기다리는 글(대기열)입니다. 폰도 PC 처럼 지금 턴에 보내기 · 빼기 · 모두 하나로 보내기를 합니다.
       queue: this.queue.map(q => ({ id: q.id, text: q.text ?? "", files: (q.files ?? []).length + (q.images ?? []).length })), queuePaused: Boolean(this.queuePaused),
     };
@@ -2111,10 +2113,11 @@ export default class Chat extends View {
           .child(task.kind === "local_agent" ? "Agent" : task.kind === "local_bash" ? "Command" : task.kind || "Task"))
         .child(div().flex_1().min_w(0).truncate().child(raw(task.description || task.agent || task.id)))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(clock(now - task.started)))
-        .child(h_flex().id(`task-stop-${i}`).h(22).px(8).flex_none().items_center().rounded(5).border_1().border_color(t.input).bg(t.raised)
+        // HERDR 한국어 판: 중지는 백그라운드 작업에만 둡니다. 앞에서 도는 명령 · 에이전트는 턴을 멈추면 같이 멈춰, 아래 Stop 과 겹치지 않게 합니다.
+        .when(Boolean(task.background), el => el.child(h_flex().id(`task-stop-${i}`).h(22).px(8).flex_none().items_center().rounded(5).border_1().border_color(t.input).bg(t.raised)
           .text_size(11).text_color(task.stopping ? t.dim : t.foreground)
           .when(!task.stopping, el => el.cursor_pointer().hover(s => s.opacity(0.88)).on_click((_e, cx) => this.stopTask(task, cx)))
-          .child(task.stopping ? "Stopping…" : "Stop"))));
+          .child(task.stopping ? "Stopping…" : "Stop")))));
   }
 }
 

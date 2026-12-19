@@ -2013,7 +2013,8 @@
     "Reopening…": "다시 여는 중…",
     "Reopen after this turn": "이 턴이 끝나면 다시 열기",
     "Reopened this chat on the new relay.": "이 대화를 새 중계로 다시 열었습니다.",
-    "This chat runs on an older relay, so answer on the computer, or reopen the chat there first.": "이 대화는 옛 중계에서 돌아 여기서 답할 수 없습니다. 컴퓨터에서 답하거나, 먼저 컴퓨터에서 대화를 다시 열어 주세요."
+    "This chat runs on an older relay, so answer on the computer, or reopen the chat there first.": "이 대화는 옛 중계에서 돌아 여기서 답할 수 없습니다. 컴퓨터에서 답하거나, 먼저 컴퓨터에서 대화를 다시 열어 주세요.",
+    "Stop turn": "멈추기"
   },
   "pieces": {
     "left": "왼쪽",
