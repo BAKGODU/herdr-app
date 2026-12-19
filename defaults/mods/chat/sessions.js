@@ -49,16 +49,17 @@ export async function claudeSessions(folder, ids = [], limit = 40) {
     const custom = await readTextFile(`${dir}/${id}/custom-title.json`).catch(() => null);
     const titles = (await readLines(file, { from: "end", bytes: 2000000, contains: TITLE_LINES, count: 6 }).catch(() => null)) ?? [];
     // 제목 · 마지막 질문 글이 없을 때 쓰는 첫 질문 줄입니다(앞 4000자만).
-    const user = (await readLines(file, { contains: ['"type":"user"'], count: 1, cut: 4000 }).catch(() => null)) ?? [];
-    out.push(sessionTitle(id, files.get(id).modified, [custom?.replace(/\n/g, ""), ...titles].filter(Boolean), user[0] ?? ""));
+    // HERDR 한국어 판: 첫 줄이 명령 안내 글(<local-command-caveat>)뿐이면 다음 줄의 명령 이름을 쓰도록 세 줄까지 봅니다.
+    const user = (await readLines(file, { contains: ['"type":"user"'], count: 3, cut: 4000 }).catch(() => null)) ?? [];
+    out.push(sessionTitle(id, files.get(id).modified, [custom?.replace(/\n/g, ""), ...titles].filter(Boolean), user));
   }
   return out;
 }
 
 // 기록 파일의 제목 줄들로 대화 목록 한 줄을 만듭니다. 뒤에 있는 줄이 앞 줄을 덮습니다.
-function sessionTitle(id, modified, lines, userLine) {
+function sessionTitle(id, modified, lines, userLines) {
   let custom = "", ai = "", prompt = "";
-  const first = firstPrompt(userLine);
+  const first = (Array.isArray(userLines) ? userLines : [userLines]).map(l => promptTitle(firstPrompt(l ?? ""))).find(Boolean) ?? "";
   for (const line of lines) {
     try {
       const o = JSON.parse(line);
@@ -67,7 +68,20 @@ function sessionTitle(id, modified, lines, userLine) {
       else if (o.type === "last-prompt") prompt = o.lastPrompt ?? prompt;
     } catch { /* 모양이 다른 줄 */ }
   }
-  return { kind: "claude", id, at: Math.floor(modified / 1000), title: firstLine(custom || ai || prompt || first || id, 80) };
+  return { kind: "claude", id, at: Math.floor(modified / 1000), title: firstLine(custom || ai || promptTitle(prompt) || first || id, 80) };
+}
+
+// HERDR 한국어 판: 질문 글을 제목으로 쓸 때, Claude Code 가 직접 돌린 명령(/mcp 등)의 안내 글은 명령 이름으로 바꿉니다.
+// <local-command-caveat> · <command-name> · <local-command-stdout> 같은 겉 글이 제목에 그대로 보이던 것입니다.
+export function promptTitle(text) {
+  const t = String(text ?? "");
+  const command = t.match(/<command-name>\s*([^<]+?)\s*<\/command-name>/);
+  if (command) {
+    const args = t.match(/<command-args>([^<]*)<\/command-args>/)?.[1]?.trim();
+    return args ? `${command[1]} ${args}` : command[1];
+  }
+  const rest = t.replace(/<(local-command-caveat|local-command-stdout|local-command-stderr|system-reminder)>[\s\S]*?<\/\1>/g, "").trim();
+  return /^<(local-command|command-)/.test(rest) ? "" : rest;
 }
 
 // 잘린 user 줄에서 첫 질문 글을 꺼냅니다. 다른 에이전트가 보낸 글(<hc from=…>)은 겉을 벗깁니다.
