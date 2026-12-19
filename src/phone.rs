@@ -1963,6 +1963,8 @@ fn list(shared: &Shared) -> Option<Value> {
                 "t": i.t, "name": i.name, "agent": i.agent, "folder": i.folder, "status": i.status, "parent": i.parent,
                 "chat": i.chat.as_ref().map(|c| c.kind.clone()), "title": i.chat.as_ref().map(|c| c.title.clone()),
                 "session": i.chat.as_ref().and_then(|c| c.session.clone()),
+                // HERDR 한국어 판: 그 대화 중계가 알아듣는 명령(allow · answer)입니다. 옛 중계면 비어, 화면이 승인 · 질문 카드에서 답하지 못함을 먼저 알립니다.
+                "caps": i.chat.as_ref().map(|c| c.caps.clone()),
                 "preview": text, "at": at,
                 "model": model, "context": live.and_then(|l| l["context"].as_u64()), "subs": subs,
             })

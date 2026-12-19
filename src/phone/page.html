@@ -187,6 +187,8 @@
   .sheet .options button.danger { color: #ff6b6b; border-color: #ff6b6b; }
   .sheet .options .note { font-size: 12.5px; color: var(--muted); margin: 4px 2px; }
   .sheet .options input.name { width: 100%; font: inherit; font-size: 15px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; }
+  .wait .err { margin-top: 8px; font-size: 12.5px; color: #ff6b6b; }
+  .wait .old { margin-top: 8px; font-size: 12.5px; color: var(--muted); }
   .wait.ask .q { margin-top: 10px; }
   .wait.ask .chip { display: inline-block; font-size: 11.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; margin-right: 6px; }
   .wait.ask .hint { font-size: 11.5px; color: var(--muted); }
@@ -579,6 +581,8 @@
       if (w) { waiters.delete(body.id); op === "error" ? w.reject(new Error(body.message)) : w.resolve(body); }
     } else if (op === "error") {
       toast(body.message || T("Failed"));
+      // 승인 · 질문 답이 거절되면 그 카드의 단추를 다시 켜고 까닭을 카드에 남깁니다(보낸 채로 멈춘 것처럼 보이지 않게).
+      if (body.of === "answer" || body.of === "approve") $("chat")?.querySelector(".wait.synthetic")?.reset?.(body.message || T("Failed"));
     } else if (op === "done") {
       if (body.of === "new") { closeSheet("sheet"); $("task").value = ""; toast(T("Opened a new chat on the computer. It will appear in the list shortly.")); return; }
       if (body.of === "resume") { toast(T("Resumed on the computer. This screen will switch to the chat when it opens.")); return; }
@@ -1037,10 +1041,17 @@
     const [label, what] = toolParts(t);
     const yes = button(T("Allow"), () => ask({ op: "approve", t: open, allow: true }), "yes");
     const no = button(T("Deny"), () => ask({ op: "approve", t: open, allow: false }));
-    return el("div", { className: "wait" }, el("b", { textContent: T("Approval requested · {}", label) }), el("div", { className: "what", textContent: what || t }), el("div", { className: "row" }, yes, no));
+    const card = el("div", { className: "wait" }, el("b", { textContent: T("Approval requested · {}", label) }), el("div", { className: "what", textContent: what || t }));
+    if (!relayTakes("allow")) { card.append(el("div", { className: "row", style: "display:none" }), oldRelayNote()); return card; }
+    card.append(el("div", { className: "row" }, yes, no));
+    card.reset = message => { card.querySelector(".err")?.remove(); card.append(el("div", { className: "err", textContent: message })); };
+    return card;
   }
   // HERDR 한국어 판: 질문 도구(AskUserQuestion)는 허용 · 거부 대신 질문 양식으로 답합니다(PC 대화 탭의 질문 양식과 같은 답).
   // 답은 질문 글 → 고른 이름(여럿이면 쉼표로 이음, 직접 쓴 글 포함)이고, 넘기기는 답 없이(null) 보냅니다.
+  // 옛 중계(이 판 전에 띄운 대화)는 폰 답을 알아듣지 못해 서버가 거절합니다. 카드에 먼저 알리고 단추를 두지 않습니다.
+  const oldRelayNote = () => el("div", { className: "old", textContent: T("This chat runs on an older relay, so answer on the computer, or reopen the chat there first.") });
+  const relayTakes = cap => { const it = current(); return !it?.caps || it.caps.includes(cap); };
   function questionCard(qs) {
     const state = qs.map(() => ({ picked: [], own: "" }));
     const send = button(T("Send answer"), () => {
@@ -1078,8 +1089,14 @@
       box.append(...opts, own);
       card.append(box);
     });
+    if (!relayTakes("answer")) {
+      card.append(oldRelayNote());
+      return card;
+    }
     card.append(el("div", { className: "row" }, send, skip));
     ready();
+    // 서버가 답을 거절하면(op error) 단추를 다시 켜고 까닭을 카드에 남깁니다.
+    card.reset = message => { ready(); skip.disabled = false; card.querySelector(".err")?.remove(); card.append(el("div", { className: "err", textContent: message })); };
     return card;
   }
   function drawWaits() {
@@ -1094,7 +1111,7 @@
     if (kept && kept.dataset.key === key && kept.classList.contains("ask")) return;
     kept?.remove();
     const cards = [...box.querySelectorAll(".wait")];
-    cards.forEach((card, i) => { card.querySelector(".row").style.display = i === cards.length - 1 && last?.k === "wait" ? "" : "none"; });
+    cards.forEach((card, i) => { const row = card.querySelector(".row"); if (row) row.style.display = i === cards.length - 1 && last?.k === "wait" && !card.querySelector(".old") ? "" : "none"; });
     if (pending) {
       const card = Array.isArray(last.q) && last.q.length ? questionCard(last.q) : waitCard(last.t);
       card.classList.add("synthetic");
