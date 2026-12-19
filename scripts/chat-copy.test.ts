@@ -1,7 +1,7 @@
 // HERDR 한국어 판: 대화 탭 답의 "복사" 가 마크다운 기호를 뺀 화면 글을 넘기는지 봅니다.
 // 대상은 defaults/mods/chat/common.js 의 plainText 입니다(main.js 의 답 복사 단추가 씀).
 import { test, expect } from "bun:test";
-import { plainText, codeBlocks } from "../defaults/mods/chat/common.js";
+import { plainText, codeBlocks, queuedPrompt } from "../defaults/mods/chat/common.js";
 
 test("링크는 글자만, 굵게 · 인라인 코드 기호는 뺍니다", () => {
   const md = "12-01 에 돌린 8곳입니다.([노션 페이지](https://app.notion.com/p/abc) 결과 절, 파이프라인 [10027](https://x/-/pipelines/10027))\n"
@@ -33,4 +33,11 @@ test("제목 · 인용 · 가로줄 · 이스케이프 · 기울임을 정리합
 
 test("코드 복사(codeBlocks)는 그대로 코드 블록 안 글만 넘깁니다", () => {
   expect(codeBlocks("앞\n```text\n- 한 줄\n```\n뒤")).toEqual(["- 한 줄"]);
+});
+
+// HERDR 한국어 판: 일하는 중에 보낸 글(queued_command)의 prompt 는 글자이거나 조각 목록입니다. 목록이어도 멈추지 않고 읽습니다.
+test("queued prompts read both plain text and block lists", () => {
+  expect(queuedPrompt("그냥 글")).toEqual({ text: "그냥 글", pictures: 0 });
+  expect(queuedPrompt([{ type: "text", text: "조각 하나" }, { type: "image", source: {} }, { type: "text", text: "조각 둘" }])).toEqual({ text: "조각 하나\n조각 둘", pictures: 1 });
+  expect(queuedPrompt(undefined)).toEqual({ text: "", pictures: 0 });
 });

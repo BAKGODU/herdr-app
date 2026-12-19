@@ -190,3 +190,11 @@ export function limitResetFromText(text, now = Date.now()) {
 export function looksLimited(text) {
   return /usage limit|hit your (?:[\w-]+ )*limit|rate limit|try again at|limit reached/i.test(String(text ?? ""));
 }
+
+// HERDR 한국어 판: 일하는 중에 보낸 글(Claude 세션 파일의 queued_command 첨부)의 prompt 를 { text, pictures } 로 읽습니다.
+// prompt 는 글자이거나, 글 · 그림 조각의 목록입니다(그림을 붙였거나 대화 탭 대기열로 보낸 글).
+export function queuedPrompt(prompt) {
+  const blocks = Array.isArray(prompt) ? prompt : [{ type: "text", text: prompt }];
+  const text = blocks.filter(b => b?.type === "text" && typeof b.text === "string").map(b => b.text).join("\n");
+  return { text, pictures: blocks.filter(b => b?.type === "image").length };
+}

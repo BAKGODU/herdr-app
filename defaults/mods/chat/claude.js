@@ -3,7 +3,7 @@
 // 승인은 --permission-prompt-tool stdio 로 control_request(can_use_tool)가 와서 대화 탭이 답합니다.
 // claude 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, home, listDir, readLines, readTextFile, settings } from "herdr";
-import { fence, relative, firstLine, diff, language, limitResetFromText, looksLimited, TITLE_LINES } from "./common.js";
+import { fence, relative, firstLine, diff, language, limitResetFromText, looksLimited, TITLE_LINES, queuedPrompt } from "./common.js";
 import { launch, connect, end, moving, relayError, helloLine, chatHooks } from "./relay.js";
 import { hcGuide } from "./roster.js";
 import { splitEnv, withAccount, activeAccount } from "./accounts.js";
@@ -797,7 +797,10 @@ export class Claude {
       if (o.isSidechain || o.isMeta) continue;
       // HERDR 한국어 판: 일하는 중에 보낸 글(대기열 · 폰 · hc send)은 user 줄이 아니라 queued_command 첨부로 남습니다. 사용자 글로 보입니다.
       if (o.type === "attachment" && o.attachment?.type === "queued_command") {
-        if (typed(o.attachment.prompt ?? "")) this.ui.add({ kind: "user", text: o.attachment.prompt });
+        // prompt 는 글자이거나 글 · 그림 조각의 목록입니다(queuedPrompt).
+        const { text, pictures } = queuedPrompt(o.attachment.prompt);
+        const shown = typed(text) ? text : "";
+        if (shown || pictures) this.ui.add({ kind: "user", text: shown, pictures });
         last = null;
         continue;
       }
@@ -839,7 +842,7 @@ export class Claude {
 
 // 사람이나 다른 에이전트(<hc from=…>)가 쓴 글입니다. claude 가 붙인 <command-name> 같은 줄은 뺍니다.
 function typed(text) {
-  return Boolean(text) && (!text.startsWith("<") || text.startsWith("<hc "));
+  return typeof text === "string" && Boolean(text) && (!text.startsWith("<") || text.startsWith("<hc "));
 }
 
 function resultText(content) {

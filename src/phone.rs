@@ -1264,7 +1264,13 @@ fn claude_events(v: &Value) -> Vec<Value> {
     match v["type"].as_str() {
         // HERDR 한국어 판: 일하는 중에 보낸 글(폰 · hc send · 대화 탭 대기열)은 user 줄이 아니라 queued_command 첨부로 남습니다. 사용자 글로 보입니다.
         Some("attachment") if v["attachment"]["type"] == "queued_command" => {
-            let text = clean_user(v["attachment"]["prompt"].as_str().unwrap_or(""));
+            // prompt 는 글자이거나 글 · 그림 조각의 목록입니다(그림을 붙였거나 대화 탭 대기열로 보낸 글).
+            let prompt = &v["attachment"]["prompt"];
+            let raw = match prompt.as_array() {
+                Some(blocks) => blocks.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n"),
+                None => prompt.as_str().unwrap_or("").to_owned(),
+            };
+            let text = clean_user(&raw);
             let at = parse_time(v["attachment"]["timestamp"].as_str().or(v["timestamp"].as_str()));
             if text.is_empty() { Vec::new() } else { vec![json!({ "k": "user", "t": text, "at": at })] }
         }
@@ -2498,6 +2504,9 @@ mod tests {
         // HERDR 한국어 판: 일하는 중에 보낸 글(queued_command 첨부)도 사용자 글입니다.
         let queued = json!({ "type": "attachment", "timestamp": "2026-12-19T02:56:20Z", "attachment": { "type": "queued_command", "prompt": "웹에서 보낸 글", "timestamp": "2026-12-19T02:56:15Z" } });
         assert_eq!(claude_events(&queued), vec![json!({ "k": "user", "t": "웹에서 보낸 글", "at": parse_time(Some("2026-12-19T02:56:15Z")) })]);
+        // 그림을 붙였거나 대기열로 보낸 글은 조각 목록으로 남습니다.
+        let blocks = json!({ "type": "attachment", "attachment": { "type": "queued_command", "prompt": [{ "type": "text", "text": "조각 글" }, { "type": "image", "source": {} }], "timestamp": "2026-12-19T02:56:15Z" } });
+        assert_eq!(claude_events(&blocks)[0]["t"], "조각 글");
         // HERDR 한국어 판: 질문 도구는 질문 · 고를 것(q)을 같이 넘깁니다.
         let asked = json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "name": "AskUserQuestion", "input": { "questions": [
             { "question": "어디에 올릴까요?", "header": "올릴 곳", "multiSelect": false, "options": [{ "label": "GitHub", "description": "공개" }, { "label": "GitLab" }] }] } }] } });
