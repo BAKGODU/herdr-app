@@ -6,7 +6,7 @@ import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Popup, InputState, Input } from "gpui-base";
 import { spaces, run, openOverlay, layout, home, focused, panes, setShared, shared, settings, readTextFile, appHome } from "herdr";
 import { when, raw } from "./common.js";
-import { saved, markMoving } from "./relay.js";
+import { saved, markMoving, remember } from "./relay.js";
 import { coreReady } from "./roster.js";
 import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAccount, activate, autoSwitch, setAutoSwitch } from "./accounts.js";
 import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeUsage, claudeLogin, codexLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv } from "./sessions.js";
@@ -272,6 +272,16 @@ export class SessionPanel {
       else run("pane.focus", { pane: here.pane });
       return;
     }
+    // HERDR 한국어 판: 탭은 없는데 Herdr 중계는 살아 있는 대화(앱을 다시 켜는 사이 탭만 사라진 것)는 새 탭을 그 중계에 다시 붙입니다.
+    // 다른 곳(터미널)에서 열린 것으로 묻지 않고, 돌던 답 · 승인 요청도 그대로 이어집니다. 옛 창 id 의 저장값은 새 창이 다시 씁니다.
+    const orphan = this.orphanRelay(item);
+    if (orphan) {
+      remember(orphan.pane, null);
+      const props = { ...this.props(item), attach: orphan.info };
+      if (target) run("pane.split", { pane: target, direction: "right", mod: "chat", even: true, props });
+      else run("tab.new", { mod: "chat", name: item.title, props });
+      return;
+    }
     const command = target
       ? { name: "pane.split", args: { pane: target, direction: "right", mod: "chat", even: true, props: this.props(item) } }
       : { name: "tab.new", args: { mod: "chat", name: item.title, props: this.props(item) } };
@@ -285,6 +295,15 @@ export class SessionPanel {
       return;
     }
     run(command.name, command.args);
+  }
+
+  // HERDR 한국어 판: 이 대화를 돌리는데 붙은 탭이 없는 Herdr 중계입니다({ pane(옛 창 id), info(chat.relays 값) }). 중계 터미널이 살아 있을 때만입니다.
+  orphanRelay(item) {
+    const live = new Set(panes().filter(p => p.mod === "chat").map(p => p.pane));
+    for (const [pane, info] of Object.entries(shared("chat.relays") ?? {})) {
+      if (info?.kind === item.kind && info.session === item.id && !live.has(pane) && info.name && this.relays.has(info.name)) return { pane, info };
+    }
+    return null;
   }
 
   // 다른 탭의 대화 창을 target 옆으로 옮깁니다.
@@ -853,10 +872,12 @@ export class SessionPanel {
     }
     const title = this.titles.get(key) ?? item.title;
     const here = openInHerdr().get(key);
-    const elsewhere = item.kind === "claude" ? this.live.get(item.id) : null;
-    const status = here ? this.relays.get(here.name) ?? "idle" : elsewhere?.status ?? null;
+    // HERDR 한국어 판: 탭 없이 도는 Herdr 중계는 터미널이 아니라 "Herdr(탭 없음)" 로 보이고, 누르면 새 탭이 다시 붙습니다(open 의 orphanRelay).
+    const orphan = here ? null : this.orphanRelay(item);
+    const elsewhere = item.kind === "claude" && !orphan ? this.live.get(item.id) : null;
+    const status = here ? this.relays.get(here.name) ?? "idle" : orphan ? this.relays.get(orphan.info.name) ?? "idle" : elsewhere?.status ?? null;
     // Herdr 탭과 VS Code · 터미널에 함께 열려 있으면 둘 다 표시합니다.
-    const places = [here ? "Tab" : null, elsewhere?.where ?? null].filter(Boolean);
+    const places = [here ? "Tab" : null, orphan ? "Herdr (no tab)" : null, elsewhere?.where ?? null].filter(Boolean);
     const hovered = this.hovered === key;
     const beside = hovered && (!here || away(here));
     const row = h_flex().id(`row-${key}`).h(28).mx(4).px(8).gap(8).items_center().rounded(6).cursor_pointer()
