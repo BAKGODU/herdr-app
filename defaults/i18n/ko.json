@@ -1601,7 +1601,6 @@
     "Archive": "보관",
     "Unarchive": "보관 풀기",
     "Click again to delete": "한 번 더 누르면 지웁니다",
-    "It is open in a tab. Close the tab, then delete it.": "탭에 열린 대화는 지우지 않습니다. 탭을 닫은 뒤 지워 주세요.",
     "Codex did not delete it": "Codex 가 지우지 못했습니다",
     "Codex did not archive it": "Codex 가 보관하지 못했습니다",
     "Codex did not unarchive it": "Codex 가 보관을 풀지 못했습니다",
@@ -2005,7 +2004,6 @@
     "Sent to the computer's chat list": "컴퓨터의 대화 목록에 보냈습니다",
     "Chat menu": "대화 메뉴",
     "Tap again to delete": "한 번 더 누르면 지웁니다",
-    "It is open now. Close it on the computer, then delete it.": "지금 열린 대화입니다. 컴퓨터에서 닫은 뒤 지웁니다.",
     "This chat was started before phone approvals. Answer on the computer, or reopen the chat.": "폰 허용 기능 전에 연 대화입니다. 컴퓨터에서 답하거나 대화를 다시 열어 주세요.",
     "This chat was started before phone answers. Answer on the computer, or reopen the chat.": "폰 질문 답 기능 전에 연 대화입니다. 컴퓨터에서 답하거나 대화를 다시 열어 주세요.",
     "This chat runs on an older relay. Reopen it to answer approvals and questions from the browser.": "이 대화는 옛 중계에서 돕니다. 다시 열면 브라우저로 보기에서도 승인 · 질문에 답할 수 있습니다.",
@@ -2014,7 +2012,9 @@
     "Reopen after this turn": "이 턴이 끝나면 다시 열기",
     "Reopened this chat on the new relay.": "이 대화를 새 중계로 다시 열었습니다.",
     "This chat runs on an older relay, so answer on the computer, or reopen the chat there first.": "이 대화는 옛 중계에서 돌아 여기서 답할 수 없습니다. 컴퓨터에서 답하거나, 먼저 컴퓨터에서 대화를 다시 열어 주세요.",
-    "Stop turn": "멈추기"
+    "Stop turn": "멈추기",
+    "Click again to close the tab and delete": "한 번 더 누르면 탭을 닫고 지웁니다",
+    "Tap again to close the tab on the computer and delete": "한 번 더 누르면 컴퓨터의 탭을 닫고 지웁니다"
   },
   "pieces": {
     "left": "왼쪽",

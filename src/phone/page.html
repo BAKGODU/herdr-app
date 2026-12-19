@@ -744,12 +744,12 @@
     });
     const archive = button(archived ? T("Unarchive") : T("Archive"), () => act(archived ? "unarchive" : "archive"));
     let sure = false;
+    // 지금 열린 대화는 컴퓨터가 그 탭을 닫고 지웁니다(PC 대화 목록의 지우기와 같음).
     const del = button(T("Delete"), () => {
-      if (!sure) { sure = true; del.textContent = T("Tap again to delete"); del.classList.add("danger"); return; }
+      if (!sure) { sure = true; del.textContent = x.t ? T("Tap again to close the tab on the computer and delete") : T("Tap again to delete"); del.classList.add("danger"); return; }
       act("delete");
     });
     const opts = [rename, archive, del];
-    if (x.t) { del.disabled = true; opts.push(el("div", { className: "note", textContent: T("It is open now. Close it on the computer, then delete it.") })); }
     $("pickerTitle").textContent = x.title || x.id;
     $("pickerOptions").replaceChildren(...opts);
     $("picker").classList.add("on");

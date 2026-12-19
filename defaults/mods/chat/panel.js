@@ -375,7 +375,7 @@ export class SessionPanel {
       // HERDR 한국어 판: 보관 · 보관 풀기 · 지우기입니다. 지우기는 한 번 더 눌러야 지웁니다.
       .child(div().my(4).h(1).bg(t.border))
       .child(entry(`menu-archive-${key}`, archived ? "Unarchive" : "Archive", cx => this.archive(item, !archived, cx)))
-      .child(entry(`menu-delete-${key}`, sure ? "Click again to delete" : "Delete", cx => this.remove(item, key, cx))
+      .child(entry(`menu-delete-${key}`, sure ? (openInHerdr().has(key) ? "Click again to close the tab and delete" : "Click again to delete") : "Delete", cx => this.remove(item, key, cx))
         .when(sure, el => el.text_color(t.ansi1)));
   }
 
@@ -414,7 +414,8 @@ export class SessionPanel {
   }
 
   // 지우기입니다. 처음 누르면 글이 "한 번 더 누르면 지웁니다" 로 바뀌고, 다시 눌러야 지웁니다.
-  // 탭 · VS Code · 터미널에 열린 대화는 지우지 않습니다. 쓰는 중인 기록을 지우면 그쪽 대화가 깨집니다.
+  // HERDR 한국어 판: Herdr 탭에 열린 대화는 그 탭을 닫고(중계 · 에이전트가 끝남) 지웁니다. 처음 누르면 "탭을 닫고 지웁니다" 로 알립니다.
+  // VS Code · 터미널에 열린 대화는 지우지 않습니다. 쓰는 중인 기록을 지우면 그쪽 대화가 깨지고, 여기서 닫을 수 없습니다.
   remove(item, key, cx) {
     if (this.confirmDelete !== key) {
       this.confirmDelete = key;
@@ -422,17 +423,25 @@ export class SessionPanel {
     }
     this.menu = null;
     this.confirmDelete = null;
-    const tab = openInHerdr().has(key);
-    const where = item.kind === "claude" ? this.live.get(item.id)?.where ?? null : null;
-    if (tab || where) {
-      cx.spawn(cx => this.flash(tab ? "It is open in a tab. Close the tab, then delete it." : `It is open in ${where}. Close it there, then delete it.`, cx));
+    const tab = openInHerdr().get(key);
+    const where = !tab && item.kind === "claude" ? this.live.get(item.id)?.where ?? null : null;
+    if (where) {
+      cx.spawn(cx => this.flash(`It is open in ${where}. Close it there, then delete it.`, cx));
       return cx.notify();
     }
+    // 닫은 탭으로 기억하지 않고 닫습니다. 탭이 닫히며 중계가 끝나므로, 기록 파일을 다 놓을 때까지 잠깐 기다린 뒤 지웁니다.
+    if (tab) run("pane.close", { pane: tab.pane, confirmed: true, reopen: false });
     this.gone.add(key);
     cx.notify();
     cx.spawn(async cx => {
       try {
+        if (tab) await cx.sleep(1500);
         await deleteChat(item.kind, this.folder, item.id);
+        // 지운 대화는 닫은 탭 다시 열기(⌘⇧T) 기록에서도 뺍니다.
+        const closed = { ...(shared("chat.closed") ?? {}) };
+        let dropped = false;
+        for (const [pane, info] of Object.entries(closed)) if (info?.session === item.id) { delete closed[pane]; dropped = true; }
+        if (dropped) setShared("chat.closed", closed);
         // 지운 대화의 Herdr 묶음 소속 · 보관 표시도 지웁니다.
         this.saveGroups(store => { delete store.assign[key]; if (store.archived) delete store.archived[key]; });
         await this.refresh(cx, true);
