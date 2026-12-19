@@ -40,6 +40,9 @@ const DEFAULT_MODES = "chat.default-mode";
 export default class Chat extends View {
   init(_props, cx) {
     const p = props() ?? {};
+    // HERDR 한국어 판: 이 탭이 뜨기 전에 한 이름 바꾸기(chat.renamed)는 다시 적용하지 않습니다.
+    // 앱을 다시 켤 때마다 도는 claude 에 /rename 을 또 보내, 일하는 중이면 턴 끝을 놓치던 것을 막습니다.
+    this.renamedAt = shared("chat.renamed")?.at ?? null;
     // HERDR 한국어 판: 에이전트에게 붙일 '다른 모델에 맡기기' 안내의 재료(설치 · 로그인 · 모델 · 사용량)를 10분에 한 번 모읍니다(roster.js).
     // 축 · 등급별 다음 모델(순위 파일)은 턴이 끝날 때마다 다시 매기고, 그 밖의 바뀜(설정에서 고른 회사 · 맡긴 결과 · 에이전트 목록)은 30초 안에,
     // 그것도 없으면 한 시간마다 다시 매깁니다(roster.js 의 rankingStale). 에이전트 목록은 10분이 지나면 다시 모읍니다.

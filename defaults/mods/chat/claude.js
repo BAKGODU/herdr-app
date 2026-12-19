@@ -423,7 +423,8 @@ export class Claude {
       case "stream_event": return this.stream(m.event ?? {});
       case "assistant":
         // HERDR 한국어 판: 이름 바꾸기(/rename)의 합성 답("Session renamed to: …")은 대화에 넣지 않습니다.
-        if (this.silentRename && m.message?.model === "<synthetic>") return;
+        // 그 글인지 내용으로 가립니다(다른 합성 답 · 진짜 답을 버리지 않게).
+        if (this.silentRename && m.message?.model === "<synthetic>" && renameReply(m.message)) return;
         // HERDR 한국어 판: API 오류 · 한도 · 로그인 만료 · 거절 때 Claude Code 가 만든 답은 모델이 <synthetic> 이라 모델로 쓰지 않습니다
         // (그 턴의 실패가 고른 모델의 기록에서 빠져 정상 비율이 부풀지 않게).
         if (m.message?.model && !m.message.model.startsWith("<")) {
@@ -434,8 +435,9 @@ export class Claude {
         return this.assistant(m.message ?? {}, m.uuid);
       case "user": return this.results(m.message ?? {}, m.tool_use_result);
       case "result":
-        // 이름 바꾸기의 결과는 턴이 아니라 턴 기록 · 화면에 넣지 않습니다.
-        if (this.silentRename) { this.silentRename = false; return; }
+        // 이름 바꾸기의 결과(모델을 부르지 않아 턴 0 · "Session renamed to: …")는 턴이 아니라 턴 기록 · 화면에 넣지 않습니다.
+        // 일하는 중에 보낸 /rename 이 진짜 턴 끝 결과보다 늦게 오므로, 그 결과인지 꼭 가려서 버립니다(턴 끝을 놓치면 탭이 작업 중으로 남음).
+        if (this.silentRename && !m.num_turns && /^Session renamed/.test(String(m.result ?? ""))) { this.silentRename = false; return; }
         return this.finish(m);
       // HERDR 한국어 판: 한도 상태입니다. 막혔으면(rejected) 초기화 시각(초)을 기억했다가 실패한 턴 끝에 화면에 알립니다.
       case "rate_limit_event": {
@@ -841,6 +843,13 @@ export class Claude {
 }
 
 // 사람이나 다른 에이전트(<hc from=…>)가 쓴 글입니다. claude 가 붙인 <command-name> 같은 줄은 뺍니다.
+// HERDR 한국어 판: /rename 의 합성 답인지 봅니다("Session renamed to: …").
+function renameReply(message) {
+  const c = message?.content;
+  const text = typeof c === "string" ? c : Array.isArray(c) ? c.filter(b => b?.type === "text").map(b => b.text).join("") : "";
+  return /^Session renamed/.test(text);
+}
+
 function typed(text) {
   return typeof text === "string" && Boolean(text) && (!text.startsWith("<") || text.startsWith("<hc "));
 }
