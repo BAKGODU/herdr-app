@@ -1467,7 +1467,8 @@ fn settings_frame_declarations() -> String {
 
 /// HERDR 한국어 판: 폰에서 보기(src/phone.rs)는 설정 화면만 켜고 끄고 짝을 맺습니다.
 pub(crate) const PHONE_DECLARATIONS: &str = "export type PhoneStatus = { enabled: boolean; running: boolean; port: number; error: string | null; \
-addresses: { ip: string; name: string; virtual: boolean }[]; devices: { key: string; name: string; paired: number; seen: number; online: boolean }[] };
+https: boolean; ca: { name: string; fingerprint: string } | null; \
+addresses: { ip: string; name: string; virtual: boolean }[]; devices: { key: string; name: string; paired: number; seen: number; online: boolean; push: boolean }[] };
 /** Phone access: whether it is on, the port, this computer's LAN addresses and the paired phones. */
 export function phoneStatus(): PhoneStatus;
 /** Turns phone access on or off; it stays that way across restarts. */
@@ -1475,7 +1476,9 @@ export function phoneSet(on: boolean): PhoneStatus;
 /** A one-time pairing link for this address (5 minutes, single use) and its QR modules (rows of 0/1). */
 export function phonePair(ip: string): { url: string; expires: number; qr: { size: number; rows: string[] } };
 /** Removes a paired phone; its connection ends. */
-export function phoneForget(key: string): PhoneStatus;";
+export function phoneForget(key: string): PhoneStatus;
+/** Turns HTTPS (this computer's own certificate authority, installed once on each device) and web push on or off. Restarts the server if it runs. */
+export function phoneHttps(on: boolean): PhoneStatus;";
 
 fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
     let reads = Rc::new(RefCell::new(LiveReads::default()));
@@ -1954,6 +1957,7 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
             .function("phoneSet", |a| Ok(to_host(&crate::phone::set_enabled(from_host(a.value(0)?) == Value::Bool(true)))))
             .function("phonePair", |a| crate::phone::pair(a.string(0)?).map(|v| to_host(&v)).map_err(HostError::new))
             .function("phoneForget", |a| Ok(to_host(&crate::phone::forget(a.string(0)?))))
+            .function("phoneHttps", |a| Ok(to_host(&crate::phone::set_https(from_host(a.value(0)?) == Value::Bool(true)))))
     };
     if settings_frame {
         phone(module.function("unavailableLayoutOptions", reader(reads, "unavailableLayoutOptions", |s| &s.unavailable_layout_options)))

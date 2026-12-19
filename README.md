@@ -5,7 +5,7 @@
 | 앱 | 터미널과 코딩 에이전트를 스페이스로 묶어 쓰는 데스크톱 앱 |
 | 본가 | [herdrdev/herdr-app](https://github.com/herdrdev/herdr-app) |
 | 화면 | 한국어(설정의 언어 칸) |
-| 추가한 기능 | 대화 탭(Claude · Codex · Gemini), 모바일에서 보기, 언어 서버 |
+| 추가한 기능 | 대화 탭(Claude · Codex · Gemini), 브라우저로 보기, 언어 서버 |
 | 설치 | 릴리스의 맥 dmg · 윈도우 zip, 또는 소스에서 빌드 |
 | 본가 원문 | [README.en.md](README.en.md)(공식 배포판 설치 포함) |
 
@@ -148,7 +148,7 @@
 | 대화 탭(Claude · Codex · Gemini), 대화 목록 · 사용량 | [docs/chat-ko.md](docs/chat-ko.md) |
 | 언어 서버(정의 이동 · 오류 표시), 코드 색 | [docs/lsp-ko.md](docs/lsp-ko.md) |
 | 화면 번역(사전 · 점검 · 본가 따라잡기) | [docs/i18n-ko.md](docs/i18n-ko.md) |
-| 모바일에서 보기(같은 와이파이 · 핫스팟의 브라우저) | [docs/phone-ko.md](docs/phone-ko.md) |
+| 브라우저로 보기(같은 와이파이 · 핫스팟의 브라우저) | [docs/phone-ko.md](docs/phone-ko.md) |
 | 본가에서 바꾼 것 · 커밋 기록 | [docs/herdr/README.md](docs/herdr/README.md) |
 | Orca 에서 참고한 것 | [docs/orca/README.md](docs/orca/README.md) |
 | macOS 판 빌드 · 시험 · 폴더 | [docs/macos/README.md](docs/macos/README.md) |
@@ -290,11 +290,12 @@
 - **머신마다 스페이스 · 탭 · 분할을 자기 코어에 둡니다.**
   - 연결한 화면들은 이 구조와 실행 중인 터미널을 함께 보고, 초점과 확대는 각자 둡니다.
   - 원격 머신과 그 코어가 켜져 있으면, 로컬 창을 닫거나 노트북이 잠들어도 원격 작업은 계속됩니다.
-- **모바일에서 보기(한국어 판)**
-  - 사이드바 아래 `모바일(Mobile)` 팝업에서 켜고 QR 을 찍으면, 같은 와이파이 · 핫스팟의 기기 브라우저로 에이전트를 봅니다.
+- **브라우저로 보기(한국어 판)**
+  - 사이드바 아래 `브라우저(Browser)` 팝업에서 켜고 QR 을 찍으면, 같은 와이파이 · 핫스팟의 기기 브라우저로 에이전트를 봅니다.
   - 아이폰 · 안드로이드 폰은 한 칸, 태블릿 · 폴드 · 두 화면 기기는 목록 · 대화 두 칸으로 보입니다.
   - PC 처럼 에이전트 · 대화 · 활동 · 모델 탭, 전체 대화 기록, 모델 · 추론 · 모드 바꾸기, 대기열, 첨부, 승인, 멈추기를 씁니다.
   - 끝난 턴마다 PC 처럼 걸린 시간 · 토큰 · 금액을 붙입니다.
+  - 설정에서 https · 알림을 켜고 기기에 인증서를 한 번 설치하면, 화면을 닫아도 입력 필요 · 작업 끝 알림을 받습니다.
   - 기기에 앱 · 키를 설치하지 않고, 주고받는 글은 암호화합니다([docs/phone-ko.md](docs/phone-ko.md)).
 
 <br>

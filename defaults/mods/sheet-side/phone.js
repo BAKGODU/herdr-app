@@ -6,9 +6,11 @@ import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import * as herdr from "herdr";
 
-// QR 칸 하나의 크기(px)와 둘레 여백 칸 수입니다.
-const CELL = 4;
-const QUIET = 3;
+// QR 둘레 여백 칸 수(QR 규격 4칸)와, 칸 크기를 정할 때 쓰는 QR 전체 폭(px)입니다.
+// 칸이 작으면(큰 모니터에서 4px 은 약 1mm) 폰 카메라가 칸을 가르지 못해, 폭 안에서 가장 크게 그립니다.
+const QUIET = 4;
+const QR_WIDTH = 300;
+const cellOf = size => Math.max(4, Math.min(8, Math.floor(QR_WIDTH / (size + QUIET * 2))));
 const hm = ms => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 
 export class PhonePopup {
@@ -77,43 +79,51 @@ export class PhonePopup {
       .when(selected, el => el.bg(t.selected)).hover(st => st.bg(t.hover)).on_click(onClick)
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(selected ? t.foreground : t.muted).child(label))
       .when(Boolean(hint), el => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(hint)));
-    const address = (a, i) => row(`phone-ip-${i}`, a.ip, a.name === "bonjour" ? "Bonjour name" : a.name, a.ip === ip, (_e, cx) => { this.chosen = a.ip; this.pair(a.ip, cx); });
+    const address = (a, i) => row(`phone-ip-${i}`, a.ip, a.name === "bonjour" ? "This Mac's name (Bonjour)" : a.name, a.ip === ip, (_e, cx) => { this.chosen = a.ip; this.pair(a.ip, cx); });
     return v_flex().id("sheet-phone-popup").track_focus(this.focus).w_full().min_h(0).p(8).gap(6).bg(t.popover).text_size(12.8)
       .on_key_down((e, cx) => { if (e.key === "escape") { close(); cx.stop_propagation(); } })
       // 머리: 이름 · 켜기 스위치
       .child(h_flex().px(4).gap(8).items_center()
         .child(svg("frame/settings/smartphone.svg").size(15).flex_none().text_color(t.muted))
-        .child(div().flex_1().text_size(13).font_semibold().text_color(t.foreground).child("Mobile"))
+        .child(div().flex_1().text_size(13).font_semibold().text_color(t.foreground).child("Browser"))
         .child(div().id("phone-on").w(32).h(18).rounded_full().p(2).flex().cursor_pointer().bg(on ? t.accent : t.border).when(on, el => el.justify_end())
           .on_click((_e, cx) => this.toggle(cx)).child(div().size(14).rounded_full().bg(on ? t.accent_foreground : "#ffffff"))))
       .when(Boolean(this.error ?? s?.error), el => el.child(div().px(4).text_size(11.5).text_color(t.blocked).child(this.error ?? s.error)))
       .when(!on, el => el.child(div().px(4).text_size(11.5).text_color(t.dim)
-        .child("Turn it on to open your agents from a phone, tablet or foldable on the same Wi-Fi or hotspot.")))
+        .child("Turn it on to open your agents in the browser of a phone, tablet or another computer on the same Wi-Fi or hotspot.")))
       // 연결된 기기
       .when(on, el => el.child(div().px(4).text_size(11.5).text_color(online.length ? t.accent : t.dim)
         .child(online.length ? `Connected: ${online.map(d => d.name).join(", ")}` : `${(s?.devices ?? []).length} paired · none connected`)))
       // 네트워크
       .when(on && addresses.length > 0, el => el
-        .child(div().px(4).pt(2).text_size(11).font_medium().text_color(t.dim).child("Network"))
+        .child(div().px(4).pt(2).text_size(11).font_medium().text_color(t.dim).child("This computer's address (in the code)"))
         .child(v_flex().gap(1).children(main.map(address)))
         .when(others.length > 0, el => el.child(row("phone-others", this.others ? "Hide virtual adapters" : `Virtual adapters (${others.length})`, null, false,
           (_e, cx) => { this.others = !this.others; cx.notify(); })))
         .when(this.others, el => el.child(v_flex().gap(1).children(others.map((a, i) => address(a, main.length + i))))))
       // QR
-      .when(on && Boolean(this.code), el => el.child(this.qr(t, this.code)))
+      .when(on && Boolean(this.code), el => el.child(this.qr(t, this.code))
+        // 다른 네트워크에서 찍으면 기기 화면 자체가 열리지 않아, 같은 네트워크 안내를 QR 바로 아래에 둡니다.
+        .child(div().px(4).text_size(11.5).text_color(t.muted).child("Put the device on the same Wi-Fi as this computer, or this computer on the device's hotspot, then scan.")))
       .when(on && Boolean(this.codeError), el => el.child(div().px(4).text_size(11.5).text_color(t.blocked).child(this.codeError)))
       .when(on && Boolean(ip), el => el.child(h_flex().px(4).gap(6).items_center()
         .child(div().flex_1().text_size(11).text_color(t.dim).child(this.code ? `Valid until ${hm(this.code.expires)}` : ""))
+        // 링크 복사: 일회용 값까지 담은 링크라, 카메라가 없는 다른 컴퓨터에 보내 브라우저로 열어 짝을 맺습니다.
+        .when(Boolean(this.code), el => el.child(div().id("phone-copy-link").px(8).h(24).flex().items_center().rounded(6).border_1().border_color(t.border).cursor_pointer()
+          .text_size(11.5).text_color(t.foreground).hover(st => st.bg(t.hover))
+          .on_click((_e, cx) => { cx.write_to_clipboard(this.code.url); this.copied = this.code.url; cx.notify(); })
+          .child(this.copied === this.code?.url ? "Copied" : "Copy link")))
         .child(div().id("phone-new-code").px(8).h(24).flex().items_center().rounded(6).border_1().border_color(t.border).cursor_pointer()
           .text_size(11.5).text_color(t.foreground).hover(st => st.bg(t.hover)).on_click((_e, cx) => this.pair(ip, cx)).child("New code"))))
       // 설정
       .child(div().mx(2).my(2).h(1).bg(t.border))
-      .child(row("phone-settings", "Mobile settings", null, false, () => { close(); herdr.run("app.settings", { section: "phone" }); }));
+      .child(row("phone-settings", "Browser settings", null, false, () => { close(); herdr.run("app.settings", { section: "phone" }); }));
   }
 
   // 짝 맺기 QR 입니다(설정 › 폰과 같은 그리기: 줄마다 이어진 검은 칸을 한 막대로).
   qr(t, code) {
     const { size, rows } = code.qr;
+    const CELL = cellOf(size);
     const line = r => {
       const runs = [];
       for (let i = 0; i < size;) {

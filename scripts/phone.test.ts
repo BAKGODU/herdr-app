@@ -28,5 +28,21 @@ test("the phone page loads only its own scripts and never parses received text a
   const sources = [...page.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map(m => m[1]);
   expect(sources).toEqual(["/nacl.js"]);
   expect(page).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(/);
-  expect(page).not.toMatch(/https?:\/\/(?!www\.w3\.org)/);
+  // 주소는 이 페이지가 열린 컴퓨터(location.host)나 그 컴퓨터가 알려 준 .local 이름(httpsHost 의 host)만 씁니다(http → https 로 옮길 때).
+  expect(page).not.toMatch(/https?:\/\/(?!www\.w3\.org|\$\{location\.host\}|\$\{host\})/);
+  expect(page).toContain("const httpsHosts = () => [httpsInfo?.local, location.host]");
+  // QR 찍기의 jsQR 도 이 컴퓨터(/jsqr.js)에서만 불러옵니다.
+  expect([...page.matchAll(/src: "([^"]+)"/g)].map(m => m[1])).toEqual(["/jsqr.js"]);
+});
+
+// HERDR 한국어 판: https · 알림입니다. 서비스 워커도 바깥 주소를 부르지 않고, https 로 넘긴 짝 맺은 값(#m=)은 바로 주소창에서 지웁니다.
+test("the service worker stays on this computer and the moved pairing leaves the address bar", async () => {
+  const sw = await readFile(new URL("../src/phone/sw.js", import.meta.url), "utf8");
+  expect(sw).not.toMatch(/https?:\/\/|importScripts|fetch\(/);
+  expect(sw).toContain("showNotification");
+  const moved = page.indexOf("const movedCred");
+  expect(moved).toBeGreaterThan(0);
+  expect(page.slice(moved, moved + 600)).toContain("history.replaceState(history.state, \"\", location.pathname)");
+  // https 로 옮길 때는 짝이 된 뒤 맺은 값(#m=)만 들고 갑니다(QR 의 일회용 코드는 http 에서 이미 씀).
+  expect(page).toContain("location.replace(`https://${host}/#m=` + b64url(");
 });

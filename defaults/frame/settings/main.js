@@ -23,7 +23,7 @@ const sections = () => [
   // HERDR 한국어 판: 성능 축마다 쓸 모델의 자동 순위와 고정(pages/models.js).
   { id: "models", title: "Models", icon: "layers" },
   // HERDR 한국어 판: 같은 네트워크의 폰 브라우저로 에이전트를 보고 시킵니다(pages/phone.js, src/phone.rs).
-  { id: "phone", title: "Mobile", icon: "smartphone" },
+  { id: "phone", title: "Browser access", icon: "smartphone" },
   { id: "updates", title: "Updates", icon: "refresh" },
   { id: "privacy", title: "Privacy", icon: "shield" },
 ];

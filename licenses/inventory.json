@@ -217,6 +217,13 @@
       "files": [
         "licenses/tweetnacl-LICENSE.txt"
       ]
+    },
+    {
+      "name": "jsQR 1.4.0 (QR scanning on the browser page, src/phone/jsqr.js)",
+      "source": "https://registry.npmjs.org/jsqr/-/jsqr-1.4.0.tgz",
+      "files": [
+        "licenses/jsqr-LICENSE.txt"
+      ]
     }
   ]
 }

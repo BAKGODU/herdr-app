@@ -122,8 +122,9 @@ mock.module("herdr", () => ({
   // HERDR 한국어 판: 설정 › 폰(pages/phone.js)의 API 입니다. 꺼진 서버로 답합니다.
   phoneStatus: () => ({ enabled: false, running: false, port: 6790, error: null, addresses: [], devices: [] }),
   phoneSet: () => ({ enabled: false, running: false, port: 6790, error: null, addresses: [], devices: [] }),
-  phonePair: () => { throw new Error("Turn on mobile access first"); },
+  phonePair: () => { throw new Error("Turn on browser access first"); },
   phoneForget: () => ({ enabled: false, running: false, port: 6790, error: null, addresses: [], devices: [] }),
+  phoneHttps: () => ({ enabled: false, running: false, port: 6790, error: null, https: false, ca: null, addresses: [], devices: [] }),
   shared: (key: string) => key === "herd.enabled" ? herdEnabled : shown.name,
   home: () => "/home", appHome: () => "/home", setShared: () => {},
   translate: (text: string) => text, keys: () => [], defaultKeys: () => [],
@@ -460,7 +461,7 @@ test("Your herd keeps the paused cloud link and gates setup and invites by core 
 test("limited and last-admin devices cannot change the admin toggle", () => {
   const view = new Settings();
   const desktop = { key: "desktop", name: "Desktop", inbound: "everyone", outbound: "everyone", admin: true };
-  const phone = { key: "phone", name: "Mobile", inbound: "nobody", outbound: "desktop", expires_at: 4_000_000_000, admin: false };
+  const phone = { key: "phone", name: "Phone", inbound: "nobody", outbound: "desktop", expires_at: 4_000_000_000, admin: false };
   const t = { muted: "#ccc", blocked: "#f00", border: "#333", background: "#111" };
   view.herd = { admin: true, members: [desktop, phone] };
   record = true;

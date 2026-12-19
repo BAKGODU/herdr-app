@@ -45,6 +45,13 @@ crypto_box = "0.9"
 qrcode = { version = "0.14", default-features = false }
 if-addrs = "0.13"
 httparse = "1"
+# HERDR 한국어 판: 모바일에서 보기의 https(고르면 켬)와 웹 푸시입니다. 자기 인증 기관 · 서버 인증서 발급(rcgen), TLS 서버(rustls),
+# 푸시 암호화 · VAPID 서명(ring), 푸시 서비스로 보내기(reqwest, herdr-shell 과 같은 판 · 기능이라 새로 빌드하지 않음)입니다.
+rcgen = { version = "0.14.12", default-features = false, features = ["ring", "pem"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+reqwest = { version = "=0.12.15", default-features = false, features = ["blocking", "rustls-tls-native-roots", "http2"] }
+ring = "0.17"
+time = "0.3"
 
 [[test]]
 name = "shot_pixels"

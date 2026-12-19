@@ -175,7 +175,7 @@ Orca 의 기능을 하나씩 보고, 한국어 판에 맞는 것을 골라 넣�
 - **폰에서 에이전트 보기 · 시키기**
   - Orca 는 폰 앱이 QR 로 짝을 맺고, 같은 네트워크 또는 중계 서버를 거쳐 WebSocket 으로 터미널을 보고 승인에 답합니다(Curve25519 + XSalsa20-Poly1305, 키 고정).
   - Orca 소스: `src/main/runtime`(모바일 연결) · `src/renderer/src/web`(tweetnacl 웹 화면)
-  - 한국어 판은 폰 앱 없이 브라우저로 같은 암호를 쓰고, 같은 와이파이 · 핫스팟만 받습니다([모바일에서 보기](../phone-ko.md), `src/phone.rs`).
+  - 한국어 판은 폰 앱 없이 브라우저로 같은 암호를 쓰고, 같은 와이파이 · 핫스팟만 받습니다([브라우저로 보기](../phone-ko.md), `src/phone.rs`).
 - **업데이트**
   - Orca 는 electron-updater 로 24시간마다 확인합니다.
   - Orca 소스: `src/main/updater/updater-service.ts`

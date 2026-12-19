@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- HERDR 한국어 판: 폰 · 태블릿에서 보기 화면입니다(src/phone.rs 가 줍니다). 컴퓨터의 Herdr 설정 › 모바일에서 QR 을 찍으면 열립니다.
+<!-- HERDR 한국어 판: 폰 · 태블릿에서 보기 화면입니다(src/phone.rs 가 줍니다). 컴퓨터의 Herdr 설정 › 브라우저에서 QR 을 찍으면 열립니다.
      암호는 tweetnacl(/nacl.js)의 nacl.box 입니다. 컴퓨터 공개키는 QR 에서 받아 고정하고, 이 기기의 키쌍은 이 브라우저의 localStorage 에 둡니다.
      받은 글은 textContent 로만 넣습니다(HTML 로 해석하지 않음). 답의 마크다운도 요소를 직접 만들어 그립니다.
      배치: 폭 720px 아래(폰)는 목록 → 대화 한 칸씩, 그 위(태블릿 · 폴드 · 가로)는 왼쪽 목록 · 오른쪽 대화 두 칸입니다.
@@ -7,7 +7,9 @@
      목록 탭(PC 왼쪽 메뉴와 같음): 에이전트(지금 도는 터미널 · 대화 탭) · 대화(PC 대화 목록과 같은 묶음, 지난 대화) · 활동 · 모델(계정 사용량 · 다음 모델).
      대화: 세션 파일(Claude · Codex)로 처음부터 전체를 채팅 모양으로 보이고, 없으면 중계 대화 기록 · 화면 글을 씁니다. 지난 대화에 글을 쓰면 PC 에 이어서 엽니다.
      입력 아래 줄(PC 와 같음): 모델 · 추론 수준 · 권한 모드(누르면 바꿈) · 컨텍스트 · 상태 · 세션.
-     첨부: 사진은 긴 변 2048px JPEG 로 줄여 64KB 조각으로 올리고, 앱이 hc put 으로 에이전트 옆에 놓은 경로를 보낼 글 끝에 붙입니다. -->
+     첨부: 사진은 긴 변 2048px JPEG 로 줄여 64KB 조각으로 올리고, 앱이 hc put 으로 에이전트 옆에 놓은 경로를 보낼 글 끝에 붙입니다.
+     https(컴퓨터에서 켰을 때): http 로 열리면 https 로 붙어지는지 보고, 되면 https 로 옮깁니다(짝 맺은 값은 #m= 로 넘김). 안 되면 인증서 설치 안내를 보입니다.
+     https 에서는 서비스 워커(/sw.js)를 두고, 알림 켜기를 누르면 웹 푸시를 구독해 컴퓨터에 넘깁니다. 화면을 보고 있는지(vis)도 알려, 보는 동안은 푸시가 오지 않습니다. -->
 <html lang="ko">
 <head>
 <meta charset="utf-8">
@@ -19,6 +21,7 @@
 <meta name="referrer" content="no-referrer">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="icon" href="/icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <title>Herdr</title>
 <style>
   :root { --bg: #f5f4f1; --card: #ffffff; --raised: #ecebe7; --ink: #1c1b19; --muted: #6b6862; --dim: #9a968f; --line: #e2dfd9;
@@ -54,6 +57,33 @@
   body.live .dot { background: var(--done); }
   main { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   .note-box { margin: 28px 18px; color: var(--muted); line-height: 1.6; }
+  /* https 로 옮기기 안내 · 알림 켜기 줄 */
+  .install { margin: 18px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+  .sheet.install { margin: 0; border: none; border-radius: 18px 18px 0 0; background: var(--bg); }
+  .scan { position: fixed; inset: 0; z-index: 20; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px; }
+  .scan video { width: min(92vw, 520px); aspect-ratio: 1; object-fit: cover; border-radius: 14px; }
+  .scan p { color: #ddd; margin: 0; }
+  .install h3 { margin: 0 0 8px; font-size: 16px; }
+  .install p, .install li { color: var(--muted); font-size: 14px; }
+  .install ol { padding-left: 20px; margin: 10px 0; }
+  .install li { margin: 6px 0; }
+  .install .fp { font: 11px/1.5 ui-monospace, Menlo, monospace; word-break: break-all; color: var(--dim); }
+  .install .check { margin: 12px 0 0; padding: 10px 12px; border-radius: 9px; background: var(--raised); font-size: 13.5px; color: var(--muted); }
+  .install .check:empty { display: none; }
+  .install .check.err { color: var(--err); }
+  .install .check.ok { color: var(--done); }
+  .install a.direct { font-size: 13px; color: var(--muted); }
+  .install .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .install a.btn { display: inline-block; padding: 8px 14px; border-radius: 9px; text-decoration: none; font-weight: 600; }
+  #pushbar { display: none; flex: none; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--raised); font-size: 13px; color: var(--muted); }
+  #pushbar.on { display: flex; }
+  .pastePair { display: flex; gap: 8px; margin: 0 18px; }
+  .pastePair[hidden] { display: none; }
+  .bigBtn { display: block; width: calc(100% - 36px); margin: 0 18px; padding: 14px; font-size: 16px; font-weight: 650; }
+  .linkBtn { display: block; background: none; border: none; padding: 14px 18px 8px; color: var(--muted); font-size: 13px; text-decoration: underline; }
+  .pastePair input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); color: var(--ink); font: inherit; }
+  #pushbar span { flex: 1; min-width: 0; }
+  #pushbar button { padding: 4px 10px; font-size: 13px; }
   /* 목록 탭(아래) */
   #tabs { flex: none; display: flex; border-top: 1px solid var(--line); background: var(--bg); padding-bottom: env(safe-area-inset-bottom); }
   #tabs button { flex: 1; border: none; border-radius: 0; background: none; padding: 9px 0 10px; font-size: 13px; color: var(--muted); position: relative; }
@@ -235,6 +265,7 @@
       <button id="newBtn">새 대화</button>
       <span class="dot" title="연결 상태"></span>
     </header>
+    <div id="pushbar"><span id="pushText"></span><button id="pushGo" class="yes"></button><button id="pushClose" aria-label="닫기">✕</button></div>
     <div id="find"><input id="search" type="search" placeholder="제목 · 폴더 · 내용 찾기" autocomplete="off"></div>
     <main id="list"><p class="note-box">연결하는 중입니다.</p></main>
     <nav id="tabs">
@@ -302,6 +333,7 @@
   const b64 = bytes => { let s = ""; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192)); return btoa(s); };
   const unb64 = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
   const unb64url = text => unb64(text.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((text.length + 3) % 4));
+  const b64url = bytes => b64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const wide = () => matchMedia("(min-width: 720px), (horizontal-viewport-segments: 2)").matches;
   const STATUS = { working: "작업 중", blocked: "입력 필요", done: "끝남", idle: "대기 중" };
   // 에이전트 표시(이름 · 글자 · 색)입니다. 대화 탭이 아닌 터미널은 회색 T 입니다.
@@ -334,22 +366,67 @@
   const KEY = "herdr.phone:" + location.host;
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(KEY) || "null"); } catch {}
+  // http 페이지가 https 로 옮기며 넘긴 짝 맺은 값(#m=)입니다. 이 기기의 비밀키라 바로 주소에서 지우고,
+  // 컴퓨터가 받아 준(ready) 뒤에만 이 주소(https)에 저장합니다(그 전에는 이미 있던 짝 맺은 값을 덮지 않음).
+  const movedCred = location.hash.match(/^#m=([A-Za-z0-9_-]+)$/);
+  let moved = null;
+  if (movedCred) {
+    try {
+      const m = JSON.parse(dec.decode(unb64url(movedCred[1])));
+      if (m && typeof m.server === "string" && typeof m.sk === "string" && unb64(m.server).length === 32 && unb64(m.sk).length === 32) moved = { server: m.server, sk: m.sk, moved: true };
+    } catch {}
+    history.replaceState(history.state, "", location.pathname);
+  }
+  // 알림을 눌러 열린 화면(#t=<터미널 주소>)이면 목록을 받은 뒤 그 대화를 엽니다.
+  const openHash = location.hash.match(/^#t=(.+)$/);
+  let openFirst = openHash ? decodeURIComponent(openHash[1]) : null;
+  if (openHash) history.replaceState(history.state, "", location.pathname);
   // QR 의 #p= 는 새 짝 맺기 값입니다. 앱이 받아 줄 때(ready)까지는 저장하지 않아, 잘못된 링크를 열어도 앞의 짝이 지워지지 않습니다.
   let pending = null;
-  const hash = location.hash.match(/^#p=([A-Za-z0-9_-]+)$/);
-  if (hash) {
-    try {
-      const p = JSON.parse(dec.decode(unb64url(hash[1])));
-      if (p.v === 1 && unb64(p.k).length === 32 && p.t) {
-        const keep = saved && saved.server === p.k ? saved.sk : null;
-        pending = { server: p.k, sk: keep || b64(nacl.box.keyPair().secretKey), token: p.t };
-      }
-    } catch {}
+  // 짧은 꼴 #p=1.<서버 공개키 base64url>.<토큰>(QR 칸을 줄임)과 예전 JSON 꼴 #p=<base64url JSON {v,k,t}> 을 모두 읽습니다.
+  const short = location.hash.match(/^#p=1\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]+)$/);
+  const hash = short ? null : location.hash.match(/^#p=([A-Za-z0-9_-]+)$/);
+  let offer = null;
+  if (short) {
+    try { offer = { k: b64(unb64url(short[1])), t: short[2] }; } catch {}
+  } else if (hash) {
+    try { const p = JSON.parse(dec.decode(unb64url(hash[1]))); if (p.v === 1) offer = { k: p.k, t: p.t }; } catch {}
+  }
+  if (offer && offer.t && unb64(offer.k).length === 32) {
+    const keep = saved && saved.server === offer.k ? saved.sk : null;
+    pending = { server: offer.k, sk: keep || b64(nacl.box.keyPair().secretKey), token: offer.t };
   }
   const dropHash = () => { if (location.hash) history.replaceState(history.state, "", location.pathname); };
   const note = (where, text) => $(where).replaceChildren(el("p", { className: "note-box", textContent: text }));
-  const cred = pending || saved;
-  if (!cred) { dropHash(); note("list", "이 기기는 아직 짝을 맺지 않았습니다. 컴퓨터의 Herdr 설정 › 모바일에서 QR 을 카메라로 찍어 주세요."); return; }
+  const cred = pending || moved || saved;
+  // 짝이 없으면 QR 을 찍거나, 링크 복사로 받은 링크를 붙여 넣게 합니다(카메라 없는 컴퓨터, 아이폰 홈 화면 앱은 Safari 와 저장소가 따로라 다시 짝을 맺음).
+  // 붙여 넣은 링크의 #p=(새 짝) · #m=(짝 맺은 값)만 이 주소에 붙여 다시 엽니다.
+  if (!cred) {
+    dropHash();
+    const input = el("input", { type: "url", placeholder: "짝 맺기 링크(…/#p=…)", autocomplete: "off", autocapitalize: "off", spellcheck: false });
+    const go = el("button", { textContent: "짝 맺기" });
+    go.onclick = () => {
+      const m = input.value.trim().match(/#([pm])=([A-Za-z0-9_.-]+)/);
+      if (!m) { input.value = ""; input.placeholder = "링크에 #p= 가 없습니다"; return; }
+      history.replaceState(history.state, "", `${location.pathname}#${m[1]}=${m[2]}`);
+      location.reload();
+    };
+    // QR 이 주된 길입니다. 카메라는 https 화면에서만 켜져(브라우저 규칙), http 화면은 폰 카메라 앱으로 찍습니다.
+    // 링크 붙여넣기(카메라가 없는 컴퓨터 등)는 작은 글자를 눌러야 펼칩니다.
+    const camera = navigator.mediaDevices?.getUserMedia ? el("button", { className: "yes bigBtn", textContent: "QR 찍기" }) : null;
+    if (camera) camera.onclick = () => scanQR();
+    const paste = el("div", { className: "pastePair", hidden: true }, input, go);
+    const more = el("button", { className: "linkBtn", textContent: "QR 대신 링크로 짝 맺기" });
+    more.onclick = () => { paste.hidden = false; more.remove(); input.focus(); };
+    $("list").replaceChildren(
+      el("p", { className: "note-box", textContent: camera
+        ? "이 기기는 아직 짝을 맺지 않았습니다. QR 찍기를 누르고 컴퓨터의 브라우저 팝업이나 설정 › 브라우저로 보기의 QR 을 비추세요."
+        : "이 기기는 아직 짝을 맺지 않았습니다. 컴퓨터의 브라우저 팝업이나 설정 › 브라우저로 보기의 QR 을 폰 카메라 앱으로 찍으세요." }),
+      ...(camera ? [camera] : []),
+      more,
+      paste);
+    return;
+  }
   const me = nacl.box.keyPair.fromSecretKey(unb64(cred.sk));
   const shared = nacl.box.before(unb64(cred.server), me.secretKey);
   const ua = navigator.userAgent;
@@ -391,7 +468,7 @@
       try { v = JSON.parse(e.data); } catch { return; }
       if (v.t === "hello") {
         // 인증 상자는 QR 에서 받은 컴퓨터 키로 만듭니다. 중간에서 키를 바꿔 끼워도 그 키로는 열 수 없습니다.
-        if (v.k !== cred.server) { note("list", "컴퓨터의 키가 짝을 맺을 때와 다릅니다. 컴퓨터의 Herdr 설정 › 모바일에서 QR 을 다시 찍어 주세요."); ws.close(); ws = null; return; }
+        if (v.k !== cred.server) { note("list", "컴퓨터의 키가 짝을 맺을 때와 다릅니다. 컴퓨터의 Herdr 설정 › 브라우저에서 QR 을 다시 찍어 주세요."); ws.close(); ws = null; return; }
         session = v.c;
         const n = nacl.randomBytes(24);
         const body = { c: v.c, name: device };
@@ -422,18 +499,28 @@
     const op = body.op;
     if (op === "ready") {
       ready = true; everReady = true; retry = 0; setLive(true);
-      // 새 짝은 이제 저장하고, 토큰은 다시 쓰지 않습니다.
-      if (cred.token) {
+      // 새 짝 · 넘겨받은 짝은 이제 저장하고, 토큰은 다시 쓰지 않습니다.
+      if (cred.token || cred.moved) {
         delete cred.token;
+        delete cred.moved;
         try { localStorage.setItem(KEY, JSON.stringify({ server: cred.server, sk: cred.sk })); } catch {}
         dropHash();
       }
       ask({ op: "list" });
       if (tab !== "agents") loadTab();
       if (open) watch();
+      sendVisible();
+      setupPush(body.push, body.subscribed);
+      upgradeAfterReady();
+      maybeHomeSteps();
     } else if (op === "list") {
       items = body.items || [];
       notifyChanges();
+      if (openFirst) {
+        const t = openFirst;
+        openFirst = null;
+        if (items.some(it => it.t === t)) show(t); else toast("그 대화는 이미 끝났습니다");
+      }
       followResumed();
       if (tab === "agents") drawList();
       if (open) { drawHead(); drawTools(); drawStatus(); if ($("chat")) { drawBusy(); drawWaits(); drawMeta(); } }
@@ -466,6 +553,14 @@
       if (body.of === "new") { closeSheet("sheet"); $("task").value = ""; toast("컴퓨터에 새 대화를 열었습니다. 곧 목록에 나옵니다."); return; }
       if (body.of === "resume") { toast("PC 에 이어서 열었습니다. 열리면 이 화면이 그 대화로 바뀝니다."); return; }
       if (body.of === "set") { toast(body.queue === "add" ? "보냈습니다" : "PC 대화 탭에 넘겼습니다. 곧 반영됩니다."); return; }
+      if (body.of === "push") {
+        pushOn = Boolean(body.on);
+        drawPushbar();
+        // 시험 알림은 켜기를 눌렀을 때만 보냅니다(다시 붙을 때마다 구독을 넘겨도 보내지 않음).
+        if (body.on && justEnabled) { justEnabled = false; toast("알림을 켰습니다. 시험 알림을 보냅니다."); ask({ op: "push-test" }); }
+        return;
+      }
+      if (body.of === "push-test") { toast("시험 알림을 보냈습니다. 화면을 닫으면 알림으로 옵니다."); return; }
       toast({ send: "보냈습니다", stop: "멈췄습니다", approve: "답했습니다", keys: "눌렀습니다" }[body.of] || "했습니다");
     }
   }
@@ -1256,9 +1351,260 @@
   fitViewport();
 
   // 화면을 끄거나 다른 앱으로 가면 연결이 끊깁니다. 돌아오면 바로 다시 붙습니다.
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && !ws) { retry = 0; connect(); } });
+  document.addEventListener("visibilitychange", () => {
+    sendVisible();
+    if (document.hidden) return;
+    // 인증서 설치 안내를 보는 중이면(설정에 다녀옴) 다시 https 를 봅니다.
+    if (holding) recheck(true);
+    if (!ws) { retry = 0; connect(); }
+  });
   // 목록의 "몇 분 전" 을 30초마다 고칩니다.
   setInterval(() => { if (items.length && tab === "agents") drawList(); }, 30000);
+
+  // ---- https 로 옮기기 · 인증서 설치 안내 ----
+  // 컴퓨터가 https 를 켰으면(/info) https 주소로 붙어지는지(/ping, 인증서를 믿는지) 보고, 되면 옮깁니다. 안 되면 설치 안내를 보이고 연결은 미룹니다
+  // (QR 의 일회용 토큰을 http 짝 맺기에 쓰지 않게). "http 로 계속" 을 고르면 이 주소에서는 다시 묻지 않고 위 줄로만 알립니다.
+  const SKIP = "herdr.phone.http:" + location.host;
+  let holding = false, httpsInfo = null, upgraded = false;
+  async function canHttps(host) {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 4000);
+    try { return (await fetch(`https://${host}/ping`, { cache: "no-store", signal: ctl.signal })).ok; } catch { return false; } finally { clearTimeout(t); }
+  }
+  // 옮길 https 주소입니다. 컴퓨터의 .local 이름(맥 Bonjour)이 붙어지면 그것을 먼저 씁니다(네트워크를 바꿔도 같은 주소라 짝 · 알림이 이어짐).
+  // 안드로이드는 .local 을 못 찾는 기기가 많아, 안 되면 지금 주소(IP)로 옮깁니다.
+  const httpsHosts = () => [httpsInfo?.local, location.host].filter((h, i, all) => h && all.indexOf(h) === i);
+  // 두 주소를 함께 시험해 기다림을 4초 안으로 둡니다. 둘 다 되면 .local 을 씁니다.
+  async function httpsHost() {
+    const hosts = httpsHosts();
+    const ok = await Promise.all(hosts.map(canHttps));
+    return hosts[ok.indexOf(true)] ?? null;
+  }
+  // 짝 맺은 값(이 기기 키)을 #m= 로 들고 옮깁니다(https 주소의 저장소는 따로라). 짝이 된 뒤에만 부르므로 QR 의 일회용 코드는 이미 썼습니다.
+  function moveToHttps(host) {
+    location.replace(`https://${host}/#m=` + b64url(enc.encode(JSON.stringify({ server: cred.server, sk: cred.sk }))));
+  }
+  // http 로 열려 짝이 된 뒤 한 번: 컴퓨터가 https 를 켰고 붙어지면(인증서를 믿음) 바로 옮기고, 아니면 인증서 안내 시트를 띄웁니다.
+  // 짝은 이미 맺었으므로 설치에 시간이 걸려도 다시 맺지 않습니다("http 로 계속" 을 골랐으면 위 줄로만 알림).
+  async function upgradeAfterReady() {
+    if (upgraded || location.protocol !== "http:") return;
+    upgraded = true;
+    try { httpsInfo = await (await fetch("/info", { cache: "no-store" })).json(); } catch {}
+    drawPushbar();
+    if (!httpsInfo?.https) return;
+    const host = await httpsHost();
+    if (host) { moveToHttps(host); return; }
+    if (!localStorage.getItem(SKIP)) showInstall();
+  }
+  // 다시 확인: 단추를 "확인하는 중…" 으로 바꾸고, 결과를 카드 안에 시각과 함께 적습니다(토스트는 놓치기 쉬움).
+  // quiet 는 설정에 다녀와 화면이 다시 보일 때 저절로 하는 확인입니다(단추는 그대로, 결과만 적음).
+  function closeInstall() {
+    holding = false;
+    $("installSheet")?.remove();
+  }
+  async function recheck(quiet) {
+    const box = $("installCheck"), btn = $("recheckBtn");
+    const at = () => new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    if (btn && !quiet) { btn.disabled = true; btn.textContent = "확인하는 중…"; }
+    if (box) { box.className = "check"; box.textContent = `https 로 붙어 보는 중: ${httpsHosts().join(" · ")}`; }
+    const host = await httpsHost();
+    if (host) {
+      if (box) { box.className = "check ok"; box.textContent = `${at()} https 로 붙었습니다. ${host} 로 옮깁니다.`; }
+      moveToHttps(host);
+      return;
+    }
+    if (btn) { btn.disabled = false; btn.textContent = "다시 확인"; }
+    const why = /iPhone|iPad/.test(device)
+      ? "설정 › 일반 › 정보 › 인증서 신뢰 설정의 Herdr local CA 스위치를 켰는지 봐 주세요."
+      : "인증서를 CA 인증서로 설치했는지 봐 주세요.";
+    if (box) { box.className = "check err"; box.textContent = `${at()} 아직 https 로 붙지 않습니다. ${why}`; }
+  }
+  function showInstall() {
+    const os = /iPhone|iPad/.test(device) ? "ios" : /Android/.test(device) ? "android" : "pc";
+    const steps = {
+      android: [
+        "아래 인증서 받기를 누릅니다(파일로 내려받습니다).",
+        "설정 앱 맨 위 검색창에 '인증서' 를 쳐서 CA 인증서(또는 인증서 설치)를 열고, 받은 herdr-local-ca.crt 를 고릅니다.",
+        "설치한 인증서(사용자 인증서)의 SHA-256 지문이 컴퓨터 설정 › 브라우저의 지문과 같은지 봅니다.",
+        "이 화면으로 돌아오면 저절로 확인해 https 로 옮깁니다.",
+      ],
+      ios: [
+        "아래 인증서 받기를 누르고 허용을 누릅니다.",
+        "설정 앱을 열면 맨 위에 보이는 '프로파일이 다운로드됨' 을 눌러 설치합니다.",
+        "설치 화면의 자세히 보기에서 SHA-256 지문이 아래 지문과 같은지 봅니다.",
+        "설정 앱 맨 위 검색창에 '신뢰' 를 쳐서 인증서 신뢰 설정을 열고, Herdr local CA 스위치를 켭니다. 이것을 켜야 https 가 열립니다.",
+        "이 화면으로 돌아오면 저절로 확인해 https 로 옮깁니다.",
+        "알림은 https 화면에서 공유 › 홈 화면에 추가 뒤, 홈 화면 아이콘으로 열어야 받습니다.",
+      ],
+      pc: [
+        "인증서 받기로 받은 파일을 이 컴퓨터의 신뢰할 수 있는 루트 인증 기관에 넣습니다.",
+        "윈도우는 파일을 열어 인증서 설치, macOS 는 키체인 접근에 넣고 항상 신뢰로 둡니다.",
+        "브라우저를 다시 연 뒤 다시 확인을 누릅니다.",
+      ],
+    }[os];
+    // 아이폰은 받기가 아니라 열어야 프로파일 설치로 이어집니다(/ca.cer). 그 밖은 파일로 받습니다(/ca.crt).
+    const get = el("a", { className: "btn yes", href: os === "ios" ? "/ca.cer" : "/ca.crt", textContent: "인증서 받기" });
+    if (os !== "ios") get.setAttribute("download", "herdr-local-ca.crt");
+    const card = el("div", { className: "install" },
+      el("h3", { textContent: "https 로 열기 · 알림 받기" }),
+      el("p", { textContent: "컴퓨터가 만든 인증서를 이 기기에 한 번 설치하면 https 로 열리고, 화면을 닫아도 작업 끝 · 입력 필요 알림이 옵니다." }),
+      el("ol", {}, ...steps.map(t => el("li", { textContent: t }))),
+      el("p", { className: "fp", textContent: `인증서 지문(SHA-256): ${httpsInfo?.ca || ""}` }),
+      el("div", { className: "row" }, get, Object.assign(button("다시 확인", () => recheck(false)), { id: "recheckBtn" }),
+        button("나중에(http 로 계속)", () => { localStorage.setItem(SKIP, "1"); closeInstall(); drawPushbar(); })),
+      el("p", { id: "installCheck", className: "check" }),
+      // https 주소를 직접 열면, 아직 믿지 않을 때 브라우저가 경고 화면을 보여 무엇이 막혔는지 알 수 있습니다(믿으면 ok 만 보임).
+      el("p", {}, el("a", { className: "direct", href: `https://${location.host}/ping`, target: "_blank", rel: "noopener", textContent: "https 로 직접 열어 보기(경고 없이 ok 가 보이면 설치 · 신뢰가 된 것)" })));
+    // 짝은 이미 맺어 목록이 뒤에서 계속 바뀌므로, 안내는 목록 칸이 아니라 시트로 띄웁니다.
+    closeInstall();
+    holding = true;
+    card.className = "sheet install";
+    document.body.append(el("div", { id: "installSheet", className: "sheetWrap on" }, card));
+  }
+
+  // ---- 알림(웹 푸시) ----
+  // https 이고 컴퓨터가 푸시 키를 보냈으면 서비스 워커를 두고, 이미 허락했으면 구독을 다시 넘깁니다(주소가 바뀌었을 수 있음).
+  // 아직이면 위 줄에 알림 켜기를 보입니다. 아이폰은 홈 화면에 추가한 앱에서만 됩니다.
+  let pushKey = null, pushOn = false, pushHidden = false, justEnabled = false, swReg = null;
+  const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const pushReady = () => location.protocol === "https:" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  function sendVisible() { if (isLive()) ws.send(seal({ op: "vis", visible: !document.hidden })); }
+  // 브라우저의 구독을 기준으로 맞춥니다. 구독이 있고 키가 같으면 컴퓨터에 다시 넘기고(주소가 바뀌었을 수 있음),
+  // 다른 키(컴퓨터가 푸시 키를 새로 만듦)로 만든 구독은 지우고, 브라우저에 구독이 없는데 컴퓨터에 남아 있으면 컴퓨터 쪽도 지웁니다.
+  async function setupPush(key, subscribed) {
+    pushKey = key || null;
+    pushOn = false;
+    if (pushKey && pushReady()) {
+      try {
+        swReg = await navigator.serviceWorker.register("/sw.js");
+        await navigator.serviceWorker.ready;
+        let sub = await swReg.pushManager.getSubscription();
+        const same = sub?.options?.applicationServerKey && b64url(new Uint8Array(sub.options.applicationServerKey)) === pushKey;
+        if (sub && !same) { await sub.unsubscribe().catch(() => {}); sub = null; }
+        if (sub && Notification.permission === "granted") { ask({ op: "push", sub: sub.toJSON() }); pushOn = true; }
+        else if (subscribed) ask({ op: "push", sub: null });
+      } catch {}
+    }
+    drawPushbar();
+  }
+  // 아이폰은 사용자가 누른 그 처리 안에서 바로 subscribe 를 불러야 권한을 물어, 기다림 없이 부릅니다.
+  function enablePush() {
+    if (!swReg?.active) { toast("알림 준비가 아직입니다. 잠시 뒤 다시 눌러 주세요."); return; }
+    justEnabled = true;
+    swReg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64url(pushKey) })
+      .then(sub => ask({ op: "push", sub: sub.toJSON() }))
+      .catch(e => {
+        justEnabled = false;
+        toast(Notification.permission === "denied" ? "브라우저에서 알림이 막혀 있습니다. 사이트 설정에서 알림을 허용해 주세요." : `알림을 켜지 못했습니다: ${e?.message || e}`);
+      });
+  }
+  function drawPushbar() {
+    const bar = $("pushbar");
+    let text = "", go = null;
+    if (location.protocol === "http:" && httpsInfo?.https) { text = "인증서를 설치하면 화면을 닫아도 알림을 받습니다"; go = ["안내", showInstall]; }
+    else if (pushKey && /iPhone|iPad/.test(device) && !standalone()) {
+      // 아이폰은 홈 화면에 추가한 앱에서만 알림을 받습니다. 방법은 시트로 단계별로 보입니다.
+      text = "홈 화면에 앱처럼 추가해야 알림을 받습니다";
+      go = ["방법", showHomeSteps];
+    }
+    else if (pushKey && !pushOn && pushReady()) { text = "이 기기로 작업 끝 · 입력 필요 알림 받기"; go = ["켜기", enablePush]; }
+    // 안드로이드 Chrome 은 앱처럼 설치할 수 있으면 설치 단추를 둡니다(알림은 설치하지 않아도 옴).
+    else if (installPrompt && !standalone()) { text = "앱처럼 설치하면 홈 화면 아이콘으로 바로 엽니다"; go = ["설치", installApp]; }
+    bar.classList.toggle("on", Boolean(text) && !pushHidden);
+    $("pushText").textContent = text;
+    $("pushGo").style.display = go ? "" : "none";
+    if (go) { $("pushGo").textContent = go[0]; $("pushGo").onclick = go[1]; }
+  }
+  $("pushClose").onclick = () => { pushHidden = true; drawPushbar(); };
+  // 아이폰 홈 화면 앱 만들기 안내입니다. 홈 화면 앱은 Safari 와 저장소가 따로라 앱 안에서 QR 찍기로 짝을 한 번 더 맺습니다.
+  // QR 대신 이 기기의 짝을 링크로 복사해 앱의 붙여넣기 칸에 넣어도 됩니다.
+  // 안드로이드 Chrome 이 앱처럼 설치할 수 있다고 알리면(https · 앱 정보 · 서비스 워커) 설치 단추를 둡니다.
+  let installPrompt = null;
+  window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installPrompt = e; drawPushbar(); });
+  window.addEventListener("appinstalled", () => { installPrompt = null; drawPushbar(); toast("설치했습니다. 홈 화면의 Herdr 아이콘으로 엽니다."); });
+  async function installApp() {
+    const p = installPrompt;
+    if (!p) return;
+    installPrompt = null;
+    try { await p.prompt(); } catch {}
+    drawPushbar();
+  }
+  // 아이폰 Safari 로 https 에 처음 왔으면 홈 화면에 추가하는 방법을 한 번 띄웁니다(그 뒤로는 위 줄의 방법).
+  function maybeHomeSteps() {
+    const KEY_SEEN = "herdr.phone.homeSteps";
+    if (location.protocol !== "https:" || !/iPhone|iPad/.test(device) || standalone() || localStorage.getItem(KEY_SEEN)) return;
+    try { localStorage.setItem(KEY_SEEN, "1"); } catch {}
+    showHomeSteps();
+  }
+  function showHomeSteps() {
+    const steps = [
+      "Safari 아래쪽의 공유 단추(□↑)를 누르고 '홈 화면에 추가' 를 누릅니다.",
+      "홈 화면에 생긴 Herdr 아이콘으로 엽니다.",
+      "홈 화면 앱은 Safari 와 따로라 짝을 한 번 더 맺습니다. 'QR 찍기' 를 눌러 컴퓨터의 QR 을 비춥니다.",
+      "앱 위 줄의 '켜기' 를 누르고 알림을 허용합니다.",
+    ];
+    const copy = el("button", { className: "linkBtn", textContent: "QR 대신 링크로 넘기기(이 기기 링크 복사)" });
+    copy.onclick = async () => {
+      const link = `https://${location.host}/#m=` + b64url(enc.encode(JSON.stringify({ server: cred.server, sk: cred.sk })));
+      try { await navigator.clipboard.writeText(link); toast("복사했습니다. 홈 화면 앱의 붙여넣기 칸에 넣으세요."); } catch { toast("복사하지 못했습니다"); }
+    };
+    const close = el("button", { className: "yes", textContent: "닫기" });
+    const wrap = el("div", { className: "sheetWrap on" }, el("div", { className: "sheet install" },
+      el("h3", { textContent: "홈 화면에 앱처럼 추가하기" }),
+      el("p", { textContent: "아이폰은 홈 화면에 추가한 Herdr 앱에서만 알림을 받습니다. 한 번 추가하면 다른 앱처럼 아이콘으로 엽니다." }),
+      el("ol", {}, ...steps.map(t => el("li", { textContent: t }))),
+      el("div", { className: "row" }, close),
+      copy));
+    close.onclick = () => wrap.remove();
+    wrap.onclick = e => { if (e.target === wrap) wrap.remove(); };
+    document.body.append(wrap);
+  }
+  // 알림을 눌렀을 때 서비스 워커가 그 대화를 열라고 알려 줍니다.
+  navigator.serviceWorker?.addEventListener?.("message", e => { if (e.data?.open) { if (items.some(it => it.t === e.data.open)) show(e.data.open); else openFirst = e.data.open; } });
+
+  // ---- QR 찍기(화면 안 카메라) ----
+  // 홈 화면 앱처럼 주소창이 없는 곳에서 짝을 맺습니다. 카메라는 https 화면에서만 켜지고, QR 읽기(jsQR, /jsqr.js)는 처음 누를 때 불러옵니다.
+  function loadJsQR() {
+    return window.jsQR ? Promise.resolve() : new Promise((ok, no) => { const sc = el("script", { src: "/jsqr.js" }); sc.onload = ok; sc.onerror = no; document.head.append(sc); });
+  }
+  async function scanQR() {
+    try { await loadJsQR(); } catch { toast("QR 읽기를 불러오지 못했습니다"); return; }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false }); } catch { toast("카메라를 켜지 못했습니다. 카메라 권한을 허용해 주세요."); return; }
+    const video = el("video", { muted: true, autoplay: true });
+    video.setAttribute("playsinline", "");
+    video.srcObject = stream;
+    const shut = el("button", { textContent: "닫기" });
+    const wrap = el("div", { className: "scan" }, video, el("p", { textContent: "컴퓨터 화면의 QR 을 비추세요" }), shut);
+    const close = () => { stream.getTracks().forEach(t => t.stop()); wrap.remove(); };
+    shut.onclick = close;
+    document.body.append(wrap);
+    await video.play().catch(() => {});
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const tick = () => {
+      if (!wrap.isConnected) return;
+      if (video.readyState >= 2 && video.videoWidth) {
+        const scale = Math.min(1, 800 / Math.max(video.videoWidth, video.videoHeight));
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const m = window.jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" })?.data?.match(/#([pm])=([A-Za-z0-9_.-]+)/);
+        if (m) {
+          close();
+          history.replaceState(history.state, "", `${location.pathname}#${m[1]}=${m[2]}`);
+          location.reload();
+          return;
+        }
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  // 바로 붙어 짝을 맺습니다(QR 의 일회용 코드를 그 자리에서 씀). https 로 옮길지는 짝이 된 뒤 봅니다(upgradeAfterReady).
+  drawPushbar();
   connect();
 })();
 </script>

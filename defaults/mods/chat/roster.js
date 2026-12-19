@@ -25,7 +25,7 @@ export const MODEL_RESET = "chat.model-reset";
 // HERDR 한국어 판: 결과가 안 적힌 맡김을 넘긴 때입니다({ at(누른 시각 ms), line(그때 맡긴 결과 기록의 줄 수, 순위를 매길 때 채움) }).
 // 모델 탭의 "결과가 안 적힌 맡김" 줄을 누르면 씁니다. 덜 적힌 수는 그 뒤의 턴 · 결과 줄만 견줍니다.
 export const UNLOGGED_ACK = "chat.unlogged-ack";
-// HERDR 한국어 판: 모델 단가(100만 토큰당 달러, strengths.js 의 PRICES)입니다. 모바일에서 보기(src/phone.rs)가 턴 금액을 PC 처럼 셀 때 읽습니다.
+// HERDR 한국어 판: 모델 단가(100만 토큰당 달러, strengths.js 의 PRICES)입니다. 브라우저로 보기(src/phone.rs)가 턴 금액을 PC 처럼 셀 때 읽습니다.
 export const PRICES_KEY = "chat.prices";
 // HERDR 한국어 판: 에이전트가 맡기기 직전에 읽는 순위 파일입니다. 턴이 끝날 때마다 다시 씁니다.
 export const RANKING_FILE = "~/.config/herdr-core/model-ranking.md";

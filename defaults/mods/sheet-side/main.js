@@ -192,12 +192,12 @@ export default class SheetSide extends View {
       props: { menu: "machines" } });
     const { app, mode } = updates();
     // HERDR 한국어 판: 폰에서 보기 팝업(phone.js)을 엽니다. 머신 메뉴처럼 바로 켜기 · 네트워크 · QR · 연결된 기기를 봅니다.
-    const openPhone = () => openOverlay({ mod: "sheet-side", kind: "popup", width: 300, height: 560, props: { menu: "phone" } });
+    const openPhone = () => openOverlay({ mod: "sheet-side", kind: "popup", width: 340, height: 620, props: { menu: "phone" } });
     const phone = (id, wide) => h_flex().id(id).h(28).flex_none().px(wide ? 8 : 0).gap(7).items_center().justify_center().rounded(7)
-      .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip("Mobile access")
+      .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip("Browser access")
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(openPhone)
       .child(svg("frame/settings/smartphone.svg").size(15).flex_none())
-      .when(wide, el => el.child(div().child("Mobile")).child(icon("chevron-down", 13)));
+      .when(wide, el => el.child(div().child("Browser")).child(icon("chevron-down", 13)));
     const settings = this.button(t, "sheet-settings", "settings", "Settings", () => run("app.settings"))
       .relative().when(Boolean(app.ready || (app.available && !(mode === "auto" && app.downloading))), el => el.child(div().absolute().top(3).right(3).size(5).rounded_full().bg(t.accent)));
     if (narrow) return h_flex().size_full().items_center().justify_center()

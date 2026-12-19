@@ -332,11 +332,12 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>, phone_mod:
         });
     }
     // HERDR 한국어 판: 폰에서 보기는 켜진 서버 · 주소 둘(하나는 가상 어댑터) · 짝 맺은 폰 하나(연결됨)로 답합니다(설정 화면 · 사이드바 팝업).
-    let status = json!({"enabled":true,"running":true,"port":6790,"error":null,
+    // https 를 켜 인증서 지문이 보이고, 그 폰은 알림을 켰습니다.
+    let status = json!({"enabled":true,"running":true,"port":6790,"error":null,"https":true,"ca":{"name":"Herdr local CA test 0a1b2c","fingerprint":"AB:CD"},
         "addresses":[{"ip":"192.168.0.5","name":"en0","virtual":false},{"ip":"10.211.55.2","name":"bridge100","virtual":true}],
-        "devices":[{"key":"k1","name":"iPhone","paired":1700000000000i64,"seen":1700000000000i64,"online":true}]});
+        "devices":[{"key":"k1","name":"iPhone","paired":1700000000000i64,"seen":1700000000000i64,"online":true,"push":true}]});
     if settings_frame || phone_mod {
-        for name in ["phoneStatus", "phoneSet", "phoneForget"] {
+        for name in ["phoneStatus", "phoneSet", "phoneForget", "phoneHttps"] {
             let status = status.clone();
             module = module.function(name, move |_| Ok(to_host(&status)));
         }
@@ -699,7 +700,8 @@ fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
         (json!({"menu":"phone"}), "Connected: iPhone"),
         (json!({"menu":"phone"}), "Virtual adapters (1)"),
         (json!({"menu":"phone"}), "phone-new-code"),
-        (json!({"menu":"phone"}), "Mobile settings"),
+        (json!({"menu":"phone"}), "phone-copy-link"),
+        (json!({"menu":"phone"}), "Browser settings"),
     ] {
         let mut values = fixture(true, props, updates("current", "current"));
         values.insert("checking".into(), json!(true));
@@ -1716,6 +1718,10 @@ fn settings_sections_and_updates(cx: &mut TestAppContext) {
         Some("this.selectSection(\"phone\", cx); this.showPhoneCode(\"192.168.0.5\", cx);")).unwrap();
     assert!(tree.contains("st-phone-forget-0") && tree.contains("st-phone-code") && tree.contains("http://192.168.0.5:6790/"), "{tree}");
     assert!(!tree.contains("#p=x"), "the one-time part of the link stays out of the page: {tree}");
+    // HERDR 한국어 판: https · 알림 스위치, 인증서 지문, 알림을 켠 기기 표시입니다.
+    assert!(tree.contains("st-phone-https") && tree.contains("SHA-256: AB:CD") && tree.contains("Notifications on"), "{tree}");
+    // 다른 컴퓨터용 링크 복사 단추입니다(링크 글 자체는 화면에 그리지 않음).
+    assert!(tree.contains("st-phone-copy") && tree.contains("Copy link"), "{tree}");
     for app in ["source", "current", "ready"] {
         for core in ["current", "ready", "error", "managed", "updating"] {
             let mut p = props();
