@@ -1,0 +1,48 @@
+#!/bin/bash
+# HERDR 한국어 판: 설치한 Herdr 를 끄고 다시 켠 뒤, 창이 화면에 나왔는지까지 확인합니다.
+#
+#   scripts/restart-macos                       /Applications/Herdr.app 을 다시 켭니다
+#   scripts/restart-macos "/Applications/Herdr KO.app"
+#
+# - 대화 중계 · 터미널은 코어(herdr-core)에서 돌아 앱을 꺼도 그대로 남습니다.
+# - 백그라운드 프로세스(코어가 띄운 셸 등)에서 open 으로 켜면, 앱은 떠도 창이 앞으로 나오지 않을 수 있습니다.
+#   그래서 창이 화면에 뜰 때까지 보고, 안 뜨면 open 을 한 번 더 보내(다시 열기 이벤트) 창을 불러냅니다.
+# - 끄기는 앱에 종료를 요청만 합니다. 30초 안에 꺼지지 않으면(확인 창 등) 강제로 끄지 않고 멈춥니다.
+set -u
+APP=${1:-/Applications/Herdr.app}
+EXE="$APP/Contents/MacOS/Herdr"
+[[ -x $EXE ]] || { echo "$EXE 가 없습니다." >&2; exit 1; }
+
+# 화면 앱 프로세스입니다. 대화 중계(같은 실행 파일 + chat-host 인자)는 명령 줄이 달라 빠집니다.
+app_pid() { pgrep -fx "$EXE" | head -1; }
+
+# 그 프로세스의 창 가운데 화면에 보이는 보통 창(layer 0, 폭 200 이상)이 있으면 0 입니다. 접근성 권한 없이 창 목록(CGWindowList)으로 봅니다.
+window_on_screen() {
+  osascript -l JavaScript -e "
+    ObjC.import('CoreGraphics');
+    const list = ObjC.deepUnwrap(ObjC.castRefToObject(\$.CGWindowListCopyWindowInfo(\$.kCGWindowListOptionOnScreenOnly, 0)));
+    list.some(w => w.kCGWindowOwnerPID === $1 && w.kCGWindowLayer === 0 && (w.kCGWindowBounds || {}).Width >= 200) ? 'yes' : 'no';" 2>/dev/null | grep -qx yes
+}
+
+pid=$(app_pid)
+if [[ -n $pid ]]; then
+  osascript -e "tell application \"$APP\" to quit" >/dev/null 2>&1
+  for _ in $(seq 1 30); do [[ -z $(app_pid) ]] && break; sleep 1; done
+  if [[ -n $(app_pid) ]]; then
+    echo "Herdr 가 30초 안에 꺼지지 않았습니다(확인 창이 떠 있을 수 있음). 강제로 끄지 않고 멈춥니다." >&2
+    exit 1
+  fi
+  echo "껐습니다(PID $pid)."
+fi
+
+open "$APP"
+for _ in $(seq 1 20); do pid=$(app_pid); [[ -n $pid ]] && break; sleep 1; done
+[[ -n $pid ]] || { echo "Herdr 가 켜지지 않았습니다." >&2; exit 1; }
+
+# 창이 화면에 뜨기를 기다리고, 안 뜨면 다시 열기를 보냅니다(두 번까지).
+for try in 1 2 3; do
+  for _ in $(seq 1 10); do window_on_screen "$pid" && { echo "켰습니다(PID $pid), 창이 화면에 있습니다."; exit 0; }; sleep 1; done
+  [[ $try -lt 3 ]] && open "$APP"
+done
+echo "Herdr 는 켜졌지만(PID $pid) 창이 화면에 나오지 않았습니다. Dock 의 Herdr 를 눌러 주세요." >&2
+exit 2
