@@ -181,6 +181,8 @@
   .wait .row button { flex: 1; font-weight: 600; }
   /* Question 양식(AskUserQuestion): Question마다 고를 것을 단추로, Type your own 칸을 아래에 둡니다. */
   /* 대화 목록 줄 옆의 ⋯(이름 바꾸기 · 보관 · 지우기) 단추입니다. 줄 단추 안에 단추를 넣지 않으려고 옆에 둡니다. */
+  /* 일하는 중 입력이 비면 보내기 단추가 멈추기가 됩니다(drawSend). 보내기와 구분되게 바탕을 빼고 테두리만 둡니다. */
+  #send.stop { background: var(--card); color: var(--ink); border: 1px solid var(--line); }
   .chatRow { display: flex; align-items: stretch; gap: 6px; }
   .chatRow > .item { flex: 1; min-width: 0; width: auto; margin-right: 0; }
   .chatRow > .more { flex: none; width: 40px; margin: 4px 10px 4px 0; padding: 0; font-size: 18px; color: var(--muted); }
@@ -836,10 +838,19 @@
   function drawTools() {
     const it = current();
     const out = [];
-    // 대화 탭은 멈추기만 둡니다(허용 · 거부는 대화 안의 승인 카드에). 키 단추는 대화 탭이 아닌 터미널에만 둡니다.
-    if (it && it.status === "working") out.push(button(T("Stop turn"), () => ask({ op: "stop", t: open })));
+    // 대화 탭의 멈추기는 입력 줄의 보내기 단추가 맡습니다(drawSend, PC 입력 줄의 Stop 과 같은 자리). 허용 · 거부는 대화 안의 승인 카드에 있습니다.
+    // 대화 탭이 아닌 터미널은 멈추기 단추와 키 단추를 이 줄에 둡니다.
+    if (it && !it.chat && it.status === "working") out.push(button(T("Stop turn"), () => ask({ op: "stop", t: open })));
     if (it && !it.chat) out.push(button(keysOn ? T("Hide keys") : T("Press keys"), () => { keysOn = !keysOn; $("keys").classList.toggle("on", keysOn); drawTools(); }));
     $("tools").replaceChildren(...out);
+    drawSend();
+  }
+  // 보내기 단추: 대화 탭이 일하는 중이고 입력 칸 · 첨부가 비어 있으면 멈추기가 됩니다. 글을 쓰거나 붙이면 다시 보내기(대기열에 넣기)입니다.
+  function stopMode() { const it = current(); return Boolean(open && !past && it?.chat && it.status === "working" && !$("text").value.trim() && !attachments.length); }
+  function drawSend() {
+    const stop = stopMode();
+    $("send").textContent = stop ? T("Stop turn") : T("Send");
+    $("send").classList.toggle("stop", stop);
   }
   // 입력 아래 줄: 모델 · 추론 수준 · 권한 모드(누르면 고르기) · 컨텍스트 · 상태 · 세션(PC 대화 탭과 같은 줄).
   function drawStatus() {
@@ -1409,6 +1420,7 @@
       return box;
     }));
     $("send").disabled = attachments.some(a => a.state === "up");
+    drawSend();
   }
 
   // ---- 보내기 ----
@@ -1438,11 +1450,12 @@
     $("text").value = ""; $("text").style.height = "";
     for (const a of files) { if (a.url) URL.revokeObjectURL(a.url); attachments.splice(attachments.indexOf(a), 1); }
     drawFiles();
+    drawSend();
     const box = $("chat");
     if (box) { drawPending(box); toBottom(); }
   }
-  $("send").onclick = send;
-  $("text").oninput = e => { e.target.style.height = ""; e.target.style.height = Math.min(e.target.scrollHeight, innerHeight * 0.35) + "px"; };
+  $("send").onclick = () => (stopMode() ? ask({ op: "stop", t: open }) : send());
+  $("text").oninput = e => { e.target.style.height = ""; e.target.style.height = Math.min(e.target.scrollHeight, innerHeight * 0.35) + "px"; drawSend(); };
   // 키보드: 큰 화면(태블릿 · 키보드)은 Enter 로 보내고 Shift+Enter 로 줄을 바꿉니다. 폰은 Enter 가 줄 바꿈이고, ⌘ · Ctrl+Enter 는 어디서나 보냅니다.
   $("text").onkeydown = e => {
     if (e.key !== "Enter" || e.isComposing || e.keyCode === 229 || e.shiftKey) return;
