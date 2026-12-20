@@ -8,12 +8,32 @@
 Herdr is a desktop app that groups terminals and coding agents into spaces.
 This fork adds the following.
 
-| Feature | What it does | Docs (Korean) |
+| Area | Adds | Docs (Korean) |
 |---|---|---|
-| Interface languages | English (default) and Korean, more with one file | [docs/i18n-ko.md](docs/i18n-ko.md) |
-| Chat tabs | Claude · Codex · Gemini, one chat per tab | [docs/chat-ko.md](docs/chat-ko.md) |
-| Browser access | Phones, tablets and other PCs on the same Wi-Fi | [docs/phone-ko.md](docs/phone-ko.md) |
-| Language servers | Go to definition, diagnostics and hover | [docs/lsp-ko.md](docs/lsp-ko.md) |
+| Chat tabs | Claude · Codex · Gemini, one chat per tab | [chat](docs/chat-ko.md) |
+| Chat features | Accounts, rewind, fork, queue, `/` menu | [chat](docs/chat-ko.md) |
+| Delegation | Hand work to a model picked per tier | [chat](docs/chat-ko.md) |
+| Browser access | Phones, tablets and other PCs | [phone](docs/phone-ko.md) |
+| Review and CI | Diff notes, PR · MR · CI status, schedules | [herdr](docs/herdr/README.md) |
+| Editor | Syntax colors, language servers, previews | [lsp](docs/lsp-ko.md) |
+| Tabs and windows | Pane groups, split, detach a tab | [README.ko](README.ko.md) |
+| Safety | Confirm before close, reopen, backups | [README.ko](README.ko.md) |
+| Languages | English (default), Korean, more | [i18n](docs/i18n-ko.md) |
+
+- **Chat tabs**
+  - Each agent runs in a herdr-core terminal, so a chat survives quitting the app.
+  - A chat can be handed to another agent in a new tab.
+  - An agent that isn't logged in shows a login prompt above the input.
+- **Chat features**
+  - Several accounts, with a switch to the next one at a usage limit.
+  - Rewind to a question (with file checkpoints) or fork from an answer.
+  - Links in answers open web pages in the browser and local files as files.
+- **Delegation**
+  - Models are picked from official notes, public benchmarks and the results you accept.
+  - A ranking per tier is kept and shown in the sidebar's Models tab.
+- **Releases**
+  - Each release has a macOS dmg (Apple Silicon) and a Windows zip (x64, ARM64 under emulation).
+  - Versions read `<upstream version>-ko.<fork version>`, for example `0.1.21-ko.0.1.7`.
 
 ## Languages
 

@@ -10,7 +10,7 @@
 | 앱 | 터미널과 코딩 에이전트를 스페이스로 묶어 쓰는 데스크톱 앱 |
 | 본가 | [herdrdev/herdr-app](https://github.com/herdrdev/herdr-app) |
 | 화면 | 영어(기본) · 한국어, 언어 파일 하나로 다른 언어 추가 |
-| 추가한 기능 | 대화 탭(Claude · Codex · Gemini), 브라우저로 보기, 언어 서버 |
+| 추가한 기능 | 대화 탭 · 모델 맡기기 · 브라우저로 보기 · 편집기 등 |
 | 설치 | 릴리스의 맥 dmg · 윈도우 zip, 또는 소스에서 빌드 |
 | 본가 원문 | [README.upstream.md](README.upstream.md)(공식 배포판 설치 포함) |
 
@@ -154,34 +154,61 @@
 
 ## 추가한 기능
 
-| 기능 | 문서 |
-|---|---|
-| 대화 탭(Claude · Codex · Gemini), 대화 목록 · 사용량 | [docs/chat-ko.md](docs/chat-ko.md) |
-| 언어 서버(정의 이동 · 오류 표시), 코드 색 | [docs/lsp-ko.md](docs/lsp-ko.md) |
-| 화면 번역(사전 · 점검 · 다른 언어 추가) | [docs/i18n-ko.md](docs/i18n-ko.md) |
-| 브라우저로 보기(같은 와이파이 · 핫스팟의 브라우저) | [docs/phone-ko.md](docs/phone-ko.md) |
-| 본가에서 바꾼 것 · 커밋 기록 | [docs/herdr/README.md](docs/herdr/README.md) |
-| Orca 에서 참고한 것 | [docs/orca/README.md](docs/orca/README.md) |
-| macOS 판 빌드 · 시험 · 폴더 | [docs/macos/README.md](docs/macos/README.md) |
-| 윈도우 판 빌드 · 설치 · 기능별 상태 | [docs/windows/README.md](docs/windows/README.md) |
+| 영역 | 하는 일 | 문서 |
+|---|---|---|
+| 대화 탭 | Claude · Codex · Gemini 를 탭 하나에 대화 하나로 | [chat-ko.md](docs/chat-ko.md) |
+| 대화 기능 | 계정 · 되감기 · 대기열 · `/` 메뉴 · 턴 기록 | [chat-ko.md](docs/chat-ko.md) |
+| 다른 모델에 맡기기 | 등급별로 고른 모델에 검토 · 작업 맡기기 | [chat-ko.md](docs/chat-ko.md) |
+| 브라우저로 보기 | 폰 · 태블릿 · 다른 PC 브라우저에서 대화 | [phone-ko.md](docs/phone-ko.md) |
+| 변경 검토 · CI | diff 메모 · CI 상태 · 예약 자동화 | [herdr](docs/herdr/README.md) |
+| 편집기 | 코드 색 · 언어 서버 · md · PDF 미리보기 | [lsp-ko.md](docs/lsp-ko.md) |
+| 탭 · 창 | 창 그룹 · 끌어 나누기 · 새 윈도우로 떼어 내기 | 아래 「작업 찾기」 |
+| 작업 보호 | 닫기 전 확인 · 다시 열기 · 백업 | 아래 「작업을 잃지 않게」 |
+| 화면 번역 | 영어(기본) · 한국어, 언어 파일 하나로 추가 | [i18n-ko.md](docs/i18n-ko.md) |
+| macOS · Windows | 두 OS 빌드 · 설치 · 릴리스 | [macos](docs/macos/README.md) · [windows](docs/windows/README.md) |
 
 <br>
 
 - **대화 탭**
   - VS Code 의 Claude 확장처럼 Claude · Codex · Gemini 를 탭 하나에 대화 하나로 엽니다.
-  - 대화는 코어에서 돌아, 앱을 꺼도 이어지고 다른 에이전트가 `hc send` 로 부릅니다.
-  - 대화의 에이전트는 hc 쓰는 법을 받아, 요청하면 다른 에이전트에게 검토 · 작업을 맡깁니다.
+  - 대화는 코어 터미널의 중계에서 돌아, 앱을 끄거나 다시 켜도 이어집니다.
   - 대화를 다른 에이전트의 새 탭으로 넘겨 이어 갑니다(받는 쪽이 이전 기록 파일을 읽음).
-  - 설치 · 로그인된 에이전트의 모델 목록 · 남은 사용량을 받아, 어려운 판단이나 사용량이 모자랄 때 다른 회사 모델에 맡깁니다.
-  - 맡길 역할 템플릿(`claude-review` · `codex-work` 등)은 Herdr 가 설치된 에이전트마다 `~/.config/herdr-core/templates/` 에 씁니다.
+  - 로그인하지 않은 에이전트는 입력 칸 위에 로그인 안내를 띄웁니다.
+- **대화 기능**
+  - 계정을 여러 개 두고, 사용량 한도에 닿으면 다음 계정으로 옮겨 이어 갑니다.
+  - 질문 단위로 되감고(파일 체크포인트 포함), 지난 답에서 갈래를 쳐 새 대화로 엽니다.
+  - 일하는 중에 보낸 글은 대기열에 쌓이고, `지금 보내기` 로 지금 턴에 넣습니다.
+  - `/` 메뉴로 모델 · 추론 수준 · 권한 모드를 바꾸고 지침 · 메모리를 엽니다.
+  - 턴마다 걸린 시간 · 토큰 · 금액과 바뀐 파일을 적습니다.
+  - 대화 목록에서 이어 열기 · 이름 바꾸기 · 복제 · 묶음 · 보관 · 삭제를 합니다.
+  - 답의 링크는 웹이면 브라우저로, 로컬 파일이면 파일로 엽니다.
+- **다른 모델에 맡기기**
+  - 대화의 에이전트는 hc 쓰는 법을 받아, 다른 에이전트에게 검토 · 작업을 맡깁니다.
+  - 맡길 모델은 공식 자료 · 독립 벤치마크 · 맡긴 결과 기록으로 등급(최상위 · 표준 · 경량 · 초경량)마다 고릅니다.
+  - 맡긴 결과는 `~/.config/herdr-core/delegations.log` 에 쌓여 순위 파일과 왼쪽 메뉴의 모델 탭에 반영됩니다.
+  - 역할 템플릿(`claude-review` · `codex-work` 등)은 macOS 에서 쓰고, Windows 는 명령을 바로 띄웁니다.
   - 직접 시켜 본 실측은 `~/.config/herdr-core/measured.json` 에 적으면 에이전트 안내에 붙습니다(레포에 두지 않음).
-- **언어 서버**
-  - Python · TypeScript · Terraform · YAML · Rust 등 언어마다 서버를 찾아 붙입니다.
-  - 서버는 대부분 Homebrew 로 설치하고, 언어별 서버와 설치 명령은 docs/lsp-ko.md 에 있습니다.
+- **브라우저로 보기**
+  - 같은 와이파이 · 핫스팟 · 사내망의 폰 · 태블릿 · 다른 PC 브라우저에서 대화를 보고 보냅니다.
+  - 앱을 설치하지 않고 QR 로 짝을 맺으며, 주고받는 글은 암호화합니다.
+  - https 를 켜면 웹 푸시 알림도 받습니다.
+- **변경 검토 · CI**
+  - git diff 의 줄에 메모를 달아 대화로 보냅니다.
+  - PR · MR · CI 상태를 보이고, 실패한 CI 로그를 Claude · Codex 에 넘겨 고치게 합니다.
+  - 예약 자동화로 정해 둔 때에 에이전트에게 일을 시킵니다.
+- **편집기**
+  - 약 200개 언어에 코드 색을 칠합니다.
+  - 언어 서버(22개 언어)로 오류 밑줄 · 정의 이동 · 자동 완성을 켭니다.
+  - md 는 미리보기로 열고, PDF 는 파일 패널에서 미리 봅니다.
 - **화면 번역**
   - 사전은 `defaults/i18n/ko.json` 이고, `python3 -I scripts/i18n/check.py` 로 빠진 글자를 찾습니다.
   - 승인 카드의 이유 글(Claude Code 원문)도 아는 문장은 한국어로 보입니다.
   - 다른 언어는 `defaults/i18n/<코드>.json` 하나를 추가하면 설정의 언어 칸에 나옵니다(docs/i18n-ko.md 「다른 언어 더하기」).
+- **macOS · Windows**
+  - 릴리스마다 맥 dmg(Apple Silicon)와 Windows zip(x64, ARM64 는 에뮬레이션)을 올립니다.
+  - Windows 에서는 앱이 켜져 있어도 설치 · 업데이트가 됩니다.
+  - 버전은 `<본가 버전>-ko.<한국어 판 버전>` 입니다(예: `0.1.21-ko.0.1.7`).
+  - 본가에서 바꾼 것 전체는 [docs/herdr/README.md](docs/herdr/README.md) 에, Orca 에서 참고한 것은 [docs/orca/README.md](docs/orca/README.md) 에 있습니다.
 
 <br>
 <br>
