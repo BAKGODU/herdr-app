@@ -1,7 +1,7 @@
 // PNG 의 색을 반전합니다(투명도는 그대로). 한국어 판 아이콘(assets/icons/Herdr-ko.icns)을 만듭니다.
 //
 // 본가가 assets/icons/Herdr.icns 를 바꾸면 저장소 루트에서 다시 만듭니다.
-//   d=$(mktemp -d) && swiftc -O scripts/i18n/invert-icon.swift -o "$d/invert"
+//   d=$(mktemp -d) && swiftc -O scripts/icons/invert-icon.swift -o "$d/invert"
 //   iconutil -c iconset -o "$d/orig.iconset" assets/icons/Herdr.icns && mkdir "$d/ko.iconset"
 //   for f in "$d"/orig.iconset/*.png; do "$d/invert" "$f" "$d/ko.iconset/${f##*/}"; done
 //   iconutil -c icns -o assets/icons/Herdr-ko.icns "$d/ko.iconset"

@@ -1,7 +1,7 @@
-# HERDR 한국어 판: 윈도우 아이콘(ico)의 색을 반전합니다(투명도는 그대로). 맥 아이콘(scripts/i18n/invert-icon.swift)과 같은 모양이 됩니다.
+# HERDR 한국어 판: 윈도우 아이콘(ico)의 색을 반전합니다(투명도는 그대로). 맥 아이콘(scripts/icons/invert-icon.swift)과 같은 모양이 됩니다.
 #
 # 본가가 assets/icons/herdr-app.ico 를 바꾸면 저장소 루트에서 다시 만듭니다.
-#   python3 -I scripts/i18n/invert-ico.py assets/icons/herdr-app.ico assets/icons/herdr-app-ko.ico
+#   python3 -I scripts/icons/invert-ico.py assets/icons/herdr-app.ico assets/icons/herdr-app-ko.ico
 #
 # ico 안의 그림이 32비트 BMP(BGRA)면 픽셀마다 B · G · R 을 255 에서 빼고, PNG 면 멈춥니다(지금 본가 ico 는 6장 모두 BMP).
 # 투명도 가림판(AND 마스크)과 머리 정보는 그대로 둡니다.

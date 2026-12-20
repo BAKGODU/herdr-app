@@ -20,7 +20,7 @@
 | `defaults/mods/chat/reasons.js` | 승인 카드의 이유 글을 한국어로 바꿈 |
 | `assets/icons/Herdr-ko.icns` | 색을 반전한 앱 아이콘 |
 | `assets/icons/herdr-app-ko.ico` | 색을 반전한 윈도우 아이콘 |
-| `scripts/i18n/invert-icon.swift` | 아이콘 색 반전 도구 |
+| `scripts/icons/` | 맥 · 윈도우 아이콘 색 반전 도구 |
 
 - 번역은 `settings.json` 의 `"language": "ko"` 일 때만 켜집니다.
   - 설정 › 화면 › 모양 › 언어에서도 고를 수 있습니다.
