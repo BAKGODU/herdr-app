@@ -324,10 +324,11 @@ export default class Tabs extends View {
     const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
     rememberWidth(root, sidebar);
     this.syncSidebar(sidebar);
-    // With the sidebar gone the sheet would touch the window's edge: give it the same margin as on the right.
+    // HERDR 한국어 판: 사이드바가 있어도 내용 칸을 오른쪽과 같은 여백만큼 띄웁니다.
+    // 사이드바에 붙이면 내용 칸의 둥근 모서리와 활성 탭 아래 곡선이 이어져 턱처럼 보입니다.
     const leftMargin = findNode(root, "sheet-left-margin");
-    if (leftMargin && Boolean(leftMargin.hidden) === Boolean(sidebar?.hidden))
-      run(sidebar?.hidden ? "layout.show" : "layout.hide", { id: "sheet-left-margin" });
+    if (leftMargin?.hidden) run("layout.show", { id: "sheet-left-margin" });
+    const sheetInset = leftMargin?.size?.px ?? 0;
     // Old saved rails and a dragged-narrow sidebar can be smaller than the window buttons.
     const lightsPadding = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights
       ? Math.max(0, (root.traffic_lights[0] + 64) / settings().zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0))
@@ -347,7 +348,10 @@ export default class Tabs extends View {
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;
     const restore = sidebar?.hidden ? 28 : 0;
     const compact = rowWidth - Math.max(11, lightsPadding) - 12 - captions - restore - 28 < 90;
-    const left = Math.max(compact ? 4 : 11, lightsPadding);
+    // HERDR 한국어 판: 첫 탭은 내용 칸 왼쪽 선(sheetInset)에서 시작하고(flush), 활성이면 왼쪽 곡선 없이 내용 칸 왼쪽 선으로 곧게 이어집니다.
+    // 내용 칸의 왼쪽 위 모서리는 각져 있습니다(defaults/layouts/main.json 의 sheet). 둥근 모서리와 탭 곡선이 만나 생기던 턱을 없앱니다.
+    const left = Math.max((compact ? 4 : 0) + sheetInset, lightsPadding);
+    const flush = !compact && left === sheetInset;
     const right = compact ? 4 : 12;
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
@@ -405,7 +409,7 @@ export default class Tabs extends View {
           .accessibility_label("Close tab").tooltip("Close tab")
           .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
       return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).items_start().flex_none()
-        .when(c.active && !compact, el => el.px(9))
+        .when(c.active && !compact, el => flush && i === 0 ? el.pr(9) : el.px(9))
         // HERDR 한국어 판: 끄는 동안 탭의 왼쪽 반이면 앞, 오른쪽 반이면 뒤를 들어갈 자리로 보입니다.
         .on_mouse_move((e, cx) => this.dragOver(e.local_position.x < e.bounds.width / 2 ? i : i + 1, shown, e, cx))
         .when(this.dragging && c.id === this.pressed, el => el.opacity(0.5))
@@ -419,7 +423,7 @@ export default class Tabs extends View {
           this.measure(cx);
         })
         .child(tab)
-        .when(c.active && !compact, el => el.child(foot("left").left(0)))
+        .when(c.active && !compact && !(flush && i === 0), el => el.child(foot("left").left(0)))
         .when(c.active && !compact, el => el.child(foot("right").right(0)));
     };
     // HERDR 한국어 판: 그룹 탭 하나입니다(창 머리 sheet-pane 의 탭과 같은 동작).
@@ -460,14 +464,14 @@ export default class Tabs extends View {
           .accessibility_label("Close tab").tooltip("Close tab")
           .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("pane.close", { pane: o.pane }); }).child(svg("mods/pane/close.svg").size(12))));
       return h_flex().id(`gtab-slot-${o.pane}`).relative().h(TAB_HEIGHT).items_start().flex_none()
-        .when(on && !compact, el => el.px(9))
+        .when(on && !compact, el => flush && i === 0 ? el.pr(9) : el.px(9))
         // 창을 끄는 동안 탭의 왼쪽 반이면 앞, 오른쪽 반이면 뒤를 놓을 자리로 알리고 세로줄로 보입니다.
         .on_mouse_move((e, cx) => { if (paneDragging) this.overPane(o.pane, e.local_position.x >= e.bounds.width / 2, cx); })
         .when(Boolean(o.dragging), el => el.opacity(0.5))
         .when(Boolean(mark), el => el.child(div().absolute().top(6).bottom(0).w(2).rounded(1).bg(t.accent)
           .when(mark.after, d => d.right(0)).when(!mark.after, d => d.left(0))))
         .child(tab)
-        .when(on && !compact, el => el.child(foot("left").left(0)))
+        .when(on && !compact && !(flush && i === 0), el => el.child(foot("left").left(0)))
         .when(on && !compact, el => el.child(foot("right").right(0)));
     };
     // HERDR 한국어 판: 나눈 탭의 칸 구간 하나입니다. 그 칸의 그룹 탭과 + (그 칸에 새 탭)를 둡니다.

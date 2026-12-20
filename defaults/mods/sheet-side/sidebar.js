@@ -11,7 +11,8 @@ export const resizeSidebar = px => run("layout.resize", { ...SIDEBAR, px });
 // Both changes go out together: one resize for the terminals, not two.
 const MARGIN = { id: "sheet-left-margin" };
 export const hideSidebar = () => { run("layout.hide", SIDEBAR); run("layout.show", MARGIN); };
-export const showSidebar = () => { run("layout.show", SIDEBAR); run("layout.hide", MARGIN); };
+// HERDR 한국어 판: 사이드바를 다시 열어도 내용 칸 왼쪽 여백은 둡니다(sheet-tabs/main.js 의 sheetInset).
+export const showSidebar = () => { run("layout.show", SIDEBAR); };
 
 export function rememberWidth(root, sidebar) {
   if (!sidebar || (!sidebar.hidden && expanded(sidebar.size?.px))) return;

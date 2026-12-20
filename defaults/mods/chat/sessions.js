@@ -483,9 +483,10 @@ export function handoffTask(from, file, dir, count) {
   return [
     L("Please continue the earlier {} chat.", AGENT_NAMES[from] ?? from),
     L("From the earlier chat I split only the questions · answers and one line per tool call into the folder below (tool output · thinking are left out)."),
-    L("Folder: {}", dir),
+    // HERDR 한국어 판: 경로는 코드로 감쌉니다. 화면의 마크다운이 윈도우 경로의 \. 를 이스케이프로 읽어 역슬래시를 지우지 않게 합니다.
+    L("Folder: {}", `\`${dir}\``),
     L("1.md is the most recent part. Read 1.md first, and if you need earlier text, read 2.md onward in order ({} files in all).", count),
-    L("Original history file: {}", file),
+    L("Original history file: {}", `\`${file}\``),
     L("After reading, briefly sum up what has been done and what is left, and wait for my instructions."),
   ].join("\n");
 }

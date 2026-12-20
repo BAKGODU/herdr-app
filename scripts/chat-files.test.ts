@@ -334,7 +334,8 @@ test("handing off writes the talk in 40000-character parts, newest first, withou
   expect(removed).toEqual([`${root}/old-claude-x`]);
   // 받는 에이전트의 첫 질문에는 폴더 · 파일 수 · 원래 기록 파일이 들고, Python 명령은 없습니다.
   const task = m.api.handoffTask("claude", file, dir, count);
-  expect(task).toContain(`폴더: ${dir}`);
+  // 경로는 코드로 감싸, 화면의 마크다운이 윈도우 경로의 역슬래시를 지우지 않습니다.
+  expect(task).toContain("폴더: `" + dir + "`");
   expect(task).toContain("모두 1개");
   expect(task).not.toContain("python");
 });

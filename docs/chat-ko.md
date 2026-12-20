@@ -195,6 +195,12 @@
   - 브라우저에서 로그인을 마치면 계정 · 사용량을 다시 읽습니다.
   - 로그아웃하지 않고 새 로그인으로 덮어쓰므로, `취소` 를 누르면 지금 계정이 그대로 남습니다.
   - 이미 열린 대화는 시작할 때의 로그인으로 돌 수 있어, 새 계정은 새 대화부터 확실합니다.
+- **로그인하지 않은 Claude · Codex 대화 탭은 입력 칸 위에 로그인 안내를 띄웁니다.**
+  - 탭을 열 때 그 대화의 계정을 `claudeAccount` · `codexAccount` 로 묻습니다.
+  - 안내의 `로그인` 단추는 계정 메뉴와 같은 브라우저 로그인(`claudeLogin` · `codexLogin`)입니다.
+  - 로그인할 때까지 보내지 않고, 쓴 글은 입력 칸에 남고 대기열은 멈춥니다.
+  - 로그인을 마치면 같은 대화로 에이전트를 다시 띄워 새 로그인을 읽게 합니다(`defaults/mods/chat/main.js` 의 `checkLogin` · `startLogin`).
+  - 로그인 상태를 묻지 못하면 막지 않습니다.
 - **머리줄 바로 아래에 Claude · Codex 의 사용량 한도를 막대로 보입니다.**
   - Claude 는 `claude -p` 를 잠깐 띄워 `get_usage` 제어 요청으로 묻습니다(주간 · 모델별 주간, `claudeUsage`).
   - Codex 는 계정을 묻는 앱 서버에 `account/rateLimits/read` 도 묻습니다(5시간 · 주간).
@@ -330,7 +336,8 @@
   | gemini-work | `gemini --approval-mode auto_edit` | 범위 안 수정 |
   | `<에이전트>-work-wt` | worktree 를 만든 뒤 work 명령 | 나눠 맡긴 수정 |
   - macOS · 리눅스는 `~/.config/herdr-core/templates/`(`XDG_CONFIG_HOME` 이 있으면 그 아래), 윈도우는 `%APPDATA%\herdr-core\templates\` 입니다(앱의 `coreConfigDir`).
-  - 윈도우는 `<에이전트>-work-wt` 를 쓰지 않습니다(명령이 sh 문법).
+  - 윈도우는 역할 템플릿을 쓰지 않고, 예전에 쓴 것은 지웁니다(herdr-core 가 템플릿 명령을 sh 로 띄움).
+  - 윈도우의 맡기기 안내는 템플릿 대신 명령을 바로 띄우게 합니다.
   - 설치된 에이전트의 템플릿만 씁니다.
   - work-wt 는 레포 옆 `.worktrees/<레포>-<터미널 주소>` 에 브랜치 `herdr/<터미널 주소>` 로 worktree 를 만들고, git 레포가 아니면 그 폴더에서 뜹니다.
   - 안내 글은 여럿에게 나눠 맡기거나 지금 고치는 파일과 겹칠 때 work-wt 를 쓰고, 끝나면 그 브랜치를 확인해 합친 뒤 `git worktree remove` 로 정리하게 합니다.

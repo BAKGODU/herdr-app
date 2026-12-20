@@ -4165,7 +4165,8 @@ impl AppWindow {
                 if let Some(target) = self.group_target(args) {
                     self.prepare_group(target, title, folder, argv, task, focus, window)?
                 // A person's new tab with no space open starts one.
-                } else if person && args.get("space").is_none() && self.model.active_space().is_none() {
+                // HERDR 한국어 판: mod(대화 탭의 터미널에서 열기 등)가 연 새 탭도 스페이스가 하나도 없으면 하나를 만듭니다(막 설치한 앱).
+                } else if args.get("space").is_none() && self.model.active_space().is_none() {
                     self.prepare_space("", folder, Some(title), argv, task, None, focus, window)
                 } else {
                     self.prepare_tab(Self::owned(args, "space"), title, folder, argv, task, focus, window)?
@@ -4328,10 +4329,21 @@ impl AppWindow {
                 let name = Self::arg(a, "name").unwrap_or_default();
                 let Some(m) = Self::owned(a, "mod") else { return };
                 let props = a.get("props").cloned().unwrap_or(Value::Null);
+                // HERDR 한국어 판: 스페이스가 하나도 없으면(막 설치한 앱) 대화 탭 같은 mod 탭을 열 때 빈 스페이스를 먼저 만듭니다.
+                // 폴더는 props 의 folder(대화 탭의 작업 폴더)이고, 없으면 홈입니다. 사람이 연 터미널 새 탭이 스페이스를 만드는 것과 같습니다.
+                let space = Self::owned(a, "space").or_else(|| {
+                    if self.model.active_space().is_some() {
+                        return None;
+                    }
+                    let folder = props["folder"].as_str().map(str::to_owned).unwrap_or_else(home);
+                    let id = self.model.fresh_id_on("sp", None);
+                    self.model.add_empty_space(&id, "", &folder, None, focus);
+                    Some(id)
+                });
                 // HERDR 한국어 판: group 이면 보이는 탭의 초점 창 그룹에 탭으로 넣습니다.
                 let r = match self.group_target(a) {
                     Some(target) => self.new_mod_in_group(&target, name, m, props, focus),
-                    None => self.new_mod_tab(Self::owned(a, "space"), name, m, props, focus),
+                    None => self.new_mod_tab(space, name, m, props, focus),
                 };
                 self.answer(r);
             }
@@ -10572,6 +10584,31 @@ export default class extends View {
         assert_eq!(loud["tab"], "a", "{loud}");
         assert_eq!(tabs(cx), before);
         assert_eq!(shown(cx), ("s1".into(), "a".into()));
+    }
+
+    /// HERDR 한국어 판: 스페이스가 하나도 없을 때(막 설치한 앱) mod 탭을 열면 그 폴더로 빈 스페이스를 만들고 그 안에 엽니다.
+    /// HERDR_TEST_WINDOW=mod_tab_new_with_no_space_starts_one 으로 혼자 돌립니다.
+    #[gpui::test]
+    fn mod_tab_new_with_no_space_starts_one(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("mod_tab_new_with_no_space_starts_one") {
+            return;
+        }
+        let (view, cx) = open_window(cx, "board", "", json!({
+            "id": "main", "type": "block", "content": { "tab": "active" }
+        }));
+        let reply = cx.update(|window, cx| view.update(cx, |this, cx| {
+            this.documents.entry(String::new()).or_default().available = true;
+            assert!(this.model.active_space().is_none(), "starts with no space");
+            this.run_as("tab.new", json!({ "mod": "board", "group": false, "props": { "folder": "/work/app" } }), false, window, cx)
+        }));
+        let space = reply["space"].as_str().unwrap_or_default().to_owned();
+        assert!(!space.is_empty(), "{reply}");
+        let (folder, tabs) = cx.update(|_, cx| view.read_with(cx, |this, _| {
+            let p = this.model.space(&space).unwrap();
+            (p.folder.clone(), p.tabs.len())
+        }));
+        assert_eq!((folder.as_str(), tabs), ("/work/app", 1));
     }
 
     #[test]

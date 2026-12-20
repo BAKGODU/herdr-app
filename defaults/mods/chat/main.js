@@ -13,7 +13,7 @@ import { saved, remember, alive, moving, moved, rememberClosed, takeClosed, load
 import { SessionPanel } from "./panel.js";
 import { recordTurn, statsView } from "./stats.js";
 import { END, appendRecord, axisOf, cleanModel, signalsOf } from "./turnlog.js";
-import { chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv, claudeDir } from "./sessions.js";
+import { chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv, claudeDir, claudeAccount, codexAccount, claudeLogin, codexLogin } from "./sessions.js";
 import { refreshRoster, refreshRanking, rankingStale, coreReady, TURNLOG_OFF, TURNLOG_ERROR } from "./roster.js";
 import { capture, changedSince, restore } from "./checkpoints.js";
 import { autoSwitch, nextAccount, activate } from "./accounts.js";
@@ -137,7 +137,7 @@ export default class Chat extends View {
         // HERDR 한국어 판: 턴 중에 보탠 글이 다음 턴으로 미뤄졌으면(deferredUsers) 에이전트가 그 글로 새 턴을 여는 동안(5초) 기다립니다.
         // 바로 보내면 새 턴이 대기열 글로 기록되고, 미룬 글의 턴이 남의 글로 기록됩니다.
         const pending = this.deferredUsers?.length && Date.now() - (this.deferredAt ?? 0) < 5000;
-        if (this.queue.length && !this.busy && !this.queuePaused && this.started && !this.waiting() && !pending) {
+        if (this.queue.length && !this.busy && !this.queuePaused && this.started && !this.waiting() && !pending && !this.loginNeeded) {
           this.submit(cx, this.queue.shift());
           continue;
         }
@@ -216,6 +216,7 @@ export default class Chat extends View {
       return;
     }
     this.launch(cx, cx => this.begin(cx));
+    cx.spawn(async cx => { await this.checkLogin(cx); });
     // 새 탭의 창 정보는 init 다음에 들어올 수 있어, 자기 탭을 잠시 더 찾은 뒤 이름을 달고 첫 질문을 보냅니다.
     cx.spawn(async cx => {
       const listed = () => panes().find(x => x.pane === this.pane);
@@ -667,6 +668,11 @@ export default class Chat extends View {
     const images = item ? item.images ?? [] : given ? [] : this.images;
     const files = item ? item.files ?? [] : given ? [] : this.files;
     if ((!text && !images.length && !files.length) || !this.started || this.remote) return;
+    // HERDR 한국어 판: 로그인 전에는 보내지 않습니다(입력 칸 위 로그인 안내). 쓴 글은 입력 칸에 그대로 둡니다.
+    if (this.loginNeeded) {
+      if (given) this.notice("Not sent because you aren't logged in. Log in first.", "error");
+      return;
+    }
     // HERDR 한국어 판: 활동에서 연 답을 보다가 보내면 전체 대화로 돌아가, 보낸 질문과 새 답이 보이게 합니다.
     if (this.revealing) {
       this.revealing = null;
@@ -2108,6 +2114,49 @@ export default class Chat extends View {
     });
   }
 
+  // HERDR 한국어 판: 이 에이전트(Claude · Codex)에 로그인이 안 돼 있으면 입력 칸 위에 로그인 안내를 띄우고, 로그인할 때까지 보내지 않습니다.
+  // 로그인 상태는 대화 목록의 "로그인 안 됨" 과 같은 함수(sessions.js 의 claudeAccount · codexAccount)로 봅니다. 확인하지 못하면 막지 않습니다.
+  async checkLogin(cx) {
+    if (this.panel || !["claude", "codex"].includes(this.chat.kind)) return;
+    const a = await (this.chat.kind === "claude" ? claudeAccount(this.chat.account) : codexAccount(this.chat.account)).catch(() => null);
+    this.loginNeeded = Boolean(a?.none);
+    cx.notify();
+  }
+
+  // 대화 목록의 로그인 단추와 같은 흐름(브라우저 로그인)입니다. 로그인하면 이미 뜬 에이전트는 새 로그인을 읽지 않아, 같은 대화로 다시 띄웁니다.
+  startLogin(cx) {
+    if (this.loggingIn?.cancel) return;
+    cx.spawn(async cx => {
+      const flow = this.chat.kind === "claude" ? claudeLogin(this.chat.account) : codexLogin(url => cx.open_url(url), this.chat.account);
+      const mine = { cancel: flow.cancel };
+      this.loggingIn = mine;
+      cx.notify();
+      const r = await flow.done.catch(e => ({ ok: false, error: e?.message ?? String(e) }));
+      if (this.loggingIn !== mine) return;
+      this.loggingIn = r.error ? { error: r.error } : null;
+      await this.checkLogin(cx);
+      if (r.ok && !this.loginNeeded) {
+        const id = this.chat.session ?? this.chat.thread;
+        this.chat.end();
+        if (id) await this.chat.resume(String(id), cx);
+        else await this.chat.start(cx);
+        this.notice("Logged in. This chat is ready.", "dim");
+      }
+      cx.notify();
+    });
+  }
+
+  loginView(t) {
+    const busy = Boolean(this.loggingIn?.cancel);
+    const text = busy ? "Log in in the browser that opened." : this.loggingIn?.error ? `Login failed: ${this.loggingIn.error}` : `You aren't logged in to ${this.chat.name}. Log in to start chatting.`;
+    const act = (id, label, fn) => h_flex().id(id).h(24).px(10).flex_none().items_center().rounded(6).border_1().border_color(t.input).bg(t.background)
+      .text_size(11.5).text_color(t.foreground).cursor_pointer().hover(st => st.opacity(0.88)).on_click((_e, cx) => fn(cx)).child(label);
+    return h_flex().id("chat-login").gap(8).items_center().px(10).py(6).rounded(7).border_1().border_color(t.border).bg(t.raised)
+      .child(div().flex_1().min_w(0).text_size(11.5).text_color(this.loggingIn?.error ? t.ansi1 : t.dim).child(text))
+      .child(busy ? act("chat-login-cancel", "Cancel", cx => { this.loggingIn.cancel(); this.loggingIn = null; cx.notify(); })
+        : act("chat-login-go", "Log in", cx => this.startLogin(cx)));
+  }
+
   oldRelayView(t) {
     const ready = !this.busy && !this.reopening;
     return h_flex().gap(8).items_center().px(10).py(6).rounded(7).border_1().border_color(t.border).bg(t.raised)
@@ -2138,6 +2187,7 @@ export default class Chat extends View {
       .when(this.menu === "model" || this.menu === "mode", el => el.child(this.menuView(t)))
       .when(this.planSteps.some(s => s.status !== "completed"), el => el.child(this.planView(t)))
       .when(this.oldRelay(), el => el.child(this.oldRelayView(t)))
+      .when(Boolean(this.loginNeeded), el => el.child(this.loginView(t)))
       .when(this.queue.length > 0, el => el.child(this.queueView(t)))
       .when(!this.tasksFolded && this.tasks.length > 0, el => el.child(this.tasksView(t)))
       .when(this.menu === "handoff", el => el.child(this.handoffView(t)))

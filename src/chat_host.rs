@@ -328,6 +328,9 @@ impl Host {
                 }
             }
             "result" => {
+                // HERDR 한국어 판: 턴이 끝나면 답하지 않은 승인 · 질문은 지웁니다.
+                // 중지하면 대화 탭은 카드만 닫고 답을 보내지 않아, 남겨 두면 다시 붙을 때(hello 뒤) 끝난 도구에 승인 카드가 되살아납니다.
+                self.pending.clear();
                 let failed = v["is_error"] == true && v["subtype"] != "success";
                 show(&format!("  ─ {}\n\n", if failed { tr("Turn failed") } else { tr("Turn done") }));
                 self.report(if failed { State::Error } else { State::Done });

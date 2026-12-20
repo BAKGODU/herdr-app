@@ -5,7 +5,7 @@
 // 축 · 등급마다 다음에 맡길 모델은 턴 기록 · 맡긴 결과(turnlog.js)로 고르고, 턴이 끝날 때마다 순위 파일(RANKING_FILE)에 다시 씁니다.
 // 모을 때마다 같은 계열이 새 판으로 바뀌었는지 보고(versionChanges), 강점 · 공개 수치 · 단가 표는 앱 밖 파일(STRENGTHS_FILE)로 덮을 수 있습니다(loadStrengths).
 // 부를 때 쓰는 역할 템플릿(~/.config/herdr-core/templates/<에이전트>-review · -work)도 설치된 에이전트마다 씁니다.
-import { coreConfigDir, knownAgents, listDir, machines, readTextFile, shared, setShared, translate, writeTextFile, window } from "herdr";
+import { coreConfigDir, knownAgents, listDir, machines, readTextFile, removeFile, shared, setShared, translate, writeTextFile, window } from "herdr";
 import { claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
 import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES, STRENGTHS_FILE, overrideTables } from "./strengths.js";
 import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_DELEGATIONS, EXPLORE_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, rebuildTiers, resolveModel, summarize, tierOf } from "./turnlog.js";
@@ -443,7 +443,9 @@ async function writeNextFile(next) {
 }
 
 // 설치된 에이전트마다 검토 · 작업 템플릿을 씁니다. 사람이 고친 템플릿(managed: herdr 줄을 지운 것)은 덮어쓰지 않습니다.
-// 앱의 파일 기능으로 씁니다(sh 없이 macOS · 윈도우가 같음). work-wt 의 명령만 sh 문법이라 윈도우에서는 쓰지 않습니다.
+// 앱의 파일 기능으로 씁니다(sh 없이 macOS · 윈도우가 같음).
+// HERDR 한국어 판: 윈도우에서는 쓰지 않고, 예전에 쓴 것(managed: herdr)은 지웁니다.
+// 윈도우의 herdr-core(0.1.23)는 템플릿 명령을 sh 로 띄워 "cannot start \"sh\"" 로 멈춥니다. 그곳의 맡기기 안내는 명령을 바로 띄우게 합니다.
 async function writeTemplates(kinds) {
   const windows = window()?.platform === "windows";
   const files = [];
@@ -451,7 +453,6 @@ async function writeTemplates(kinds) {
     const c = COMMANDS[kind];
     if (!c) continue;
     for (const [role, body, about] of [["review", REVIEW, "read-only review"], ["work", WORK, "worker with a set scope"], ["work-wt", WORK_WT, "worker in a new git worktree"]]) {
-      if (windows && role === "work-wt") continue;
       const name = `${kind}-${role}`;
       // work-wt 는 띄울 때 새 worktree(브랜치 herdr/<터미널 주소>, 레포 옆 .worktrees 폴더)를 만들고 그 안에서 작업자로 뜹니다. git 레포가 아니면 그 폴더에서 뜹니다.
       const command = role === "work-wt"
@@ -469,8 +470,13 @@ async function writeTemplates(kinds) {
     const path = `${dir}/${files[i]}.md`, text = files[i + 1];
     // 못 읽으면(1 MiB 넘음 · UTF-8 아님) 사람이 둔 파일로 보고 건드리지 않습니다.
     const old = await readTextFile(path).catch(() => undefined);
-    if (old === undefined || old === text) continue;
+    if (old === undefined) continue;
     if (old !== null && !old.split("\n").some(l => l.trimEnd() === "managed: herdr")) continue;
+    if (windows) {
+      if (old !== null) await removeFile(path).catch(() => false);
+      continue;
+    }
+    if (old === text) continue;
     await writeTextFile(path, text, old).catch(() => null);
   }
 }
@@ -484,6 +490,9 @@ const limits = usage => usage.map(u => L("{} {} used", limitLabel(u.label), pct(
 // 대화 탭 에이전트에게 붙이는 안내입니다. me: 지금 대화의 에이전트(claude · codex · gemini).
 export function hcGuide(me) {
   const roster = shared(KEY);
+  // 창 정보를 못 읽는 곳(시험의 가짜 herdr 모듈)에서는 윈도우가 아닌 것으로 봅니다.
+  let windows = false;
+  try { windows = window()?.platform === "windows"; } catch {}
   const lines = [
     L("This chat is a Herdr chat tab and runs inside a herdr-core terminal. Your own address is in the environment variable HC_TERMINAL_ID."),
     L("To work with other agents, use the hc command. Before first use, read its rules with `hc --skill`."),
@@ -512,13 +521,15 @@ export function hcGuide(me) {
       }
       if (c) {
         const start = mode => `${c.bin} ${c.model} ${L("<model>")}${c.effort ? ` ${L(c.effort)}` : ""} ${mode}`;
-        lines.push("  - " + L("Role templates: `{}-review` (read-only) · `{}-work` (work). They start with that CLI's default model. To choose a model, start it yourself: review `{}`, work `{}`", a.kind, a.kind, start(c.review), start(c.work)));
+        // HERDR 한국어 판: 윈도우의 herdr-core 는 역할 템플릿을 띄우지 못해("cannot start \"sh\""), 명령을 바로 띄우게 안내합니다.
+        if (windows) lines.push("  - " + L("On Windows, hc can't start role templates, so start the command itself: review `{}`, work `{}`. To choose a model: review `{}`, work `{}`", `${c.bin} ${c.review}`, `${c.bin} ${c.work}`, start(c.review), start(c.work)));
+        else lines.push("  - " + L("Role templates: `{}-review` (read-only) · `{}-work` (work). They start with that CLI's default model. To choose a model, start it yourself: review `{}`, work `{}`", a.kind, a.kind, start(c.review), start(c.work)));
       }
     }
     lines.push(L("- When you start one yourself, put its role (read-only or not, the scope it may edit, results in the final answer) before the task."));
     lines.push(L("- Give the effort level (<level>) only when you chose a model, using a value from [level …] on that model's line. If there is none or you do not know it, leave it out and the model starts at its default level."));
-    lines.push(L("- If you split edits among several agents, or they may overlap with the files you are editing, start `<agent>-work-wt`. It works in a new git worktree (branch herdr/<address>), so when it ends, check that branch's commits and merge them (git merge or cherry-pick). When all are merged, clean up with git worktree remove."));
-    lines.push(L("- `<agent>-work-wt` starts with that CLI's default model. To choose a model and work in a worktree, first create it with `git -C <repo> worktree add -b herdr/<name> <.worktrees/<repo name>-<name> next to the repo> HEAD`, then start the work command above yourself with that folder as --cwd."));
+    if (!windows) lines.push(L("- If you split edits among several agents, or they may overlap with the files you are editing, start `<agent>-work-wt`. It works in a new git worktree (branch herdr/<address>), so when it ends, check that branch's commits and merge them (git merge or cherry-pick). When all are merged, clean up with git worktree remove."));
+    if (!windows) lines.push(L("- `<agent>-work-wt` starts with that CLI's default model. To choose a model and work in a worktree, first create it with `git -C <repo> worktree add -b herdr/<name> <.worktrees/<repo name>-<name> next to the repo> HEAD`, then start the work command above yourself with that folder as --cwd."));
   } else {
     lines.push(L("If you do not yet know which agents you can call, check `hc templates` and whether each CLI is installed, then choose."));
   }
