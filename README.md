@@ -37,7 +37,10 @@ Each release on this repo's [Releases](../../releases) page has a macOS dmg and 
 | `herdr-app-ko-<version>-windows-x86_64.zip` | Unzip, then run `install.cmd` |
 
 - The app is named "Herdr KO" to tell it apart from upstream, but it shares upstream's settings folder, so don't use both.
-- The macOS build is for Apple Silicon and is self-signed. If macOS says it can't verify the developer, use Open Anyway in System Settings › Privacy & Security.
+- The macOS build is for Apple Silicon.
+- The builds are not signed with an Apple or Windows publisher certificate, so each OS warns the first time you open them:
+  - macOS: close the warning, then click Open Anyway under the Herdr KO message in System Settings › Privacy & Security (macOS 15 and later no longer accept Control-click › Open). Or run `xattr -dr com.apple.quarantine "/Applications/Herdr KO.app"` once.
+  - Windows: before unzipping, right-click the zip › Properties › Unblock. If SmartScreen still shows "Windows protected your PC", click More info › Run anyway.
 - Terminals run in herdr-core (`hc`). The app helps you install it if it is missing.
 
 ## Build from source (macOS)
