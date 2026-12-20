@@ -24,12 +24,12 @@
   |---|---|
   | `herdr-app-ko-<버전>-macos-arm64.dmg` | Applications 로 끌기 |
   | `herdr-app-ko-<버전>-windows-x86_64.zip` | 풀고 `install.cmd` 를 두 번 누릅니다 |
-  - 본가와 구분하려고 배포판 앱 이름은 "Herdr KO" 입니다.
+  - 앱 이름은 본가와 같은 Herdr 입니다.
   - 설정 폴더는 본가와 같아, 본가 앱과 함께 쓰지 않습니다.
   - 맥 판은 Apple Silicon 전용입니다.
   - Apple · 윈도우 게시자 인증서로 서명하지 않아, 처음 열 때 OS 가 경고합니다.
-    - 맥: 경고 창을 닫고 시스템 설정 › 개인정보 보호 및 보안의 Herdr KO 안내 아래 `그래도 열기` 를 누릅니다(macOS 15 부터는 오른쪽 클릭 › 열기로 넘어가지지 않음).
-    - 맥 터미널에서는 `xattr -dr com.apple.quarantine "/Applications/Herdr KO.app"` 를 한 번 돌려도 됩니다.
+    - 맥: 경고 창을 닫고 시스템 설정 › 개인정보 보호 및 보안의 Herdr 안내 아래 `그래도 열기` 를 누릅니다(macOS 15 부터는 오른쪽 클릭 › 열기로 넘어가지지 않음).
+    - 맥 터미널에서는 `xattr -dr com.apple.quarantine /Applications/Herdr.app` 를 한 번 돌려도 됩니다.
     - 윈도우: zip 을 풀기 전에 오른쪽 클릭 › 속성 › `차단 해제` 를 고릅니다.
     - 윈도우에서 그래도 "Windows의 PC 보호" 창이 뜨면 `추가 정보` › `실행` 을 누릅니다.
   - 터미널을 실행하는 herdr-core(`hc`)가 없으면 앱이 설치를 돕습니다.

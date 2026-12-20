@@ -2,7 +2,7 @@
 # HERDR 한국어 판: 설치한 Herdr 를 끄고 다시 켠 뒤, 창이 화면에 나왔는지까지 확인합니다.
 #
 #   scripts/restart-macos                       /Applications/Herdr.app 을 다시 켭니다
-#   scripts/restart-macos "/Applications/Herdr KO.app"
+#   scripts/restart-macos "/Applications/다른 이름.app"   다른 자리에 깐 앱
 #
 # - 대화 중계 · 터미널은 코어(herdr-core)에서 돌아 앱을 꺼도 그대로 남습니다.
 # - 백그라운드 프로세스(코어가 띄운 셸 등)에서 open 으로 켜면, 앱은 떠도 창이 앞으로 나오지 않을 수 있습니다.

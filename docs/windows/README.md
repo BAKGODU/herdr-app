@@ -21,30 +21,38 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
 | 기능 | 윈도우 | 확인 |
 |---|---|---|
 | 화면 번역 · 탭 · 파일 패널 | 됨 | 12-16 VM 화면 |
+| 대화 탭 질문 · 승인 · 대기열 · 중지 | 됨 | 12-20 VM 실제 Claude · Codex |
+| 대화 탭 `/` 메뉴 · 대화만 되감기 | 됨 | 12-20 VM 화면 |
+| 로그인 안 된 대화 탭의 로그인 안내 | 됨 | 12-20 VM 빈 계정 |
 | 파일 패널 PDF 미리보기 | 됨(Windows.Data.Pdf) | 12-16 VM 화면 |
 | 대화 탭 바로 띄우기 | 됨(npm .cmd 포함) | 12-18 VM 가짜 껍데기 |
 | 대화 탭 중계(코어 터미널) | 됨(실패 땐 바로 띄움) | 12-18 VM 가짜 에이전트 |
-| hc 로 다른 모델에 맡기기 | herdr-core 있으면 됨 | 실제 에이전트 확인 전 |
+| hc 로 다른 모델에 맡기기 | 명령을 바로 띄우면 됨 | 12-20 VM 실제 에이전트 |
 | 턴 기록 · 모델 탭 | 됨(sh 없이) | 12-18 VM 파일 시험 · 화면 전 |
 | 순위 파일 · 맡긴 결과 읽기 | 됨(sh 없이) | 12-18 VM 파일 시험 · 화면 전 |
-| Claude 대화 목록 · 이어 열기 | 됨(sh 없이) | 12-18 VM 파일 시험 · 화면 전 |
+| Claude 대화 목록 · 이어 열기 | 됨(sh 없이) | 12-20 VM 화면 |
 | Gemini 기록 파일 찾기 | 됨(sh 없이) | 12-18 VM 파일 시험 · 화면 전 |
 | `@` 파일(git 레포 밖) | 됨(sh 없이) | 12-18 화면 전 |
 | 되감기 · git 레포의 `@` 파일 | git 이 있으면 됨 | sh 없이 git 을 부름 |
 | Codex 대화 목록 · 보관 · 삭제 | 됨(npm .cmd 포함) | app-server · 화면 전 |
-| Claude 대화 보관 · 삭제 | 됨(sh 없이) | 화면 전 |
+| Claude 대화 보관 · 삭제 | 됨(sh 없이) | 12-20 VM 화면 |
 | VS Code 묶음 · Codex 고정 | 됨(sqlite3 없이) | readSqlite · 화면 전 |
-| 다른 에이전트로 이어 하기 | 됨(Python 없이) | 앱이 기록을 뽑아 씀 · 화면 전 |
+| 다른 에이전트로 이어 하기 | 됨(Python 없이) | 12-20 VM Claude → Codex |
 | `/` 메뉴의 터미널에서 열기 | 됨(npm .cmd 포함) | 12-20 VM 가짜 껍데기(`hc run`) |
 | `/` 메뉴의 지침 · 메모리 열기 | 됨(역슬래시 경로) | `start` 는 화면 전 |
 | 다른 곳에서 열린 Claude 세션 | 됨(sh 없이) | 12-18 VM 시험 |
-| 역할 템플릿 쓰기 | work-wt 빼고 됨 | %APPDATA%\herdr-core 에 씀 |
+| 역할 템플릿 | 쓰지 않음(예전 것은 지움) | 코어가 sh 로 띄워 안 됨 |
 | 계정 여러 개 | 됨(폴더는 정션) | 파일은 개발자 모드 없으면 복사 |
 | WSL 코어에서 대화 탭 | 안 됨(탭에 알림) | 중계 · 바로 띄우기가 윈도우 쪽 |
 | model 없는 Agent 호출 되돌리기 | 됨(코드) | 실제 claude 로 미시험 |
 | 브라우저로 보기 | 됨 | 12-19 VM 시험(서버 · 암호 · 짝 맺기) |
 | 잠자기 막기 | 됨(SetThreadExecutionState) | 12-19 VM powercfg 확인 |
 
+- **hc 역할 템플릿**: 윈도우의 herdr-core 0.1.23 은 `hc run <템플릿>` 을 `cannot start "sh"` 로 멈춥니다.
+  - PATH 에 Git 의 `sh.exe` 를 넣어도 같습니다.
+  - 그래서 윈도우에서는 템플릿을 쓰지 않고, 예전에 쓴 것(`managed: herdr`)은 지웁니다(`defaults/mods/chat/roster.js`).
+  - 맡기기 안내는 명령을 바로 띄우게 합니다(`hc run ... codex --no-daemon -s read-only -a never "<할 일>"`).
+  - 바로 띄우면 셸을 거치지 않아, npm 으로 깐 `codex.cmd` 도 뜹니다.
 - **앱 기능**: 대화 탭은 sh 대신 앱이 주는 기능으로 읽고 씁니다(`src/mod_files.rs` · `src/mods.rs`).
   - 파일은 `listDir` · `readLines` · `appendTextFile` · `removeFile` · `copyFile` · `linkPath` 입니다.
   - SQLite 상태 DB(VS Code · Codex)는 `readSqlite` 로 읽어 sqlite3 프로그램이 없어도 됩니다.
@@ -134,6 +142,7 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
   - 앱은 `%LOCALAPPDATA%\Programs\herdr-app` 에 들어가고, PATH 와 시작 메뉴에 추가됩니다.
   - 새 파일을 옆의 준비 폴더에 모아 필요한 파일을 확인한 뒤, 지금 설치를 고유한 이름의 백업(`herdr-app.old-<id>`)으로 옮기고 바꿉니다.
   - 바꾸다 실패하면 백업을 되돌려, 지금 설치가 그대로 남습니다.
+  - ARM64 윈도우는 x64 앱 · 대화 중계가 도는 동안 폴더를 옮기지 못해, 파일마다 `<이름>.old-<id>` 로 옮기고 바꿔 넣습니다.
   - 지난 백업(설치가 만든 이름만)은 그 안의 앱 · 중계가 돌고 있지 않을 때만 지우고, 도는 것은 다음 설치 때 지웁니다.
   - 끝에 앱 경로 · 시작 메뉴 · PATH(새 터미널에서 먼저 나오는 herdr-app) · herdr-core(`--version`)를 실제로 보고 적습니다.
   - herdr-core 가 없으면 공식 설치 프로그램(`https://releases.herdr.dev/core/install.ps1`)으로 함께 깝니다.

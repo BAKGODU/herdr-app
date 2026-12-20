@@ -4,8 +4,7 @@ use std::io;
 use std::path::Path;
 
 fn herdr_bundle(exe: &Path) -> bool {
-    // HERDR 한국어 판: 배포판 앱 묶음 이름은 "Herdr KO.app" 입니다(scripts/release-ko). 본가 이름과 함께 받습니다.
-    exe.is_absolute() && ["Herdr.app", "Herdr KO.app"].iter().any(|app| exe.ends_with(Path::new(app).join("Contents/MacOS/Herdr")))
+    exe.is_absolute() && exe.ends_with("Herdr.app/Contents/MacOS/Herdr")
 }
 
 fn installed_bundle(exe: &Path) -> bool {
@@ -98,11 +97,6 @@ mod tests {
             ensure(&home, Path::new(skipped)).unwrap();
             assert!(link.symlink_metadata().is_err(), "{skipped}");
         }
-        // HERDR 한국어 판: 배포판(Herdr KO.app)도 링크를 만들고, 예전 Herdr.app 링크를 새 앱으로 바꿉니다.
-        let ko = home.join("Applications/Herdr KO.app/Contents/MacOS/Herdr");
-        symlink(&exe, &link).unwrap();
-        ensure(&home, &ko).unwrap();
-        assert_eq!(std::fs::read_link(&link).unwrap(), ko);
         std::fs::remove_dir_all(home).unwrap();
     }
 }

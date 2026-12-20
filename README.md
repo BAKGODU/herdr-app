@@ -1,4 +1,4 @@
-# Herdr KO
+# Herdr (unofficial fork)
 
 > An **unofficial** fork of [Herdr](https://github.com/herdrdev/herdr-app). It is not affiliated with the Herdr project.
 > It has no permission to use Herdr's name or trademark. Report problems with this fork here, not upstream.
@@ -33,13 +33,13 @@ Each release on this repo's [Releases](../../releases) page has a macOS dmg and 
 
 | File | Install |
 |---|---|
-| `herdr-app-ko-<version>-macos-arm64.dmg` | Drag Herdr KO to Applications |
+| `herdr-app-ko-<version>-macos-arm64.dmg` | Drag Herdr to Applications |
 | `herdr-app-ko-<version>-windows-x86_64.zip` | Unzip, then run `install.cmd` |
 
-- The app is named "Herdr KO" to tell it apart from upstream, but it shares upstream's settings folder, so don't use both.
+- The app has upstream's name (Herdr) and settings folder, so install either this fork or upstream, not both.
 - The macOS build is for Apple Silicon.
 - The builds are not signed with an Apple or Windows publisher certificate, so each OS warns the first time you open them:
-  - macOS: close the warning, then click Open Anyway under the Herdr KO message in System Settings › Privacy & Security (macOS 15 and later no longer accept Control-click › Open). Or run `xattr -dr com.apple.quarantine "/Applications/Herdr KO.app"` once.
+  - macOS: close the warning, then click Open Anyway under the Herdr message in System Settings › Privacy & Security (macOS 15 and later no longer accept Control-click › Open). Or run `xattr -dr com.apple.quarantine /Applications/Herdr.app` once.
   - Windows: before unzipping, right-click the zip › Properties › Unblock. If SmartScreen still shows "Windows protected your PC", click More info › Run anyway.
 - Terminals run in herdr-core (`hc`). The app helps you install it if it is missing.
 

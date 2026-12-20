@@ -44,7 +44,8 @@ fn main() {
     // Windows takes the window, taskbar and Start menu icon from the program file.
     #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        println!("cargo:rerun-if-changed=assets/icons/herdr-app.ico");
-        winresource::WindowsResource::new().set_icon("assets/icons/herdr-app.ico").compile().expect("cannot embed the icon");
+        // HERDR 한국어 판: 맥(Herdr-ko.icns)과 같이 색을 반전한 아이콘을 넣습니다(scripts/i18n/invert-ico.py 로 만듦).
+        println!("cargo:rerun-if-changed=assets/icons/herdr-app-ko.ico");
+        winresource::WindowsResource::new().set_icon("assets/icons/herdr-app-ko.ico").compile().expect("cannot embed the icon");
     }
 }

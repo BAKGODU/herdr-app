@@ -100,7 +100,7 @@ Set-Location -LiteralPath ([IO.Path]::GetTempPath())
 [IO.Directory]::SetCurrentDirectory((Get-Location).ProviderPath)
 $programs = [Environment]::GetFolderPath('Programs')
 $menu = if ($programs) { Join-Path $programs 'Herdr.lnk' }
-# HERDR Korean edition: also remove the "Herdr KO" Start menu shortcut made by install-local.ps1.
+# HERDR Korean edition: also remove the "Herdr KO" Start menu shortcut that older Korean editions made.
 # (English only: this file has no BOM, so Windows PowerShell 5.1 reads it in the system code page.)
 $koMenu = if ($programs) { Join-Path $programs 'Herdr KO.lnk' }
 try {

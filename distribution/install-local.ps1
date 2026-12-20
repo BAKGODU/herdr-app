@@ -31,14 +31,49 @@ $id = [guid]::NewGuid().ToString("N")
 $stage = "$dir.install-$id"
 $backup = "$dir.old-$id"
 $installed = $false
+# HERDR 한국어 판: ARM64 윈도우는 에뮬레이션으로 도는 exe(x64 판 앱 · 대화 중계)가 든 폴더의 이름을 바꾸지 못합니다.
+# 그때는 파일마다 바꿔 넣습니다. 도는 exe 도 파일 이름은 바꿀 수 있어, 지금 파일을 <이름>.old-<id> 로 옮기고 새 파일을 넣습니다.
+# 하나라도 실패하면 넣은 파일을 빼고 옮긴 파일을 되돌립니다. 옮긴 파일 가운데 도는 것은 다음 설치 때 지웁니다.
+function Swap-Files($from, $to) {
+    $done = New-Object System.Collections.ArrayList
+    try {
+        foreach ($file in @(Get-ChildItem -LiteralPath $from -Recurse -File)) {
+            $target = Join-Path $to $file.FullName.Substring($from.Length).TrimStart("\")
+            New-Item -ItemType Directory -Force (Split-Path $target) | Out-Null
+            $step = @{ Target = $target; Old = $null; Copied = $false }
+            if (Test-Path -LiteralPath $target) {
+                $step.Old = "$target.old-$id"
+                Rename-Item -LiteralPath $target -NewName (Split-Path $step.Old -Leaf)
+            }
+            [void]$done.Add($step)
+            Copy-Item -LiteralPath $file.FullName -Destination $target
+            $step.Copied = $true
+        }
+    } catch {
+        $why = $_
+        for ($i = $done.Count - 1; $i -ge 0; $i--) {
+            $step = $done[$i]
+            if ($step.Copied) { Remove-Item -LiteralPath $step.Target -Force -ErrorAction SilentlyContinue }
+            if ($step.Old) { Rename-Item -LiteralPath $step.Old -NewName (Split-Path $step.Target -Leaf) -ErrorAction SilentlyContinue }
+        }
+        Fail "could not replace the files in ${to}: $why"
+    }
+}
 try {
     New-Item -ItemType Directory -Force $stage | Out-Null
     Get-ChildItem -LiteralPath $src | Where-Object { $_.Name -notin @("install.ps1", "install.cmd") } | Copy-Item -Destination $stage -Recurse
     foreach ($need in @("herdr-app.exe", "herdr-chat-host.exe", "uninstall.ps1")) {
         if (-not (Test-Path -LiteralPath (Join-Path $stage $need))) { Fail "$need did not copy into $stage" }
     }
-    if (Test-Path -LiteralPath $dir) { Rename-Item -LiteralPath $dir -NewName (Split-Path $backup -Leaf) }
-    try {
+    $swapped = $false
+    if (Test-Path -LiteralPath $dir) {
+        try { Rename-Item -LiteralPath $dir -NewName (Split-Path $backup -Leaf) }
+        catch {
+            Swap-Files $stage $dir
+            $swapped = $true
+        }
+    }
+    if (-not $swapped) { try {
         Rename-Item -LiteralPath $stage -NewName $leaf
     } catch {
         $why = $_
@@ -47,7 +82,7 @@ try {
             catch { Fail "could not install ($why) or put the previous install back from ${backup}: $_" }
         }
         Fail "could not install: $why"
-    }
+    } }
     $installed = $true
 } finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
@@ -68,6 +103,10 @@ $ours = "^" + [regex]::Escape($leaf) + "\.old(-[0-9a-f]{32})?$"
 Get-ChildItem -LiteralPath $parent -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $ours -and (Test-Unused $_.FullName) } | ForEach-Object {
     Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
 }
+# 파일마다 바꿔 넣을 때 남긴 옛 파일(<이름>.old-<32자리 id>)도, 이제 도는 프로세스가 없으면 지웁니다.
+Get-ChildItem -LiteralPath $dir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "\.old-[0-9a-f]{32}$" } | ForEach-Object {
+    Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+}
 $exe = Join-Path $dir "herdr-app.exe"
 Write-Host "Herdr: $exe"
 
@@ -75,9 +114,9 @@ $notes = @()
 if (-not $portable) {
     # 시작 메뉴 폴더를 못 얻으면 바로가기만 빼고 이어 갑니다(앱 파일은 이미 바뀌었음).
     $programs = [Environment]::GetFolderPath("Programs")
-    # 본가 앱과 구분하려고 시작 메뉴 이름은 "Herdr KO" 입니다. 예전 한국어 판이 만든 "Herdr" 바로 가기(이 exe 를 가리킴)는 지웁니다.
-    $menu = if ($programs) { Join-Path $programs "Herdr KO.lnk" } else { $null }
-    $old = if ($programs) { Join-Path $programs "Herdr.lnk" } else { $null }
+    # 시작 메뉴 이름은 본가와 같은 "Herdr" 입니다. 예전 한국어 판이 만든 "Herdr KO" 바로 가기(이 exe 를 가리킴)는 지웁니다.
+    $menu = if ($programs) { Join-Path $programs "Herdr.lnk" } else { $null }
+    $old = if ($programs) { Join-Path $programs "Herdr KO.lnk" } else { $null }
     if ($old -and (Test-Path -LiteralPath $old)) {
         try { if ((New-Object -ComObject WScript.Shell).CreateShortcut($old).TargetPath -ieq $exe) { Remove-Item -LiteralPath $old -Force } } catch {}
     }
@@ -90,7 +129,7 @@ if (-not $portable) {
             $link.Save()
         } catch { Write-Warning "The Start menu shortcut could not be made: $_" }
     }
-    if ($menu -and (Test-Path -LiteralPath $menu)) { $notes += "Start menu: Herdr KO" } else { $notes += "Start menu: no shortcut (open $exe directly)" }
+    if ($menu -and (Test-Path -LiteralPath $menu)) { $notes += "Start menu: Herdr" } else { $notes += "Start menu: no shortcut (open $exe directly)" }
 
     $uninstaller = Join-Path $dir "uninstall.ps1"
     if (Test-Path -LiteralPath $uninstaller) {
@@ -99,11 +138,11 @@ if (-not $portable) {
         $powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
         & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $uninstaller -RegisterVersion $version
         if ($LASTEXITCODE) { Write-Warning "Herdr was installed, but its Installed Apps entry could not be registered (exit $LASTEXITCODE)." }
-        # 설치된 앱 목록에는 본가 이름 · 회사가 아니라 비공식 한국어 판으로 적습니다(등록은 본가 uninstall.ps1 이 하고 이름만 바꿈).
+        # 설치된 앱 목록의 이름은 Herdr 이고, 게시자는 본가 회사가 아니라 비공식 판으로 적습니다(등록은 본가 uninstall.ps1 이 하고 값만 바꿈).
         $entry = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\Uninstall\Herdr", $true)
         if ($entry) {
-            $entry.SetValue("DisplayName", "Herdr KO")
-            $entry.SetValue("Publisher", "Herdr KO (unofficial Korean edition)")
+            $entry.SetValue("DisplayName", "Herdr")
+            $entry.SetValue("Publisher", "Herdr (unofficial edition)")
             $entry.Close()
         }
     }
@@ -159,8 +198,10 @@ if (Test-Path $core) {
     $version = $null; $code = -1
     try {
         $ErrorActionPreference = "Continue"
-        $version = & $core --version 2>$null | Select-Object -First 1
+        # 출력을 다 받은 뒤 첫 줄을 고릅니다. Select-Object -First 를 이어 붙이면 첫 줄을 받자마자 프로그램을 멈춰 종료 코드가 -1 로 남습니다.
+        $lines = @(& $core --version 2>$null)
         $code = $LASTEXITCODE
+        $version = $lines | Select-Object -First 1
     } catch { } finally { $ErrorActionPreference = "Stop" }
     if ($code -eq 0 -and $version) { $notes += "herdr-core: $version" } else { $notes += "herdr-core: $core did not run (exit $code); Herdr will offer to install it" }
 } else {
