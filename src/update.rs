@@ -626,6 +626,30 @@ fn version_of(app: &Path) -> Option<String> {
 }
 
 /// `a` is a later version than `b` (semver; `0.2.0-rc.1` comes before `0.2.0`).
+/// HERDR 한국어 판: 시맨틱 버전의 뒤쪽(-ko.0.1.10 등)을 점마다 견줍니다. 숫자 칸은 숫자로, 그 밖은 글자로 견주고, 앞이 같으면 칸이 많은 쪽이 높습니다.
+/// 글자로만 견주면 ko.0.1.10 이 ko.0.1.9 보다 낮게 잡혀 업데이트 안내가 뜨지 않습니다.
+fn pre_cmp(x: &str, y: &str) -> std::cmp::Ordering {
+    let (mut xs, mut ys) = (x.split('.'), y.split('.'));
+    loop {
+        match (xs.next(), ys.next()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (Some(a), Some(b)) => {
+                let o = match (a.parse::<u64>(), b.parse::<u64>()) {
+                    (Ok(m), Ok(n)) => m.cmp(&n),
+                    (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+                    (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+                    _ => a.cmp(b),
+                };
+                if o != std::cmp::Ordering::Equal {
+                    return o;
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn newer(a: &str, b: &str) -> bool {
     fn parts(v: &str) -> (Vec<u64>, Option<&str>) {
         let (core, pre) = v.trim_start_matches('v').split_once('-').map_or((v.trim_start_matches('v'), None), |(c, p)| (c, Some(p)));
@@ -635,7 +659,7 @@ pub(crate) fn newer(a: &str, b: &str) -> bool {
     match ca.cmp(&cb) {
         std::cmp::Ordering::Equal => match (pa, pb) {
             (None, Some(_)) => true,
-            (Some(x), Some(y)) => x > y,
+            (Some(x), Some(y)) => pre_cmp(x, y) == std::cmp::Ordering::Greater,
             _ => false,
         },
         o => o == std::cmp::Ordering::Greater,
@@ -956,6 +980,15 @@ fn after_update_managed(status: Result<serde_json::Value, String>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn korean_edition_versions_compare_by_number() {
+        assert!(newer("0.1.21-ko.0.1.10", "0.1.21-ko.0.1.9"));
+        assert!(newer("0.1.21-ko.0.1.8", "0.1.21-ko.0.1.7"));
+        assert!(!newer("0.1.21-ko.0.1.7", "0.1.21-ko.0.1.7"));
+        assert!(newer("0.1.22-ko.0.1.8", "0.1.21-ko.0.1.9"));
+        assert!(newer("0.2.0-beta.11", "0.2.0-beta.2"));
+    }
+
     use super::*;
 
     #[cfg(unix)]
