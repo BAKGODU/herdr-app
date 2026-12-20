@@ -1305,7 +1305,8 @@ fn unlogged_reason(input: &str, since: &str) -> Option<String> {
 /// 적은 줄: delegations.log 를 고친 셸 명령 · 편집에 든 "날짜 |" 로 시작하는 줄입니다. 하위 에이전트 기록(isSidechain)은 보지 않습니다.
 fn delegation_counts(reader: impl BufRead, since: &str, me: Option<&str>) -> (usize, usize) {
     use std::collections::HashSet;
-    let log_line = regex::Regex::new(r#"(?m)(?:^|["'\s])20\d\d-\d\d-\d\d \|"#).unwrap();
+    // HERDR 한국어 판: echo "$(date +%F) | …" >> delegations.log 처럼 날짜를 명령으로 넣은 줄도 셉니다.
+    let log_line = regex::Regex::new(r#"(?m)(?:^|["'\s])(?:20\d\d-\d\d-\d\d|\$\(date[^)]*\)) \|"#).unwrap();
     let run_reply = regex::Regex::new(r#"\{[^{}]*"agent"[^{}]*\}"#).unwrap();
     let read_args = regex::Regex::new(r#"\bhc\s+read\b([^\n;&|]*)"#).unwrap();
     let notice = regex::Regex::new(r"<tool-use-id>([^<]+)</tool-use-id>[\s\S]*?<status>completed</status>").unwrap();
@@ -1800,7 +1801,10 @@ mod tests {
         .join("\n");
         assert_eq!(delegation_counts(std::io::Cursor::new(parts.clone()), "2026-12-18T09:30:00", Some("t3n")), (1, 0));
         // 터미널 주소를 모르면 부모가 적힌 답은 셉니다.
-        assert_eq!(delegation_counts(std::io::Cursor::new(parts), "2026-12-18T09:30:00", None), (1, 0));
+        assert_eq!(delegation_counts(std::io::Cursor::new(parts.clone()), "2026-12-18T09:30:00", None), (1, 0));
+        // HERDR 한국어 판: 날짜를 $(date +%F) 로 넣어 적은 줄도 셉니다.
+        let dated = line("2026-12-18T10:19:00.000Z", tool("w3", "Bash", json!({ "command": "echo \"$(date +%F) | codex/x/low | 추론 · 판단 | 일 | 받아들임 | 맞음\" >> ~/.config/herdr-core/delegations.log" })));
+        assert_eq!(delegation_counts(std::io::Cursor::new(format!("{parts}\n{dated}")), "2026-12-18T09:30:00", Some("t3n")), (1, 1));
     }
 
     /// 터미널의 /허용 · /거부 가 에이전트마다 맞는 승인 답이 됩니다. 질문 도구와 승인 아닌 요청은 건너뜁니다.
