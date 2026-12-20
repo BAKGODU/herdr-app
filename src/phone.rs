@@ -679,6 +679,10 @@ fn handle(stream: TcpStream, shared: Arc<Shared>) {
         ("GET", "/nacl.js") => ("200 OK", "text/javascript; charset=utf-8", NACL.as_bytes()),
         ("GET", "/jsqr.js") => ("200 OK", "text/javascript; charset=utf-8", JSQR.as_bytes()),
         ("GET", "/icon.png" | "/apple-touch-icon.png") => ("200 OK", "image/png", ICON),
+        // HERDR 한국어 판: 에이전트 아이콘입니다(PC 대화 목록과 같은 defaults/icons 의 그림). 폰 목록 · 대화 머리에 씁니다.
+        ("GET", "/icons/claude.svg") => ("200 OK", "image/svg+xml", include_bytes!("../defaults/icons/claude.svg").as_slice()),
+        ("GET", "/icons/codex.svg") => ("200 OK", "image/svg+xml", include_bytes!("../defaults/icons/codex.svg").as_slice()),
+        ("GET", "/icons/gemini.svg") => ("200 OK", "image/svg+xml", include_bytes!("../defaults/icons/gemini.svg").as_slice()),
         ("GET", "/manifest.webmanifest") => ("200 OK", "application/manifest+json", MANIFEST.as_bytes()),
         // https 를 켰는지와 인증 기관 지문입니다. http 페이지가 https 로 옮길지 정합니다.
         ("GET", "/info") => ("200 OK", "application/json", info.as_bytes()),
@@ -1308,6 +1312,26 @@ fn claude_events(v: &Value) -> Vec<Value> {
                 Value::Array(a) => a.iter().filter(|c| c["type"] == "text").filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n"),
                 _ => String::new(),
             };
+            // HERDR 한국어 판: 도구 결과(출력)는 그 도구 줄에 붙일 out 사건으로 넘깁니다(끝 4000자, 폰에서 펴 보기 · 복사).
+            let outs: Vec<Value> = content
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|c| c["type"] == "tool_result")
+                .filter_map(|c| {
+                    let body = match &c["content"] {
+                        Value::String(s) => s.clone(),
+                        Value::Array(a) => a.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n"),
+                        _ => String::new(),
+                    };
+                    let chars: Vec<char> = body.chars().collect();
+                    let tail: String = chars[chars.len().saturating_sub(4000)..].iter().collect();
+                    Some(json!({ "k": "out", "id": c["tool_use_id"].as_str()?, "t": tail, "err": c["is_error"] == true, "cut": chars.len() > 4000 }))
+                })
+                .collect();
+            if !outs.is_empty() {
+                return outs;
+            }
             let text = clean_user(&text);
             // HERDR 한국어 판: 멈췄을 때 Claude 가 남기는 "[Request interrupted by user …]" 줄은 사용자 글이 아닙니다.
             // PC 대화 탭처럼 흐린 "중지했습니다" 한 줄(note)로 보입니다.
@@ -1324,13 +1348,14 @@ fn claude_events(v: &Value) -> Vec<Value> {
             .filter_map(|c| match c["type"].as_str()? {
                 "text" => {
                     let t = c["text"].as_str()?.trim();
-                    (!t.is_empty()).then(|| json!({ "k": "answer", "t": t, "at": at }))
+                    // HERDR 한국어 판: 기록 줄 uuid 를 같이 넘겨, 폰이 그 답에서 갈래 칠 수 있게 합니다(PC 의 여기서 갈래 치기).
+                    (!t.is_empty()).then(|| json!({ "k": "answer", "t": t, "at": at, "id": v["uuid"] }))
                 }
                 "tool_use" => {
                     let name = c["name"].as_str().unwrap_or("");
                     // 하위 에이전트(Agent 도구)는 고른 모델을 붙입니다(PC 대화 탭의 하위 에이전트 줄과 같음).
                     let model = c["input"]["model"].as_str().filter(|_| matches!(name, "Agent" | "Task")).map(|m| format!(" · {m}")).unwrap_or_default();
-                    let mut e = json!({ "k": "tool", "t": format!("{name} {}{model}", tool_summary(&c["input"])).trim(), "at": at });
+                    let mut e = json!({ "k": "tool", "t": format!("{name} {}{model}", tool_summary(&c["input"])).trim(), "at": at, "id": c["id"] });
                     // HERDR 한국어 판: 질문 도구(AskUserQuestion)는 질문 · 고를 것을 같이 넘겨, 화면이 질문 양식으로 답하게 합니다.
                     if name == "AskUserQuestion" {
                         e["q"] = question_form(&c["input"]);
@@ -1773,7 +1798,7 @@ fn act(shared: &Shared, request: &Value, state: &mut State) -> Option<Value> {
         "index" => Some(index(shared)),
         "activity" => Some(activity(shared)),
         "models" => Some(models(shared)),
-        "resume" => Some(resume_chat(shared, request)),
+        "resume" | "fork" => Some(resume_chat(shared, request)),
         "set" => Some(set_remote(shared, request, target)),
         "chat-action" => Some(chat_action(shared, request)),
         "folders" => Some(folders(shared)),
@@ -2139,8 +2164,10 @@ fn models(shared: &Shared) -> Value {
 }
 
 /// 지난 대화를 PC 에 대화 탭으로 이어 엽니다(tab.new 의 props.resume). 글(task)이 있으면 열자마자 보냅니다.
+/// HERDR 한국어 판: op 가 fork 면 그 답(at, 기록 줄 uuid)까지의 기록으로 갈래 친 새 대화 탭을 엽니다(PC 의 여기서 갈래 치기와 같은 props).
 fn resume_chat(shared: &Shared, request: &Value) -> Value {
-    let fail = |message: &str| json!({ "op": "error", "of": "resume", "message": message });
+    let of = if request["op"] == "fork" { "fork" } else { "resume" };
+    let fail = |message: &str| json!({ "op": "error", "of": of, "message": message });
     let (Some(agent), Some(id)) = (request["agent"].as_str(), request["id"].as_str()) else { return fail(&crate::i18n::tr("Choose a chat to continue.")) };
     let name = match agent {
         "claude" => "Claude",
@@ -2153,6 +2180,13 @@ fn resume_chat(shared: &Shared, request: &Value) -> Value {
     }
     let folder = request["folder"].as_str().map(str::to_owned).or_else(|| session_source(agent, id).as_ref().and_then(session_cwd));
     let mut props = json!({ "agent": agent, "resume": id });
+    if of == "fork" {
+        let Some(at) = request["at"].as_str().filter(|a| (8..=64).contains(&a.len()) && a.chars().all(|c| c.is_ascii_hexdigit() || c == '-')) else {
+            return fail(&crate::i18n::tr("Choose an answer to branch from."));
+        };
+        props["fork"] = json!(true);
+        props["at"] = json!(at);
+    }
     if let Some(folder) = folder.filter(|f| std::path::Path::new(f).is_dir()) {
         props["folder"] = json!(folder);
     }
@@ -2165,7 +2199,7 @@ fn resume_chat(shared: &Shared, request: &Value) -> Value {
     }
     let args = json!({ "mod": "chat", "name": request["title"].as_str().unwrap_or(name), "group": false, "props": props }).to_string();
     match (shared.open_tab)(&args) {
-        Ok(()) => json!({ "op": "done", "of": "resume", "id": id }),
+        Ok(()) => json!({ "op": "done", "of": of, "id": id }),
         Err(e) => fail(&crate::i18n::trf("Could not open the chat: {}", &[&e])),
     }
 }
@@ -2180,7 +2214,9 @@ fn set_remote(shared: &Shared, request: &Value, target: Option<String>) -> Value
         let text: Option<String> = request["queue"]["text"].as_str().map(|t| t.chars().take(20_000).collect());
         json!({ "action": a, "id": request["queue"]["id"].as_u64(), "text": text })
     });
-    match push_remote(shared, json!({ "pane": pane, "model": pick("model"), "effort": pick("effort"), "mode": pick("mode"), "stopTask": pick("stopTask"), "queue": queue })) {
+    // HERDR 한국어 판: 되감기는 PC 탭에 그 질문의 되감기 고르는 줄을 띄웁니다(파일까지 되돌리는 일이라 고르기는 PC 에서). 질문 글로 찾습니다.
+    let rewind: Option<String> = request["rewind"].as_str().map(|t| t.chars().take(4000).collect());
+    match push_remote(shared, json!({ "pane": pane, "model": pick("model"), "effort": pick("effort"), "mode": pick("mode"), "stopTask": pick("stopTask"), "queue": queue, "rewind": rewind })) {
         Ok(()) => json!({ "op": "done", "of": "set", "queue": queue.as_ref().map(|q| q["action"].clone()) }),
         Err(e) => fail(&crate::i18n::trf("Could not change it: {}", &[&e])),
     }
@@ -3033,6 +3069,11 @@ mod tests {
             assert!(!ping_from(other).contains("Access-Control-Allow-Origin"), "{other}");
         }
         assert!(get("/sw.js", true).contains("showNotification"));
+        // HERDR 한국어 판: 에이전트 아이콘(PC 와 같은 그림)을 같은 출처에서 줍니다.
+        for kind in ["claude", "codex", "gemini"] {
+            let reply = get(&format!("/icons/{kind}.svg"), false);
+            assert!(reply.starts_with("HTTP/1.1 200") && reply.contains("image/svg+xml") && reply.contains("<svg"), "{kind}");
+        }
         // http: https 를 켠 것과 지문, 설치할 인증 기관. 서비스 워커 · 연결 시험은 https 에서만 줍니다.
         let info = get("/info", false);
         assert!(info.contains(&format!(r#"{{"https":true,"ca":"{}","local":"test-mac.local:{port}"}}"#, ca.fingerprint())), "{info}");

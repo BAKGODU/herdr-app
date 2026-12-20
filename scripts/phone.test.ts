@@ -35,6 +35,90 @@ test("the phone page loads only its own scripts and never parses received text a
   expect([...page.matchAll(/src: "([^"]+)"/g)].map(m => m[1])).toEqual(["/jsqr.js"]);
 });
 
+class TestNode {
+  children: (TestNode | string)[] = [];
+  textContent = "";
+  href?: string;
+  target?: string;
+  rel?: string;
+  className?: string;
+  start?: number;
+
+  constructor(readonly tag: string) {}
+
+  append(...children: (TestNode | string)[]) {
+    for (const child of children) {
+      if (child instanceof TestNode && child.tag === "#fragment") this.children.push(...child.children);
+      else if (child !== "") this.children.push(child);
+    }
+  }
+
+  get text(): string {
+    return this.textContent + this.children.map(child => typeof child === "string" ? child : child.text).join("");
+  }
+
+  elements(tag: string): TestNode[] {
+    return this.children.flatMap(child => child instanceof TestNode
+      ? [...(child.tag === tag ? [child] : []), ...child.elements(tag)]
+      : []);
+  }
+}
+
+const markdown: (text: string) => TestNode = new Function("document", "T", "copy", `
+  ${page.match(/^  const el = .*$/m)![0]}
+  ${page.match(/^  const button = .*$/m)![0]}
+  ${page.slice(page.indexOf("  function inline("), page.indexOf("  // ---- 화면 오가기 ----"))}
+  return markdown;
+`)({ createElement: (tag: string) => new TestNode(tag), createDocumentFragment: () => new TestNode("#fragment") },
+  (text: string) => text, () => {});
+
+test("markdown links use only HTTP or HTTPS and preserve rejected text", () => {
+  const input = "[문서](https://example.com/a_(b)) (http://[::1]). " +
+    "[실행](javascript:alert(1)) [파일](file:///tmp/x) [상대](/local) <img src=x> `https://example.com/code`";
+  const rendered = markdown(input);
+  expect(rendered.elements("a").map(({ text, href, target, rel }) => [text, href, target, rel])).toEqual([
+    ["문서", "https://example.com/a_(b)", "_blank", "noopener noreferrer"],
+    ["http://[::1]", "http://[::1]", "_blank", "noopener noreferrer"],
+  ]);
+  expect(rendered.text).toBe("문서 (http://[::1]). [실행](javascript:alert(1)) [파일](file:///tmp/x) [상대](/local) <img src=x> https://example.com/code");
+  expect(rendered.elements("img")).toHaveLength(0);
+});
+
+test("markdown renders rows with a matching divider as a scrollable table", () => {
+  const rendered = markdown([
+    "| **이름** | 값 |", "| :--- | ---: |", "| [문서](https://example.com) | `a\\|b` |", "| 비어 있음 |", "",
+    "| 일반 문단 |", "| --- | --- |", "| 구분 줄 없음 |",
+  ].join("\n"));
+  expect(rendered.elements("div")[0].className).toBe("table-scroll");
+  expect(rendered.elements("table")).toHaveLength(1);
+  expect(rendered.elements("thead")[0].elements("th").map(cell => cell.text)).toEqual(["이름", "값"]);
+  const rows = rendered.elements("tbody")[0].elements("tr");
+  expect(rows.map(row => row.elements("td").map(cell => cell.text))).toEqual([["문서", "a|b"], ["비어 있음", ""]]);
+  expect(rendered.elements("strong")[0].text).toBe("이름");
+  expect(rows[0].elements("a")[0].href).toBe("https://example.com");
+  expect(rows[0].elements("code")[0].text).toBe("a|b");
+  expect(rendered.elements("p")[0].text).toContain("| 일반 문단 |");
+});
+
+test("markdown nests mixed lists and attaches indented continuation lines", () => {
+  const rendered = markdown([
+    "- 부모", "  이어지는 **줄**", "  2. 번호", "    - 네 칸", "      세부", "    - 둘째", "  3. 번호 둘째",
+    "- 다음 부모", "\t- 탭", "- 마지막", "일반 문단", "```", "- 코드 안 목록", "```",
+  ].join("\n"));
+  const [list, para, code] = rendered.children as TestNode[];
+  expect(list.tag).toBe("ul");
+  const [parent, next, last] = list.children as TestNode[];
+  expect(parent.elements("strong")[0].text).toBe("줄");
+  const numbered = parent.elements("ol")[0];
+  expect(numbered.start).toBe(2);
+  expect((numbered.children as TestNode[]).map(item => item.text)).toEqual(["번호네 칸 세부둘째", "번호 둘째"]);
+  expect(numbered.elements("ul")[0].elements("li").map(item => item.text)).toEqual(["네 칸 세부", "둘째"]);
+  expect(next.elements("ul")[0].text).toBe("탭");
+  expect(last.text).toBe("마지막");
+  expect(para.text).toBe("일반 문단");
+  expect(code.elements("pre")[0].text).toBe("- 코드 안 목록");
+});
+
 // HERDR 한국어 판: https · 알림입니다. 서비스 워커도 바깥 주소를 부르지 않고, https 로 넘긴 짝 맺은 값(#m=)은 바로 주소창에서 지웁니다.
 test("the service worker stays on this computer and the moved pairing leaves the address bar", async () => {
   const sw = await readFile(new URL("../src/phone/sw.js", import.meta.url), "utf8");

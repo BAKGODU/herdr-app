@@ -858,6 +858,14 @@ export default class Chat extends View {
     else if (q.action === "drop" && item) this.queue = this.queue.filter(x => x !== item);
     else if (q.action === "all" && this.queue.length > 1) this.sendAllAsOne(cx);
     else if (q.action === "resume") this.queuePaused = false;
+    // HERDR 한국어 판: 폰에서 누른 "여기로 되감기" 입니다. 파일까지 되돌리는 일이라 고르기는 PC 에서 하도록, 그 질문의 되감기 줄을 띄웁니다(질문 글로 찾음).
+    if (typeof r.rewind === "string" && r.rewind.trim()) {
+      const want = r.rewind.trim();
+      const e = [...this.entries].reverse().find(x => x.kind === "user" && String(envelope(x.text)?.text ?? x.text ?? "").trim() === want);
+      if (!e) this.notice("The phone asked to rewind, but that message isn't in this chat.", "dim");
+      else if (this.busy || !this.canRewind() || !this.started) this.notice("The phone asked to rewind. Stop the turn first, then rewind here.", "dim");
+      else this.askRewind(e, cx);
+    }
     // HERDR 한국어 판: 폰의 ↑ 입니다(PC 대기열의 ↑ 와 같이 한 칸 위로).
     else if (q.action === "up" && item) {
       const at = this.queue.indexOf(item);
