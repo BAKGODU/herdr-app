@@ -1252,6 +1252,12 @@ fn clean_user(text: &str) -> String {
     out
 }
 
+/// HERDR 한국어 판: 사람이 쓴 글이 아닌 대기열 글(백그라운드 작업 알림 · 다른 에이전트 글)입니다. PC 대화 탭(claude.js 의 typed)처럼 보이지 않습니다.
+fn machine_text(text: &str) -> bool {
+    let t = text.trim_start();
+    t.starts_with("<task-notification") || t.starts_with("<agent-message")
+}
+
 /// Claude 세션 파일 한 줄 → 사건들입니다. 하위 에이전트(isSidechain) · 메타 줄은 뺍니다. 도구 결과만 든 user 줄은 사건이 없습니다.
 /// assistant 줄은 끝에 그 API 호출의 토큰(use)을 붙입니다. 한 호출이 내용 조각마다 여러 줄로 남아 같은 id 가 되풀이되므로, 폰은 id 마다 마지막 값만 씁니다.
 /// 폰이 턴마다 걸린 시간 · 입력 · 출력 토큰 · 금액을 PC 대화 탭처럼 턴 끝에 붙입니다(금액은 모델 단가 chat.prices 로 셈).
@@ -1272,7 +1278,13 @@ fn claude_events(v: &Value) -> Vec<Value> {
             };
             let text = clean_user(&raw);
             let at = parse_time(v["attachment"]["timestamp"].as_str().or(v["timestamp"].as_str()));
-            if text.is_empty() { Vec::new() } else { vec![json!({ "k": "user", "t": text, "at": at })] }
+            if text.is_empty() || machine_text(&text) { Vec::new() } else { vec![json!({ "k": "user", "t": text, "at": at })] }
+        }
+        // HERDR 한국어 판: 일하는 중에 보낸 글은 받는 즉시 enqueue 줄로 남고, Claude 가 받아들일 때(다음 도구 결과 · 턴 끝) 위 첨부나 user 줄이 남습니다.
+        // 그 사이(긴 명령이 도는 몇 분)에도 폰에 보이게 enqueue 를 보낸 글(queued, mid)로 넘깁니다. 받아들인 줄(user)이 오면 폰이 이 글을 지웁니다.
+        Some("queue-operation") if v["operation"] == "enqueue" => {
+            let text = v["content"].as_str().map(clean_user).unwrap_or_default();
+            if text.is_empty() || machine_text(&text) { Vec::new() } else { vec![json!({ "k": "queued", "t": text, "at": at, "mid": true })] }
         }
         Some("user") => {
             let text = match content {
@@ -2507,6 +2519,14 @@ mod tests {
         // 그림을 붙였거나 대기열로 보낸 글은 조각 목록으로 남습니다.
         let blocks = json!({ "type": "attachment", "attachment": { "type": "queued_command", "prompt": [{ "type": "text", "text": "조각 글" }, { "type": "image", "source": {} }], "timestamp": "2026-12-19T02:56:15Z" } });
         assert_eq!(claude_events(&blocks)[0]["t"], "조각 글");
+        // 받는 즉시 남는 enqueue 줄은 보낸 글(queued, mid)이고, 백그라운드 작업 알림 · 다른 에이전트 글은 사건이 없습니다.
+        let enqueue = json!({ "type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-19T22:56:53Z", "content": "회사 망이면 IP 로 되나?" });
+        assert_eq!(claude_events(&enqueue), vec![json!({ "k": "queued", "t": "회사 망이면 IP 로 되나?", "at": parse_time(Some("2026-12-19T22:56:53Z")), "mid": true })]);
+        for machine in ["<task-notification>\n<task-id>b1</task-id>\n</task-notification>", "<agent-message from=\"a\">hi</agent-message>"] {
+            assert!(claude_events(&json!({ "type": "queue-operation", "operation": "enqueue", "content": machine })).is_empty());
+            assert!(claude_events(&json!({ "type": "attachment", "attachment": { "type": "queued_command", "prompt": machine } })).is_empty());
+        }
+        assert!(claude_events(&json!({ "type": "queue-operation", "operation": "remove", "content": "회사 망이면 IP 로 되나?" })).is_empty());
         // HERDR 한국어 판: 질문 도구는 질문 · 고를 것(q)을 같이 넘깁니다.
         let asked = json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "name": "AskUserQuestion", "input": { "questions": [
             { "question": "어디에 올릴까요?", "header": "올릴 곳", "multiSelect": false, "options": [{ "label": "GitHub", "description": "공개" }, { "label": "GitLab" }] }] } }] } });

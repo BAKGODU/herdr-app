@@ -36,11 +36,14 @@
   body { position: fixed; top: 0; left: 0; right: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; overscroll-behavior: none;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
   button { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
-  button:active { opacity: .6; }
+  /* 누른 표시: 누르는 동안(:active)과 짧게 누른 뒤 0.18초(.tapped)에 흐려지고 살짝 줄어듭니다. iOS Safari 는 touchstart 를 듣는 곳이 있어야 :active 를 씁니다. */
+  button { transition: transform .08s, opacity .08s; }
+  button:active, button.tapped { opacity: .55; transform: scale(.95); }
   button:disabled { opacity: .4; }
   input, textarea { font-size: 16px; font-family: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
   #offline { flex: none; display: none; padding: 6px 14px; font-size: 13px; text-align: center; background: var(--need); color: #fff; }
   body.offline #offline { display: block; }
+  #offline .why { margin-top: 2px; font-size: 12px; line-height: 1.4; opacity: .92; word-break: keep-all; text-wrap: balance; }
   #app { flex: 1; min-height: 0; display: flex; }
   .pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   #chatPane { display: none; }
@@ -277,7 +280,7 @@
 </style>
 </head>
 <body>
-<div id="offline">Disconnected · Reconnecting</div>
+<div id="offline"><div>Disconnected · Reconnecting</div><div class="why">Connect this device to the same network as the computer (Wi-Fi, tethering, office network, etc.).</div><div class="why">The computer must be on with Herdr open.</div><div class="why" id="offlineHost"></div></div>
 <div id="app">
   <section id="listPane" class="pane">
     <header>
@@ -361,6 +364,15 @@
     }
   })();
   const $ = id => document.getElementById(id);
+  document.addEventListener("touchstart", () => {}, { passive: true });
+  document.addEventListener("click", e => {
+    const b = e.target.closest?.("button");
+    if (!b || b.disabled) return;
+    b.classList.add("tapped");
+    setTimeout(() => b.classList.remove("tapped"), 180);
+  }, true);
+  // 끊김 띠에 이 페이지가 붙으려는 컴퓨터 주소(IP 또는 <이름>.local)를 보입니다. 폰이 그 주소에 닿는 망에 있어야 합니다.
+  $("offlineHost").textContent = T("Computer address: {}", location.host);
   const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props || {}); for (const k of kids) if (k != null) n.append(k); return n; };
   const enc = new TextEncoder(), dec = new TextDecoder();
   // 큰 배열도 스택을 넘지 않게 나눠 바꿉니다.
@@ -588,7 +600,9 @@
     } else if (op === "done") {
       if (body.of === "new") { closeSheet("sheet"); $("task").value = ""; toast(T("Opened a new chat on the computer. It will appear in the list shortly.")); return; }
       if (body.of === "resume") { toast(T("Resumed on the computer. This screen will switch to the chat when it opens.")); return; }
-      if (body.of === "set") { toast(body.queue === "add" ? T("Sent") : T("Sent to the computer's chat tab. It will update shortly.")); return; }
+      // 보낸 글 · 대기열 동작은 대화의 말풍선 · 대기열로 바로 보이므로(보내는 중 · 대기열 · 보냄) 따로 알리지 않습니다.
+      if (body.of === "set") { if (!body.queue) toast(T("Sent to the computer's chat tab. It will update shortly.")); return; }
+      if (body.of === "send") return;
       if (body.of === "push") {
         pushOn = Boolean(body.on);
         drawPushbar();
@@ -597,7 +611,7 @@
         return;
       }
       if (body.of === "push-test") { toast(T("Test notification sent. Close this screen to receive it.")); return; }
-      toast({ send: T("Sent"), stop: T("Stopped"), approve: T("Responded"), answer: T("Answer sent"), "chat-action": T("Sent to the computer's chat list"), keys: T("Pressed") }[body.of] || T("Done successfully"));
+      toast({ stop: T("Stopped"), approve: T("Responded"), answer: T("Answer sent"), "chat-action": T("Sent to the computer's chat list"), keys: T("Pressed") }[body.of] || T("Done successfully"));
     }
   }
 
@@ -949,7 +963,8 @@
       return el("div", { className: "run" }, toolRow(e.t));
     }
     if (e.k === "user") return el("div", { className: "msg user", textContent: e.t });
-    if (e.k === "queued") return el("div", { className: "msg user queued", textContent: e.t }, el("span", { className: "q", textContent: T("Queued · Will enter after the current turn") }));
+    // 일하는 중에 보낸 글입니다. mid 는 에이전트가 이미 받은 글(Claude 기록의 enqueue)로, 다음 단계(도구 결과 · 턴 끝)에서 읽습니다.
+    if (e.k === "queued") return el("div", { className: "msg user queued", textContent: e.t }, el("span", { className: "q", textContent: e.mid ? T("Sent · The agent reads it at its next step") : T("Queued · Will enter after the current turn") }));
     if (e.k === "answer") {
       const box = el("div", { className: "msg answer" }, markdown(e.t));
       box.append(button(T("Copy"), () => copy(e.t), "copy"));
@@ -992,7 +1007,8 @@
     const frag = document.createDocumentFragment();
     let last = null;
     for (const u of list) if (u.k === "use") uses.set(u.id, u);
-    list = list.filter(e => e.k !== "use");
+    // 앞 기록의 보낸 글(queued)은 이미 들어간 글이라 뺍니다(들어간 글은 user 로 따로 있습니다).
+    list = list.filter(e => e.k !== "use" && e.k !== "queued");
     for (const e of list) { const node = render(e, last); if (node) { frag.append(node); last = node; } }
     frag.querySelectorAll(".run").forEach(compactRun);
     box.prepend(frag);
@@ -1030,7 +1046,10 @@
   };
   function drawPending(box) {
     box.querySelectorAll(".local").forEach(n => n.remove());
-    const queue = live?.queue ?? [];
+    // 같은 글이 한 화면에 두 번 보이지 않게 합니다. 에이전트가 이미 받은 글(보냄 · 최근 2분의 질문)과 같은 PC 대기열 글은 숨깁니다.
+    // PC 탭 상태(chat.live)는 1초마다 내보내져, 탭이 글을 넘긴 직후에는 대기열에 남은 것으로 보일 수 있습니다.
+    const shown = new Set(events.filter(e => (e.k === "queued" && e.mid) || (e.k === "user" && Date.now() - (e.at || 0) < 120000)).map(e => e.t.trim()));
+    const queue = (live?.queue ?? []).filter(q => !q.text || !shown.has(q.text.trim()));
     for (const q of queue) dropPending(q.text, true);
     const busy = ["working", "blocked"].includes(current()?.status);
     for (const q of queue) {
