@@ -226,6 +226,10 @@ fn main() {
     telemetry::start(settings::telemetry_setting(&person));
     bench::start();
     // HERDR 한국어 판: 폰에서 보기를 켜 두었으면 다시 엽니다(src/phone.rs).
+    // 화면 언어는 창을 만들 때(settings::set) 정해지므로, 그 전에 붙은 기기가 영어 화면을 받지 않게 저장된 언어를 먼저 정합니다.
+    if let Ok(p) = &person {
+        crate::i18n::set_language(crate::i18n::normalize(p.language.as_deref().unwrap_or("en")));
+    }
     if core.is_ok() {
         phone::start_if_enabled();
     }

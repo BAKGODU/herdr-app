@@ -826,7 +826,8 @@ fn session(mut ws: Ws, shared: &Shared, counted: &Uncount<'_>) {
     // https 로 붙었고 웹 푸시 키가 있으면, 기기가 알림을 구독할 때 쓰는 공개키를 같이 보냅니다.
     let vapid = shared.vapid.as_deref().filter(|_| ws.get_ref().inner.secure()).and_then(push::vapid_public);
     let subscribed = shared.devices.lock().ok().and_then(|d| d.iter().find(|x| x.key == device.key).map(|x| x.push.is_some())).unwrap_or(false);
-    let ready = channel.seal(json!({ "op": "ready", "name": device.name, "push": vapid, "subscribed": subscribed }));
+    // HERDR 한국어 판: 화면 코드 판(ver)을 같이 보내, 옛 판 화면이면 폰이 한 번 새로 읽습니다.
+    let ready = channel.seal(json!({ "op": "ready", "name": device.name, "push": vapid, "subscribed": subscribed, "ver": page_version() }));
     if ws.send(ready.into()).is_err() {
         return;
     }
@@ -1201,9 +1202,18 @@ fn page_for(lang: &str) -> String {
     // 글 안의 "</" 가 스크립트를 닫지 않게 합니다.
     let tr = Value::Object(tr).to_string().replace("</", "<\\/");
     let code: String = lang.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').collect();
-    let page = PAGE.replacen("/*TR*/{}", &tr, 1).replacen(r#"<html lang="en">"#, &format!(r#"<html lang="{code}">"#), 1);
+    let page = PAGE.replacen("/*TR*/{}", &tr, 1).replacen(r#"<html lang="en">"#, &format!(r#"<html lang="{code}">"#), 1).replacen("__PAGE_VER__", page_version(), 1);
     *cache = Some((lang.to_owned(), page.clone()));
     page
+}
+
+/// HERDR 한국어 판: 화면 코드(page.html)의 판입니다. 내용의 FNV-1a 해시 12자리라, 앱을 새로 빌드해 화면 코드가 바뀌면 달라집니다.
+fn page_version() -> &'static str {
+    static VER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    VER.get_or_init(|| {
+        let hash = PAGE.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+        format!("{hash:016x}")[..12].to_owned()
+    })
 }
 
 /// HERDR 한국어 판: 질문 도구 입력에서 화면에 그릴 것만 뽑습니다(질문 · 머리 · 여럿 고르기 · 고를 것의 이름 · 설명). 질문은 4개, 고를 것은 질문마다 8개까지입니다.
@@ -1252,6 +1262,12 @@ fn clean_user(text: &str) -> String {
     out
 }
 
+/// HERDR 한국어 판: 멈춘 턴에 Claude 가 남기는 표시 줄("[Request interrupted by user]" · "… for tool use]")입니다.
+fn interrupted_marker(text: &str) -> bool {
+    let t = text.trim();
+    t.starts_with("[Request interrupted by user") && t.ends_with(']') && !t.contains('\n')
+}
+
 /// HERDR 한국어 판: 사람이 쓴 글이 아닌 대기열 글(백그라운드 작업 알림 · 다른 에이전트 글)입니다. PC 대화 탭(claude.js 의 typed)처럼 보이지 않습니다.
 fn machine_text(text: &str) -> bool {
     let t = text.trim_start();
@@ -1293,6 +1309,11 @@ fn claude_events(v: &Value) -> Vec<Value> {
                 _ => String::new(),
             };
             let text = clean_user(&text);
+            // HERDR 한국어 판: 멈췄을 때 Claude 가 남기는 "[Request interrupted by user …]" 줄은 사용자 글이 아닙니다.
+            // PC 대화 탭처럼 흐린 "중지했습니다" 한 줄(note)로 보입니다.
+            if interrupted_marker(&text) {
+                return vec![json!({ "k": "note", "t": crate::i18n::tr("Stopped"), "at": at })];
+            }
             if text.is_empty() { Vec::new() } else { vec![json!({ "k": "user", "t": text, "at": at })] }
         }
         Some("assistant") => {
@@ -2154,8 +2175,8 @@ fn set_remote(shared: &Shared, request: &Value, target: Option<String>) -> Value
     let fail = |message: &str| json!({ "op": "error", "of": "set", "message": message });
     let Some(pane) = target.and_then(|t| terminals(shared)?.into_iter().find(|i| i.t == t)?.chat).map(|c| c.pane) else { return fail(&crate::i18n::tr("Only chat tabs can be changed.")) };
     let pick = |k: &str| request[k].as_str().filter(|v| v.len() <= 100).map(str::to_owned);
-    // 대기열 동작: { action: add · edit · steer · drop · all · resume, id(대화 탭의 대기열 글 id), text(add · edit) }.
-    let queue = request["queue"]["action"].as_str().filter(|a| matches!(*a, "add" | "edit" | "steer" | "drop" | "all" | "resume")).map(|a| {
+    // 대기열 동작: { action: add · edit · steer · drop · up(한 칸 위로) · all · resume, id(대화 탭의 대기열 글 id), text(add · edit) }.
+    let queue = request["queue"]["action"].as_str().filter(|a| matches!(*a, "add" | "edit" | "steer" | "drop" | "up" | "all" | "resume")).map(|a| {
         let text: Option<String> = request["queue"]["text"].as_str().map(|t| t.chars().take(20_000).collect());
         json!({ "action": a, "id": request["queue"]["id"].as_u64(), "text": text })
     });
@@ -2512,6 +2533,11 @@ mod tests {
             <input placeholder="Find &amp; open"><script>const a = T("Sent {}", 3) + T("Say \"hi\""); const b = "not this";</script></html>"#;
         assert_eq!(page_strings(sample), ["Back to the list", "Find & open", "New chat", "Say \"hi\"", "Sent {}"]);
         assert_eq!(PAGE.matches("/*TR*/{}").count(), 1);
+        // HERDR 한국어 판: 화면 코드 판은 한 자리에 들어가고, ready 의 ver 와 같은 값입니다.
+        assert_eq!(PAGE.matches("__PAGE_VER__").count(), 1);
+        let served = page_for("ko");
+        assert!(!served.contains("__PAGE_VER__") && served.contains(&format!("const PAGE_VER = \"{}\"", page_version())));
+        assert_eq!(page_version().len(), 12);
         assert!(PAGE.contains(r#"<html lang="en">"#));
         // HERDR 한국어 판: 일하는 중에 보낸 글(queued_command 첨부)도 사용자 글입니다.
         let queued = json!({ "type": "attachment", "timestamp": "2026-12-19T02:56:20Z", "attachment": { "type": "queued_command", "prompt": "웹에서 보낸 글", "timestamp": "2026-12-19T02:56:15Z" } });
@@ -2519,6 +2545,12 @@ mod tests {
         // 그림을 붙였거나 대기열로 보낸 글은 조각 목록으로 남습니다.
         let blocks = json!({ "type": "attachment", "attachment": { "type": "queued_command", "prompt": [{ "type": "text", "text": "조각 글" }, { "type": "image", "source": {} }], "timestamp": "2026-12-19T02:56:15Z" } });
         assert_eq!(claude_events(&blocks)[0]["t"], "조각 글");
+        // 멈춘 턴의 표시 줄은 사용자 글이 아니라 "중지했습니다" 한 줄(note)입니다.
+        for marker in ["[Request interrupted by user for tool use]", "[Request interrupted by user]"] {
+            let line = json!({ "type": "user", "message": { "content": [{ "type": "text", "text": marker }] } });
+            assert_eq!(claude_events(&line)[0]["k"], "note");
+        }
+        assert_eq!(claude_events(&json!({ "type": "user", "message": { "content": "[Request interrupted by user] 이건 사람 글" } }))[0]["k"], "user");
         // 받는 즉시 남는 enqueue 줄은 보낸 글(queued, mid)이고, 백그라운드 작업 알림 · 다른 에이전트 글은 사건이 없습니다.
         let enqueue = json!({ "type": "queue-operation", "operation": "enqueue", "timestamp": "2026-12-19T22:56:53Z", "content": "회사 망이면 IP 로 되나?" });
         assert_eq!(claude_events(&enqueue), vec![json!({ "k": "queued", "t": "회사 망이면 IP 로 되나?", "at": parse_time(Some("2026-12-19T22:56:53Z")), "mid": true })]);

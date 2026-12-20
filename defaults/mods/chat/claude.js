@@ -809,6 +809,14 @@ export class Claude {
       if (o.type !== "user" && o.type !== "assistant") continue;
       const c = o.message?.content;
       if (o.type === "user") {
+        // HERDR 한국어 판: 멈춘 턴에 Claude 가 남기는 "[Request interrupted by user …]" 줄은 살아 있을 때처럼 흐린 "Stopped" 알림으로 그립니다.
+        const plain = typeof c === "string" ? c : Array.isArray(c) ? c.filter(b => b.type === "text").map(b => b.text).join("\n") : "";
+        if (/^\[Request interrupted by user[^\]\n]*\]$/.test(plain.trim())) {
+          this.ui.add({ kind: "notice", text: "Stopped", tone: "dim" });
+          this.results(o.message, o.toolUseResult);
+          last = null;
+          continue;
+        }
         if (typeof c === "string") {
           if (typed(c)) this.ui.add({ kind: "user", text: c });
         } else if (Array.isArray(c)) {

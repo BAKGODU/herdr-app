@@ -856,11 +856,26 @@ export default class Chat extends View {
     else if (q.action === "edit" && item && typeof q.text === "string") item.text = q.text;
     else if (q.action === "steer" && item && this.busy) { this.queue = this.queue.filter(x => x !== item); this.submit(cx, item, true); }
     else if (q.action === "drop" && item) this.queue = this.queue.filter(x => x !== item);
-    else if (q.action === "all" && this.queue.length > 1) {
-      const all = this.queue;
-      this.queue = [{ id: ++this.queueSeq, text: all.map(x => x.text).filter(Boolean).join("\n\n"), images: all.flatMap(x => x.images ?? []), files: all.flatMap(x => x.files ?? []) }];
-    } else if (q.action === "resume") this.queuePaused = false;
+    else if (q.action === "all" && this.queue.length > 1) this.sendAllAsOne(cx);
+    else if (q.action === "resume") this.queuePaused = false;
+    // HERDR 한국어 판: 폰의 ↑ 입니다(PC 대기열의 ↑ 와 같이 한 칸 위로).
+    else if (q.action === "up" && item) {
+      const at = this.queue.indexOf(item);
+      if (at > 0) [this.queue[at - 1], this.queue[at]] = [this.queue[at], this.queue[at - 1]];
+    }
     if (!this.queue.length) this.queuePaused = false;
+  }
+
+  // HERDR 한국어 판: 대기열의 글을 하나로 합쳐 보냅니다(PC · 폰의 모두 합쳐 보내기). 일하는 중이면 지금 턴에 보태고(지금 보태기와 같음),
+  // 쉬는 중이면 대기열 맨 앞에 두어 1초 반복이 바로 보냅니다. 합치기만 하고 남겨 두면 보낸 줄 알고 기다리게 됩니다.
+  sendAllAsOne(cx) {
+    if (this.queue.length < 2) return;
+    const all = this.queue;
+    this.queue = [];
+    this.queuePaused = false;
+    const merged = { id: ++this.queueSeq, text: all.map(x => x.text).filter(Boolean).join("\n\n"), images: all.flatMap(x => x.images ?? []), files: all.flatMap(x => x.files ?? []) };
+    if (this.busy) this.submit(cx, merged, true);
+    else this.queue.push(merged);
   }
 
   // HERDR 한국어 판: 일하는 중에 중계 터미널(폰 · hc send)로 온 글입니다. 이 탭의 대기열에 넣어, 지금 턴에 보내기 · 고치기 · 빼기를 여기서(폰에서도) 할 수 있습니다.
@@ -1171,15 +1186,11 @@ export default class Chat extends View {
         .child(div().flex_none().child(String(this.queue.length)))
         .child(div().flex_1())
         .when(this.queuePaused, el => el.child(act("queue-resume", "Resume", () => { this.queuePaused = false; })))
-        .when(this.queue.length > 1, el => el.child(act("queue-all", "Send all as one", () => {
-          const all = this.queue;
-          this.queue = [];
-          this.queuePaused = false;
-          this.queue.push({ id: ++this.queueSeq, text: all.map(q => q.text).filter(Boolean).join("\n\n"), images: all.flatMap(q => q.images ?? []), files: all.flatMap(q => q.files ?? []) });
-        }))))
+        .when(this.queue.length > 1, el => el.child(act("queue-all", "Send all as one", cx => this.sendAllAsOne(cx)))))
       .child(v_flex().id("chat-queue-items").overflow_y_scroll().px(5).children(this.queue.map((q, i) =>
         h_flex().id(`queue-${q.id}`).px(4).py(3).gap(4).items_start().rounded(6).hover(s => s.bg(t.hover))
-          .child(div().flex_1().min_w(0).text_size(12).truncate().child(raw(q.text || "")))
+          // HERDR 한국어 판: 여러 줄 글(합친 글 등)은 " · " 로 이어 한 줄로 보입니다(둘째 줄이 단추 없는 다른 글처럼 보이지 않게).
+          .child(div().flex_1().min_w(0).text_size(12).truncate().child(raw(String(q.text || "").trim().replace(/\s*\n+\s*/g, " · "))))
           .when(this.busy, el => el.child(act(`queue-steer-${q.id}`, "Steer now", cx => { drop(q.id); this.submit(cx, q, true); })))
           .child(act(`queue-edit-${q.id}`, "Edit", () => {
             drop(q.id);
@@ -2141,7 +2152,7 @@ export default class Chat extends View {
           // 다른 에이전트가 hc send · hc read 로 이 대화를 부를 때 쓰는 터미널 주소 · 이름입니다. 마우스를 올리면 폴더가 보입니다.
           .when(Boolean(this.chat.terminal), el => el.child(div().id("chat-address").flex_none().px(6).rounded(5).border_1().border_color(t.border)
             .text_size(10.5).text_color(t.dim).tooltip(this.folder.replace(home(), "~")).child(raw(`${this.chat.terminal} · ${this.chat.relay?.name ?? ""}`))))
-          .when(this.busy, el => el.child(stop))
+          .when(this.busy && !(!this.tasksFolded && this.tasks.some(x => !x.background)), el => el.child(stop))
           .child(send))));
   }
 
@@ -2199,11 +2210,15 @@ export default class Chat extends View {
           .child(task.kind === "local_agent" ? "Agent" : task.kind === "local_bash" ? "Command" : task.kind || "Task"))
         .child(div().flex_1().min_w(0).truncate().child(raw(task.description || task.agent || task.id)))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(clock(now - task.started)))
-        // HERDR 한국어 판: 중지는 백그라운드 작업에만 둡니다. 앞에서 도는 명령 · 에이전트는 턴을 멈추면 같이 멈춰, 아래 Stop 과 겹치지 않게 합니다.
-        .when(Boolean(task.background), el => el.child(h_flex().id(`task-stop-${i}`).h(22).px(8).flex_none().items_center().rounded(5).border_1().border_color(t.input).bg(t.raised)
-          .text_size(11).text_color(task.stopping ? t.dim : t.foreground)
-          .when(!task.stopping, el => el.cursor_pointer().hover(s => s.opacity(0.88)).on_click((_e, cx) => this.stopTask(task, cx)))
-          .child(task.stopping ? "Stopping…" : "Stop")))));
+        // HERDR 한국어 판: 작업 줄마다 중지를 둡니다. 백그라운드 작업은 그 작업만 멈추고, 앞에서 도는 명령 · 에이전트는 따로 멈출 수 없어 턴을 멈춥니다.
+        // 앞에서 도는 작업 줄이 보이는 동안은 입력 줄 Stop 을 숨겨 중지가 한 곳에만 보입니다(폰 화면과 같음).
+        .child((() => {
+          const halted = task.background ? task.stopping : this.chat.interrupting;
+          return h_flex().id(`task-stop-${i}`).h(22).px(8).flex_none().items_center().rounded(5).border_1().border_color(t.input).bg(t.raised)
+            .text_size(11).text_color(halted ? t.dim : t.foreground)
+            .when(!halted, el => el.cursor_pointer().hover(s => s.opacity(0.88)).on_click((_e, cx) => (task.background ? this.stopTask(task, cx) : this.stop(cx))))
+            .child(halted ? "Stopping…" : "Stop");
+        })())));
   }
 }
 
