@@ -12,7 +12,7 @@ This fork adds the following.
 |---|---|---|
 | Chat tabs | Claude · Codex · Gemini, one chat per tab | [chat](docs/chat-ko.md) |
 | Chat features | Accounts, rewind, fork, queue, `/` menu | [chat](docs/chat-ko.md) |
-| Delegation | Hand work to a model picked per tier | [chat](docs/chat-ko.md) |
+| Multi-agent | Hand reviews and work to other agents | [chat](docs/chat-ko.md) |
 | Browser access | Phones, tablets and other PCs | [phone](docs/phone-ko.md) |
 | Review and CI | Diff notes, PR · MR · CI status, schedules | [herdr](docs/herdr/README.md) |
 | Editor | Syntax colors, language servers, previews | [lsp](docs/lsp-ko.md) |
@@ -28,7 +28,8 @@ This fork adds the following.
   - Several accounts, with a switch to the next one at a usage limit.
   - Rewind to a question (with file checkpoints) or fork from an answer.
   - Links in answers open web pages in the browser and local files as files.
-- **Delegation**
+- **Multi-agent**
+  - A chat's agent starts other agents with `hc run` to review or do work, then reads their results.
   - Models are picked from official notes, public benchmarks and the results you accept.
   - A ranking per tier is kept and shown in the sidebar's Models tab.
 - **Releases**
