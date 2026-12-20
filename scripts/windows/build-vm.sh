@@ -45,15 +45,28 @@ SERVE_PID=$!
 timeout 2400 python3 -I "$ROOT/scripts/windows/upload.py" "$WORK/up" > "$WORK/upload.log" 2>&1 &
 UP_PID=$!
 sleep 1
+# HERDR 한국어 판: prlctl exec 가 가끔 명령을 VM 에 넣지 못하고 255(PrlJob_GetResult: Invalid argument)로 끝납니다.
+# 그때는 10초 뒤 세 번까지 다시 넣습니다. 아래 단계는 다시 돌려도 안전합니다(소스는 옛 폴더를 옆으로 치움, 빌드는 이어서 함, 묶기는 덮어씀).
+vmexec() {
+  local try code
+  for try in 1 2 3; do
+    "$P" exec "$VM" "$@"
+    code=$?
+    [ "$code" = 255 ] || return "$code"
+    step "VM 명령이 들어가지 않음(255), 다시 넣음 $try"
+    sleep 10
+  done
+  return 255
+}
 step "소스 넘기기"
-"$P" exec "$VM" powershell -NoProfile -Command "\$ErrorActionPreference='Stop'; \$B='C:\herdr-build'; if (Test-Path \$B\src) { Rename-Item \$B\src ('src-old-' + (Get-Date -Format HHmmss)) }; New-Item -ItemType Directory \$B\src | Out-Null; & curl.exe -fsSL -o \$B\src.tgz http://10.211.55.2:8765/src.tgz; if (\$LASTEXITCODE) { throw 'download' }; if ((Get-FileHash \$B\src.tgz -Algorithm SHA256).Hash -ne '$SRC_SHA') { throw 'source hash' }; & tar.exe -xzf \$B\src.tgz -C \$B\src; if (\$LASTEXITCODE) { throw 'tar' }; 'src ok'" >> "$WORK/steps.log" 2>&1 || { step "소스 넘기기 실패"; exit 1; }
+vmexec powershell -NoProfile -Command "\$ErrorActionPreference='Stop'; \$B='C:\herdr-build'; if (Test-Path \$B\src) { Rename-Item \$B\src ('src-old-' + (Get-Date -Format HHmmss)) }; New-Item -ItemType Directory \$B\src | Out-Null; & curl.exe -fsSL -o \$B\src.tgz http://10.211.55.2:8765/src.tgz; if (\$LASTEXITCODE) { throw 'download' }; if ((Get-FileHash \$B\src.tgz -Algorithm SHA256).Hash -ne '$SRC_SHA') { throw 'source hash' }; & tar.exe -xzf \$B\src.tgz -C \$B\src; if (\$LASTEXITCODE) { throw 'tar' }; 'src ok'" >> "$WORK/steps.log" 2>&1 || { step "소스 넘기기 실패"; exit 1; }
 step "빌드 시작"
-"$P" exec "$VM" cmd /c 'set RUSTUP_HOME=C:\herdr-build\rustup&& set CARGO_HOME=C:\herdr-build\cargo&& set ZIG=C:\herdr-build\zig-x64\zig.exe&& set "LIBCLANG_PATH=C:\Program Files\LLVM\bin"&& set "PATH=C:\herdr-build\cargo\bin;C:\Program Files\LLVM\bin;%PATH%"&& cd /d C:\herdr-build\src && cargo build --release --locked --target x86_64-pc-windows-msvc --target-dir C:\herdr-build\target -p herdr-app > C:\herdr-build\cargo.log 2>&1'
+vmexec cmd /c 'set RUSTUP_HOME=C:\herdr-build\rustup&& set CARGO_HOME=C:\herdr-build\cargo&& set ZIG=C:\herdr-build\zig-x64\zig.exe&& set "LIBCLANG_PATH=C:\Program Files\LLVM\bin"&& set "PATH=C:\herdr-build\cargo\bin;C:\Program Files\LLVM\bin;%PATH%"&& cd /d C:\herdr-build\src && cargo build --release --locked --target x86_64-pc-windows-msvc --target-dir C:\herdr-build\target -p herdr-app > C:\herdr-build\cargo.log 2>&1'
 code=$?
 step "빌드 끝 $code"
-[ "$code" = 0 ] || { "$P" exec "$VM" powershell -NoProfile -Command "Get-Content C:\herdr-build\cargo.log | Select-String '^error' -Context 0,12 | Select-Object -First 3" >> "$WORK/steps.log" 2>&1; exit 1; }
-"$P" exec "$VM" powershell -NoProfile -Command "\$ErrorActionPreference='Stop'; Set-Location C:\herdr-build\src; \$exe='C:\herdr-build\target\x86_64-pc-windows-msvc\release\herdr-app.exe'; foreach (\$f in @(\$exe, (Join-Path (Split-Path \$exe) 'herdr-chat-host.exe'))) { if (-not (Test-Path \$f)) { throw ('missing ' + \$f) } }; \$dist='C:\herdr-build\dist\herdr-app'; if (Test-Path C:\herdr-build\dist) { Remove-Item -Recurse -Force C:\herdr-build\dist }; New-Item -ItemType Directory \$dist | Out-Null; Copy-Item \$exe, (Join-Path (Split-Path \$exe) 'herdr-chat-host.exe'), 'distribution\uninstall.ps1', 'LICENSE', 'THIRD-PARTY-NOTICES' \$dist; Copy-Item 'assets\icons\herdr-ui-icon-clean.svg' (Join-Path \$dist 'herdr-app.svg'); Copy-Item 'distribution\install-local.ps1' (Join-Path \$dist 'install.ps1'); Copy-Item 'distribution\install-local.cmd' (Join-Path \$dist 'install.cmd'); Compress-Archive -Path \$dist -DestinationPath C:\herdr-build\dist\herdr-app-windows-x86_64.zip -Force; & curl.exe -fsS -T C:\herdr-build\dist\herdr-app-windows-x86_64.zip http://10.211.55.2:8766/herdr-app-windows-x86_64.zip; if (\$LASTEXITCODE) { throw 'upload' }; 'packed ' + (Get-FileHash C:\herdr-build\dist\herdr-app-windows-x86_64.zip -Algorithm SHA256).Hash" >> "$WORK/steps.log" 2>&1 || { step "묶기 · 올리기 실패"; exit 1; }
-"$P" exec "$VM" cmd /c "for /d %d in (C:\herdr-build\src-old-*) do rmdir /s /q \"%d\"" > /dev/null 2>&1
+[ "$code" = 0 ] || { vmexec powershell -NoProfile -Command "Get-Content C:\herdr-build\cargo.log | Select-String '^error' -Context 0,12 | Select-Object -First 3" >> "$WORK/steps.log" 2>&1; exit 1; }
+vmexec powershell -NoProfile -Command "\$ErrorActionPreference='Stop'; Set-Location C:\herdr-build\src; \$exe='C:\herdr-build\target\x86_64-pc-windows-msvc\release\herdr-app.exe'; foreach (\$f in @(\$exe, (Join-Path (Split-Path \$exe) 'herdr-chat-host.exe'))) { if (-not (Test-Path \$f)) { throw ('missing ' + \$f) } }; \$dist='C:\herdr-build\dist\herdr-app'; if (Test-Path C:\herdr-build\dist) { Remove-Item -Recurse -Force C:\herdr-build\dist }; New-Item -ItemType Directory \$dist | Out-Null; Copy-Item \$exe, (Join-Path (Split-Path \$exe) 'herdr-chat-host.exe'), 'distribution\uninstall.ps1', 'LICENSE', 'THIRD-PARTY-NOTICES' \$dist; Copy-Item 'assets\icons\herdr-ui-icon-clean.svg' (Join-Path \$dist 'herdr-app.svg'); Copy-Item 'distribution\install-local.ps1' (Join-Path \$dist 'install.ps1'); Copy-Item 'distribution\install-local.cmd' (Join-Path \$dist 'install.cmd'); Compress-Archive -Path \$dist -DestinationPath C:\herdr-build\dist\herdr-app-windows-x86_64.zip -Force; & curl.exe -fsS -T C:\herdr-build\dist\herdr-app-windows-x86_64.zip http://10.211.55.2:8766/herdr-app-windows-x86_64.zip; if (\$LASTEXITCODE) { throw 'upload' }; 'packed ' + (Get-FileHash C:\herdr-build\dist\herdr-app-windows-x86_64.zip -Algorithm SHA256).Hash" >> "$WORK/steps.log" 2>&1 || { step "묶기 · 올리기 실패"; exit 1; }
+vmexec cmd /c "for /d %d in (C:\herdr-build\src-old-*) do rmdir /s /q \"%d\"" > /dev/null 2>&1
 # VM 이 잰 zip 의 SHA-256 과 받은 파일을 맞춰 봅니다(받기 서버는 받은 길이가 Content-Length 와 같을 때만 파일을 남김).
 want=$(grep -o 'packed [0-9A-F]*' "$WORK/steps.log" | tail -1 | cut -d' ' -f2 | tr 'A-F' 'a-f')
 got=$(shasum -a 256 "$WORK/up/herdr-app-windows-x86_64.zip" 2>/dev/null | cut -d' ' -f1)
