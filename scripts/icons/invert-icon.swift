@@ -5,6 +5,9 @@
 //   iconutil -c iconset -o "$d/orig.iconset" assets/icons/Herdr.icns && mkdir "$d/ko.iconset"
 //   for f in "$d"/orig.iconset/*.png; do "$d/invert" "$f" "$d/ko.iconset/${f##*/}"; done
 //   iconutil -c icns -o assets/icons/Herdr-ko.icns "$d/ko.iconset"
+//
+// 앱 안의 작은 아이콘(검색 칸 · 설정 · 시작 화면 · 폰 화면, defaults/frame/welcome/herdr.png)도 본가 그림을 반전해 둡니다.
+//   git show origin/master:defaults/frame/welcome/herdr.png > "$d/herdr.png" && "$d/invert" "$d/herdr.png" defaults/frame/welcome/herdr.png
 import Foundation
 import CoreGraphics
 import ImageIO
