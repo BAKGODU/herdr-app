@@ -1872,16 +1872,15 @@ export default class Chat extends View {
         if (!e.text) return null;
         // HERDR 한국어 판: 답에 마우스를 올리면 "여기서 갈래 치기" 를 보입니다(그 답까지의 기록으로 새 대화 탭).
         const forkable = Boolean(e.at) && Boolean(this.chat.session ?? this.chat.thread) && (this.chat.kind === "claude" || this.chat.kind === "codex");
-        // HERDR 한국어 판: 답에 마우스를 올리면 복사 · 코드 복사(코드 블록이 있을 때)도 보입니다.
+        // HERDR 한국어 판: 답에 마우스를 올리면 복사가 보입니다. 코드 블록이 있는 답은 코드 블록 안 글만(여럿이면 빈 줄로 이음),
+        // 없는 답은 마크다운 기호를 뺀 화면 글(plainText)을 복사합니다.
         const code = codeBlocks(e.text);
         return v_flex().id(`answer-${e.key}`).w_full().gap(2)
           .on_hover((hovered, cx) => { this.hoverAnswer = hovered ? e.key : this.hoverAnswer === e.key ? null : this.hoverAnswer; cx.notify(); })
           .child(div().w_full().child(md("a", e.text)))
           .child(h_flex().h(18).gap(6).items_center()
             .when(this.hoverAnswer !== e.key, row => row.opacity(0))
-            .child(this.chip(t, `copy-${e.key}`, "Copy", cx => cx.write_to_clipboard(plainText(e.text))))
-            .when(code.length > 0, row => row.child(this.chip(t, `copy-code-${e.key}`, code.length > 1 ? `Copy code (${code.length})` : "Copy code", cx => cx.write_to_clipboard(code.join("\n\n")))))
-        // 복사는 마크다운 기호를 뺀 화면 글(plainText)이고, 코드 복사는 코드 블록 안 글만입니다.
+            .child(this.chip(t, `copy-${e.key}`, "Copy", cx => cx.write_to_clipboard(code.length > 0 ? code.join("\n\n") : plainText(e.text))))
             .when(forkable, row => row.child(this.chip(t, `fork-${e.key}`, "Fork from here", () => this.forkFrom(e)))));
       }
       case "thinking":
