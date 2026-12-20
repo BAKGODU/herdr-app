@@ -299,6 +299,10 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>, phone_mod:
                     Some(json!({"code":0,"stdout":"/usr/bin:/bin","stderr":""}))
                 }
                 "hc" if first.get(0) == Some(&json!("run")) => Some(json!({"code":1,"stdout":"","stderr":"no core in render tests"})),
+                // HERDR 한국어 판: 대화 탭은 열 때 로그인 상태를 묻습니다(로그인 안내). 여기서는 로그인한 것으로 답합니다.
+                "exec" if first == "claude" && a.get(1).map(from_host) == Some(json!(["auth", "status", "--json"])) => {
+                    Some(json!({"code":0,"stdout":"{\"loggedIn\":true,\"email\":\"test@example.com\",\"subscriptionType\":\"max\"}","stderr":""}))
+                }
                 // The files panel lists a folder with sh: kind and name pairs.
                 "exec" if first == "sh" && a.get(1).map(from_host).and_then(|v| v.get(2).cloned()) == Some(json!("files")) => {
                     Some(json!({"code":0,"stdout":"d\u{0}src\u{0}f\u{0}README.md\u{0}","stderr":""}))
@@ -1071,7 +1075,8 @@ fn herdr_tabs_keep_window_controls_and_the_active_tab_in_narrow_windows(cx: &mut
 fn herdr_tabs_show_the_chats_panel_button_when_there_is_room(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
-    for (width, chats) in [(1400, true), (640, false)] {
+    // 탭 줄이 내용 칸 왼쪽 선(여백 8)에서 시작해 예전(11)보다 자리가 조금 넓어, 대화 단추가 빠지는 폭도 640 에서 620 으로 내렸습니다.
+    for (width, chats) in [(1400, true), (620, false)] {
         let mut values = fixture(true, props(), updates("current", "current"));
         values.insert("checking".into(), json!(true));
         values.insert("window".into(), json!({"platform":"windows","buttons":true,"maximized":true}));
@@ -1089,7 +1094,8 @@ fn herdr_tabs_show_the_chats_panel_button_when_there_is_room(cx: &mut TestAppCon
 fn herdr_tabs_clear_the_native_traffic_lights_on_a_rail(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
-    for (fullscreen, sidebar, inset) in [(false, 44, 32), (false, 268, 11), (true, 44, 11)] {
+    // HERDR 한국어 판: 신호등을 피할 일이 없으면 탭은 내용 칸 왼쪽 선(왼쪽 여백 8)에서 시작합니다.
+    for (fullscreen, sidebar, inset) in [(false, 44, 32), (false, 268, 8), (true, 44, 8)] {
         let mut values = fixture(true, props(), updates("current", "current"));
         values.insert("checking".into(), json!(true));
         values.insert("window".into(), json!({"platform":"macos","titlebar":"none","fullscreen":fullscreen,"buttons":false}));
