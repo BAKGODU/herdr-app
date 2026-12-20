@@ -1845,7 +1845,7 @@ export default class Chat extends View {
   }
 
   entry(e, t, mono) {
-    const md = (id, text) => TextView.markdown(`${id}-${e.key}`, text).selectable().raw_html(false);
+    const md = (id, text) => TextView.markdown(`${id}-${e.key}`, text).selectable().raw_html(false).on_link_click((url, cx) => this.openLink(url, cx));
     switch (e.kind) {
       case "user": {
         // 다른 에이전트가 보낸 글(<hc from="t3 lead">…</hc>)은 보낸 쪽을 위에 적습니다.
@@ -1940,14 +1940,48 @@ export default class Chat extends View {
       .child(label);
   }
 
+  // HERDR 한국어 판: 경로를 절대 경로로 바꿉니다. ~ 는 홈 폴더로 펼치고(open · start 는 셸을 거치지 않아 ~ 를 모름), 상대 경로는 이 대화의 폴더 기준입니다.
+  absPath(path) {
+    const p = String(path ?? "");
+    if (!p) return "";
+    const expanded = p === "~" || p.startsWith("~/") || p.startsWith("~\\") ? `${home()}${p.slice(1)}` : p;
+    return expanded.startsWith("/") || /^[A-Za-z]:[\\/]/.test(expanded) ? expanded : `${String(this.folder ?? "").replace(/[\\/]+$/, "")}/${expanded}`;
+  }
+
+  // HERDR 한국어 판: 답 글의 링크를 엽니다. 앱의 기본 링크 처리는 http · https 만 열어, 로컬 파일 링크는 여기서 엽니다.
+  // http · https 는 브라우저로 엽니다. 로컬 파일(file:// · 절대 경로 · 이 대화 폴더 기준 상대 경로, 끝의 #줄 번호는 뺌)은 openPath 로 엽니다.
+  // 설치 파일 · 묶음(dmg · zip 등)은 편집기로 열지 않고 Finder · 탐색기에서 그 파일을 보여 줍니다. 그 밖의 주소(mailto: 등)는 열지 않습니다.
+  openLink(url, cx) {
+    const u = String(url ?? "");
+    if (/^https?:\/\/[^/]/i.test(u)) return cx.open_url(u);
+    let path = "";
+    if (/^file:\/\//i.test(u)) {
+      try { path = decodeURIComponent(u.replace(/^file:\/\/(localhost)?/i, "").replace(/[?#].*$/, "")); } catch { path = ""; }
+      if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
+    } else if (!/^[a-z][a-z0-9+.-]*:/i.test(u) || /^[A-Za-z]:[\\/]/.test(u)) {
+      path = u.replace(/#.*$/, "");
+    }
+    if (!path) return;
+    if (/\.(dmg|zip|pkg|exe|msi|tar|gz|tgz|7z|app)[\\/]?$/i.test(path)) return this.revealPath(path);
+    this.openPath(path);
+  }
+
+  // HERDR 한국어 판: Finder(open -R) · 탐색기(explorer /select)에서 그 파일을 골라 보여 줍니다. 파일을 실행하지 않습니다. 리눅스는 담긴 폴더를 엽니다.
+  revealPath(path) {
+    const abs = this.absPath(path);
+    if (!abs) return;
+    const platform = window()?.platform;
+    const [cmd, args] = platform === "windows" ? ["explorer.exe", [`/select,${abs.replace(/\//g, "\\")}`]]
+      : platform === "macos" ? ["open", ["-R", abs]]
+      : ["xdg-open", [abs.replace(/[\\/][^\\/]*[\\/]?$/, "") || "/"]];
+    exec(cmd, args).catch(() => {});
+  }
+
   // HERDR 한국어 판: 파일을 엽니다. Power Tools 편집기(file-editor)가 있으면 이 탭 옆에 열고(편집기 링크와 같은 방식),
   // 없으면 시스템 기본 앱으로 엽니다. 상대 경로는 이 대화의 폴더 기준입니다.
   openPath(path) {
-    const p = String(path ?? "");
-    if (!p) return;
-    // HERDR 한국어 판: ~ 는 홈 폴더로 펼칩니다(open · start 는 셸을 거치지 않아 ~ 를 모름).
-    const expanded = p === "~" || p.startsWith("~/") || p.startsWith("~\\") ? `${home()}${p.slice(1)}` : p;
-    const abs = expanded.startsWith("/") || /^[A-Za-z]:[\\/]/.test(expanded) ? expanded : `${String(this.folder ?? "").replace(/[\\/]+$/, "")}/${expanded}`;
+    const abs = this.absPath(path);
+    if (!abs) return;
     const editor = (commands() ?? []).some(c => String(c.name ?? "").startsWith("file-editor."));
     if (editor && this.tab) {
       const here = panes().filter(x => x.tab === this.tab);

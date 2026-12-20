@@ -1330,6 +1330,11 @@ struct ParticipantPaintOrder {
     refresh_requested: bool,
 }
 
+/// How far (in pixels) the pointer must move from where it went down before a
+/// press becomes a selection drag. GPUI starts drags at 2px; trackpad clicks
+/// can move a little more.
+const SELECTION_DRAG_START: f32 = 4.;
+
 /// Window-local generic text-selection state.
 #[derive(Default)]
 struct WindowSelectionState {
@@ -1346,6 +1351,10 @@ struct WindowSelectionState {
     pending_extension_anchor: Option<SelectionEndpoint>,
     unit: Option<SelectionUnit>,
     is_selecting: bool,
+    /// Where the pointer went down for a single-click selection. Until the
+    /// pointer leaves `SELECTION_DRAG_START` of it, moves don't extend the
+    /// selection, so a click that jitters by a pixel still opens a link.
+    press_at: Option<Point<Pixels>>,
     did_hit_text: bool,
     frame_generation: Cell<u64>,
     finish_frame_scheduled: Cell<bool>,
@@ -3511,6 +3520,7 @@ fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Windo
                 return;
             }
             state.update(cx, |state, cx| {
+                state.press_at = Some(event.position);
                 if !state.is_selecting {
                     state.begin_in_window(event.position, event.modifiers.shift, window, cx)
                 }
@@ -3522,6 +3532,8 @@ fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Windo
             }
             let touch = GlobalState::is_touch_press(cx);
             state.update(cx, |state, cx| {
+                // Word and line drags start from the double click itself.
+                state.press_at = None;
                 let unit = state.select_at(event.position, event.click_count, window, cx);
                 // A double tap is touch's other way to select a word, and it
                 // gets the handles and the menu like a long press does.
@@ -3662,6 +3674,13 @@ fn paint_text_selection(state: &Entity<WindowSelectionState>, window: &mut Windo
                 // the raw pointer must not fight it.
                 if state.touch.drag.is_some() {
                     return;
+                }
+                if let Some(at) = state.press_at {
+                    let (dx, dy) = (f32::from(event.position.x - at.x), f32::from(event.position.y - at.y));
+                    if dx * dx + dy * dy < SELECTION_DRAG_START * SELECTION_DRAG_START {
+                        return;
+                    }
+                    state.press_at = None;
                 }
                 state.update_in_window(event.position, window, cx)
             });

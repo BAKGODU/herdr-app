@@ -11419,3 +11419,43 @@ fn a_list_reports_which_item_was_clicked(cx: &mut TestAppContext) {
     // covers 60..80.
     assert_a_click_reports_the_row_key(cx, measured_list_source(), 70.);
 }
+
+// HERDR 한국어 판: 선택할 수 있는 마크다운의 링크를 누르는 동안 포인터가 조금 움직여도 열리는지 봅니다(대화 탭 답 글과 같은 꼴, 앱의 ShellRoot 를 거침).
+#[gpui::test]
+fn markdown_link_survives_small_pointer_motion(cx: &mut TestAppContext) {
+    use gpui::MouseButton;
+
+    // 4px 미만은 클릭으로 봅니다(gpui-base B33).
+    for dy in [0., 1., 3.] {
+        let mut app = cx.new_app();
+        app.update(crate::init);
+        let runtime = ShellRuntime::new_isolated().expect("runtime");
+        app.update(|cx| runtime.set_global(cx));
+        let source = r#"
+import { View } from "gpui-kit";
+import { TextView } from "gpui-base";
+export default class Answer extends View {
+  render() { return TextView.markdown("a-1", "[GitLab](https://gitlab.com/)").selectable().raw_html(false); }
+}
+"#;
+        let kind = runtime.load_source("answer.js", source).expect("load");
+        let window = app.add_window(move |window, cx| {
+            let view = runtime
+                .instantiate_view_with_policy(&kind, Rc::new(Policy::new()), window, cx)
+                .expect("instantiate");
+            crate::root::ShellRoot::new(view.into(), window, cx)
+        });
+        let mut context = VisualTestContext::from_window(*window.deref(), &mut app);
+        context.update(|window, cx| window.draw(cx).clear(cx));
+        context.run_until_parked();
+        context.update(|window, cx| window.draw(cx).clear(cx));
+        let start = point(px(10.), px(10.));
+        let end = point(px(10.), px(10. + dy));
+        context.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        if dy > 0. {
+            context.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        }
+        context.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        assert_eq!(context.opened_url().as_deref(), Some("https://gitlab.com/"), "pointer moved {dy}px");
+    }
+}
