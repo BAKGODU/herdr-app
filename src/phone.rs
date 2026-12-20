@@ -1272,10 +1272,11 @@ fn interrupted_marker(text: &str) -> bool {
     t.starts_with("[Request interrupted by user") && t.ends_with(']') && !t.contains('\n')
 }
 
-/// HERDR 한국어 판: 사람이 쓴 글이 아닌 대기열 글(백그라운드 작업 알림 · 다른 에이전트 글)입니다. PC 대화 탭(claude.js 의 typed)처럼 보이지 않습니다.
+/// HERDR 한국어 판: 사람이 쓴 글이 아닌 사용자 줄 · 대기열 글(백그라운드 작업 알림 · 명령 출력 등 < 로 시작하는 글)입니다.
+/// PC 대화 탭(claude.js 의 typed)과 같은 규칙이라, 다른 에이전트가 hc send 로 보낸 <hc …> 글만 보입니다.
 fn machine_text(text: &str) -> bool {
     let t = text.trim_start();
-    t.starts_with("<task-notification") || t.starts_with("<agent-message")
+    t.starts_with('<') && !t.starts_with("<hc ")
 }
 
 /// Claude 세션 파일 한 줄 → 사건들입니다. 하위 에이전트(isSidechain) · 메타 줄은 뺍니다. 도구 결과만 든 user 줄은 사건이 없습니다.
@@ -1338,7 +1339,8 @@ fn claude_events(v: &Value) -> Vec<Value> {
             if interrupted_marker(&text) {
                 return vec![json!({ "k": "note", "t": crate::i18n::tr("Stopped"), "at": at })];
             }
-            if text.is_empty() { Vec::new() } else { vec![json!({ "k": "user", "t": text, "at": at })] }
+            // HERDR 한국어 판: 쉬는 동안 끝난 백그라운드 작업의 알림은 일반 user 줄로 남습니다. PC 처럼 보이지 않습니다.
+            if text.is_empty() || machine_text(&text) { Vec::new() } else { vec![json!({ "k": "user", "t": text, "at": at })] }
         }
         Some("assistant") => {
             let mut out: Vec<Value> = content
@@ -2595,6 +2597,12 @@ mod tests {
             assert!(claude_events(&json!({ "type": "attachment", "attachment": { "type": "queued_command", "prompt": machine } })).is_empty());
         }
         assert!(claude_events(&json!({ "type": "queue-operation", "operation": "remove", "content": "회사 망이면 IP 로 되나?" })).is_empty());
+        // 쉬는 동안 끝난 백그라운드 작업 알림 · 명령 출력은 일반 user 줄로 남아도 보이지 않고, 다른 에이전트의 hc 글은 보입니다(PC 의 typed 와 같음).
+        for machine in ["<task-notification>\n<task-id>b1</task-id>\n</task-notification>", "<local-command-stdout>ok</local-command-stdout>"] {
+            assert!(claude_events(&json!({ "type": "user", "message": { "content": machine } })).is_empty(), "{machine}");
+        }
+        let hc = "<hc from=\"t1\" name=\"w\">끝났습니다</hc>";
+        assert_eq!(claude_events(&json!({ "type": "user", "message": { "content": hc } }))[0]["k"], "user");
         // HERDR 한국어 판: 질문 도구는 질문 · 고를 것(q)을 같이 넘깁니다.
         let asked = json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "name": "AskUserQuestion", "input": { "questions": [
             { "question": "어디에 올릴까요?", "header": "올릴 곳", "multiSelect": false, "options": [{ "label": "GitHub", "description": "공개" }, { "label": "GitLab" }] }] } }] } });
