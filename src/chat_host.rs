@@ -1287,7 +1287,8 @@ fn unlogged_reason(input: &str, since: &str) -> Option<String> {
         return None;
     }
     let file = std::fs::File::open(v["transcript_path"].as_str()?).ok()?;
-    let (received, logged) = delegation_counts(BufReader::new(file), since);
+    let me = std::env::var("HC_TERMINAL_ID").ok().filter(|t| !t.is_empty());
+    let (received, logged) = delegation_counts(BufReader::new(file), since, me.as_deref());
     (received > logged).then(|| {
         trf("Herdr: {} delegations in this chat returned results, but delegations.log has {} lines for them. Write one line per result you got (date | company/model/effort | axis | task | accepted · revised · rejected · unused | one-line reason). A delegation that ended without being used (stopped · restarted) gets the result unused. If you already wrote them, you can end as is.", &[&received, &logged])
     })
@@ -1295,14 +1296,20 @@ fn unlogged_reason(input: &str, since: &str) -> Option<String> {
 
 /// 대화 기록(jsonl)에서 since(ISO 시각) 뒤의 줄만 보고 (결과를 받은 맡김 수, delegations.log 에 적은 줄 수) 를 셉니다.
 /// 맡김: 결과가 온 Agent 호출(바로 온 결과, 또는 백그라운드로 띄운 것의 끝남 알림)과, hc run 으로 띄운 뒤 hc read 로 읽은 에이전트입니다.
+/// HERDR 한국어 판: hc run 은 명령 글자가 아니라 그 답({"agent", "name", "parent"})으로 셉니다. 에이전트가 claude · codex · gemini 이고
+/// 부모가 이 대화의 터미널(me, HC_TERMINAL_ID)인 것만 맡김입니다. 다른 컴퓨터 · VM 에 보낸 스크립트 속 hc run, 띄우기에 실패한 것, 가짜 claude 시험은 빠집니다.
+/// me 를 모르면(코어 없이 바로 띄운 대화) 부모가 적힌 답만 셉니다. 읽기는 hc read 의 대상으로 그 이름을 적었을 때만입니다.
 /// 적은 줄: delegations.log 를 고친 셸 명령 · 편집에 든 "날짜 |" 로 시작하는 줄입니다. 하위 에이전트 기록(isSidechain)은 보지 않습니다.
-fn delegation_counts(reader: impl BufRead, since: &str) -> (usize, usize) {
+fn delegation_counts(reader: impl BufRead, since: &str, me: Option<&str>) -> (usize, usize) {
     use std::collections::HashSet;
     let log_line = regex::Regex::new(r#"(?m)(?:^|["'\s])20\d\d-\d\d-\d\d \|"#).unwrap();
-    let hc_name = regex::Regex::new(r#"--name[= ]+["']?([A-Za-z0-9_.-]+)"#).unwrap();
+    let run_reply = regex::Regex::new(r#"\{[^{}]*"agent"[^{}]*\}"#).unwrap();
+    let read_args = regex::Regex::new(r#"\bhc\s+read\b([^\n;&|]*)"#).unwrap();
     let notice = regex::Regex::new(r"<tool-use-id>([^<]+)</tool-use-id>[\s\S]*?<status>completed</status>").unwrap();
     let count = |text: &str| log_line.find_iter(text).count();
     let (mut agents, mut got, mut launched, mut read) = (HashSet::new(), HashSet::new(), HashSet::<String>::new(), HashSet::new());
+    // hc run 을 부른 셸 호출 id 입니다. 그 결과(답)에서 띄운 에이전트를 읽습니다.
+    let mut runs = HashSet::<String>::new();
     let mut logged = 0usize;
     for line in reader.lines().map_while(Result::ok) {
         let at = line.find("\"timestamp\":\"").map(|i| &line[i + 13..]).unwrap_or("");
@@ -1324,11 +1331,16 @@ fn delegation_counts(reader: impl BufRead, since: &str) -> (usize, usize) {
                         }
                         "Bash" => {
                             let command = input["command"].as_str().unwrap_or("");
-                            if command.contains("hc run") && ["claude", "codex", "gemini"].iter().any(|a| command.contains(a)) {
-                                launched.extend(hc_name.captures_iter(command).map(|c| c[1].to_owned()));
+                            if command.contains("hc run") {
+                                runs.insert(b["id"].as_str().unwrap_or("").to_owned());
                             }
-                            if command.contains("hc read") {
-                                read.extend(launched.iter().filter(|n| command.contains(n.as_str())).cloned().collect::<Vec<_>>());
+                            // hc read 뒤의 인자(따옴표를 벗긴 낱말)가 띄운 에이전트 이름과 같을 때만 읽은 것으로 봅니다.
+                            for c in read_args.captures_iter(command) {
+                                for word in c[1].split_whitespace().map(|w| w.trim_matches(|ch| ch == '"' || ch == '\'')) {
+                                    if launched.contains(word) {
+                                        read.insert(word.to_owned());
+                                    }
+                                }
                             }
                             if command.contains("delegations.log") {
                                 logged += count(command);
@@ -1346,9 +1358,24 @@ fn delegation_counts(reader: impl BufRead, since: &str) -> (usize, usize) {
                 for b in &blocks {
                     if b["type"] == "tool_result" {
                         let id = b["tool_use_id"].as_str().unwrap_or("");
-                        let text = b["content"].as_str().map(str::to_owned).unwrap_or_else(|| b["content"].to_string());
+                        // 결과는 글자이거나 글 조각의 목록입니다. 목록이면 글만 이어 hc run 의 답(JSON)을 그대로 읽습니다.
+                        let text = b["content"].as_str().map(str::to_owned).unwrap_or_else(|| match b["content"].as_array() {
+                            Some(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
+                            None => b["content"].to_string(),
+                        });
                         if agents.contains(id) && b["is_error"] != true && !text.contains("Async agent launched") {
                             got.insert(id.to_owned());
+                        }
+                        if runs.contains(id) {
+                            for m in run_reply.find_iter(&text) {
+                                let Ok(r) = serde_json::from_str::<Value>(m.as_str()) else { continue };
+                                let agent = r["agent"].as_str().unwrap_or("");
+                                let parent = r["parent"].as_str().unwrap_or("");
+                                let mine = match me { Some(me) => parent == me, None => !parent.is_empty() };
+                                if mine && ["claude", "codex", "gemini"].contains(&agent) && let Some(name) = r["name"].as_str() {
+                                    launched.insert(name.to_owned());
+                                }
+                            }
                         }
                     }
                 }
@@ -1736,14 +1763,41 @@ mod tests {
             line("2026-12-18T10:06:00.000Z", tool("a3", "Agent", json!({}))),
             line("2026-12-18T10:06:01.000Z", result("a3", "Herdr: model 을 비우면", true)),
             line("2026-12-18T10:07:00.000Z", tool("b1", "Bash", json!({ "command": "hc run --bg --name rev1 --cwd /w codex --no-daemon -m gpt-6.1-terra \"검토\"" }))),
+            line("2026-12-18T10:07:01.000Z", result("b1", r#"{"address":"t3x","agent":"codex","cwd":"/w","name":"rev1","parent":"t3n","state":"live","turn":0}"#, false)),
             line("2026-12-18T10:08:00.000Z", tool("b2", "Bash", json!({ "command": "hc read --lines 200 rev1" }))),
             line("2026-12-18T10:09:00.000Z", tool("b3", "Bash", json!({ "command": "echo \"2026-12-18 | claude/sonnet/default | 판단 | 판정 | 받아들임 | 맞음\" >> ~/.config/herdr-core/delegations.log" }))),
         ]
         .join("\n");
-        assert_eq!(delegation_counts(std::io::Cursor::new(transcript.clone()), "2026-12-18T09:30:00"), (3, 1));
+        assert_eq!(delegation_counts(std::io::Cursor::new(transcript.clone()), "2026-12-18T09:30:00", Some("t3n")), (3, 1));
         // 하위 에이전트 기록은 보지 않습니다.
         let side = line("2026-12-18T10:10:00.000Z", json!({ "type": "assistant", "isSidechain": true, "message": { "content": [{ "type": "tool_use", "id": "s1", "name": "Bash", "input": { "command": "echo \"2026-12-18 | x | y | z | 받아들임 | w\" >> delegations.log" } }] } }));
-        assert_eq!(delegation_counts(std::io::Cursor::new(format!("{transcript}\n{side}")), "2026-12-18T09:30:00"), (3, 1));
+        assert_eq!(delegation_counts(std::io::Cursor::new(format!("{transcript}\n{side}")), "2026-12-18T09:30:00", Some("t3n")), (3, 1));
+        // HERDR 한국어 판: VM 에 보낼 스크립트 속 hc run(답이 없거나 부모가 다름) · 띄우기 실패 · hc read 대상이 아닌 곳에 나온 이름은 맡김이 아닙니다.
+        let fake = [
+            line("2026-12-18T10:11:00.000Z", tool("v1", "Bash", json!({ "command": "cat > vm.ps1 <<'EOF'\nhc run --bg --name t-claude claude --resume abc\nhc read --lines 6 t-claude\nEOF\nprlctl exec vm powershell -File vm.ps1" }))),
+            line("2026-12-18T10:11:01.000Z", result("v1", "FAKE-CLAUDE ARGS: --resume abc", false)),
+            line("2026-12-18T10:12:00.000Z", tool("v2", "Bash", json!({ "command": "hc run --bg --name other claude \"일\"" }))),
+            line("2026-12-18T10:12:01.000Z", result("v2", r#"{"address":"t9","agent":"claude","name":"other","parent":"t7"}"#, false)),
+            line("2026-12-18T10:13:00.000Z", tool("v3", "Bash", json!({ "command": "hc run --bg --name broken claude \"일\"" }))),
+            line("2026-12-18T10:13:01.000Z", result("v3", r#"{"error":{"kind":"spawn_failed","message":"cannot start \"claude\""}}"#, true)),
+            line("2026-12-18T10:14:00.000Z", tool("v4", "Bash", json!({ "command": "hc run --bg --name helper --cwd /w claude \"일\"" }))),
+            line("2026-12-18T10:14:01.000Z", result("v4", r#"{"address":"t4","agent":"claude","name":"helper","parent":"t3n"}"#, false)),
+            line("2026-12-18T10:15:00.000Z", tool("v5", "Bash", json!({ "command": "hc kill helper; hc read --lines 5 other other2 t-claude" }))),
+        ]
+        .join("\n");
+        assert_eq!(delegation_counts(std::io::Cursor::new(format!("{transcript}\n{fake}")), "2026-12-18T09:30:00", Some("t3n")), (3, 1));
+        // 같은 대화가 띄운 helper 를 hc read 로 읽으면 그때 셉니다(결과가 조각 목록이어도).
+        let read = line("2026-12-18T10:16:00.000Z", tool("v6", "Bash", json!({ "command": "hc read --lines 200 'helper'" })));
+        assert_eq!(delegation_counts(std::io::Cursor::new(format!("{transcript}\n{fake}\n{read}")), "2026-12-18T09:30:00", Some("t3n")), (4, 1));
+        let parts = [
+            line("2026-12-18T10:17:00.000Z", tool("w1", "Bash", json!({ "command": "hc run --bg --name w claude \"일\"" }))),
+            line("2026-12-18T10:17:01.000Z", json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "w1", "content": [{ "type": "text", "text": r#"{"agent":"claude","name":"w","parent":"t3n"}"# }] }] } })),
+            line("2026-12-18T10:18:00.000Z", tool("w2", "Bash", json!({ "command": "hc read w" }))),
+        ]
+        .join("\n");
+        assert_eq!(delegation_counts(std::io::Cursor::new(parts.clone()), "2026-12-18T09:30:00", Some("t3n")), (1, 0));
+        // 터미널 주소를 모르면 부모가 적힌 답은 셉니다.
+        assert_eq!(delegation_counts(std::io::Cursor::new(parts), "2026-12-18T09:30:00", None), (1, 0));
     }
 
     /// 터미널의 /허용 · /거부 가 에이전트마다 맞는 승인 답이 됩니다. 질문 도구와 승인 아닌 요청은 건너뜁니다.
