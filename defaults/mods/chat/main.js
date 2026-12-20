@@ -13,7 +13,7 @@ import { saved, remember, alive, moving, moved, rememberClosed, takeClosed, load
 import { SessionPanel } from "./panel.js";
 import { recordTurn, statsView } from "./stats.js";
 import { END, appendRecord, axisOf, cleanModel, signalsOf } from "./turnlog.js";
-import { chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv } from "./sessions.js";
+import { chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv, claudeDir } from "./sessions.js";
 import { refreshRoster, refreshRanking, rankingStale, coreReady, TURNLOG_OFF, TURNLOG_ERROR } from "./roster.js";
 import { capture, changedSince, restore } from "./checkpoints.js";
 import { autoSwitch, nextAccount, activate } from "./accounts.js";
@@ -175,6 +175,7 @@ export default class Chat extends View {
     });
     // HERDR 한국어 판: 입력 칸의 @(파일 · 폴더) · /(명령 · 스킬) 목록입니다: { mode, start, end, items, at }.
     this.suggest = null;
+    this.suggestScroll = ScrollHandle.new();
     this.input.on("change", (_e, cx) => { this.updateSuggest(cx); this.persistDraft(); });
     // 글이 아닌 붙여 넣기는 첨부로 붙입니다. 스크린샷 · 그림 파일은 그림으로, 그 밖의 복사한 파일 · 폴더는 경로로 보냅니다.
     this.images = [];
@@ -1008,16 +1009,77 @@ export default class Chat extends View {
       return;
     }
     const query = token.slice(1).toLowerCase();
-    const items = mode === "@" ? this.fileItems(query, cx) : this.commandItems(token[0], query);
-    this.suggest = { mode, start, end: cursor, items, at: 0 };
+    const items = mode === "@" ? this.fileItems(query, cx) : this.slashItems(token[0], query);
+    this.suggest = { mode, start, end: cursor, items, at: 0, rows: rowsOf(items) };
     cx.notify();
+  }
+
+  // HERDR 한국어 판: / 메뉴입니다. VS Code Claude 확장의 / 메뉴처럼 갈래(컨텍스트 · 모델 · 사용자 설정 · 명령)로 나눠, Herdr 의 동작과 에이전트 명령을 모두 보입니다.
+  // 동작(action)은 고르면 입력 칸의 / 낱말을 지우고 그 동작을 하며, 명령(insert)은 입력 칸에 넣습니다. Codex 의 $ 는 스킬만 보입니다.
+  slashItems(lead, query) {
+    const match = it => !query || [it.label, translate(it.label), it.keys ?? ""].some(x => x.toLowerCase().includes(query));
+    const first = it => ([it.label, translate(it.label)].some(x => x.toLowerCase().startsWith(query)) ? 0 : 1);
+    const actions = lead === "/" ? this.slashActions().filter(match).sort((a, b) => first(a) - first(b)) : [];
+    const order = ["Context", "Model", "Customize"];
+    actions.sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section));
+    return [...actions, ...this.commandItems(lead, query).map(c => ({ ...c, section: "Commands" }))];
+  }
+
+  // / 메뉴의 Herdr 동작입니다. 지금 쓸 수 없는 것(일하는 중의 되감기 등)은 빼고, label 은 영어 원문(번역 사전으로 바뀜)입니다.
+  slashActions() {
+    const out = [];
+    const add = (section, label, detail, action, keys = "") => out.push({ section, label, detail, action, keys });
+    const id = this.chat.session ?? this.chat.thread;
+    const asked = this.entries.filter(e => e.kind === "user");
+    add("Context", "Mention file", "Pick a file or folder with @", cx => this.startMention(cx), "@ file");
+    if (!this.busy && this.started && this.canRewind() && asked.length) add("Context", "Rewind", "Go back to your last message", cx => this.askRewind(asked.at(-1), cx), "undo checkpoint");
+    if (id && asked.length) add("Context", "Continue in another agent", "Hand this chat to Claude, Codex or Gemini", cx => this.openMenu("handoff", cx), "handoff");
+    const argv = terminalArgv(this.chat.kind, id);
+    if (argv) add("Context", "Open in terminal", "A copy of this chat in the CLI, for screens like /mcp, /hooks and /permissions", () => run("tab.new", { name: this.title, folder: this.folder, argv }), "terminal cli mcp hooks permissions config plugin");
+    add("Context", "New chat", `A new ${this.chat.name} chat in this folder`, () => run("tab.new", { mod: "chat", name: this.chat.name, props: { agent: this.chat.kind, folder: this.folder } }), "clear session");
+    const model = this.chat.modelLabel ?? this.chat.models.find(m => m.value === this.chat.model)?.label ?? this.chat.model;
+    add("Model", "Switch model", String(model ?? ""), cx => this.openMenu("model", cx));
+    if (this.effortLabel) add("Model", "Effort", this.effortLabel, cx => this.openMenu("effort", cx), "thinking reasoning");
+    add("Model", "Permission mode", String(this.chat.modes.find(m => m.value === this.chat.mode)?.label ?? this.chat.mode ?? ""), cx => this.openMenu("mode", cx), "plan auto");
+    // 지침 · 메모리는 파일이 있으면 열고, 없으면 대화에 알립니다(Claude 지침은 폴더의 CLAUDE.md, 없으면 .claude/CLAUDE.md).
+    const notes = { claude: "CLAUDE.md", codex: "AGENTS.md", gemini: "GEMINI.md" }[this.chat.kind];
+    const folder = String(this.folder ?? "").replace(/[\\/]+$/, "");
+    const paths = notes ? [`${folder}/${notes}`, ...(this.chat.kind === "claude" ? [`${folder}/.claude/${notes}`] : [])] : [];
+    if (notes && folder) add("Customize", "Instructions", notes, cx => this.openFirst(paths, `${notes} isn't in this folder yet.`, cx), "claude.md agents.md gemini.md");
+    if (this.chat.kind === "claude" && folder) add("Customize", "Memory", "MEMORY.md", cx => cx.spawn(async cx => {
+      this.openFirst([`${await claudeDir(this.folder)}/memory/MEMORY.md`], "No memory is saved for this folder yet.", cx);
+    }), "memory.md");
+    add("Customize", "Model settings", "Herdr Settings › Models", () => run("app.settings", { section: "models" }), "settings config");
+    return out;
+  }
+
+  // HERDR 한국어 판: paths 가운데 처음 있는 파일을 열고, 하나도 없으면 missing 을 대화에 알립니다. 있는지는 앱의 listDir 로 봅니다(macOS · 윈도우가 같음).
+  openFirst(paths, missing, cx) {
+    cx.spawn(async cx => {
+      for (const p of paths) {
+        const cut = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+        const names = ((await listDir(p.slice(0, cut)).catch(() => null)) ?? []).filter(e => !e.dir).map(e => e.name);
+        if (names.includes(p.slice(cut + 1))) { this.openPath(p); return; }
+      }
+      this.notice(missing);
+      cx.notify();
+    });
+  }
+
+  // / 낱말을 @ 로 바꾸고 파일 · 폴더 목록을 엽니다.
+  startMention(cx) {
+    const value = this.input.value();
+    this.input.set_value(`@${value}`);
+    this.input.set_selected_range({ start: 1, end: 1 });
+    this.input.focus();
+    this.updateSuggest(cx);
   }
 
   // 그 에이전트가 알려 준 명령 · 스킬(Claude · Gemini 는 /, Codex 스킬은 $). / 를 치면 둘 다 보입니다.
   commandItems(lead, query) {
     const starts = c => (c.name.toLowerCase().startsWith(query) ? 0 : 1);
     return (this.chat.commands ?? []).filter(c => (lead === "/" || c.prefix === lead) && c.name.toLowerCase().includes(query))
-      .sort((a, b) => starts(a) - starts(b) || a.name.localeCompare(b.name)).slice(0, 8)
+      .sort((a, b) => starts(a) - starts(b) || a.name.localeCompare(b.name)).slice(0, 300)
       .map(c => ({ label: `${c.prefix}${c.name}${c.hint ? ` ${c.hint}` : ""}`, detail: c.description, insert: `${c.prefix}${c.name}` }));
   }
 
@@ -1060,6 +1122,15 @@ export default class Chat extends View {
     const item = s?.items?.[index ?? s.at];
     if (!item) return false;
     const value = this.input.value();
+    // 동작 항목은 / 낱말을 지우고 그 동작을 합니다.
+    if (item.action) {
+      this.suggest = null;
+      this.input.set_value(`${value.slice(0, s.start)}${value.slice(s.end)}`.replace(/^\s+/, ""));
+      this.input.focus();
+      item.action(cx);
+      cx.notify();
+      return true;
+    }
     const next = `${value.slice(0, s.start)}${item.insert} ${value.slice(s.end)}`;
     const pos = s.start + item.insert.length + 1;
     this.suggest = null;
@@ -1070,14 +1141,22 @@ export default class Chat extends View {
     return true;
   }
 
+  // HERDR 한국어 판: 갈래가 있으면(/ 메뉴) 갈래 이름 줄을 두고, 길면 스크롤합니다. ↑↓ 로 고르면 고른 줄이 보이게 따라갑니다(rowsOf).
   suggestView(t) {
     const s = this.suggest;
-    return v_flex().id("chat-suggest").w_full().flex_none().py(4).rounded(8).border_1().border_color(t.border).bg(t.popover ?? t.background)
-      .children(s.items.map((it, i) => h_flex().id(`suggest-${i}`).h(24).px(9).gap(8).items_center().rounded(6).cursor_pointer().text_size(12)
+    const rows = [];
+    s.items.forEach((it, i) => {
+      if (it.section && it.section !== s.items[i - 1]?.section) {
+        rows.push(div().id(`suggest-head-${i}`).h(22).px(9).pt(6).flex_none().text_size(10.5).text_color(t.dim).child(translate(it.section)));
+      }
+      rows.push(h_flex().id(`suggest-${i}`).h(24).px(9).gap(8).flex_none().items_center().rounded(6).cursor_pointer().text_size(12)
         .when(i === s.at, el => el.bg(t.selected)).hover(st => st.bg(t.hover))
         .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.acceptSuggest(cx, i); })
-        .child(div().flex_none().max_w(260).truncate().text_color(t.foreground).child(raw(it.label)))
-        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(raw(it.detail || "")))));
+        .child(div().flex_none().max_w(260).truncate().text_color(t.foreground).child(raw(it.action ? translate(it.label) : it.label)))
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(raw(it.action ? translate(it.detail || "") : it.detail || ""))));
+    });
+    return v_flex().id("chat-suggest").w_full().flex_none().max_h(320).overflow_y_scroll().track_scroll(this.suggestScroll).py(4).rounded(8).border_1().border_color(t.border).bg(t.popover ?? t.background)
+      .children(rows);
   }
 
   // 입력 칸 위의 대기열 카드입니다. 카드마다 지금 보태기 · 고치기 · 위로 · 빼기, 둘 이상이면 모두 합쳐 보내기를 둡니다.
@@ -1331,6 +1410,7 @@ export default class Chat extends View {
     if (s?.items?.length && ["up", "down", "tab", "escape"].includes(e.key)) {
       if (e.key === "up") s.at = (s.at + s.items.length - 1) % s.items.length;
       else if (e.key === "down") s.at = (s.at + 1) % s.items.length;
+      if (["up", "down"].includes(e.key)) this.suggestScroll.scroll_to_item(s.rows?.[s.at] ?? s.at);
       else if (e.key === "tab") this.acceptSuggest(cx);
       else this.suggest = null;
       cx.stop_propagation();
@@ -1840,7 +1920,9 @@ export default class Chat extends View {
   openPath(path) {
     const p = String(path ?? "");
     if (!p) return;
-    const abs = p.startsWith("/") || p.startsWith("~") || /^[A-Za-z]:[\\/]/.test(p) ? p : `${String(this.folder ?? "").replace(/[\\/]+$/, "")}/${p}`;
+    // HERDR 한국어 판: ~ 는 홈 폴더로 펼칩니다(open · start 는 셸을 거치지 않아 ~ 를 모름).
+    const expanded = p === "~" || p.startsWith("~/") || p.startsWith("~\\") ? `${home()}${p.slice(1)}` : p;
+    const abs = expanded.startsWith("/") || /^[A-Za-z]:[\\/]/.test(expanded) ? expanded : `${String(this.folder ?? "").replace(/[\\/]+$/, "")}/${expanded}`;
     const editor = (commands() ?? []).some(c => String(c.name ?? "").startsWith("file-editor."));
     if (editor && this.tab) {
       const here = panes().filter(x => x.tab === this.tab);
@@ -1851,7 +1933,8 @@ export default class Chat extends View {
       return;
     }
     const platform = window()?.platform;
-    const [cmd, args] = platform === "windows" ? ["cmd", ["/c", "start", "", abs]] : [platform === "macos" ? "open" : "xdg-open", [abs]];
+    // HERDR 한국어 판: 윈도우의 start 는 슬래시가 섞인 경로(C:\work\app/CLAUDE.md)를 못 열 수 있어 역슬래시로 맞춥니다.
+    const [cmd, args] = platform === "windows" ? ["cmd", ["/c", "start", "", abs.replace(/\//g, "\\")]] : [platform === "macos" ? "open" : "xdg-open", [abs]];
     exec(cmd, args).catch(() => {});
   }
 
@@ -2125,6 +2208,15 @@ export default class Chat extends View {
 }
 
 // 턴 끝 줄의 조각입니다: 걸린 시간, 토큰(입력 · 출력), 금액(그 턴에 늘어난 만큼, API 가격으로 셈).
+// HERDR 한국어 판: / 메뉴에서 항목마다 목록의 몇 번째 줄인지입니다(갈래 이름 줄을 셈). ↑↓ 로 고를 때 그 줄로 스크롤합니다.
+function rowsOf(items) {
+  let row = 0;
+  return items.map((it, i) => {
+    if (it.section && it.section !== items[i - 1]?.section) row++;
+    return row++;
+  });
+}
+
 function turnParts(s = {}) {
   const parts = [];
   if (typeof s.ms === "number") parts.push(`${(s.ms / 1000).toFixed(1)}s`);

@@ -739,6 +739,28 @@ fn inputs_that_appear_later_are_made_before_render(cx: &mut TestAppContext) {
     assert!(tree.contains("sheet-space-filter-close"), "{tree}");
 }
 
+/// HERDR 한국어 판: 입력 칸에 / 를 치면 갈래(컨텍스트 · 모델 · 사용자 설정 · 명령)로 나눈 메뉴가 뜨고, 에이전트 명령은 8개 넘게 모두 보입니다.
+/// 검색어는 동작 이름과 검색 낱말로 거르고, Codex 의 $ 는 스킬만 보입니다.
+#[gpui::test]
+fn the_slash_menu_lists_herdr_actions_and_every_command_by_section(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let slash = r#"this.started = true; this.chat.session = "11111111-2222";
+      this.chat.commands = Array.from({ length: 12 }, (_, i) => ({ name: `cmd${i}`, description: `명령 ${i}`, hint: "", prefix: "/" })).concat([{ name: "skill-a", description: "스킬", hint: "", prefix: "$" }]);
+      const items = this.slashItems("/", "");
+      const sections = [...new Set(items.map(it => it.section))].join(",");
+      if (sections !== "Context,Model,Customize,Commands") throw new Error(`sections ${sections}`);
+      if (items.filter(it => it.section === "Commands").length !== 13) throw new Error("every command is listed");
+      const found = this.slashItems("/", "mcp").map(it => it.label).join(",");
+      if (found !== "Open in terminal") throw new Error(`mcp finds ${found}`);
+      if (this.slashItems("$", "").some(it => it.action || it.label !== "$skill-a")) throw new Error("$ lists skills only");
+      this.suggest = { mode: "/", start: 0, end: 1, items, at: 0 };"#;
+    let tree = describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(slash)).unwrap();
+    for expected in ["chat-suggest", "suggest-head-0", "Mention file", "Switch model", "Instructions", "Commands", "/cmd11"] {
+        assert!(tree.contains(expected), "{expected}: {tree}");
+    }
+}
+
 /// HERDR 한국어 판: 활동 탭에서 누른 답은 찾기처럼 그 답과 앞뒤만 보이고, "전체 대화 보기" 줄이 뜹니다.
 /// 대화에서 그 답을 못 찾으면(기다린 시간이 지남) 안내 줄을 띄웁니다.
 #[gpui::test]

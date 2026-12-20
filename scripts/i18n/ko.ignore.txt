@@ -567,3 +567,12 @@ y
 # 대화 탭이 claude 에 보내는 명령 · Claude Code 의 합성 답 모델 이름(화면 글 아님)
 /rename {}
 <synthetic>
+# 대화 탭 / 메뉴 동작의 검색 낱말(defaults/mods/chat/main.js 의 slashActions 다섯째 값). 화면에 나오지 않고 검색에만 씁니다
+@ file
+undo checkpoint
+terminal cli mcp hooks permissions config plugin
+clear session
+thinking reasoning
+plan auto
+claude.md agents.md gemini.md
+settings config
