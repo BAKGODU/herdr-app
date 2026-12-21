@@ -95,6 +95,7 @@ Weekly Fable
 Resets 12-18 15:00
 Context 5%
 In 3.1만 · Out 820 tokens
+21.2s
 3 tasks
 Effort Extra high
 

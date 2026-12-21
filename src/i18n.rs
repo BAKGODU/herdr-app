@@ -317,6 +317,33 @@ mod tests {
         assert!(!t.exact.is_empty());
     }
 
+    /// HERDR 한국어 판: 단위 규칙(`{}s` · `{}m`)이 아무 글자에나 맞아, 파일 패널의 `docs` · `aem` 이 `doc초` · `ae분` 으로 보이던 것을 막습니다.
+    /// 단위 앞 자리는 `{#}`(숫자)이고, 대화 탭 · 폰 화면이 규칙 이름(`{}m` · `{} sec`)으로 찾는 번역은 exact 에 둡니다.
+    #[test]
+    fn unit_patterns_take_numbers_only() {
+        let t = table_for("ko").unwrap();
+        for name in ["docs", "aem", "tools", "Moum", "stats.ts", "assets"] {
+            assert_eq!(lookup(t, name), None, "{name}");
+        }
+        assert_eq!(lookup(t, "21.2s").as_deref(), Some("21.2초"));
+        assert_eq!(lookup(t, "5m").as_deref(), Some("5분"));
+        assert_eq!(lookup(t, "12.3 sec").as_deref(), Some("12.3초"));
+        assert_eq!(lookup(t, "{}m").as_deref(), Some("{}분"));
+        assert_eq!(lookup(t, "{}h {}m").as_deref(), Some("{}시간 {}분"));
+        assert_eq!(lookup(t, "{} sec").as_deref(), Some("{}초"));
+        // 고정 글자가 3자 이하인데 `{}` 가 글자에 바로 붙은 규칙은 낱말 끝 · 앞을 바꿉니다.
+        let (_, bytes) = table_files().find(|(c, _)| *c == "ko").unwrap();
+        let json: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        for key in json["patterns"].as_object().unwrap().keys() {
+            let fixed = key.replace("{#}", "").replace("{}", "");
+            let glued = key.match_indices("{}").any(|(i, _)| {
+                key[..i].chars().next_back().is_some_and(|c| c.is_ascii_alphabetic())
+                    || key[i + 2..].chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            });
+            assert!(!(glued && fixed.trim().chars().count() <= 3), "{key} 는 아무 낱말에나 맞습니다. 숫자 자리면 {{#}} 로 씁니다");
+        }
+    }
+
     #[test]
     fn korean_table_loads_and_translates() {
         let t = table_for("ko").unwrap();
