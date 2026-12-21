@@ -46,6 +46,9 @@
   - `defaults/frame/settings/pages/look.js` 의 `LANGUAGES` 와 `languagePicker`
   - `src/macos.rs` 의 `tr(...)`
   - `src/window.rs` 의 `render_update_pill` 과 `apply_look`(언어가 바뀌면 메뉴 막대를 다시 만듦)
+- 이 판에서 지운 원본 파일이 병합으로 다시 들어오면 다시 지웁니다.
+  - 대상은 `vendor/gpui-pre*/Cargo.lock` 과 `vendor/gpui-kit/crates/base/examples/wasm/` 입니다.
+  - 빌드는 루트 `Cargo.lock` 만 쓰고, 이 파일들은 공개 레포의 의존성 알림만 만듭니다.
 - `README.md` 는 한국어 판 소개와 원본 사용법 번역이라 원본 README 로 덮지 않습니다.
   - 원본 README 의 변경은 `README.upstream.md` 에 옮기고, 한국어 판 소개(`README.md` 영어 · `README.ko.md` 한국어)의 해당 절도 맞춥니다.
 

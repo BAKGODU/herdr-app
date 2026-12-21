@@ -1,11 +1,12 @@
+# HERDR 한국어 판: 취약점 신고는 이 레포로 받고(SECURITY.md 와 같음), Discord · 레이아웃은 원본 커뮤니티라고 밝힙니다.
 blank_issues_enabled: false
 contact_links:
-  - name: Questions and showing mods
-    url: https://discord.gg/PsgRfzmUDg
-    about: Ask in Discord or show what you built.
-  - name: Share a layout
-    url: https://herdr.dev/layouts
-    about: Publish a layout with the GitHub topic herdr-layout.
   - name: Report a vulnerability privately
-    url: https://github.com/herdrdev/herdr-app/security/advisories/new
+    url: https://github.com/BAKGODU/herdr-app-ko/security/advisories/new
     about: Don't post security details in a public issue.
+  - name: Upstream Herdr Discord
+    url: https://discord.gg/PsgRfzmUDg
+    about: The upstream Herdr community, for questions about Herdr itself. This unofficial fork is not part of it.
+  - name: Share a layout (upstream)
+    url: https://herdr.dev/layouts
+    about: Upstream Herdr's layout gallery. Publish a layout with the GitHub topic herdr-layout.
