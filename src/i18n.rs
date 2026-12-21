@@ -317,12 +317,12 @@ mod tests {
         assert!(!t.exact.is_empty());
     }
 
-    /// HERDR 한국어 판: 단위 규칙(`{}s` · `{}m`)이 아무 글자에나 맞아, 파일 패널의 `docs` · `aem` 이 `doc초` · `ae분` 으로 보이던 것을 막습니다.
+    /// HERDR 한국어 판: 단위 규칙(`{}s` · `{}m`)이 아무 글자에나 맞아, 파일 패널의 `docs` · `aem` 이 `doc초` · `ae분` 으로, 모델 목록의 `Opus` 가 `Opu초` 로 보이던 것을 막습니다.
     /// 단위 앞 자리는 `{#}`(숫자)이고, 대화 탭 · 폰 화면이 규칙 이름(`{}m` · `{} sec`)으로 찾는 번역은 exact 에 둡니다.
     #[test]
     fn unit_patterns_take_numbers_only() {
         let t = table_for("ko").unwrap();
-        for name in ["docs", "aem", "tools", "Moum", "stats.ts", "assets"] {
+        for name in ["docs", "aem", "tools", "Moum", "stats.ts", "assets", "Opus", "Claude Opus"] {
             assert_eq!(lookup(t, name), None, "{name}");
         }
         assert_eq!(lookup(t, "21.2s").as_deref(), Some("21.2초"));
