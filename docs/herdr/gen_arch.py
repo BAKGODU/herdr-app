@@ -39,16 +39,16 @@ grp('gA', 'Herdr 앱 (Rust · GPUI)', AX, TOP, AW, GH, '#F2F8FF', APP)
 for n, v in enumerate(['창 · 탭 그룹 · 떼어 낸 창\n끌어 나누기 · 새 OS 윈도우로 떼기',
                        '대화 탭 (mods · JavaScript)\n대화 목록 · 계정 · 되감기 · 대기열 · 사용량',
                        '왼쪽 메뉴\n스페이스 · 파일 · 대화 · 활동 · 모델',
-                       '편집기 · 언어 서버(LSP)\n코드 색 · 오류 표시 · 정의 이동',
+                       '편집기 · 언어 서버(LSP)\n구문 강조 · 오류 표시 · 정의로 이동',
                        '브라우저로 보기 서버 (src/phone.rs)\nWebSocket · https · WebCrypto 키 · 웹 푸시']):
     node('a%d' % n, v, AX + 15, row(n), AW - 30, RH, APP, 12)
 
 # ── 코어 ──
 grp('gB', 'herdr-core (터미널 코어, 명령 hc)', BX, TOP, BW, GH, '#F1FAF4', CORE)
-node('b0', '터미널 세션\n앱을 꺼도 계속 돎', BX + 15, row(0), BW - 30, RH, CORE, 12)
+node('b0', '터미널 세션\n앱을 종료해도 계속 실행', BX + 15, row(0), BW - 30, RH, CORE, 12)
 node('b1', '대화 중계 (chat host)\nhc run 으로 대화마다 터미널 주소', BX + 15, row(1), BW - 30, RH, CORE, 12)
-node('b2', 'hc send · read · wait\n에이전트끼리 글을 넣고 결과를 받음', BX + 15, row(2), BW - 30, RH, CORE, 12)
-txt('bn', '대화를 코어에서 돌려<br>앱 종료 · 재부팅 뒤에도 같은 대화로 돌아옵니다.', BX + 15, row(3) + 4, BW - 30, 50, '#1E6B36', 12)
+node('b2', 'hc send · read · wait\n에이전트끼리 메시지를 보내고 결과를 받음', BX + 15, row(2), BW - 30, RH, CORE, 12)
+txt('bn', '대화를 코어에서 실행해<br>앱 종료 · 재부팅 뒤에도 같은 대화로 돌아옵니다.', BX + 15, row(3) + 4, BW - 30, 50, '#1E6B36', 12)
 
 # ── 에이전트 ──
 grp('gC', '코딩 에이전트 CLI', CX, TOP, CW, GH, '#FFF8F3', AG)
@@ -61,7 +61,7 @@ txt('cn', '설치 · 로그인된 다른 회사 모델을 하위 에이전트로
 LY = TOP + GH + 40
 DEV = '#5A6B7B'
 grp('gE', '폰 · 태블릿 · 다른 PC', AX, LY, AW, 110, '#F5F7F9', DEV)
-node('e0', '기기 브라우저 (앱 설치 없음)\n같은 와이파이 · Tailscale, QR 로 연결하기', AX + 15, LY + 45, AW - 30, RH, DEV, 12)
+node('e0', '기기 브라우저 (앱 설치 없음)\n같은 와이파이 · 핫스팟, QR · 링크로 연결하기', AX + 15, LY + 45, AW - 30, RH, DEV, 12)
 grp('gD', '기록 및 모델 고르기', BX, LY, CX + CW - BX, 110, '#F7F3FF', LOG)
 DW = (CX + CW - BX - 30 - 2 * 40) // 3
 node('d0', '턴 기록 · 맡긴 결과\ndelegations.log', BX + 15, LY + 45, DW, RH, LOG, 12)

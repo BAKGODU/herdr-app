@@ -80,7 +80,7 @@ The linked docs under `docs/` are in Korean.
 - The browser has the same Agents, Chats, Activity and Models tabs as the PC, with full history, model, effort and mode changes, the queue, attachments, approvals and stop.
 - Each finished turn shows its time, tokens and cost, as on the PC.
 - The page always opens over https; once the certificate is installed, the device gets Input needed and Work finished notifications even with the page closed.
-- Nothing is installed on the device, messages are encrypted, and Tailscale lets you reach it from outside.
+- Nothing is installed on the device and messages are encrypted. It works only on the same network; connections through a Tailscale address are refused.
 - More in [docs/phone-ko.md](docs/phone-ko.md) (Korean).
 
 ### Review and CI

@@ -417,7 +417,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
         match listener.accept() {
             Ok((stream, peer)) => {
                 let local = stream.local_addr().ok().map(|a| a.ip());
-                if !allowed(peer.ip()) && !on_link(peer.ip()) && !tailnet(peer.ip(), local) {
+                if via_tailscale(local) || (!allowed(peer.ip()) && !on_link(peer.ip())) {
                     continue;
                 }
                 if shared.connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
@@ -486,18 +486,27 @@ fn git_changes(cwd: &str) -> Result<(String, String, bool), String> {
     Ok((String::from_utf8_lossy(&status.stdout).into_owned(), text, cut))
 }
 
-/// HERDR 한국어 판: Tailscale 망의 기기인지 봅니다. 연결이 이 컴퓨터의 Tailscale 주소로 들어왔고, 상대도 100.64/10 입니다.
-/// Tailscale 이 아닌 통신사 CGNAT(100.64/10) 주소로 들어온 연결은 받지 않습니다(그쪽은 on_link 가 같은 대역일 때만 받음).
-fn tailnet(peer: IpAddr, local: Option<IpAddr>) -> bool {
-    let ifaces: Vec<(String, Ipv4Addr, Ipv4Addr)> = if_addrs::get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|i| match i.addr {
-            if_addrs::IfAddr::V4(a) => Some((i.name, a.ip, a.netmask)),
-            _ => None,
-        })
-        .collect();
-    tailnet_in(peer, local, &ifaces)
+/// HERDR 한국어 판: 이 컴퓨터의 Tailscale 주소로 들어온 연결인지 봅니다. 브라우저로 보기는 같은 네트워크 안에서만 쓰므로 이 연결은 받지 않습니다.
+/// Tailscale 은 조정 · 중계 서버를 거치는 VPN 이라, Tailscale 주소(IPv4 100.64/10 · IPv6 ULA)로 들어온 연결을 사설 주소로 보지 않습니다.
+fn via_tailscale(local: Option<IpAddr>) -> bool {
+    match local {
+        Some(IpAddr::V6(v6)) if v6.to_ipv4_mapped().is_none() => tailscale_v6(v6),
+        _ => {
+            let Some(local) = local.and_then(v4_of) else { return false };
+            if !cgnat(local) {
+                return false;
+            }
+            let ifaces: Vec<(String, Ipv4Addr, Ipv4Addr)> = if_addrs::get_if_addrs()
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|i| match i.addr {
+                    if_addrs::IfAddr::V4(a) => Some((i.name, a.ip, a.netmask)),
+                    _ => None,
+                })
+                .collect();
+            via_tailscale_in(local, &ifaces)
+        }
+    }
 }
 
 fn v4_of(ip: IpAddr) -> Option<Ipv4Addr> {
@@ -507,20 +516,26 @@ fn v4_of(ip: IpAddr) -> Option<Ipv4Addr> {
     }
 }
 
-/// 100.64.0.0/10(CGNAT 대역, Tailscale 이 씀)입니다.
+/// 100.64.0.0/10(통신사 CGNAT 대역, Tailscale 도 씀)입니다.
 fn cgnat(ip: Ipv4Addr) -> bool {
     let o = ip.octets();
     o[0] == 100 && (o[1] & 0xc0) == 64
 }
 
 /// 인터페이스(이름 · 주소 · 넷마스크)가 Tailscale 인지 봅니다. macOS · Linux 는 100.64/10 을 /32 로, 윈도우는 이름이 Tailscale 인 어댑터로 잡습니다.
-fn tailnet_iface(name: &str, ip: Ipv4Addr, mask: Ipv4Addr) -> bool {
+/// 통신사 CGNAT 를 나눠 쓰는 테더링(/32 가 아니고 이름도 Tailscale 이 아님)은 여기에 들지 않아 그대로 받습니다.
+fn tailscale_iface(name: &str, ip: Ipv4Addr, mask: Ipv4Addr) -> bool {
     cgnat(ip) && (mask == Ipv4Addr::BROADCAST || name.to_ascii_lowercase().contains("tailscale"))
 }
 
-fn tailnet_in(peer: IpAddr, local: Option<IpAddr>, ifaces: &[(String, Ipv4Addr, Ipv4Addr)]) -> bool {
-    let (Some(peer), Some(local)) = (v4_of(peer), local.and_then(v4_of)) else { return false };
-    cgnat(peer) && ifaces.iter().any(|(name, ip, mask)| *ip == local && tailnet_iface(name, *ip, *mask))
+/// Tailscale 의 IPv6 대역(fd7a:115c:a1e0::/48)입니다. ULA 라 `allowed` 가 사설 주소로 받으므로 따로 뺍니다.
+fn tailscale_v6(ip: Ipv6Addr) -> bool {
+    let s = ip.segments();
+    s[0] == 0xfd7a && s[1] == 0x115c && s[2] == 0xa1e0
+}
+
+fn via_tailscale_in(local: Ipv4Addr, ifaces: &[(String, Ipv4Addr, Ipv4Addr)]) -> bool {
+    ifaces.iter().any(|(name, ip, mask)| *ip == local && tailscale_iface(name, *ip, *mask))
 }
 
 /// 이 컴퓨터의 주소와 같은 네트워크(접두사)에서 온 주소인지 봅니다. 테더링은 통신사 IPv6 접두사나 CGNAT IPv4 대역을 폰과 나눠 씁니다.
@@ -2472,10 +2487,16 @@ fn addresses() -> Vec<Value> {
         let virtual_like = ["bridge", "vnic", "utun", "docker", "veth", "vethernet", "vmnet", "vboxnet", "virtual", "hyper-v", "tailscale", "llw", "awdl"]
             .iter()
             .any(|v| lower.contains(v));
-        // HERDR 한국어 판: Tailscale 주소도 후보에 둡니다(가상 어댑터라 뒤쪽). 같은 Tailscale 망의 기기가 밖에서도 붙습니다.
-        let tailscale = matches!(&i.addr, if_addrs::IfAddr::V4(a) if tailnet_iface(&i.name, a.ip, a.netmask));
+        // HERDR 한국어 판: Tailscale 주소는 후보에 두지 않습니다. 그 주소로 들어온 연결은 받지 않습니다(`via_tailscale`).
+        let tailscale = match &i.addr {
+            if_addrs::IfAddr::V4(a) => tailscale_iface(&i.name, a.ip, a.netmask),
+            if_addrs::IfAddr::V6(a) => tailscale_v6(a.ip),
+        };
+        if tailscale {
+            continue;
+        }
         match i.ip() {
-            IpAddr::V4(ip) if !ip.is_loopback() && (allowed(IpAddr::V4(ip)) || tailscale) => found.push((u8::from(virtual_like || tailscale), i.name.clone(), 4, ip.to_string())),
+            IpAddr::V4(ip) if !ip.is_loopback() && allowed(IpAddr::V4(ip)) => found.push((u8::from(virtual_like), i.name.clone(), 4, ip.to_string())),
             IpAddr::V6(ip) if !ip.is_loopback() && !ip.is_multicast() && (ip.segments()[0] & 0xffc0) != 0xfe80 && with_v6.insert(i.name.clone()) => {
                 found.push((u8::from(virtual_like), i.name.clone(), 6, ip.to_string()));
             }
@@ -2906,23 +2927,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// HERDR 한국어 판: Tailscale 주소로 들어온 100.64/10 상대만 받고, 통신사 CGNAT 주소로 들어온 것 · 다른 대역은 받지 않습니다.
+    /// HERDR 한국어 판: Tailscale 주소(IPv4 /32 · 이름이 Tailscale 인 어댑터 · IPv6 fd7a:115c:a1e0::/48)로 들어온 연결은 받지 않고,
+    /// 통신사 CGNAT 를 나눠 쓰는 테더링 주소 · 다른 사설 주소로 들어온 연결은 그대로 둡니다.
     #[test]
-    fn tailnet_peers_come_in_only_through_the_tailscale_address() {
+    fn connections_through_a_tailscale_address_are_refused() {
         let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
         let ifaces = vec![
             ("utun4".to_owned(), ip("100.101.102.103"), ip("255.255.255.255")),
             ("Tailscale".to_owned(), ip("100.90.1.2"), ip("255.192.0.0")),
             ("en0".to_owned(), ip("100.70.0.5"), ip("255.255.255.0")),
         ];
-        let peer: IpAddr = "100.64.9.9".parse().unwrap();
-        assert!(tailnet_in(peer, Some("100.101.102.103".parse().unwrap()), &ifaces));
-        assert!(tailnet_in(peer, Some("100.90.1.2".parse().unwrap()), &ifaces));
-        // 통신사 CGNAT(/24, 이름도 Tailscale 아님)으로 들어온 연결, 100.64/10 밖의 상대, 들어온 주소를 모를 때는 받지 않습니다.
-        assert!(!tailnet_in(peer, Some("100.70.0.5".parse().unwrap()), &ifaces));
-        assert!(!tailnet_in("8.8.8.8".parse().unwrap(), Some("100.101.102.103".parse().unwrap()), &ifaces));
-        assert!(!tailnet_in(peer, None, &ifaces));
-        assert!(!tailnet_iface("en0", ip("192.168.0.2"), ip("255.255.255.255")));
+        assert!(via_tailscale_in(ip("100.101.102.103"), &ifaces));
+        assert!(via_tailscale_in(ip("100.90.1.2"), &ifaces));
+        // 테더링의 CGNAT(/24, 이름도 Tailscale 아님) · 목록에 없는 주소는 Tailscale 로 보지 않습니다.
+        assert!(!via_tailscale_in(ip("100.70.0.5"), &ifaces));
+        assert!(!via_tailscale_in(ip("100.64.9.9"), &ifaces));
+        assert!(!tailscale_iface("en0", ip("192.168.0.2"), ip("255.255.255.255")));
+        assert!(tailscale_v6("fd7a:115c:a1e0::1234".parse().unwrap()));
+        assert!(!tailscale_v6("fd00::5".parse().unwrap()));
+        assert!(via_tailscale(Some("fd7a:115c:a1e0:ab12::1".parse().unwrap())));
+        assert!(!via_tailscale(Some("fd00::5".parse().unwrap())));
+        assert!(!via_tailscale(Some("192.168.0.5".parse().unwrap())));
+        assert!(!via_tailscale(None));
     }
 
     #[test]

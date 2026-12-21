@@ -62,7 +62,7 @@ export const phonePage = {
     const platform = window()?.platform;
     const access = this.group(t, "Browser access", [
       this.row(t, "Open from another device",
-        "A phone, tablet or another computer on the same Wi-Fi, hotspot or Tailscale network opens your agents in its browser: read the screen, send messages, stop, allow or deny. No app to install; each device installs this computer's certificate once.",
+        "A phone, tablet or another computer on the same Wi-Fi, hotspot or office network opens your agents in its browser: read the screen, send messages, stop, allow or deny. No app to install; each device installs this computer's certificate once.",
         this.toggle(t, "st-phone-on", Boolean(s.enabled), (_e, cx) => {
           this.phoneState = phoneSet(!s.enabled);
           this.phoneQr = null;
@@ -95,7 +95,7 @@ export const phonePage = {
         }, "danger")))
       : [this.row(t, "No devices yet", "Paired devices open without a code from then on.", null)]);
     const help = this.group(t, "If the device can't connect", [
-      this.row(t, "Same network", "The device and this computer must be on the same Wi-Fi, this computer on the device's hotspot, or both on the same Tailscale network. Guest and some office Wi-Fi keep devices apart.", null),
+      this.row(t, "Same network", "The device and this computer must be on the same Wi-Fi, or this computer on the device's hotspot. Connections through a Tailscale address aren't accepted. Guest and some office Wi-Fi keep devices apart.", null),
       platform === "macos" ? this.row(t, "macOS firewall", "If macOS asks whether Herdr may accept incoming connections, choose Allow. To change it later, see System Settings › Network › Firewall.", null) : null,
       platform === "windows" ? this.row(t, "Windows Firewall", "When Windows asks, allow Herdr on private networks. If this Wi-Fi is set to Public, change it to Private in Settings › Network & internet.", null) : null,
       this.row(t, "Keep this computer awake", "Sleep ends the connection. Set the cup at the bottom of the sidebar to keep awake always.", null),
