@@ -20,6 +20,19 @@ This fork adds the following.
 | Safety | Confirm before close, reopen, backups | [README.ko](README.ko.md) |
 | Languages | English (default), Korean, more | [i18n](docs/i18n-ko.md) |
 
+## Screens
+
+Shown with the Korean interface.
+
+- **Chat tab**
+  ![A Codex chat tab finding a bug, fixing it and running it again](docs/images/chat-tab.png)
+- **Multi-agent (Settings › Models)**
+  ![Exploration progress per tier and the next model to delegate to](docs/images/models.png)
+- **Browser access (phone)**
+  <img src="docs/images/phone-chat.png" width="280" alt="A chat seen on a phone"> <img src="docs/images/phone-changes.png" width="280" alt="Changes seen on a phone">
+
+## Features
+
 - **Chat tabs**
   - Each agent runs in a herdr-core terminal, so a chat survives quitting the app.
   - A chat can be handed to another agent in a new tab.

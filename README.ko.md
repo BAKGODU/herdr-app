@@ -17,6 +17,18 @@
 <br>
 <br>
 
+## 화면
+
+- **대화 탭**
+  ![Codex 대화 탭에서 버그를 찾아 고치고 다시 돌려 확인한 대화](docs/images/chat-tab.png)
+- **멀티 에이전트(설정 › 모델)**
+  ![등급마다 모델별 탐색 진행과 다음에 맡길 모델](docs/images/models.png)
+- **브라우저로 보기(폰)**
+  <img src="docs/images/phone-chat.png" width="280" alt="폰에서 본 대화"> <img src="docs/images/phone-changes.png" width="280" alt="폰에서 본 변경 사항">
+
+<br>
+<br>
+
 ## 내려받기
 
 - **이 레포의 [Releases](../../releases) 에 릴리스마다 맥 dmg · 윈도우 zip 을 올립니다.**
