@@ -1,11 +1,11 @@
 # Herdr (unofficial fork)
 
-> An **unofficial** fork of [Herdr](https://github.com/herdrdev/herdr-app). It is not affiliated with the Herdr project.
+> An **unofficial** fork of [Herdr](https://github.com/herdrdev/herdr-app). It is not affiliated with the Herdr project.<br>
 > Report problems with this fork here, not upstream.
 
 [한국어 README](README.ko.md) · [Upstream README](README.upstream.md)
 
-Herdr is a desktop app that groups terminals and coding agents into spaces.
+Herdr is a desktop app that groups terminals and coding agents into spaces.<br>
 This fork adds the following.
 
 | Area | Adds | Docs (Korean) |

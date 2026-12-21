@@ -1,6 +1,6 @@
 # Herdr 한국어 판
 
-> 원본(herdrdev/herdr-app)과 관계없는 **비공식** 한국어 판입니다.
+> 원본(herdrdev/herdr-app)과 관계없는 **비공식** 한국어 판입니다.<br>
 > 이 판의 문제는 원본이 아니라 이 레포에 알립니다.
 
 [English README](README.md) · [원본 README](README.upstream.md)
