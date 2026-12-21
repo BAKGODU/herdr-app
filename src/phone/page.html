@@ -202,7 +202,7 @@
   .copy { font-size: 11.5px; padding: 2px 8px; border-radius: 6px; color: var(--muted); }
   .code .copy { position: absolute; top: 5px; right: 5px; background: var(--card); }
   .msg.answer > .copy { display: block; margin: 8px 0 0 auto; }
-  /* 답 아래 단추 줄(복사 · 여기서 갈래 치기)과, 질문을 누르면 펴지는 줄(복사 · 여기로 되감기) */
+  /* 답 아래 단추 줄(복사 · 여기까지 대화 복제)과, 질문을 누르면 펴지는 줄(복사 · 여기로 되감기) */
   .msg .acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; flex-wrap: wrap; }
   .msg.user { cursor: pointer; }
   .msg.user .acts button { font-size: 12px; padding: 3px 9px; background: transparent; color: inherit; border-color: currentColor; }
@@ -1269,7 +1269,7 @@
     if (e.k === "queued") return el("div", { className: "msg user queued", textContent: e.t }, el("span", { className: "q", textContent: e.mid ? T("Sent · The agent reads it at its next step") : T("Queued · Will enter after the current turn") }));
     if (e.k === "answer") {
       const box = el("div", { className: "msg answer" }, markdown(e.t));
-      // 그 답까지의 기록으로 새 대화 탭을 PC 에 엽니다(PC 의 여기서 갈래 치기, Claude 만 기록 줄 uuid 가 있음).
+      // 그 답까지의 기록으로 새 대화 탭을 PC 에 엽니다(PC 의 여기까지 대화 복제, Claude 만 기록 줄 uuid 가 있음).
       const it = current();
       const fork = e.id && it?.chat === "claude" && it.session
         ? button(T("Fork from here"), () => ask({ op: "fork", agent: "claude", id: it.session, at: e.id, title: titleOf(it), folder: it.folder || undefined }), "copy") : null;

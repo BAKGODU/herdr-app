@@ -1912,7 +1912,7 @@ export default class Chat extends View {
       }
       case "assistant": {
         if (!e.text) return null;
-        // HERDR 한국어 판: 답에 마우스를 올리면 "여기서 갈래 치기" 를 보입니다(그 답까지의 기록으로 새 대화 탭).
+        // HERDR 한국어 판: 답에 마우스를 올리면 "여기까지 대화 복제" 를 보입니다(그 답까지의 기록으로 새 대화 탭).
         const forkable = Boolean(e.at) && Boolean(this.chat.session ?? this.chat.thread) && (this.chat.kind === "claude" || this.chat.kind === "codex");
         // HERDR 한국어 판: 답에 마우스를 올리면 복사가 보입니다. 코드 블록이 있는 답은 코드 블록 안 글만(여럿이면 빈 줄로 이음),
         // 없는 답은 마크다운 기호를 뺀 화면 글(plainText)을 복사합니다.

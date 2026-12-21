@@ -1431,7 +1431,7 @@ fn claude_events(v: &Value) -> Vec<Value> {
             .filter_map(|c| match c["type"].as_str()? {
                 "text" => {
                     let t = c["text"].as_str()?.trim();
-                    // HERDR 한국어 판: 기록 줄 uuid 를 같이 넘겨, 폰이 그 답에서 갈래 칠 수 있게 합니다(PC 의 여기서 갈래 치기).
+                    // HERDR 한국어 판: 기록 줄 uuid 를 같이 넘겨, 폰이 그 답에서 갈래 칠 수 있게 합니다(PC 의 여기까지 대화 복제).
                     (!t.is_empty()).then(|| json!({ "k": "answer", "t": t, "at": at, "id": v["uuid"] }))
                 }
                 "tool_use" => {
@@ -2335,7 +2335,7 @@ fn models(shared: &Shared) -> Value {
 }
 
 /// 지난 대화를 PC 에 대화 탭으로 이어 엽니다(tab.new 의 props.resume). 글(task)이 있으면 열자마자 보냅니다.
-/// HERDR 한국어 판: op 가 fork 면 그 답(at, 기록 줄 uuid)까지의 기록으로 갈래 친 새 대화 탭을 엽니다(PC 의 여기서 갈래 치기와 같은 props).
+/// HERDR 한국어 판: op 가 fork 면 그 답(at, 기록 줄 uuid)까지의 기록으로 갈래 친 새 대화 탭을 엽니다(PC 의 여기까지 대화 복제와 같은 props).
 fn resume_chat(shared: &Shared, request: &Value) -> Value {
     let of = if request["op"] == "fork" { "fork" } else { "resume" };
     let fail = |message: &str| json!({ "op": "error", "of": of, "message": message });
