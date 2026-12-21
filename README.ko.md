@@ -208,47 +208,6 @@
 <br>
 <br>
 
-## 공식 배포판 설치
-
-- **공식 배포판은 원본 프로젝트가 배포해 이 포크에서 추가한 기능이 없습니다.**
-  - 한국어 화면 · 대화 탭 · 언어 서버를 쓰려면 위의 설치(macOS) · 설치(Windows)를 따릅니다.
-- **macOS**
-
-  ```sh
-  curl -fsSL https://releases.herdr.dev/app/install.sh | sh
-  ```
-
-  - macOS 판은 Apple Silicon 용이고, Intel Mac 은 소스에서 빌드합니다.
-  - 설치 스크립트는 Herdr 를 앱 목록에 넣고 명령을 `~/.local/bin` 에 둡니다.
-  - 설치 스크립트가 물으면 그 폴더를 PATH 에 넣습니다.
-  - macOS 는 `~/Applications/Herdr.app` 에 설치합니다.
-  - Apple Silicon 에서 끌어다 놓아 설치하려면 [Herdr.dmg](https://releases.herdr.dev/app/Herdr.dmg) 를 받아 Applications 폴더로 끌어 놓습니다.
-- **Homebrew(macOS Apple Silicon)**
-
-  ```sh
-  brew install --cask herdr-app
-  ```
-
-- **Windows**
-
-  ```powershell
-  irm https://releases.herdr.dev/app/install.ps1 | iex
-  ```
-
-  - curl · tar 가 있는 x64 Windows(Windows 10 1803 이상)의 PowerShell 에서 실행합니다.
-  - Herdr 가 시작 메뉴에 들어갑니다.
-  - 설치 스크립트가 사용자 PATH 에 `%LOCALAPPDATA%\Programs\herdr-app` 을 넣으므로, 새 터미널을 열어야 반영됩니다.
-  - 제거는 설정 › 앱 › 설치된 앱에서 합니다.
-  - 제거해도 설정 · 모드 · herdr-core 는 남습니다.
-  - herdr-core 까지 지우려면 터미널을 닫고 `%LOCALAPPDATA%\Programs\herdr-core` 를 지웁니다.
-- **설치 스크립트가 하는 일**
-  - 셸 · PowerShell 설치 스크립트는 코드를 받아 실행하므로, 먼저 [셸 설치 스크립트](distribution/install.sh) · [PowerShell 설치 스크립트](distribution/install.ps1)를 읽어 봐도 됩니다.
-  - [herdr-core](https://github.com/herdrdev/herdr-core)가 없으면 함께 설치합니다.
-  - 설치된 코어의 버전이 앱과 맞지 않으면 앱이 설치 · 업데이트를 안내합니다.
-
-<br>
-<br>
-
 ## 스페이스 · 탭 · 에이전트
 
 - **스페이스 · 탭 · 창**
@@ -479,20 +438,6 @@
   - `scripts/install-macos` 가 소스 폴더와 빌드한 커밋을 앱 번들의 `Contents/Resources/source.json` 에 남깁니다.
   - `새 커밋 확인` 은 그 폴더에서 `git fetch` 를 하고 원격의 새 커밋 수 · 제목과 아직 빌드하지 않은 커밋 수를 보여 줍니다.
   - `받아서 다시 빌드` 는 새 탭에서 `git pull --ff-only`, 서브모듈 업데이트, 설치 스크립트를 차례로 실행합니다.
-- **공식 배포판의 업데이트**
-  | 설정 › 업데이트 | 동작 |
-  |---|---|
-  | 자동 | 매시간 확인해 받아 두고, 종료하거나 다시 시작할 때 적용 |
-  | 알림만 | 매시간 확인하고, 받기와 다시 시작은 직접 고름 |
-  | 끔 | 지금 확인을 누를 때만 확인 |
-  - 업데이트하는 동안에도 터미널은 계속 실행됩니다.
-  - 패키지 관리자는 `HERDR_APP_NO_UPDATE=1` 로 앱 안 업데이트를 끕니다.
-  - macOS 의 Finder · Dock 으로 연 앱은 셸 환경 변수를 받지 않습니다.
-  - 그래서 Homebrew cask 같은 GUI 설치는 `settings.json` 에 `"updates": "off"` 를 넣어 자동 업데이트를 끕니다.
-  - 새로운 기능 안내는 일부 업데이트 뒤에 열리고, 명령 팔레트에서도 엽니다.
-  - 소스에서 빌드한 앱은 스스로 업데이트하지 않습니다.
-- **공식 배포판의 사용 통계**
-  - 공식 릴리스는 사용 통계가 기본으로 켜져 있고, 설정 › 개인정보 보호에서 끕니다.
 - **모드 보안**
   - 모드(mod)는 샌드박스에 격리되지 않고 신뢰된 코드로 실행됩니다.
   - 다른 사람의 모드를 설치하기 전에 [보안 및 개인정보](docs/security.md)를 읽습니다.
