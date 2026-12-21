@@ -752,7 +752,8 @@ fn handle(stream: TcpStream, shared: Arc<Shared>) {
         ("GET", "/nacl.js") => ("200 OK", "text/javascript; charset=utf-8", NACL.as_bytes()),
         ("GET", "/jsqr.js") => ("200 OK", "text/javascript; charset=utf-8", JSQR.as_bytes()),
         ("GET", "/icon.png") => ("200 OK", "image/png", ICON),
-        ("GET", "/apple-touch-icon.png") => ("200 OK", "image/png", include_bytes!("phone/icon-180.png").as_slice()),
+        // 아이폰은 예전 주소(/apple-touch-icon.png)의 그림을 오래 기억해, 화면은 새 주소(/icon-180.png)를 가리킵니다.
+        ("GET", "/apple-touch-icon.png" | "/icon-180.png") => ("200 OK", "image/png", include_bytes!("phone/icon-180.png").as_slice()),
         ("GET", "/icon-192.png") => ("200 OK", "image/png", include_bytes!("phone/icon-192.png").as_slice()),
         ("GET", "/icon-512.png") => ("200 OK", "image/png", include_bytes!("phone/icon-512.png").as_slice()),
         // HERDR 한국어 판: 에이전트 아이콘입니다(PC 대화 목록과 같은 defaults/icons 의 그림). 폰 목록 · 대화 머리에 씁니다.
@@ -1480,6 +1481,11 @@ fn codex_events(v: &Value) -> Vec<Value> {
         return vec![json!({ "k": "use", "id": format!("codex:{}", n(&total["total_tokens"])), "m": Value::Null, "at": parse_time(v["timestamp"].as_str()),
             "un": input.saturating_sub(cached), "r": cached, "w": 0, "w1": 0, "o": n(&last["output_tokens"]) })];
     }
+    // HERDR 한국어 판: 새 Codex 는 명령 · 파일 편집을 JS 실행 도구(custom_tool_call exec) 하나로 묶어 부르고, 실제 명령 · 파일 변경은
+    // item_completed 사건(CommandExecution · FileChange)에 하나씩 남깁니다. PC 대화 탭처럼 그 하나하나를 도구 줄로, 출력 · diff 를 펴 보기로 보냅니다.
+    if v["type"] == "event_msg" && v["payload"]["type"] == "item_completed" {
+        return codex_item(&v["payload"]["item"], parse_time(v["timestamp"].as_str()));
+    }
     if v["type"] != "response_item" {
         return Vec::new();
     }
@@ -1512,9 +1518,56 @@ fn codex_events(v: &Value) -> Vec<Value> {
         }
         Some("custom_tool_call") => {
             let input = p["input"].as_str().unwrap_or("");
+            // 묶음 실행(exec)은 안의 명령 · 편집이 item_completed 로 따로 와서 줄을 만들지 않습니다.
+            if p["name"] == "exec" && input.contains("tools.") {
+                return Vec::new();
+            }
             let files: Vec<&str> = input.lines().filter_map(|l| l.strip_prefix("*** Update File: ").or_else(|| l.strip_prefix("*** Add File: ")).or_else(|| l.strip_prefix("*** Delete File: "))).collect();
             let text = if files.is_empty() { p["name"].as_str().unwrap_or("").to_owned() } else { crate::i18n::trf("Edit files {}", &[&files.join(", ")]) };
             vec![json!({ "k": "tool", "t": text, "at": at })]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// HERDR 한국어 판: Codex 의 item_completed 항목 하나 → 도구 줄과 그 출력(out)입니다. 명령은 첫 줄, 파일 변경은 폴더 · 파일 이름을 보입니다.
+fn codex_item(it: &Value, at: u64) -> Vec<Value> {
+    let tail = |body: &str| {
+        let chars: Vec<char> = body.chars().collect();
+        (chars[chars.len().saturating_sub(4000)..].iter().collect::<String>(), chars.len() > 4000)
+    };
+    let id = it["id"].as_str().unwrap_or("");
+    match it["type"].as_str() {
+        Some("CommandExecution") => {
+            let command = match &it["command"] {
+                Value::Array(parts) => {
+                    let parts: Vec<&str> = parts.iter().filter_map(Value::as_str).collect();
+                    if parts.len() >= 3 && parts[1] == "-lc" { parts[2].to_owned() } else { parts.join(" ") }
+                }
+                Value::String(s) => s.clone(),
+                _ => String::new(),
+            };
+            if command.is_empty() {
+                return Vec::new();
+            }
+            let (out, cut) = tail(it["aggregated_output"].as_str().unwrap_or(""));
+            let failed = it["exit_code"].as_i64().is_some_and(|c| c != 0) || it["status"] == "failed";
+            vec![
+                json!({ "k": "tool", "t": crate::i18n::trf("Command {}", &[&command.lines().next().unwrap_or("")]), "at": at, "id": id }),
+                json!({ "k": "out", "id": id, "t": out, "err": failed, "cut": cut }),
+            ]
+        }
+        Some("FileChange") => {
+            let Some(changes) = it["changes"].as_object() else { return Vec::new() };
+            // 파일 이름은 폴더 하나와 함께 보입니다(src/todo.js). 기록에는 전체 경로가 남습니다.
+            let short = |p: &str| p.rsplit(['/', '\\']).take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/");
+            let files: Vec<String> = changes.keys().map(|p| short(p)).collect();
+            let diff: String = changes.values().filter_map(|c| c["unified_diff"].as_str().or(c["diff"].as_str())).collect::<Vec<_>>().join("\n");
+            let (out, cut) = tail(&diff);
+            vec![
+                json!({ "k": "tool", "t": crate::i18n::trf("Edit files {}", &[&files.join(", ")]), "at": at, "id": id }),
+                json!({ "k": "out", "id": id, "t": out, "err": it["status"] == "failed", "cut": cut }),
+            ]
         }
         _ => Vec::new(),
     }
@@ -2738,6 +2791,20 @@ mod tests {
         assert_eq!(codex_events(&call)[0]["t"], "Command cargo test");
         let patch = json!({ "type": "response_item", "payload": { "type": "custom_tool_call", "name": "apply_patch", "input": "*** Begin Patch\n*** Update File: src/a.rs\n" } });
         assert_eq!(codex_events(&patch)[0]["t"], "Edit files src/a.rs");
+        // HERDR 한국어 판: 새 Codex 의 묶음 실행(exec)은 줄을 만들지 않고, 안의 명령 · 파일 변경(item_completed)이 줄과 출력이 됩니다.
+        let wrapped = json!({ "type": "response_item", "payload": { "type": "custom_tool_call", "name": "exec", "input": "text((await tools.exec_command({cmd:`ls`})).output)" } });
+        assert!(codex_events(&wrapped).is_empty());
+        let ran = json!({ "type": "event_msg", "timestamp": "2026-12-21T00:39:50Z", "payload": { "type": "item_completed", "item": {
+            "type": "CommandExecution", "id": "exec-1", "command": ["/bin/zsh", "-lc", "node src/index.js\necho 끝"], "aggregated_output": "남은 할 일: 2개\n", "exit_code": 0, "status": "completed" } } });
+        let e = codex_events(&ran);
+        assert_eq!((e[0]["k"].as_str(), e[0]["t"].as_str(), e[0]["id"].as_str()), (Some("tool"), Some("Command node src/index.js"), Some("exec-1")));
+        assert_eq!((e[1]["k"].as_str(), e[1]["t"].as_str(), e[1]["err"].as_bool()), (Some("out"), Some("남은 할 일: 2개\n"), Some(false)));
+        let edited = json!({ "type": "event_msg", "payload": { "type": "item_completed", "item": {
+            "type": "FileChange", "id": "exec-2", "status": "completed", "changes": { "/w/todo-app/src/todo.js": { "type": "update", "unified_diff": "@@ -1 +1 @@\n-a\n+b" } } } } });
+        let e = codex_events(&edited);
+        assert_eq!((e[0]["t"].as_str(), e[1]["t"].as_str()), (Some("Edit files src/todo.js"), Some("@@ -1 +1 @@\n-a\n+b")));
+        // 글 · 사용자 글 항목은 response_item 의 message 가 맡아 겹쳐 보내지 않습니다.
+        assert!(codex_events(&json!({ "type": "event_msg", "payload": { "type": "item_completed", "item": { "type": "AgentMessage", "id": "m" } } })).is_empty());
         // HERDR 한국어 판: API 호출마다 토큰(use)을 붙여, 폰이 턴 끝에 시간 · 토큰 · 금액을 PC 처럼 적습니다.
         let used = json!({ "type": "assistant", "timestamp": "2026-12-18T12:00:05.000Z", "message": { "id": "msg_1", "model": "claude-opus-5-5",
             "content": [{ "type": "text", "text": "끝" }],
@@ -3248,9 +3315,9 @@ mod tests {
             assert!(reply.starts_with("HTTP/1.1 200") && reply.contains("image/svg+xml") && reply.contains("<svg"), "{kind}");
         }
         // HERDR 한국어 판: 홈 화면 · 알림 아이콘은 투명한 곳이 없는 정사각형 PNG(색 형식 2 = RGB)이고, manifest 가 그 그림을 가리킵니다.
-        for (path, size) in [("/apple-touch-icon.png", 180u32), ("/icon-192.png", 192), ("/icon-512.png", 512)] {
+        for (path, size) in [("/apple-touch-icon.png", 180u32), ("/icon-180.png", 180), ("/icon-192.png", 192), ("/icon-512.png", 512)] {
             let png = match path {
-                "/apple-touch-icon.png" => include_bytes!("phone/icon-180.png").as_slice(),
+                "/apple-touch-icon.png" | "/icon-180.png" => include_bytes!("phone/icon-180.png").as_slice(),
                 "/icon-192.png" => include_bytes!("phone/icon-192.png").as_slice(),
                 _ => include_bytes!("phone/icon-512.png").as_slice(),
             };

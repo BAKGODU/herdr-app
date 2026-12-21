@@ -834,8 +834,9 @@ export default class Chat extends View {
       name: info?.name ?? null, kind: this.chat.kind, title: this.title,
       model: this.chat.model ?? null, modelLabel: this.chat.modelLabel ?? this.chat.models.find(m => m.value === this.chat.model)?.label ?? this.chat.model ?? null,
       models: this.chat.models.map(m => ({ value: m.value, label: m.label })),
-      effort: this.chat.shownEffort ?? this.chat.effortLevel ?? null, efforts: (this.chat.efforts ?? []).map(e => ({ value: e.value, label: e.label })),
-      mode: this.chat.mode ?? null, modes: this.chat.modes.map(m => ({ value: m.value, label: m.label })),
+      // HERDR 한국어 판: 추론 수준 · 권한 모드 이름은 PC 화면처럼 화면 언어로 옮겨 보냅니다(폰 사전에는 이 글이 없음).
+      effort: this.chat.shownEffort ?? this.chat.effortLevel ?? null, efforts: (this.chat.efforts ?? []).map(e => ({ value: e.value, label: translate(e.label) })),
+      mode: this.chat.mode ?? null, modes: this.chat.modes.map(m => ({ value: m.value, label: translate(m.label) })),
       context: typeof this.ctx?.percent === "number" ? Math.round(this.ctx.percent) : null, busy: this.busy,
       // 일하기 시작한 때(폰이 "작업 중 4:14" 로 셈)와 백그라운드 작업(명령 · 하위 에이전트, 폰에서 중지 가능)입니다.
       busySince: this.busy ? (this.busySince ??= Date.now()) : null,
