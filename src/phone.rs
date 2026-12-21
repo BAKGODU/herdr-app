@@ -980,7 +980,8 @@ fn session(mut ws: Ws, shared: &Shared, counted: &Uncount<'_>, host: Option<Stri
             Ok(tungstenite::Message::Text(text)) => {
                 let Some(request) = channel.open(&text) else { continue };
                 // 첨부 조각은 받을 때마다 답(file-ack)을 기다렸다 보내므로 요청 수 제한에서 뺍니다.
-                if request["op"] != "file-part" {
+                // HERDR 한국어 판: 확인 신호(ping)도 뺍니다. 제한을 차지해 그 뒤의 글 보내기가 버려지지 않게 합니다.
+                if request["op"] != "file-part" && request["op"] != "ping" {
                     if window.elapsed() >= Duration::from_secs(1) {
                         (window, ops) = (Instant::now(), 0);
                     }
@@ -1900,6 +1901,8 @@ fn act(shared: &Shared, request: &Value, state: &mut State) -> Option<Value> {
     match op {
         // 화면을 보고 있는지는 session 이 셉니다(Seen). 답은 없습니다.
         "vis" => None,
+        // HERDR 한국어 판: 폰이 연결이 살아 있는지 묻는 확인 신호입니다(src/phone/page.html 의 probe). 바로 답합니다.
+        "ping" => Some(json!({ "op": "pong" })),
         "push" => Some(set_push(shared, &state.device, &request["sub"])),
         "push-test" => Some(push_test(shared, &state.device)),
         "list" => Some(json!({ "op": "list", "items": list(shared).unwrap_or_else(|| json!([])) })),

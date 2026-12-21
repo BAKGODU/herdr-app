@@ -761,6 +761,10 @@ export class SessionPanel {
     const ids = [null, ...savedAccounts(kind).map(a => a.id)];
     // 이메일 · 요금제를 아직 못 읽었으면 순서 이름입니다(짧은 틀 번역이 다른 글을 바꾸지 않게 언어별로 씀).
     const name = (id, i) => whoText(info[id ?? "default"]) ?? (id ? raw(settings().language === "ko" ? `계정 ${i}` : `Account ${i}`) : "Default account");
+    // HERDR 한국어 판: 두 칸이 같은 이메일로 로그인돼 있으면 알립니다. 다시 로그인이 고른 칸을 덮어써, 칸마다 다른 계정이라 믿다가 한 계정만 쓰게 됩니다.
+    // 이번에 다시 읽지 못한 칸(stale)은 옛 이메일이라 견주지 않습니다.
+    const emails = ids.map(id => info[id ?? "default"]).filter(a => a && !a.stale).map(a => a.email?.toLowerCase()).filter(Boolean);
+    const twice = emails.length !== new Set(emails).size;
     const item = (id, label, action, extra = null) => h_flex().id(id).h(28).px(10).gap(8).items_center().rounded(6).cursor_pointer().text_size(12.5)
       .hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(div().flex_1().min_w(0).truncate().child(label))
       .when(Boolean(extra), el => el.child(extra));
@@ -788,6 +792,8 @@ export class SessionPanel {
             cx.notify();
           });
         }).child(this.confirmAccount === `${kind}:${id}` ? "Remove?" : "✕") : null)))
+      .when(twice, el => el.child(div().px(10).py(4).text_size(11.5).text_color(t.ansi3)
+        .child("Two slots are logged in to the same account. Pick one and log it in again to the other account.")))
       .child(div().h(1).my(3).bg(t.border))
       .child(item(`acct-add-${kind}`, "Add account…", cx => {
         this.menu = null;
@@ -795,7 +801,8 @@ export class SessionPanel {
           try { this.switchAccount(kind, cx, await createAccount(kind)); } catch (e) { this.login[kind] = { error: String(e?.message ?? e) }; cx.notify(); }
         });
       }))
-      .child(item(`acct-relogin-${kind}`, "Log in again", cx => { this.menu = null; this.switchAccount(kind, cx); }))
+      // 다시 로그인은 ✓ 칸의 로그인을 브라우저 로그인으로 덮어씁니다. 어느 칸을 바꾸는지 이름에 드러냅니다.
+      .child(item(`acct-relogin-${kind}`, "Log in again to the ✓ account", cx => { this.menu = null; this.switchAccount(kind, cx); }))
       // HERDR 한국어 판: 켜짐 · 꺼짐이 한눈에 보이게 설정 화면과 같은 모양의 스위치로 보입니다(☑ · ☐ 글자는 작아서 구분이 어려움).
       .child(item(`acct-auto-${kind}`, "Switch accounts at limits", cx => { setAutoSwitch(!autoSwitch()); cx.notify(); }, toggleView(t, `acct-auto-switch-${kind}`, autoSwitch())));
   }
@@ -805,8 +812,11 @@ export class SessionPanel {
     this.acctInfo ??= {};
     this.acctInfo[kind] ??= {};
     for (const id of [null, ...savedAccounts(kind).map(a => a.id)]) {
+      // 읽지 못하면 이름은 옛 값으로 두고 stale 로 표시합니다(같은 계정 경고에서 뺌).
+      const key = id ?? "default";
       (kind === "claude" ? claudeAccount(id) : codexAccount(id))
-        .then(a => { this.acctInfo[kind][id ?? "default"] = a; cx.notify(); }, () => {});
+        .then(a => { this.acctInfo[kind][key] = a; cx.notify(); },
+          () => { const old = this.acctInfo[kind][key]; if (old) { this.acctInfo[kind][key] = { ...old, stale: true }; cx.notify(); } });
     }
   }
 

@@ -187,7 +187,8 @@
   - Codex 는 `codex app-server` 를 잠깐 띄워 `account/read` 로 묻고, 모델을 부르지 않아 사용량이 들지 않습니다.
   - 패널을 처음 볼 때, `↻` 를 누를 때, 패널이 보이는 동안 5분마다 읽습니다.(`defaults/mods/chat/sessions.js` 의 `claudeAccount` · `codexAccount`)
   - 대화 탭은 이 컴퓨터에 설치된 `claude` · `codex` 를 띄우므로, 그 CLI 에 로그인한 계정을 그대로 씁니다.
-- **계정 메뉴의 `다시 로그인` 은 지금 계정을 브라우저 로그인으로 덮어씁니다.**
+- **계정 메뉴의 `✓ 계정에 다시 로그인` 은 ✓ 칸의 로그인을 브라우저 로그인으로 덮어씁니다.**
+  - 두 칸이 같은 이메일로 로그인돼 있으면 메뉴에 그렇다고 알립니다.(다른 계정으로 다시 로그인할 칸을 고르게 함)
   - 로그인하지 않았으면 머리줄 단추 이름이 `로그인` 입니다.
   - Claude 는 `claude auth login` 을 띄우고, 그 명령이 브라우저를 엽니다.(`claudeLogin`)
   - Codex 는 `codex app-server` 에 `account/login/start` 를 보내 받은 주소를 브라우저로 엽니다.(`codexLogin`)
