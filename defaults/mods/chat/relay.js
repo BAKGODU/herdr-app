@@ -150,7 +150,10 @@ export async function launch(kind, argv, folder) {
   const windows = window()?.platform === "windows";
   const name = `${kind}-${Math.random().toString(16).slice(2, 8).padEnd(6, "0")}`;
   const sock = socketPath(name, windows);
-  const token = Array.from({ length: 4 }, () => Math.random().toString(16).slice(2, 10).padEnd(8, "0")).join("");
+  // HERDR 한국어 판: 접속 확인 값이라 예측할 수 있는 Math.random 대신 암호용 난수(crypto.getRandomValues, 16바이트)로 만듭니다.
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const token = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
   // 코어가 띄우는 프로그램은 코어의 PATH 를 받으므로, 앱이 쓰는 PATH(programPath)를 넘겨 claude · codex 를 같은 곳에서 찾게 합니다.
   // 윈도우는 넘기지 않고, 중계가 레지스트리의 사용자 · 시스템 PATH 를 더해 찾습니다(src/launch.rs).
   const path = windows ? "" : programPath();
