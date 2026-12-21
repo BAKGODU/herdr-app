@@ -127,6 +127,7 @@ The linked docs under `docs/` are in Korean.
   - Like editor groups in VS Code, each split area has its own tab row and stacks several panes as tabs.
   - With one Herdr tab and no split, the top row is that group's tab row.
   - Drop a group tab on another group's tab row or middle to join it, or on an edge to start a new group beside it.
+  - In a narrow pane, group tabs shrink to an icon, a few letters and the close button; past that, only the tab row scrolls sideways and the + stays in view.
 - **Split by dragging**
   - Drag a tab onto a visible pane to split it at the nearest edge.
   - Terminals and chats keep running, because the pane ids and terminal addresses stay the same.
