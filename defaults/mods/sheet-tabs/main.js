@@ -7,6 +7,13 @@ import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarM
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
+// HERDR 한국어 판: 떼어 낸 탭 칩 묶음의 왼쪽 여백(4)과 첫 칸 구간까지 띄울 간격(4)입니다.
+const AWAY_GAP = 8;
+// HERDR 한국어 판: 칸 구간의 그룹 탭이 줄어드는 가장 작은 폭입니다. 창 머리(sheet-pane 의 88)에 활성 탭 곡선 자리(18)를 더해 글이 두세 자 남습니다.
+// 다 안 들어가면 그 구간만 가로로 스크롤합니다.
+const TAB_MIN = 106;
+// 맨 위 줄에 그리는 칸 구간 수의 상한입니다. 넘는 구간은 스크롤 핸들 없이 잘라서 그립니다.
+const SEG_SCROLLS = 8;
 
 // A tab Herdr named (unnamed, or after its program) follows its agent's live
 // title, as the agents list does; a name the person gave stays.
@@ -78,8 +85,14 @@ export default class Tabs extends View {
     this.hoverPane = null;
     // HERDR 한국어 판: 오른쪽 단추 묶음의 폭입니다(나눈 탭의 칸 구간 끝을 자를 때 씀).
     this.rightWidth = 0;
+    // HERDR 한국어 판: 떼어 낸 탭 칩들의 폭입니다. 나눈 탭의 첫 칸 구간이 이만큼 비켜 앉아 칩 위에 겹치지 않습니다.
+    this.awayWidth = 0;
     this.paneDrop = null;
     this.scroll = ScrollHandle.new();
+    // HERDR 한국어 판: 칸 구간마다의 가로 스크롤과, 보이는 탭을 끌어온 마지막 기준입니다(칸 · 보이는 창 · 탭 수).
+    // 스크롤 핸들은 그리는 중에 만들 수 없어 미리 SEG_SCROLLS 개를 만들어 두고 구간 순서대로 씁니다.
+    this.segScrolls = Array.from({ length: SEG_SCROLLS }, () => ScrollHandle.new());
+    this.segShown = new Map();
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
     this.shown = [];
     this.widths = new Map();
@@ -429,7 +442,8 @@ export default class Tabs extends View {
     // HERDR 한국어 판: 그룹 탭 하나입니다(창 머리 sheet-pane 의 탭과 같은 동작).
     // 누르면 그 창을 보이고, 누른 채 끌면 옮기며(pane.drag), 두 번 누르면 이름을 바꿉니다.
     // shown: 그 칸에서 보이는 창, lead: 초점이 그 칸에 있는지(나눈 탭에서 초점 없는 칸의 보이는 탭은 흐리게 씁니다).
-    const groupItem = (o, i, shown = current, lead = true) => {
+    // shrink: 칸 구간 안이면 탭이 TAB_MIN 까지 줄고 넘친 글은 탭 안에서 잘립니다. reveal: 보이는 탭의 자리가 정해지면 부를 함수입니다.
+    const groupItem = (o, i, shown = current, lead = true, shrink = false, reveal = null) => {
       const on = o === shown;
       const program = o.program;
       const name = paneLabel(o);
@@ -437,7 +451,8 @@ export default class Tabs extends View {
       const squeeze = on && narrowTab;
       const closable = on || this.hoverPane === o.pane;
       const mark = paneDragging && this.paneDrop?.pane === o.pane ? this.paneDrop : null;
-      const tab = h_flex().id(`gtab-${o.pane}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(9).items_center().flex_none().text_size(12.5)
+      const tab = h_flex().id(`gtab-${o.pane}`).h(TAB_HEIGHT).px(squeeze ? 4 : shrink ? 10 : 13).gap(squeeze ? 4 : shrink ? 6 : 7).rounded_t(9).items_center().text_size(12.5)
+        .when(!shrink, el => el.flex_none()).when(shrink, el => el.min_w(0).overflow_hidden())
         .when(on, el => el.bg(sheetColor ?? t.background).font_medium()
           .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 18))).tooltip(name)))
         .when(!(on && sheetColor), el => el.hover(s => s.bg(t.hover)))
@@ -463,7 +478,9 @@ export default class Tabs extends View {
           .when(!closable, el => el.opacity(0))
           .accessibility_label("Close tab").tooltip("Close tab")
           .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("pane.close", { pane: o.pane }); }).child(svg("mods/pane/close.svg").size(12))));
-      return h_flex().id(`gtab-slot-${o.pane}`).relative().h(TAB_HEIGHT).items_start().flex_none()
+      return h_flex().id(`gtab-slot-${o.pane}`).relative().h(TAB_HEIGHT).items_start()
+        .when(!shrink, el => el.flex_none()).when(shrink, el => el.min_w(TAB_MIN))
+        .when(Boolean(reveal), el => el.on_size_change(reveal))
         .when(on && !compact, el => flush && i === 0 ? el.pr(9) : el.px(9))
         // 창을 끄는 동안 탭의 왼쪽 반이면 앞, 오른쪽 반이면 뒤를 놓을 자리로 알리고 세로줄로 보입니다.
         .on_mouse_move((e, cx) => { if (paneDragging) this.overPane(o.pane, e.local_position.x >= e.bounds.width / 2, cx); })
@@ -476,16 +493,26 @@ export default class Tabs extends View {
     };
     // HERDR 한국어 판: 나눈 탭의 칸 구간 하나입니다. 그 칸의 그룹 탭과 + (그 칸에 새 탭)를 둡니다.
     // 왼쪽은 창 단추 · 사이드바 열기 단추 뒤에서, 오른쪽은 패널 · 창 단추 앞에서 자릅니다.
-    const segment = (u) => {
-      const start = Math.max(u.x, left + restore);
+    const segment = (u, n) => {
+      const start = Math.max(u.x, left + restore + (away.length ? this.awayWidth + AWAY_GAP : 0));
       const end = Math.min(u.x + u.w, (Number.isFinite(rowWidth) ? rowWidth : u.x + u.w) - this.rightWidth - right);
       if (end - start < 60) return null;
       const lead = u.members.some(o => o.focused);
       const last = u.members[u.members.length - 1].pane;
+      const scroll = this.segScrolls[n] ?? null;
+      // 보이는 창이 바뀌거나 탭 수가 바뀌면 그 탭을 스크롤 안으로 끌어옵니다(한 번만, 그 뒤 손으로 스크롤한 자리는 그대로).
+      const shownKey = `${u.current.pane}:${u.members.length}`, shownAt = Math.max(0, u.members.indexOf(u.current));
+      const reveal = (_size, cx) => {
+        if (!scroll || this.segShown.get(u.key) === shownKey) return;
+        this.segShown.set(u.key, shownKey);
+        scroll.scroll_to_item(shownAt);
+        cx.notify();
+      };
       return h_flex().id(`seg-${u.key}`).absolute().left(start).w(end - start).bottom(0).h(TAB_HEIGHT).items_end().overflow_hidden()
         // 탭이 없는 빈자리에 놓으면 그 칸의 마지막 탭 뒤입니다.
         .on_mouse_move((_e, cx) => { if (paneDragging) this.overPane(last, true, cx); })
-        .children(u.members.map((o, i) => groupItem(o, i, u.current, lead)))
+        .child(h_flex().id(`seg-tabs-${u.key}`).min_w(0).h_full().items_end().overflow_x_scroll().when(Boolean(scroll), el => el.track_scroll(scroll))
+          .children(u.members.map((o, i) => groupItem(o, i, u.current, lead, true, o === u.current ? reveal : null))))
         .child(div().h(TAB_HEIGHT).flex_none().flex().items_center().pl(2)
           .child(button(`seg-new-${u.key}`, svg("mods/workspace-chrome/plus.svg").size(14), "New tab", () => {
             if (!lead) run("pane.focus", { pane: u.current.pane });
@@ -558,16 +585,21 @@ export default class Tabs extends View {
         .when(hiddenRight.length > 0, el => el.child(fade("right"))))
       .when(hiddenRight.length > 0, el => el.child(more("right", hiddenRight)))
       // HERDR 한국어 판: 다른 OS 창으로 떼어 낸 탭입니다. 누르면 그 창을 앞으로 가져오고, ⤶ 나 오른쪽 클릭 메뉴로 메인 창에 되돌립니다.
-      .children(away.map(c => h_flex().id(`tab-away-${c.id}`).h(TAB_HEIGHT - 8).self_end().mb(4).ml(4).pl(8).pr(4).gap(6).rounded(7).flex_none().items_center()
-        .text_size(12).text_color(t.muted).border_1().border_color(t.border).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
-        .tooltip("In another window. Click to bring it forward.")
-        .on_mouse_down("left", stop).on_click(() => run("tab.select", { id: c.id }))
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
-        .child(div().flex_none().child("↗"))
-        .child(div().min_w(0).max_w(140).truncate().child(label(c, allPanes.find(p => p.tab === c.id && p.program?.agent) ?? allPanes.find(p => p.tab === c.id))))
-        .child(div().id(`tab-away-back-${c.id}`).flex_none().px(4).rounded(4).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground))
-          .tooltip("Move back to the main window").on_mouse_down("left", stop)
-          .on_click((_e, cx) => { cx.stop_propagation(); run("tab.attach", { id: c.id }); }).child("⤶"))))
+      .when(away.length > 0, el => el.child(h_flex().id("tab-away").self_end().mb(4).ml(4).gap(4).flex_none().items_center()
+        .on_size_change(({ width }, cx) => {
+          const w = width / settings().zoom;
+          if (Math.abs(w - this.awayWidth) > 0.5) { this.awayWidth = w; cx.notify(); }
+        })
+        .children(away.map(c => h_flex().id(`tab-away-${c.id}`).h(TAB_HEIGHT - 8).pl(8).pr(4).gap(6).rounded(7).flex_none().items_center()
+          .text_size(12).text_color(t.muted).border_1().border_color(t.border).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+          .tooltip("In another window. Click to bring it forward.")
+          .on_mouse_down("left", stop).on_click(() => run("tab.select", { id: c.id }))
+          .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+          .child(div().flex_none().child("↗"))
+          .child(div().min_w(0).max_w(140).truncate().child(label(c, allPanes.find(p => p.tab === c.id && p.program?.agent) ?? allPanes.find(p => p.tab === c.id))))
+          .child(div().id(`tab-away-back-${c.id}`).flex_none().px(4).rounded(4).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground))
+            .tooltip("Move back to the main window").on_mouse_down("left", stop)
+            .on_click((_e, cx) => { cx.stop_propagation(); run("tab.attach", { id: c.id }); }).child("⤶"))))))
       // HERDR 한국어 판: 나눈 탭 하나면 + 는 창 머리의 그룹 탭 줄 끝에 있습니다. 여기에는 그룹 탭을 그릴 때, 탭이 없거나(빈 스페이스) 여럿일 때 둡니다.
       .when(shown.length !== 1 || alone, el => el.child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))))
