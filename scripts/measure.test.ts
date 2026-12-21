@@ -35,7 +35,12 @@ function fs(files: Record<string, string>) {
   const written = new Map<string, string>();
   const api = new Function("appHome", "home", "listDir", "readLines", "readTextFile", "writeTextFile", "translate",
     `${strengths}\n${turnlog}\n${measure}; return { measureDelegations, matchLaunches, readCodexRollout, readClaudeSession, samePath };`)(
-    () => APP, () => HOME, listDir, readLines, async (p: string) => written.get(p) ?? null, async (p: string, t: string) => { written.set(p, t); }, (s: string) => s);
+    () => APP, () => HOME, listDir, readLines, async (p: string) => written.get(p) ?? null,
+    // 앱처럼 기존 내용(expected)이 지금 내용과 같을 때만 씁니다(null 은 새 파일).
+    async (p: string, t: string, expected?: string | null) => {
+      if ((written.get(p) ?? null) !== (expected ?? null)) throw new Error("The file changed outside Herdr");
+      written.set(p, t);
+    }, (s: string) => s);
   return { api, reads, written };
 }
 
@@ -113,6 +118,13 @@ test("measuring reads sub-agents and matched launches only, skips chat-tab sessi
   const before = reads.length;
   await api.measureDelegations(records, { now: NOW, force: true });
   expect(reads.length).toBe(before);
+  // 파일이 바뀌면 다시 읽고 캐시도 고쳐 써서, 그다음에는 다시 읽지 않습니다(캐시를 처음 만든 뒤에도 쓰기가 거부되지 않음).
+  files[`${HOME}/.codex/sessions/2026/12/21/rollout-exec.jsonl`] += "\n" + j({ timestamp: "2026-12-21T00:04:40.000Z", type: "event_msg", payload: { type: "agent_message" } });
+  await api.measureDelegations(records, { now: NOW, force: true });
+  const after = reads.length;
+  expect(after).toBeGreaterThan(before);
+  await api.measureDelegations(records, { now: NOW, force: true });
+  expect(reads.length).toBe(after);
 });
 
 test("paths are compared after expanding the home folder, and relative paths are unknown", () => {

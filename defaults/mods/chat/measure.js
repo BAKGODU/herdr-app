@@ -190,8 +190,12 @@ export function matchLaunches(records, sessions) {
 // 파일마다 첫 줄(head)과, 맡김으로 쓰는 세션만 통째로 읽은 값(full)을 크기와 같이 둡니다. 크기가 바뀌면 다시 읽습니다.
 export async function measureDelegations(records, { now = Date.now(), force = false } = {}) {
   if (!force && last && now - last.at < SCAN_EVERY) return last.list;
-  let cache = {};
-  try { cache = JSON.parse((await readTextFile(cacheFile())) ?? "{}")?.files ?? {}; } catch { cache = {}; }
+  // 앱의 writeTextFile 은 읽은 내용(prior)이 지금도 그대로일 때만 씁니다. 그래서 읽은 글을 두었다가 쓸 때 넘깁니다.
+  let cache = {}, prior = null;
+  try {
+    prior = (await readTextFile(cacheFile())) ?? null;
+    cache = JSON.parse(prior ?? "{}")?.files ?? {};
+  } catch { cache = {}; }
   const files = await sessionFiles(now);
   const next = {}, sessions = [];
   for (const f of files) {
@@ -208,7 +212,8 @@ export async function measureDelegations(records, { now = Date.now(), force = fa
   const list = [];
   for (const s of sessions.filter(x => x.role === "agent")) list.push(measuredOf(await full(s), s.kind, "agent", s.id));
   for (const s of matchLaunches(records, sessions)) list.push(measuredOf(await full(s), s.kind, s.role, s.id));
-  writeTextFile(cacheFile(), JSON.stringify({ v: 1, files: next })).catch(() => {});
+  // 그사이 다른 창이 먼저 고쳐 써서 거부되면 이번 값은 버리고, 다음 훑기에 다시 씁니다.
+  writeTextFile(cacheFile(), JSON.stringify({ v: 1, files: next }), prior).catch(() => {});
   last = { at: now, list: list.filter(Boolean) };
   return last.list;
 }
