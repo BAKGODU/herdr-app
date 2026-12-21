@@ -64,8 +64,8 @@ export function takeClosed(pane) {
   return info;
 }
 
-// HERDR 한국어 판: 대화 탭의 쓰던 글과 대기열입니다: 창 id → { text, queue: [{ text, files }], at }(최근 DRAFTS_KEEP 개).
-// 앱을 다시 켜거나 닫은 탭을 다시 열면(같은 창 id) 되살립니다. 붙여 넣은 그림은 크기가 커서 저장하지 않습니다.
+// HERDR 한국어 판: 대화 탭의 쓰던 글 · 붙인 것 · 대기열입니다: 창 id → { text, images, files, queue: [{ text, images, files }], at }(최근 DRAFTS_KEEP 개).
+// 앱을 다시 켜거나 닫은 탭을 다시 열면(같은 창 id) 되살립니다. 그림은 크기가 커서 경로만 두고 되살릴 때 다시 읽습니다.
 const DRAFTS = "chat.drafts";
 const DRAFTS_KEEP = 50;
 
@@ -77,7 +77,7 @@ export function loadDraft(pane) {
 export function saveDraft(pane, draft) {
   if (!pane) return;
   const all = Object.entries(shared(DRAFTS) ?? {}).filter(([key]) => key !== pane);
-  const empty = !draft || (!draft.text && !(draft.queue ?? []).length);
+  const empty = !draft || (!draft.text && !(draft.queue ?? []).length && !(draft.images ?? []).length && !(draft.files ?? []).length);
   if (!empty) all.push([pane, { ...draft, at: Date.now() }]);
   all.sort((a, b) => (a[1]?.at ?? 0) - (b[1]?.at ?? 0));
   setShared(DRAFTS, Object.fromEntries(all.slice(-DRAFTS_KEEP)));

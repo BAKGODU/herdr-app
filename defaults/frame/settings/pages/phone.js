@@ -86,7 +86,13 @@ export const phonePage = {
     const devices = s.devices ?? [];
     const paired = this.group(t, "Paired devices", devices.length
       ? devices.map((d, i) => this.row(t, d.name, d.push ? `Paired ${when(d.paired)} · Last seen ${when(d.seen)} · Notifications on` : `Paired ${when(d.paired)} · Last seen ${when(d.seen)}`,
-        this.button(t, `st-phone-forget-${i}`, "Remove", (_e, cx) => { this.phoneState = phoneForget(d.key); cx.notify(); }, "danger")))
+        // HERDR 한국어 판: 지우면 그 기기에서 다시 짝을 맺어야 하므로 한 번 더 눌러야 지웁니다.
+        this.button(t, `st-phone-forget-${i}`, this.confirmForget === d.key ? "Click again to remove" : "Remove", (_e, cx) => {
+          if (this.confirmForget !== d.key) { this.confirmForget = d.key; cx.notify(); return; }
+          this.confirmForget = null;
+          this.phoneState = phoneForget(d.key);
+          cx.notify();
+        }, "danger")))
       : [this.row(t, "No devices yet", "Paired devices open without a code from then on.", null)]);
     const help = this.group(t, "If the device can't connect", [
       this.row(t, "Same network", "The device and this computer must be on the same Wi-Fi, this computer on the device's hotspot, or both on the same Tailscale network. Guest and some office Wi-Fi keep devices apart.", null),

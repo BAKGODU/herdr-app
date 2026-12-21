@@ -152,7 +152,12 @@ export default class Automations extends View {
         .child(this.button(t, `auto-toggle-${a.id}`, a.enabled ? "Pause" : "Turn on", () => this.save(this.list().map((x) => (x.id === a.id ? { ...x, enabled: !x.enabled } : x)))))
         .child(this.button(t, `auto-run-${a.id}`, "Run now", () => this.runNow(a)))
         .child(this.button(t, `auto-edit-${a.id}`, "Edit", () => this.edit(a)))
-        .child(this.button(t, `auto-delete-${a.id}`, "Delete", () => this.save(this.list().filter((x) => x.id !== a.id)))))
+        // HERDR 한국어 판: 일정 · 프롬프트를 다시 써야 하므로 한 번 더 눌러야 지웁니다.
+        .child(this.button(t, `auto-delete-${a.id}`, this.confirmDelete === a.id ? "Click again to delete" : "Delete", () => {
+          if (this.confirmDelete !== a.id) { this.confirmDelete = a.id; return; }
+          this.confirmDelete = null;
+          this.save(this.list().filter((x) => x.id !== a.id));
+        })))
       .child(div().text_size(12).text_color(t.muted).child(`${scheduleLabel(a.schedule)} · ${a.agent === "codex" ? "Codex" : "Claude"} · \u2060${a.folder}`))
       .child(div().text_size(11.5).text_color(t.dim).child(a.enabled ? `Next: ${when(state[a.id]?.next)} · Last: ${when(state[a.id]?.last)}` : "Paused"))
       .child(div().text_size(11.5).text_color(t.dim).truncate().child(`\u2060${a.prompt}`));

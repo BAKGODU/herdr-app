@@ -1230,7 +1230,9 @@ export default class Chat extends View {
           .when(this.busy, el => el.child(act(`queue-steer-${q.id}`, "Steer now", cx => { drop(q.id); this.submit(cx, q, true); })))
           .child(act(`queue-edit-${q.id}`, "Edit", () => {
             drop(q.id);
-            this.input.set_value(q.text);
+            // HERDR 한국어 판: 입력 칸에 쓰던 글이 있으면 덮지 않고 그 뒤에 붙입니다.
+            const typed = this.input.value().trim();
+            this.input.set_value(typed ? `${typed}\n\n${q.text}` : q.text);
             this.images = [...this.images, ...(q.images ?? [])];
             this.files = [...this.files, ...(q.files ?? [])];
             this.input.focus();
@@ -1611,22 +1613,40 @@ export default class Chat extends View {
     setShared(SUBAGENTS, all);
   }
 
-  // HERDR 한국어 판: 앱을 끄기 전에 쓰던 글과 대기열을 되살립니다. 되살린 대기열은 저절로 보내지 않고 이어 보내기를 기다립니다.
+  // HERDR 한국어 판: 앱을 끄기 전에 쓰던 글 · 붙인 그림과 파일 · 대기열을 되살립니다. 되살린 대기열은 저절로 보내지 않고 이어 보내기를 기다립니다.
   restoreDraft() {
     const d = loadDraft(this.pane);
     if (!d) return;
     if (d.text) this.input.set_value(String(d.text));
+    // 그림은 경로만 두었다가 다시 읽습니다(droppedFiles). 지워져 읽지 못한 그림은 수를 알립니다.
+    let lost = 0;
+    const images = (paths) => {
+      const want = Array.isArray(paths) ? paths.filter(p => typeof p === "string") : [];
+      if (!want.length) return [];
+      let got = [];
+      try { got = droppedFiles(want).images; } catch { got = []; }
+      lost += want.length - got.length;
+      return got;
+    };
+    const files = (list) => Array.isArray(list) ? list.filter(f => f && typeof f.path === "string") : [];
+    this.images = images(d.images);
+    this.files = files(d.files);
     const queue = Array.isArray(d.queue) ? d.queue : [];
-    this.queue = queue.filter(q => q && (q.text || (q.files ?? []).length))
-      .map(q => ({ id: ++this.queueSeq, text: String(q.text ?? ""), images: [], files: Array.isArray(q.files) ? q.files : [] }));
+    this.queue = queue.filter(q => q && (q.text || (q.files ?? []).length || (q.images ?? []).length))
+      .map(q => ({ id: ++this.queueSeq, text: String(q.text ?? ""), images: images(q.images), files: files(q.files) }));
     if (this.queue.length) this.queuePaused = true;
-    this.draftSaved = JSON.stringify({ text: d.text ?? "", queue });
+    if (lost > 0) this.notice(`${lost} attached images could not be restored. Attach them again.`);
+    this.draftSaved = null;
   }
 
   // HERDR 한국어 판: 쓰던 글과 대기열이 바뀌었으면 저장합니다(입력이 바뀔 때와 그릴 때 부름).
   persistDraft() {
     if (!this.pane || checking()) return;
-    const draft = { text: this.input.value() ?? "", queue: this.queue.map(q => ({ text: q.text ?? "", files: q.files ?? [] })) };
+    // HERDR 한국어 판: 입력 칸에 붙인 그림 · 파일과 대기열의 그림도 남깁니다(그림은 경로만).
+    const draft = {
+      text: this.input.value() ?? "", images: this.images.map(i => i.path), files: this.files,
+      queue: this.queue.map(q => ({ text: q.text ?? "", files: q.files ?? [], images: (q.images ?? []).map(i => i.path) })),
+    };
     const key = JSON.stringify(draft);
     if (key === this.draftSaved) return;
     this.draftSaved = key;

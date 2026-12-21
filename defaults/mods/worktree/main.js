@@ -309,8 +309,11 @@ export default class Worktree extends View {
     // HERDR 한국어 판: .worktreeinclude 의 파일을 복사합니다. 실패해도 worktree 는 그대로 쓰고 알림만 남깁니다.
     if (this.include?.length) {
       const files = this.include.slice(0, INCLUDE_MAX);
-      const copied = await exec("sh", ["-c", 'src="$1"; dst="$2"; shift 2; cd "$src" && tar -cf - -- "$@" | tar -xf - -C "$dst"', "sh", this.repo.top, path, ...files], { on: this.on }).catch((e) => ({ code: 1, stderr: String(e) }));
+      // 새 checkout 에 이미 있는 경로(새 브랜치가 가진 파일)는 덮지 않고 건너뛰고, 건너뛴 수를 표준 출력으로 알립니다.
+      const copied = await exec("sh", ["-c", 'src="$1"; dst="$2"; shift 2; cd "$src" || exit 1; n=0; for f in "$@"; do shift; if [ -e "$dst/$f" ]; then n=$((n+1)); else set -- "$@" "$f"; fi; done; if [ $# -gt 0 ]; then tar -cf - -- "$@" | tar -xf - -C "$dst" || exit 1; fi; echo "$n"', "sh", this.repo.top, path, ...files], { on: this.on }).catch((e) => ({ code: 1, stderr: String(e) }));
       if (copied.code !== 0) notify({ title: "Could not copy the .worktreeinclude files", body: (copied.stderr ?? "").trim().slice(0, 300), level: "warning" });
+      const skipped = Number(String(copied.stdout ?? "").trim().split(/\s+/).pop()) || 0;
+      if (copied.code === 0 && skipped > 0) notify({ title: `Kept ${skipped} files the new branch already has`, body: ".worktreeinclude files with the same path were not copied over them.", level: "info" });
     }
     // HERDR 한국어 판: 설정 스크립트는 체크했고, 새 checkout 의 내용이 체크한 내용과 같을 때만 첫 터미널에서 돌립니다.
     let argv = p.argv;

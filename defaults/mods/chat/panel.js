@@ -760,7 +760,7 @@ export class SessionPanel {
       .hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(div().flex_1().min_w(0).truncate().child(label))
       .when(Boolean(extra), el => el.child(extra));
     return v_flex().id(`acct-menu-${kind}`).w(240).p(4).rounded(8).border_1().border_color(t.border).bg(t.popover).text_color(t.foreground)
-      .on_mouse_down_out((_e, cx) => { if (this.menu === `acct:${kind}`) { this.menu = null; cx.notify(); } })
+      .on_mouse_down_out((_e, cx) => { if (this.menu === `acct:${kind}`) { this.menu = null; this.confirmAccount = null; cx.notify(); } })
       .children(ids.map((id, i) => item(`acct-${kind}-${id ?? "default"}`, h_flex().gap(6).child(div().w(10).flex_none().child(raw((id ?? null) === now ? "✓" : ""))).child(div().min_w(0).truncate().child(name(id, i))), cx => {
         this.menu = null;
         cx.spawn(async cx => {
@@ -769,12 +769,20 @@ export class SessionPanel {
           cx.notify();
         });
         cx.notify();
-      }, id ? h_flex().id(`acct-x-${kind}-${id}`).px(4).rounded(4).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground))
-        .tooltip("Remove account").on_click((_e, cx) => {
+      }, id ? h_flex().id(`acct-x-${kind}-${id}`).px(4).rounded(4).text_color(this.confirmAccount === `${kind}:${id}` ? t.ansi1 : t.dim)
+        .hover(s => s.bg(t.selected).text_color(t.foreground))
+        .tooltip(this.confirmAccount === `${kind}:${id}` ? "Click again to remove this account and its login" : "Remove account").on_click((_e, cx) => {
           cx.stop_propagation();
+          // HERDR 한국어 판: 로그인 정보까지 지우므로 대화 지우기처럼 한 번 더 눌러야 지웁니다. 실패하면 이유를 로그인 안내 줄에 보입니다.
+          if (this.confirmAccount !== `${kind}:${id}`) { this.confirmAccount = `${kind}:${id}`; cx.notify(); return; }
+          this.confirmAccount = null;
           this.menu = null;
-          cx.spawn(async cx => { await removeAccount(kind, id).catch(() => {}); this.accountsLater(cx, true); cx.notify(); });
-        }).child("✕") : null)))
+          cx.spawn(async cx => {
+            try { await removeAccount(kind, id); } catch (e) { this.login[kind] = { error: String(e?.message ?? e) }; }
+            this.accountsLater(cx, true);
+            cx.notify();
+          });
+        }).child(this.confirmAccount === `${kind}:${id}` ? "Remove?" : "✕") : null)))
       .child(div().h(1).my(3).bg(t.border))
       .child(item(`acct-add-${kind}`, "Add account…", cx => {
         this.menu = null;

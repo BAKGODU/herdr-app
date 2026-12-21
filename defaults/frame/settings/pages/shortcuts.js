@@ -198,7 +198,12 @@ export const shortcutsPage = {
     return v_flex().w_full().gap(16)
       .child(h_flex().gap(10).items_center()
         .child(Input.new(this.shortcutFilter).flex_1().h(30).px(10).rounded(6).border_1().border_color(t.subtleBorder).bg(t.card).text_size(12.5).text_color(t.foreground))
-        .child(this.button(t, "st-keys-reset-all", "Reset all", (_e, cx) => this.resetAllShortcuts(cx))))
+        // HERDR 한국어 판: 바꾼 단축키를 모두 지우므로 한 번 더 눌러야 초기화합니다.
+        .child(this.button(t, "st-keys-reset-all", this.confirmResetAll ? "Click again to reset all" : "Reset all", (_e, cx) => {
+          if (!this.confirmResetAll) { this.confirmResetAll = true; cx.notify(); return; }
+          this.confirmResetAll = false;
+          this.resetAllShortcuts(cx);
+        })))
       .when(Boolean(this.shortcutError), (el) => el.child(this.notice(t, this.shortcutError)))
       .when(Boolean(r), (el) => el.child(div().text_size(12).text_color(t.muted).child("Press the new shortcut. Esc cancels.")))
       .children(sections.map((name) => this.group(t, name === "global" ? "Everywhere" : `\u2060${name}`,

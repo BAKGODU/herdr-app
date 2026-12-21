@@ -401,6 +401,9 @@ export default class Changes extends View {
     if (!n) return;
     const note = n.state.value().trim();
     const rest = this.notes().filter(x => x.id !== n.id);
+    // HERDR 한국어 판: 내용을 비워 지운 메모도 되돌릴 수 있게 둡니다.
+    const old = this.notes().find(x => x.id === n.id);
+    if (!note && old) this.undoNote = old;
     this.setNotes(note ? [...rest, { id: n.id ?? `${Date.now()}-${Math.random().toString(16).slice(2, 6)}`, path: n.path, number: n.number, kind: n.kind, text: n.text, note, sent: false }] : rest);
     this.noting = null;
     cx.notify();
@@ -455,7 +458,16 @@ export default class Changes extends View {
             .on_click((_e, cx) => { if (this.open !== x.path) this.pick(x.path, cx); }).child(`${x.path}:${x.number}`))
           .child(div().flex_1().min_w(0).text_size(12).child(x.note))
           .when(Boolean(x.sent), el => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child("Sent")))
-          .child(btn(`note-done-${x.id}`, "Resolve", cx => { this.setNotes(this.notes().filter(y => y.id !== x.id)); cx.notify(); })))))));
+          .child(btn(`note-done-${x.id}`, "Resolve", cx => { this.undoNote = x; this.setNotes(this.notes().filter(y => y.id !== x.id)); cx.notify(); })))))))
+      // HERDR 한국어 판: 해결하거나 비워 지운 마지막 메모를 되돌립니다. 목록이 비어도 보이게 목록 묶음 밖에 둡니다.
+      .when(Boolean(this.undoNote), el => el.child(h_flex().px(10).py(4).gap(8).items_center().text_size(11.5).text_color(t.dim)
+        .child(div().flex_1().min_w(0).truncate().child(`${this.undoNote.path}:${this.undoNote.number} · ${this.undoNote.note}`))
+        .child(btn("note-undo", "Undo", cx => {
+          const back = this.undoNote;
+          this.undoNote = null;
+          if (back && !this.notes().some(y => y.id === back.id)) this.setNotes([...this.notes(), back]);
+          cx.notify();
+        }))));
   }
 
   diffRow(row, t, size, marked) {
