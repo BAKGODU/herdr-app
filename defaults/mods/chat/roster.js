@@ -8,7 +8,8 @@
 import { coreConfigDir, knownAgents, listDir, machines, readTextFile, removeFile, shared, setShared, translate, writeTextFile, window } from "herdr";
 import { claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
 import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES, STRENGTHS_FILE, overrideTables } from "./strengths.js";
-import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_DELEGATIONS, EXPLORE_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, rebuildTiers, resolveModel, summarize, tierOf } from "./turnlog.js";
+import { measureDelegations } from "./measure.js";
+import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_DELEGATIONS, EXPLORE_EVERY, PAIR_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, rebuildTiers, resolveModel, summarize, tierOf } from "./turnlog.js";
 
 const KEY = "chat.roster";
 // HERDR 한국어 판: 축 · 등급마다 자동으로 고른 모델(turnlog.js 의 rank, 왼쪽 메뉴 모델 탭 · 설정 › 모델이 읽음)과,
@@ -53,8 +54,9 @@ const L = (s, ...a) => { let i = 0; return translate(s).replace(/\{\}/g, () => S
 // 역할 템플릿의 명령입니다: 프로그램 · 모델 옵션 · 추론 수준 옵션 · 검토(읽기 전용) 옵션 · 작업 옵션.
 // Codex 는 --no-daemon 이 있어야 명령이 hc 안에서 돕니다(hc --skill). Gemini 의 승인 방식 값은 실제 CLI 로 확인하지 못했습니다.
 const COMMANDS = {
-  claude: { bin: "claude", model: "--model", effort: "--effort <level>", review: "--permission-mode plan", work: "--permission-mode acceptEdits" },
-  codex: { bin: "codex --no-daemon", model: "-m", effort: "-c model_reasoning_effort=<level>", review: "-s read-only -a never", work: "-s workspace-write -a never" },
+  // HERDR 한국어 판: once 는 한 번 돌고 답을 내고 끝나는 읽기 전용 실행입니다(터미널을 띄우지 않음, 찾기 · 요약 · 짧은 검토).
+  claude: { bin: "claude", model: "--model", effort: "--effort <level>", review: "--permission-mode plan", work: "--permission-mode acceptEdits", once: "claude -p --permission-mode plan --model" },
+  codex: { bin: "codex --no-daemon", model: "-m", effort: "-c model_reasoning_effort=<level>", review: "-s read-only -a never", work: "-s workspace-write -a never", once: "codex exec -c approval_policy=never -s read-only -o <answer file> -m" },
   gemini: { bin: "gemini", model: "-m", review: "--approval-mode plan", work: "--approval-mode auto_edit" },
 };
 const REVIEW = [
@@ -208,8 +210,10 @@ export async function refreshRanking() {
       // Gemini 는 대화 탭에서 세션을 열었거나(받은 모델 목록) 받아들이거나 고쳐 쓴 맡긴 결과가 있으면 로그인 · 실행을 확인한 것으로 봅니다.
       const geminiRan = delegations.some(d => d.kind === "gemini" && d.outcome > 0);
       const cands = candidatesOf(agents, shared(GEMINI_MODELS)?.models, geminiRan);
+      // HERDR 한국어 판: 맡겨서 돈 일의 걸린 시간 · 금액을 세션 기록에서 잽니다(measure.js, 10분에 한 번 훑음).
+      const measured = await measureDelegations(records).catch(() => []);
       const auto = {
-        ...rank(cands, summarize(records, delegations, Date.now(), resets, ack), manual, Date.now(), resets),
+        ...rank(cands, summarize(records, delegations, Date.now(), resets, ack, measured), manual, Date.now(), resets),
         unknown: unknownModels(agents, shared(GEMINI_MODELS)?.models, geminiRan),
         changes: recentChanges(shared(MODEL_CHANGES), cands, Date.now()),
       };
@@ -336,6 +340,15 @@ const stateText = t => {
   return { pinned: () => L("Set by user"), only: () => L("Only candidate"), explore: () => L("Exploring"), refill: () => L("Filling records (candidates with under 5 results in the last 90 days first)"), check: () => L("Next to check below 2nd place") }[t.state]?.();
 };
 
+// 걸린 시간을 짧게 씁니다(45초 · 3분 · 1시간 5분).
+const duration = ms => {
+  if (typeof ms !== "number") return "?";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return L("{}s", s);
+  const m = Math.round(s / 60);
+  return m < 60 ? L("{}m", m) : L("{}h {}m", Math.floor(m / 60), m % 60);
+};
+
 // 순위 한 모델의 근거입니다(맡긴 결과 · 턴 · 환산 금액 · 공개 수치).
 function basis(m) {
   const pc = x => `${Math.round((x ?? 0) * 100)}%`;
@@ -344,6 +357,9 @@ function basis(m) {
   if (m.axisDelegations != null && m.axisDelegations !== m.delegations) parts.push(L("{} of them on this axis", m.axisDelegations));
   if (m.judged) parts.push(L("{} turns · {} normal", m.judged, pc(m.reliable)));
   if (m.cost != null) parts.push(L("${} per turn", m.cost.toFixed(3)));
+  // HERDR 한국어 판: 맡긴 일 한 건의 걸린 시간 · 환산 금액(세션 기록에서 잰 중앙값)과 짝 비교 승패입니다.
+  if (m.measured) parts.push(L("{} delegations measured · median {} · ${} each", m.measured, duration(m.dms), m.dcost == null ? "?" : m.dcost.toFixed(3)));
+  if (m.pairN) parts.push(L("pair comparisons {} · won {}", m.pairN, Number.isInteger(m.pairWins) ? m.pairWins : m.pairWins.toFixed(1)));
   if (m.values?.length) {
     const shown = m.values.map(([k, v]) => `${k} ${v}`).join(" · ");
     parts.push(m.benchOther ? L("public {} ({} figures)", shown, m.benchOther) : L("public {}", shown));
@@ -365,6 +381,8 @@ export function rankingText(auto) {
     L("- Exploring: until each model in a tier has {} delegated results on any axis, the model with the fewest in that tier is next.", EXPLORE_DELEGATIONS),
     L("- Chosen by records: if every model in the cell has {} or more results on that axis, use that axis's records, otherwise all of the tier's records; the model with the higher accepted rate (lowered when samples are few) is next.", MIN_DELEGATIONS),
     L("- One in every {} goes below 2nd place (next to check below 2nd place; in turn when there are three or more candidates).", EXPLORE_EVERY),
+    L("- When accepted rates are close, pair comparison wins come next, then the measured cost of a delegation (differences within 25% count as equal), the public figures and the measured time."),
+    L("- Pair comparison: once in every {} delegated results in a tier, give the same review or diagnosis job to both of its models and compare.", PAIR_EVERY),
     L("- Axis: Agent coding if it edits and also runs, Code writing if it only edits, Image understanding if it handles pictures without editing, Reasoning otherwise."),
     L("- Tier: Top tier (diagnosing a stuck cause · hard design calls), Standard tier (non-overlapping edits · diff review of risky changes), Light tier (fixed repetitive edits · tidying many files · reading screenshots), Mini tier (searching · short summaries · listing)."),
   ];
@@ -372,6 +390,11 @@ export function rankingText(auto) {
   if (auto.explore?.total) lines.push(L("Exploration: {}% ({}/{} delegated results), tiers done exploring {}/{}.", Math.round(auto.explore.got / auto.explore.need * 100), auto.explore.got, auto.explore.need, auto.explore.settled, auto.explore.total));
   const exploring = (auto.tiers ?? []).filter(t => t.exploring).map(t => tierName(t.id));
   if (exploring.length) lines.push(L("When a piece fits a tier that is still exploring ({}), give it to that tier's \"next\" model even if it is small, to build records. If the user is in a hurry or says not to delegate, follow that.", exploring.join(" · ")));
+  for (const t of (auto.tiers ?? []).filter(x => x.pair)) {
+    const names = (t.order ?? []).map(r => who(r)).join(" · ");
+    lines.push(L("{} is due for a pair comparison: give its next review or diagnosis job to both {} with the same task, start the Agent description with [pair], and log both lines with the same `pair <name>` cell.", tierName(t.id), names));
+  }
+  if (auto.axisBad?.length) lines.push(L("Delegation log lines {} have an axis that is not one of the four. Fix the axis to Agent coding · Code writing · Image understanding · Reasoning.", auto.axisBad.slice(-10).join(", ")));
   if (auto.unparsed) lines.push(L("The delegation log has {} lines that could not be read. Write them in the format ({}).", auto.unparsed, L("date | company/model/effort | axis | task | result | reason")));
   if (auto.inherited) lines.push(L("{} sub-agents were started without a model and inherited the chat's model (last 90 days). Always give a sub-agent a model that fits its tier.", auto.inherited));
   if (auto.unlogged) lines.push(L("The turn records show {} delegations (hc run · Agent tool), but {} delegated results are not logged. Always log one line when you receive a result, and log delegations that ended unused as unused.", auto.delegatedTurns, auto.unlogged));
@@ -418,7 +441,8 @@ async function writeRankingFile(auto) {
 }
 
 // HERDR 한국어 판: Agent 훅이 읽는 등급별 다음 모델입니다(NEXT_FILE).
-// tiers: 등급마다 { ko, exploring, next: { kind, launch, name, review, work } }, review · work 는 그 모델을 hc 로 띄우는 명령입니다.
+// tiers: 등급마다 { ko, exploring, pair, next: { kind, launch, name, review, work, exec } }, review · work 는 그 모델을 hc 로 띄우는 명령이고,
+// exec 는 한 번 돌고 끝나는 읽기 전용 실행 명령(뒤에 할 일을 붙임)입니다. pair 는 그 등급이 짝 비교 차례인지입니다.
 // limited: 사용량 한도(100%)에 닿은 회사, pinned: 사용자가 설정 › 모델에서 먼저 쓰게 한 회사입니다.
 export function nextModels(auto, agents, manual, now) {
   const tiers = {};
@@ -426,12 +450,27 @@ export function nextModels(auto, agents, manual, now) {
     const row = (t.order ?? []).find(r => r.id === t.next) ?? null;
     const c = row && COMMANDS[row.kind];
     const cmd = role => (c ? [c.bin, c.model, row.launch, c[role]].filter(Boolean).join(" ") : null);
-    tiers[t.id] = { ko: TIER_KO[t.id], exploring: Boolean(t.exploring),
-      next: row ? { kind: row.kind, launch: row.launch, name: row.name, review: cmd("review"), work: cmd("work") } : null };
+    tiers[t.id] = { ko: TIER_KO[t.id], exploring: Boolean(t.exploring), pair: Boolean(t.pair),
+      next: row ? { kind: row.kind, launch: row.launch, name: row.name, review: cmd("review"), work: cmd("work"), exec: c?.once ? `${c.once} ${row.launch}` : null } : null };
   }
   const limited = (agents ?? []).filter(a => (a.usage ?? []).some(u => (u.percent ?? 0) >= 100)).map(a => a.kind);
   return { at: now, limited, pinned: [...new Set(Object.values(manual ?? {}).filter(Boolean))], tiers };
 }
+
+// HERDR 한국어 판: 훅이 없는 대화 탭(Codex)에서 하위 에이전트를 띄웠을 때 알릴 글입니다. Claude 는 PreToolUse 훅이 띄우기 전에 되돌립니다(chat_host.rs).
+// 고른 모델의 등급이 탐색 중이고 그 등급의 다음이 다른 회사면(짝 비교 차례 · 한도 · 사용자가 이 회사를 먼저 쓰게 함은 빼고) 다음 모델에 맡기라고 알립니다.
+export function redirectNote(kind, model) {
+  const auto = shared(PRIORITY_AUTO), agents = shared(KEY)?.agents ?? [];
+  if (!auto || !model) return null;
+  const next = nextModels(auto, agents, shared(PRIORITY_MANUAL) ?? {}, Date.now());
+  const id = resolveModel(kind, model, aliasesOf(agents)) ?? cleanModel(model);
+  const tier = tierOf(kind, id), t = tier && next.tiers[tier];
+  if (!t?.exploring || t.pair || !t.next || t.next.kind === kind || next.limited.includes(t.next.kind) || next.pinned.includes(kind)) return null;
+  return L("Herdr: The {} is still exploring, so its next model is {} (model ranking file model-ranking.md). Give this kind of job to that model so the records fill evenly: read-only `{}`, to make changes `{}`, one-shot `{}`. Log the result you get in delegations.log as one line.",
+    tierName(tier), t.next.name, t.next.review ?? "-", t.next.work ?? "-", t.next.exec ?? "-");
+}
+export const inheritedNote = () => L("Herdr: The sub-agent that just ran was started without a model, so it ran on this chat's model. Give spawn_agent a model that fits the job's tier (next model per tier in model-ranking.md).");
+export const unloggedNote = (received, logged) => L("Herdr: {} delegations in this chat returned results, but delegations.log has {} lines for them. Write one line per result you got (date | company/model/effort | axis | task | accepted · revised · rejected · unused | one-line reason). A delegation that ended without being used (stopped · restarted) gets the result unused. If you already wrote them, you can end as is.", received, logged);
 
 async function writeNextFile(next) {
   const path = homePath(NEXT_FILE);
@@ -524,6 +563,8 @@ export function hcGuide(me) {
         // HERDR 한국어 판: 윈도우의 herdr-core 는 역할 템플릿을 띄우지 못해("cannot start \"sh\""), 명령을 바로 띄우게 안내합니다.
         if (windows) lines.push("  - " + L("On Windows, hc can't start role templates, so start the command itself: review `{}`, work `{}`. To choose a model: review `{}`, work `{}`", `${c.bin} ${c.review}`, `${c.bin} ${c.work}`, start(c.review), start(c.work)));
         else lines.push("  - " + L("Role templates: `{}-review` (read-only) · `{}-work` (work). They start with that CLI's default model. To choose a model, start it yourself: review `{}`, work `{}`", a.kind, a.kind, start(c.review), start(c.work)));
+        // HERDR 한국어 판: 찾기 · 요약 · 짧은 검토처럼 한 번 답하고 끝나는 읽기 전용 일은 터미널 없이 돌립니다.
+        if (c.once) lines.push("  - " + L("One-shot (read-only, answers once and ends, no terminal): `{}`. Use it for searching · summaries · short reviews; run it in the background when it may take long.", `${c.once} ${L("<model>")} "${L("<task>")}"`));
       }
     }
     lines.push(L("- When you start one yourself, put its role (read-only or not, the scope it may edit, results in the final answer) before the task."));
@@ -566,6 +607,8 @@ export function hcGuide(me) {
     "  " + L("- Write the company as claude · codex · gemini. Example: `{}`", L("2026-12-18 | codex/gpt-6.2-sol/medium | Reasoning | diff review | accepted | the problems found were right")),
     "  " + L("- Write the model as the actual id shown in the result (like claude-sonnet-5-5); if you do not know it, write the value you used to start it. The date is YYYY-MM-DD."),
     "  " + L("- The ranking reads only the date · model · axis · result. Do not write secrets · personal information · customer names in the task · reason."),
+    "  " + L("- For a review or diagnosis, add a cell `{}` after the reason: of the problems it pointed out, how many were right out of all. Unless rejected, this ratio is used as the score.", L("findings <right>/<total>")),
+    "  " + L("- For a pair comparison (the ranking file says a tier is due), give the same task to both models of that tier, and add the same `{}` cell to both lines.", L("pair <name>")),
   );
   lines.push(...evidence({ ...roster, agents }));
   return lines.join("\n");

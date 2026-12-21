@@ -12,9 +12,9 @@ import { fence, tail, raw, diffLines, tint, codeBlocks, plainText, FULL_OUTPUT_L
 import { saved, remember, alive, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft, rememberPrefs, sessionPrefs } from "./relay.js";
 import { SessionPanel } from "./panel.js";
 import { recordTurn, statsView } from "./stats.js";
-import { END, appendRecord, axisOf, cleanModel, signalsOf } from "./turnlog.js";
+import { END, appendRecord, axisOf, cleanModel, delegationTally, launchesIn, signalsOf } from "./turnlog.js";
 import { chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv, claudeDir, claudeAccount, codexAccount, claudeLogin, codexLogin } from "./sessions.js";
-import { refreshRoster, refreshRanking, rankingStale, coreReady, TURNLOG_OFF, TURNLOG_ERROR } from "./roster.js";
+import { refreshRoster, refreshRanking, rankingStale, coreReady, unloggedNote, TURNLOG_OFF, TURNLOG_ERROR } from "./roster.js";
 import { capture, changedSince, restore } from "./checkpoints.js";
 import { autoSwitch, nextAccount, activate } from "./accounts.js";
 
@@ -139,6 +139,13 @@ export default class Chat extends View {
         const pending = this.deferredUsers?.length && Date.now() - (this.deferredAt ?? 0) < 5000;
         if (this.queue.length && !this.busy && !this.queuePaused && this.started && !this.waiting() && !pending && !this.loginNeeded) {
           this.submit(cx, this.queue.shift());
+          continue;
+        }
+        // HERDR 한국어 판: 훅이 없는 대화 탭(Codex · Gemini)이 결과를 받은 맡김을 적지 않고 턴을 끝냈으면 한 번 적으라고 보냅니다(Claude 의 턴 끝 훅과 같음).
+        if (this.unloggedText && !this.busy && this.started && !this.waiting() && !this.loginNeeded) {
+          const text = this.unloggedText;
+          this.unloggedText = null;
+          this.submit(cx, text);
           continue;
         }
         // 한도가 풀릴 시각이 지났고 일하는 중이 아니면 멈춘 곳에서 이어 하라고 보냅니다.
@@ -606,6 +613,19 @@ export default class Chat extends View {
       items = this.entries.slice(i + 1);
     }
     const signals = signalsOf(users, items);
+    // HERDR 한국어 판: 훅이 없는 대화 탭은 결과를 받은 맡김보다 적은 줄이 적으면, 그 수가 늘었을 때 한 번만 알립니다(멈춘 턴은 빼고).
+    // 이 창에서 처음 남기는 턴 앞의 항목(다시 연 지난 대화)은 기준으로 빼, 이 창에서 생긴 맡김만 셉니다(Claude 훅의 since 와 같음).
+    if (this.chat.kind !== "claude" && stats.end !== "stopped") {
+      const all = delegationTally(this.entries);
+      this.tallyBase ??= delegationTally(this.entries.filter(e => !(items ?? []).includes(e)));
+      const received = all.received - this.tallyBase.received, logged = all.logged - this.tallyBase.logged;
+      if (received > logged && received > (this.unloggedAt ?? 0)) {
+        this.unloggedAt = received;
+        this.unloggedText = unloggedNote(received, logged);
+      }
+    }
+    // HERDR 한국어 판: 이 턴에 띄운 맡김(hc run · codex exec · claude -p)입니다. 재어 둔 사용량(measure.js)과 시각 · 폴더로 잇습니다.
+    const launches = launchesIn(items);
     const n = v => (typeof v === "number" ? v : null);
     const id = turn?.id ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     for (const u of users) u.turnId ??= id;
@@ -625,6 +645,7 @@ export default class Chat extends View {
         cacheWrite1h: n(stats.cacheWrite1h), output: n(stats.output), reasoning: n(stats.reasoning),
       },
       ms: n(stats.ms), wait: this.turnWait(turn), end: END.includes(stats.end) ? stats.end : "ok", axis: axisOf(signals), signals,
+      ...(launches.length ? { launches } : {}),
     }).then(() => {
       if (shared(TURNLOG_ERROR)) setShared(TURNLOG_ERROR, null);
       refreshRanking().catch(() => {});

@@ -55,6 +55,14 @@ export const EXPLORE_DELEGATIONS = 10;
 export const MIN_TURNS = 10;
 // 탐색을 마친 칸에서 이만큼 맡길 때마다 한 번은 2위 아래에 차례로 맡깁니다.
 export const EXPLORE_EVERY = 10;
+// HERDR 한국어 판: 등급에서 이만큼 맡길 때마다 한 번은 같은 일을 두 모델에 같이 맡겨 견줍니다(짝 비교, 검토 · 진단처럼 지적을 세는 일).
+export const PAIR_EVERY = 10;
+// 짝 비교 승률은 칸의 후보가 모두 이만큼 짝을 가질 때만 봅니다.
+export const MIN_PAIRS = 3;
+// 맡긴 일의 금액 · 시간은 칸의 후보가 모두 이만큼 재어 둔 값을 가질 때만 봅니다.
+export const MIN_MEASURED = 3;
+// 금액 · 시간은 이 비율 안의 차이를 같게 봅니다(맡긴 일마다 크기가 달라 작은 차이는 우연).
+const NEAR = 1.25;
 // 공개 수치가 이만큼 지나면 다시 확인하라고 알립니다(일).
 export const STALE_DAYS = 60;
 // 판정은 최근 이만큼의 기록만 씁니다(일).
@@ -136,26 +144,62 @@ function splitCommands(text) {
   return [...parts, cur];
 }
 
-// 셸 명령이 실제로 다른 에이전트를 띄우는 `hc run` 몇 번인지 셉니다(맡김 수).
-// 파일 내용(heredoc)은 빼고, 따옴표 밖 구분자로 나눈 조각마다 앞의 변수 지정(HC_X=1) · $( 를 떼고 hc run 인지 보고,
-// 옵션을 건너뛴 첫 인자(띄우는 프로그램 · 템플릿)가 에이전트일 때만 셉니다. 그 뒤가 --help · -h 뿐이면 세지 않습니다.
+// 띄우는 인자에서 모델 · 추론 수준을 읽습니다(-m · --model · -c model_reasoning_effort= · --effort). 없으면 null 입니다.
+function launchArgs(rest) {
+  let model = null, effort = null;
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if ((a === "-m" || a === "--model") && rest[i + 1]) model = rest[++i];
+    else if (a.startsWith("--model=")) model = a.slice(8);
+    else if (a === "--effort" && rest[i + 1]) effort = rest[++i];
+    else if ((a === "-c" || a === "--config") && /^model_reasoning_effort=/.test(rest[i + 1] ?? "")) effort = rest[++i].split("=")[1].replace(/^["']|["']$/g, "");
+  }
+  return { model, effort };
+}
+const kindOfProgram = w => String(w ?? "").split(/[\\/]/).pop().match(/^(claude|codex|gemini)/)?.[1] ?? null;
+
+// HERDR 한국어 판: 셸 명령이 실제로 다른 에이전트를 띄우는 것을 모읍니다(맡김). `hc run` 과, 한 번 돌고 끝나는 `codex exec` · `claude -p` 입니다.
+// 파일 내용(heredoc)은 빼고, 따옴표 밖 구분자로 나눈 조각마다 앞의 변수 지정(HC_X=1) · $( 를 떼고 봅니다.
+// hc run 은 옵션을 건너뛴 첫 인자(띄우는 프로그램 · 템플릿)가 에이전트일 때만입니다. 그 뒤가 --help · --version 뿐이면 띄우기 확인이라 뺍니다.
 // 글 안에 "hc run" 이 들어 있을 뿐인 명령, 이름 · 폴더에 claude 가 든 명령(--name codex-build -- make)은 세지 않습니다.
-export function agentLaunches(command) {
+// 띄우기마다 { kind(모르면 null), via: "hc" · "exec", cwd(--cwd · -C, 없으면 null), model, effort } 입니다. 턴 기록에 남겨 재어 둔 사용량과 잇습니다(measure.js).
+export function launchesOf(command) {
   const program = w => AGENT_PROGRAM.test(String(w ?? "").split(/[\\/]/).pop());
-  const help = rest => rest.length > 0 && rest.every(a => a === "--help" || a === "-h");
-  return splitCommands(withoutHeredocs(command)).filter(part => {
+  const info = rest => rest.length > 0 && rest.every(a => ["--help", "-h", "--version", "-V"].includes(a));
+  const out = [];
+  for (const part of splitCommands(withoutHeredocs(command))) {
     const w = words(part.replace(/\$\(|`/g, " "));
     while (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) w.shift();
-    if (!/^(?:\S*[\\/])?hc(?:\.exe)?$/.test(w[0] ?? "") || w[1] !== "run") return false;
-    for (let i = 2; i < w.length; i++) {
-      if (w[i] === "--") return program(w[i + 1]) && !help(w.slice(i + 2));
-      if (w[i] === "-h" || w[i] === "--help") return false;
-      if (HC_RUN_VALUE.has(w[i])) i++;
-      else if (!w[i].startsWith("-")) return program(w[i]) && !help(w.slice(i + 1));
+    if (/^(?:\S*[\\/])?codex(?:\.exe|\.cmd)?$/.test(w[0] ?? "") && w[1] === "exec") {
+      const rest = w.slice(2);
+      if (info(rest)) continue;
+      const cd = rest.findIndex(a => a === "-C" || a === "--cd");
+      out.push({ kind: "codex", via: "exec", cwd: cd >= 0 ? rest[cd + 1] ?? null : null, ...launchArgs(rest) });
+      continue;
     }
-    return false;
-  }).length;
+    // Claude 의 한 번 실행(claude -p · --print)도 같은 맡김입니다.
+    if (/^(?:\S*[\\/])?claude(?:\.exe|\.cmd)?$/.test(w[0] ?? "") && w.slice(1).some(a => a === "-p" || a === "--print")) {
+      const rest = w.slice(1);
+      if (!info(rest.filter(a => a !== "-p" && a !== "--print"))) out.push({ kind: "claude", via: "exec", cwd: null, ...launchArgs(rest) });
+      continue;
+    }
+    if (!/^(?:\S*[\\/])?hc(?:\.exe)?$/.test(w[0] ?? "") || w[1] !== "run") continue;
+    let cwd = null, name = null;
+    for (let i = 2; i < w.length; i++) {
+      if (w[i] === "-h" || w[i] === "--help") break;
+      if (w[i] === "--cwd") cwd = w[i + 1] ?? null;
+      if (w[i] === "--name") name = w[i + 1] ?? null;
+      if (w[i] === "--" || !w[i].startsWith("-")) {
+        const at = w[i] === "--" ? i + 1 : i, rest = w.slice(at + 1);
+        if (program(w[at]) && !info(rest)) out.push({ kind: kindOfProgram(w[at]), via: "hc", cwd, name, ...launchArgs(rest) });
+        break;
+      }
+      if (HC_RUN_VALUE.has(w[i])) i++;
+    }
+  }
+  return out;
 }
+export const agentLaunches = command => launchesOf(command).length;
 export const launchesAgent = command => agentLaunches(command) > 0;
 
 // 맡기기 · 결과 적기 같은 장부 일인지입니다. 축 신호에 넣지 않습니다.
@@ -204,6 +248,42 @@ export function signalsOf(users, items) {
     }
   }
   return s;
+}
+
+// HERDR 한국어 판: 한 턴에 띄운 맡김(hc run · codex exec)입니다. 거부 · 실패한 실행은 뺍니다. 턴 기록의 launches 로 남깁니다.
+export function launchesIn(items) {
+  const out = [];
+  for (const e of items ?? []) {
+    if (e?.kind !== "tool" || e.verb !== "Run" || e.status === "denied" || e.status === "error" || e.status === "stopped") continue;
+    out.push(...launchesOf(commandOf(e)));
+  }
+  return out;
+}
+
+// HERDR 한국어 판: 대화 하나의 항목에서 (결과를 받은 맡김 수, 맡긴 결과 기록에 적은 줄 수)를 셉니다. Claude 는 턴 끝 훅이 같은 일을 하고(chat_host.rs),
+// 훅이 없는 Codex · Gemini 대화 탭은 이 값으로 턴이 끝날 때 한 번 적으라고 알립니다(main.js).
+// 받은 맡김: 끝난 하위 에이전트, 끝난 한 번 실행(codex exec · claude -p), hc run 으로 띄운 뒤 그 이름을 hc read 로 읽은 에이전트입니다.
+// 적은 줄: 맡긴 결과 기록을 고친 셸 명령 · 파일 변경에 든 "날짜 |" 로 시작하는 줄입니다.
+const LOG_LINE = /(?:^|["'\s+])(?:20\d\d-\d\d-\d\d|\$\(date[^)]*\)) \|/gm;
+export function delegationTally(entries) {
+  let received = 0, logged = 0;
+  const names = new Set(), read = new Set();
+  for (const e of entries ?? []) {
+    if (e?.kind !== "tool" || e.status === "denied") continue;
+    if (e.verb === "Agent") received += e.status === "done" ? 1 : 0;
+    else if (e.verb === "Run") {
+      const cmd = commandOf(e);
+      for (const l of launchesOf(cmd)) {
+        if (l.via === "exec") received += e.status === "done" ? 1 : 0;
+        else if (l.name && e.status === "done") names.add(l.name);
+      }
+      for (const m of cmd.matchAll(/\bhc\s+read\b([^\n;&|]*)/g)) for (const w of words(m[1])) if (names.has(w)) read.add(w);
+      if (/delegations\.log/.test(cmd)) logged += (cmd.match(LOG_LINE) ?? []).length;
+    } else if (EDIT.has(e.verb) && /delegations\.log/.test(String(e.target ?? "") + String(e.path ?? ""))) {
+      for (const d of e.diffs ?? []) logged += String(d.text ?? "").split("\n").filter(l => l.startsWith("+") && !l.startsWith("+++") && /^\+\s*20\d\d-\d\d-\d\d \|/.test(l)).length;
+    }
+  }
+  return { received: received + read.size, logged };
 }
 
 // 신호로 성능 축을 정합니다. 고치고 실행까지 했으면 에이전트 코딩, 고치기만 했으면 코드 작성,
@@ -323,6 +403,10 @@ const outcomeOf = x => OUTCOME_ALIAS[bareOutcome(x)] ?? null;
 // 결과는 그 칸이 결과 낱말과 같은 칸만 봅니다(이유 · 맡긴 일에 "버림" 이 들어 있어도 결과로 보지 않음). 맡긴 일에 | 가 있어도 읽습니다.
 // 날짜만 있으면 이 컴퓨터 시간대의 자정으로 봅니다. 줄 모양이 아니면 null, 줄 모양인데 못 읽으면 { bad: true } 입니다.
 // 결과가 안 씀인 줄은 { unused: true } 를 붙여 돌려줍니다(모델을 못 읽어도 날짜만 맞으면 읽음).
+// HERDR 한국어 판: 결과 칸 뒤의 칸에서 두 값을 더 읽습니다.
+// - `지적 <맞은 수>/<전체 수>`(findings): 검토 · 진단의 지적 가운데 맞은 비율입니다. 버림이 아니면 이 비율을 점수(score)로 씁니다.
+// - `짝 <이름>`(pair): 같은 일을 두 모델에 같이 맡긴 짝 비교입니다. 같은 이름의 두 줄을 견줍니다(summarize).
+// 축 칸이 네 축이 아니면 axisBad 를 붙입니다(순위 파일이 그 줄을 알림).
 export function parseDelegation(line, aliases = {}) {
   // md 표 · 목록 모양(| … | · - …)으로 적은 줄도 읽습니다.
   const f = String(line ?? "").trim().replace(/^[-*]\s+/, "").replace(/^\|\s*/, "").replace(/\s*\|$/, "").split("|").map(x => x.trim());
@@ -339,7 +423,17 @@ export function parseDelegation(line, aliases = {}) {
   if (!Number.isFinite(at) || !kind || k < 0 || !model) return { bad: true, at: Number.isFinite(at) ? new Date(at).toISOString() : null };
   // 맡긴 일 칸이 없는 4칸 줄(날짜 | 모델 | 축 | 결과)도 축을 읽습니다.
   const axis = k >= 4 || (k === 3 && axisIdOf(f[2])) ? axisIdOf(f[2]) : null;
-  return { at: new Date(at).toISOString(), kind, model, effort: effort || null, axis, outcome: outcomeOf(f[k]) };
+  const outcome = outcomeOf(f[k]);
+  const out = { at: new Date(at).toISOString(), kind, model, effort: effort || null, axis, outcome, score: outcome };
+  if (k >= 4 && !axis) out.axisBad = true;
+  for (const cell of f.slice(k + 1)) {
+    const m = cell.match(/^(?:지적|findings?)\s*:?\s*(\d+)\s*\/\s*(\d+)$/i);
+    if (m && Number(m[2]) > 0 && Number(m[1]) <= Number(m[2])) out.findings = [Number(m[1]), Number(m[2])];
+    const p = cell.match(/^(?:짝|pair)\s*:?\s*(\S+)$/i);
+    if (p) out.pair = p[1];
+  }
+  if (out.findings && outcome > 0) out.score = out.findings[0] / out.findings[1];
+  return out;
 }
 
 // 최근 RECENT_DAYS 와 그 전을 추론 수준마다 견줘(양쪽 모두 min 건 이상인 수준만) 하나라도 크게 달라졌으면 최근 것만으로 비율을 냅니다.
@@ -362,7 +456,7 @@ function rateOf(units, score, min, now) {
 function statsOf(g, now) {
   // 사용자가 멈춘 턴은 빼되, 멈추고 되감은 턴은 실패로 셉니다.
   const judged = g.turns.filter(t => t.end !== "stopped" || t.rewound);
-  const del = rateOf(g.delegations, d => d.outcome, MIN_DELEGATIONS, now);
+  const del = rateOf(g.delegations, d => d.score ?? d.outcome, MIN_DELEGATIONS, now);
   const rel = rateOf(judged, t => (t.end === "ok" && !t.rewound ? 1 : 0), MIN_TURNS, now);
   const ok = g.turns.filter(t => t.end === "ok");
   return {
@@ -373,7 +467,31 @@ function statsOf(g, now) {
     // 걸린 시간에서 승인 · 질문을 기다린 시간은 뺍니다.
     ms: median(ok.map(t => (typeof t.ms === "number" ? t.ms - (t.wait ?? 0) : null))),
     cost: median(ok.map(t => costOf(t))),
+    // HERDR 한국어 판: 맡겨서 돈 것을 재어 둔 값입니다(measure.js). 맡긴 일 한 건의 걸린 시간 · 환산 금액 중앙값입니다.
+    measured: g.measured?.length ?? 0,
+    dms: median((g.measured ?? []).map(m => m.ms)),
+    dcost: median((g.measured ?? []).map(m => m.cost)),
   };
+}
+
+// HERDR 한국어 판: 짝 비교(같은 이름의 짝 칸이 붙은 두 줄, 모델이 다름)를 모델마다 셉니다. 점수가 높은 쪽이 이기고, 같으면 반씩입니다.
+// 돌려주는 값: { pairs: [{ label, at, a, b }], by: Map("kind:model" → { n, wins }) }.
+export function pairsOf(delegations) {
+  const groups = new Map();
+  for (const d of delegations) if (d?.pair && d.score != null) (groups.get(d.pair) ?? groups.set(d.pair, []).get(d.pair)).push(d);
+  const pairs = [], by = new Map();
+  const add = (d, w) => {
+    const k = `${d.kind}:${d.model}`, x = by.get(k) ?? { n: 0, wins: 0 };
+    by.set(k, { n: x.n + 1, wins: x.wins + w });
+  };
+  for (const [label, g] of groups) {
+    if (g.length !== 2 || `${g[0].kind}:${g[0].model}` === `${g[1].kind}:${g[1].model}`) continue;
+    const [a, b] = g, w = a.score > b.score ? 1 : a.score < b.score ? 0 : 0.5;
+    add(a, w);
+    add(b, 1 - w);
+    pairs.push({ label, at: a.at > b.at ? a.at : b.at, a: { kind: a.kind, model: a.model }, b: { kind: b.kind, model: b.model } });
+  }
+  return { pairs, by };
 }
 
 // 턴 기록과 맡긴 결과를 축 · 모델(정확한 id)별로 요약합니다. 최근 WINDOW_DAYS 만 씁니다.
@@ -382,7 +500,8 @@ function statsOf(g, now) {
 // 그 모델의 판정 묶음(축 · 등급)에는 그 뒤의 턴 · 맡긴 결과만 넣고, 전체 요약(턴 수 · 축 비중 · 기록 시작일 · 덜 적힌 맡김)은 모두 셉니다.
 // ack: 덜 적힌 맡김을 넘긴 때({ at(ms), line(그때 맡긴 결과 기록의 줄 수) }). 덜 적힌 수는 그 뒤의 턴 · 결과 줄만 견줍니다.
 // 결과가 안 씀인 줄(unused)은 판정 · 맡긴 결과 수에 넣지 않고, 덜 적힌 수를 셀 때만 적은 줄로 봅니다.
-export function summarize(records, delegations = [], now = Date.now(), resets = {}, ack = null) {
+// HERDR 한국어 판: measured 는 맡겨서 돈 것을 재어 둔 값({ at, kind, model, ms, cost }, measure.js)이고, 모델별 요약(overall)에만 넣습니다.
+export function summarize(records, delegations = [], now = Date.now(), resets = {}, ack = null, measured = []) {
   const from = now - WINDOW_DAYS * DAY;
   const unparsed = delegations.bad ?? 0, total = delegations.total;
   const reset = (kind, model) => resets?.[`${kind}:${model}`];
@@ -434,7 +553,17 @@ export function summarize(records, delegations = [], now = Date.now(), resets = 
   };
   for (const t of judgedTurns) if (familyOf(t.model).version) pool(t.kind, t.model).turns.push(t);
   for (const d of kept) pool(d.kind, d.model).delegations.push(...(inWindow(d) ? [d] : []));
-  const overall = [...pooled.values()].map(g => statsOf(g, now));
+  for (const m of measured ?? []) {
+    if (!m?.kind || !familyOf(m.model).version || !inWindow(m)) continue;
+    if (reset(m.kind, m.model) && Date.parse(m.at) < reset(m.kind, m.model).at) continue;
+    (pool(m.kind, m.model).measured ??= []).push(m);
+  }
+  // 짝 비교는 창 안의 결과 줄만 봅니다.
+  const paired = pairsOf(kept.filter(inWindow));
+  const overall = [...pooled.values()].map(g => {
+    const p = paired.by.get(`${g.kind}:${g.model}`);
+    return { ...statsOf(g, now), pairN: p?.n ?? 0, pairWins: p?.wins ?? 0 };
+  });
   const counted = delegations.filter(d => d && !d.unused && inWindow(d));
   // 턴 기록이 센 맡김(hc run · Agent 도구) 가운데 맡긴 결과가 적히지 않은 수입니다. 턴 기록이 있는 기간만 견줍니다.
   // v3 기록부터 실제로 에이전트를 띄운 hc run 만 세므로(launchesAgent), 그 전 기록(글에 hc run 이 든 명령까지 셈)은 뺍니다.
@@ -459,6 +588,9 @@ export function summarize(records, delegations = [], now = Date.now(), resets = 
   return {
     at: now, turns: turns.length, delegations: counted.length, since: Number.isFinite(first) ? localDay(first) : null,
     delegatedTurns, unlogged: Math.max(0, settledTurns - loggedSince), inherited, unparsed, axes, overall,
+    // 축 칸을 네 축으로 못 읽은 결과 줄의 번호(1부터)입니다. 순위 파일이 고치라고 알립니다.
+    axisBad: delegations.filter(d => d?.axisBad && inWindow(d)).map(d => (typeof d.line === "number" ? d.line + 1 : null)).filter(x => x != null),
+    pairs: paired.pairs,
   };
 }
 
@@ -486,7 +618,7 @@ export function publicStale(now = Date.now()) {
   return (now - Date.parse(BENCH_CHECKED)) / DAY > STALE_DAYS;
 }
 
-const EMPTY = { delegations: 0, allDelegations: 0, delN: 0, delSum: 0, turns: 0, judged: 0, relN: 0, relSum: 0, rewound: 0, ms: null, cost: null };
+const EMPTY = { delegations: 0, allDelegations: 0, delN: 0, delSum: 0, turns: 0, judged: 0, relN: 0, relSum: 0, rewound: 0, ms: null, cost: null, measured: 0, dms: null, dcost: null, pairN: 0, pairWins: 0 };
 
 // 후보 하나의 요약입니다. 그 판의 맡긴 결과가 모자라면 같은 계열의 이전 판 기록을 비율에만 더해 보고 older 로 표시합니다.
 // 탐색 건수(delegations)와 2위 확인 주기(allDelegations)는 그 판의 기록만 셉니다. 이전 판도 후보면(둘 다 목록에 있음) 더하지 않습니다.
@@ -503,6 +635,8 @@ function candidateStats(c, models, candidateIds, fresh = false) {
     relN: add("relN"), relSum: add("relSum"), rewound: add("rewound"),
     ms: own.ms ?? older.find(m => m.ms != null)?.ms ?? null, cost: own.cost ?? older.find(m => m.cost != null)?.cost ?? null,
     shifted: all.some(m => m.delShifted || m.relShifted), older: older.some(m => m.delegations || m.turns),
+    // 맡긴 일의 재어 둔 값 · 짝 비교는 그 판의 것만 씁니다.
+    measured: own.measured ?? 0, dms: own.dms ?? null, dcost: own.dcost ?? null, pairN: own.pairN ?? 0, pairWins: own.pairWins ?? 0,
   };
   s.accepted = s.delN ? s.delSum / s.delN : null;
   s.acceptedLow = lowerBound(s.delSum, s.delN);
@@ -510,16 +644,23 @@ function candidateStats(c, models, candidateIds, fresh = false) {
   return s;
 }
 
-// 한 칸 안의 순서입니다: 받아들임 하한(5% 단위) > 턴 안정성(5% 단위) > 환산 금액 > 공개 점수 > 걸린 시간.
-// 턴 안정성 · 환산 금액은 칸의 모든 후보가 알 때만 봅니다(일부만 알면 모르는 쪽이 늘 지고, 금액은 순서가 돌고 돌아 입력 순서에 따라 1위가 바뀜).
-// useCost · useRel 은 rank 가 칸마다 정합니다.
-export function byMerit(a, b, useCost = false, useRel = false) {
+// 한 칸 안의 순서입니다: 받아들임 하한(5% 단위) > 짝 비교 승률(10% 단위) > 턴 안정성(5% 단위) > 환산 금액 > 공개 점수 > 걸린 시간.
+// HERDR 한국어 판: 금액 · 시간은 맡긴 일을 재어 둔 값(dcost · dms)을 먼저 쓰고, 없으면 대화 탭 턴의 값(cost · ms)을 씁니다.
+// 맡긴 일의 금액 · 시간은 NEAR 배 안의 차이를 같게 봅니다.
+// 짝 비교 · 턴 안정성 · 금액은 칸의 모든 후보가 알 때만 봅니다(일부만 알면 모르는 쪽이 늘 지고, 금액은 순서가 돌고 돌아 입력 순서에 따라 1위가 바뀜).
+// use 는 rank 가 칸마다 정합니다: { cost, rel, pair, del }(del: 맡긴 일의 재어 둔 값을 씀). 예전처럼 (a, b, useCost, useRel) 로도 부릅니다.
+export function byMerit(a, b, use = {}, useRel = false) {
+  if (typeof use !== "object" || use === null) use = { cost: Boolean(use), rel: useRel };
   const q = x => (x.delegations >= MIN_DELEGATIONS ? Math.round(x.acceptedLow * 20) : -1);
-  const r = x => (useRel && x.reliable != null ? Math.round(x.reliable * 20) : -1);
-  return q(b) - q(a) || r(b) - r(a)
-    || (useCost ? a.cost - b.cost : 0)
+  const p = x => (use.pair && x.pairN ? Math.round((x.pairWins / x.pairN) * 10) : -1);
+  const r = x => (use.rel && x.reliable != null ? Math.round(x.reliable * 20) : -1);
+  const near = v => Math.round(Math.log(v) / Math.log(NEAR));
+  const cost = use.del ? near(a.dcost) - near(b.dcost) : use.cost ? a.cost - b.cost : 0;
+  const ms = use.del ? near(a.dms) - near(b.dms) : (a.ms ?? Infinity) - (b.ms ?? Infinity);
+  return q(b) - q(a) || p(b) - p(a) || r(b) - r(a)
+    || cost
     || (b.public ?? -1) - (a.public ?? -1)
-    || (a.ms ?? Infinity) - (b.ms ?? Infinity)
+    || (Number.isNaN(ms) ? 0 : ms)
     || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
@@ -556,16 +697,22 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {})
       const own = new Map(ti.pool.map(c => [c, candidateStats(c, s?.models ?? [], candidateIds, fresh(c))]));
       // 탐색을 마친 등급만, 칸의 모델이 모두 그 축 결과 MIN_DELEGATIONS 건 이상이면 그 축 기록으로 고릅니다.
       const basis = !ti.exploring && ti.pool.length > 1 && ti.pool.every(c => own.get(c).delegations >= MIN_DELEGATIONS) ? "axis" : "tier";
+      // 맡긴 일의 재어 둔 값 · 짝 비교는 축을 모르므로 등급 기록의 값을 씁니다.
+      const tierOnly = c => { const t = ti.stats.get(c); return { measured: t.measured, dms: t.dms, dcost: t.dcost, pairN: t.pairN, pairWins: t.pairWins }; };
       const rows = ti.pool.map(c => ({
         ...c, public: c.bench ? publicScore(axis, c.bench) : null, values: c.bench ? publicValues(axis, c.bench) : [],
-        ...(basis === "axis" ? own.get(c) : ti.stats.get(c)),
+        ...(basis === "axis" ? own.get(c) : ti.stats.get(c)), ...tierOnly(c),
         axisDelegations: own.get(c).delegations, tierDelegations: ti.stats.get(c).delegations,
         explored: ti.stats.get(c).allDelegations, reset: resets?.[`${c.kind}:${c.id}`]?.at ?? null,
       }));
       const tierStats = c => ti.stats.get(ti.pool.find(p => p.kind === c.kind && p.id === c.id));
-      const useCost = rows.every(c => c.cost != null);
-      const useRel = rows.every(c => c.judged >= MIN_TURNS && c.reliable != null);
-      const order = [...rows].sort((a, b) => byMerit(a, b, useCost, useRel));
+      const use = {
+        cost: rows.every(c => c.cost != null),
+        rel: rows.every(c => c.judged >= MIN_TURNS && c.reliable != null),
+        pair: rows.every(c => c.pairN >= MIN_PAIRS),
+        del: rows.every(c => c.measured >= MIN_MEASURED && c.dcost != null && c.dms != null),
+      };
+      const order = [...rows].sort((a, b) => byMerit(a, b, use));
       let state, pick, rest = order;
       if (pinnedIn(axis.id, ti.pool)) {
         state = "pinned";
@@ -590,7 +737,7 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {})
         state = done % EXPLORE_EVERY === EXPLORE_EVERY - 1 ? "check" : "mine";
         pick = order[state === "check" ? 1 + (Math.floor(done / EXPLORE_EVERY) % (order.length - 1)) : 0];
       }
-      return { id: ti.id, state, basis, order: [pick, ...rest.filter(c => c !== pick)] };
+      return { id: ti.id, state, basis, use, order: [pick, ...rest.filter(c => c !== pick)] };
     });
     return { id: axis.id, name: axis.name, share: s?.share ?? 0, turns: s?.turns ?? 0, pinned, tiers };
   });
@@ -605,7 +752,12 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {})
       const picks = new Set(axes.map(a => a.tiers.find(x => x.id === ti.id)).filter(x => x && x.state !== "pinned" && x.order[0]).map(x => x.order[0].id));
       next = picks.size === 1 ? [...picks][0] : null;
     }
-    return { id: ti.id, exploring: ti.exploring, needed: ti.needed, next, order: rows };
+    // 짝 비교 차례: 이 등급에 맡긴 결과 PAIR_EVERY 건마다 한 번입니다(탐색 중에도, 두 모델의 건수를 같이 채움).
+    const inPool = x => ti.pool.some(c => c.kind === x.kind && c.id === x.model);
+    const pairsDone = (summary?.pairs ?? []).filter(x => inPool(x.a) && inPool(x.b)).length;
+    const results = rows.reduce((a, c) => a + c.explored, 0);
+    const pair = rows.length > 1 && Math.floor(results / PAIR_EVERY) > pairsDone;
+    return { id: ti.id, exploring: ti.exploring, needed: ti.needed, next, pair, pairsDone, order: rows };
   });
   const active = tierInfo.filter(ti => ti.needed);
   const explore = {
@@ -616,6 +768,7 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {})
   return {
     at: now, turns: summary?.turns ?? 0, delegations: summary?.delegations ?? 0, since: summary?.since ?? null,
     stale: publicStale(now), checked: BENCH_CHECKED, explore, delegatedTurns: summary?.delegatedTurns ?? 0, unlogged: summary?.unlogged ?? 0, inherited: summary?.inherited ?? 0, unparsed: summary?.unparsed ?? 0,
+    axisBad: summary?.axisBad ?? [],
     tiers: tierView, axes,
   };
 }

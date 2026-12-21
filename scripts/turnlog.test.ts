@@ -12,7 +12,7 @@ const translate = (s: string) => ko[s] ?? s;
 
 const stub = () => { throw new Error("not in this test"); };
 const api = new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile", "translate",
-  `${strengths}\n${turnlog}\n${roster}; return { signalsOf, axisOf, shellKind, launchesAgent, agentLaunches, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, nextModels, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, TIERS, MIN_DELEGATIONS, EXPLORE_EVERY, overrideTables, rebuildTiers, versionChanges, recentChanges, PRICES, STRENGTHS, BENCH };`)(
+  `${strengths}\n${turnlog}\n${roster}; return { launchesOf, launchesIn, delegationTally, pairsOf, PAIR_EVERY, signalsOf, axisOf, shellKind, launchesAgent, agentLaunches, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, nextModels, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, TIERS, MIN_DELEGATIONS, EXPLORE_EVERY, overrideTables, rebuildTiers, versionChanges, recentChanges, PRICES, STRENGTHS, BENCH };`)(
   stub, stub, stub, stub, stub, () => null, stub, stub, stub, stub, stub, stub, translate);
 
 const DAY = 86400000;
@@ -83,7 +83,7 @@ test("records are checked before use: null lines, wrong shapes and future times 
 test("delegation lines give date, model, axis and outcome only, old lines without an axis are kept without one", () => {
   const d = api.parseDelegation("2026-12-17 | codex/gpt-6.1-terra/low | 그림 이해 | 스크린샷 읽기 | 받아들임 | 맞음");
   // 날짜만 있으면 이 컴퓨터 시간대의 자정입니다.
-  expect(d).toEqual({ at: new Date(2026, 11, 17).toISOString(), kind: "codex", model: "gpt-6.1-terra", effort: "low", axis: "image", outcome: 1 });
+  expect(d).toEqual({ at: new Date(2026, 11, 17).toISOString(), kind: "codex", model: "gpt-6.1-terra", effort: "low", axis: "image", outcome: 1, score: 1 });
   // 맡긴 일에 | 가 들어가도 결과 칸을 찾습니다.
   expect(api.parseDelegation("2026-12-17 | codex/gpt-6-luna/low | 코드 작성 | a | b 고치기 | 버림 | 틀림")?.outcome).toBe(0);
   expect(api.parseDelegation("2026-12-17 | claude/sonnet/medium | 추론·판단 | 요약 | 고쳐 씀 | 일부")?.model).toBe("claude-sonnet-5-5");
@@ -508,10 +508,11 @@ test("the next-model file names each tier's next model with the hc commands to l
   expect(n.at).toBe(5);
   expect(n.limited).toEqual(["claude"]);
   expect(n.pinned).toEqual(["claude"]);
-  expect(n.tiers.light).toEqual({ ko: "경량", exploring: true, next: { kind: "codex", launch: "gpt-6.1-terra", name: "GPT-6.1 Terra",
-    review: "codex --no-daemon -m gpt-6.1-terra -s read-only -a never", work: "codex --no-daemon -m gpt-6.1-terra -s workspace-write -a never" } });
+  expect(n.tiers.light).toEqual({ ko: "경량", exploring: true, pair: false, next: { kind: "codex", launch: "gpt-6.1-terra", name: "GPT-6.1 Terra",
+    review: "codex --no-daemon -m gpt-6.1-terra -s read-only -a never", work: "codex --no-daemon -m gpt-6.1-terra -s workspace-write -a never",
+    exec: "codex exec -c approval_policy=never -s read-only -o <answer file> -m gpt-6.1-terra" } });
   // 탐색을 마쳐 축마다 다른 등급은 다음이 없습니다(훅이 돌리지 않음).
-  expect(n.tiers.medium).toEqual({ ko: "표준", exploring: false, next: null });
+  expect(n.tiers.medium).toEqual({ ko: "표준", exploring: false, pair: false, next: null });
 });
 
 // HERDR 한국어 판: 앱 밖 파일(~/.config/herdr-core/strengths.json)로 강점 · 공개 수치 · 단가 표를 덮는 것(strengths.js 의 overrideTables)과
@@ -611,4 +612,95 @@ test("recent new versions say where the public numbers come from, and the rankin
   const ranked = api.rank(cands, api.summarize([], [], NOW), {}, NOW);
   expect(api.rankingText({ ...ranked, changes: shown })).toContain("최근 14일 안에 새 판으로 바뀐 모델: Opus 5.5 → Opus 5.6(공개 수치는 Opus 5.5 기준), GPT-6.2 Astra → GPT-6.3 Astra. 새 판은 그 계열의 등급을 그대로 쓰고 기록은 새로 쌓습니다.");
   expect(api.rankingText({ ...ranked, changes: [] })).not.toContain("새 판으로 바뀐");
+});
+
+// HERDR 한국어 판: 맡김 띄우기(hc run · codex exec · claude -p)를 모델 · 폴더 · 이름까지 읽고, --version 같은 띄우기 확인은 맡김이 아닙니다.
+test("launches read hc run, codex exec and claude -p with their folder, name, model and effort, but not version or help checks", () => {
+  expect(api.launchesOf('hc run --bg --name rev --cwd ~/w codex --no-daemon -m gpt-6.2-sol -c model_reasoning_effort=high -s read-only "검토"'))
+    .toEqual([{ kind: "codex", via: "hc", cwd: "~/w", name: "rev", model: "gpt-6.2-sol", effort: "high" }]);
+  expect(api.launchesOf('cd ~/w && codex exec -C /w -m gpt-6-luna -c approval_policy=never -s read-only -o /tmp/a.md "찾기" > /tmp/e.jsonl'))
+    .toEqual([{ kind: "codex", via: "exec", cwd: "/w", model: "gpt-6-luna", effort: null }]);
+  expect(api.launchesOf('claude -p --permission-mode plan --model haiku "요약"')).toEqual([{ kind: "claude", via: "exec", cwd: null, model: "haiku", effort: null }]);
+  expect(api.launchesOf("hc run --bg --name v codex --version")).toEqual([]);
+  expect(api.launchesOf("codex exec --help && claude --version")).toEqual([]);
+  expect(api.launchesOf('echo "codex exec 는 글 안의 낱말" && git commit -m "hc run codex"')).toEqual([]);
+  expect(api.agentLaunches('codex exec -m gpt-6-luna "a"; hc run --name x claude-review "b"')).toBe(2);
+  // 턴의 항목에서는 실패 · 거부된 실행을 뺍니다.
+  const run = (command: string, status = "done") => ({ kind: "tool", verb: "Run", command, status });
+  expect(api.launchesIn([run('codex exec -m gpt-6-luna "a"'), run('codex exec -m gpt-6-luna "b"', "error"), run('codex exec "c"', "denied")]).length).toBe(1);
+});
+
+// HERDR 한국어 판: 결과 칸 뒤의 지적 · 짝 칸을 읽고, 지적은 버림이 아니면 점수가 됩니다. 네 축이 아닌 축은 알립니다.
+test("findings and pair cells after the result are read, findings become the score unless rejected, and a wrong axis is flagged", () => {
+  const d = api.parseDelegation("2026-12-21 | codex/gpt-6.2-sol/medium | 추론 · 판단 | diff 검토 | 받아들임 | 맞음 | 지적 16/19 | 짝 r1");
+  expect(d).toMatchObject({ outcome: 1, findings: [16, 19], pair: "r1" });
+  expect(d.score).toBeCloseTo(16 / 19);
+  expect(api.parseDelegation("2026-12-21 | claude/opus/default | 추론 · 판단 | 검토 | 버림 | 틀림 | findings 3/4")).toMatchObject({ outcome: 0, score: 0 });
+  expect(api.parseDelegation("2026-12-21 | claude/opus/default | 추론 · 판단 | 검토 | 고쳐 씀 | 일부 | 지적 9/0").findings).toBeUndefined();
+  expect(api.parseDelegation("2026-12-20 | codex/gpt-6.2-sol/default | 번역 | 화면 글 번역 | 받아들임 | 맞음")).toMatchObject({ axis: null, axisBad: true });
+  const s = api.summarize([], [{ ...api.parseDelegation("2026-12-17 | codex/gpt-6.2-sol/x | 번역 | a | 받아들임 | b"), line: 4 }], NOW);
+  expect(s.axisBad).toEqual([5]);
+  expect(api.rankingText({ ...api.rank(api.candidatesOf(agents, null), s, {}, NOW), axisBad: [5] })).toContain("5");
+});
+
+// HERDR 한국어 판: 같은 짝 이름의 두 줄을 견줘 점수가 높은 쪽이 이기고, 칸의 후보가 모두 짝 비교를 3번 넘게 하면 받아들임 다음으로 봅니다.
+test("pair comparisons count wins per model and order the cell right after the accepted rate", () => {
+  const line = (model: string, kind: string, pair: string, out: string, findings = "") =>
+    api.parseDelegation(`2026-12-17 | ${kind}/${model}/x | 추론 · 판단 | 검토 | ${out} | 이유${findings ? ` | 지적 ${findings}` : ""} | 짝 ${pair}`);
+  const dels = [];
+  for (let i = 0; i < 10; i++) dels.push(api.parseDelegation(`2026-12-17 | claude/claude-sonnet-5-5/x | 추론 · 판단 | 일 | 받아들임 | 맞음`), api.parseDelegation(`2026-12-17 | codex/gpt-6.1-terra/x | 추론 · 판단 | 일 | 받아들임 | 맞음`));
+  for (const p of ["a", "b", "c"]) dels.push(line("claude-sonnet-5-5", "claude", p, "받아들임", "5/10"), line("gpt-6.1-terra", "codex", p, "받아들임", "9/10"));
+  const { pairs, by } = api.pairsOf(dels);
+  expect(pairs.length).toBe(3);
+  expect(by.get("codex:gpt-6.1-terra")).toEqual({ n: 3, wins: 3 });
+  const r = api.rank(api.candidatesOf(agents, null), api.summarize([], dels, NOW), {}, NOW);
+  const light = r.axes.find((a: any) => a.id === "reason").tiers.find((t: any) => t.id === "light");
+  expect(light.use.pair).toBe(true);
+  expect(light.order[0].launch).toBe("gpt-6.1-terra");
+  // 짝 비교 차례: 등급 결과 PAIR_EVERY 건마다 한 번입니다(26건에 3번이라 아직 아님, 결과가 늘면 차례).
+  expect(r.tiers.find((t: any) => t.id === "light").pair).toBe(false);
+  const more = [...dels, ...Array.from({ length: 14 }, () => api.parseDelegation("2026-12-17 | codex/gpt-6.1-terra/x | 추론 · 판단 | 일 | 받아들임 | 맞음"))];
+  const r2 = api.rank(api.candidatesOf(agents, null), api.summarize([], more, NOW), {}, NOW);
+  expect(r2.tiers.find((t: any) => t.id === "light").pair).toBe(true);
+  expect(api.rankingText(r2)).toContain("경량 등급은 짝 비교 차례입니다");
+  expect(api.nextModels(r2, [], {}, NOW).tiers.light.pair).toBe(true);
+});
+
+// HERDR 한국어 판: 받아들임이 같으면 맡긴 일을 재어 둔 금액이 싼 쪽이 먼저이고, 25% 안의 차이는 같게 봅니다.
+test("measured delegation cost breaks a tie in the accepted rate, and small differences count as equal", () => {
+  const dels = [];
+  for (let i = 0; i < 10; i++) dels.push(del("claude", "claude-opus-5-5", "reason", 1), del("codex", "gpt-6.2-sol", "reason", 1));
+  const m = (kind: string, model: string, cost: number, ms = 60000) => ({ at: ago(1), kind, model, ms, cost });
+  const cheap = [...Array.from({ length: 3 }, () => m("claude", "claude-opus-5-5", 0.5)), ...Array.from({ length: 3 }, () => m("codex", "gpt-6.2-sol", 0.05))];
+  const medium = (measured: any[]) => api.rank(api.candidatesOf(agents, null), api.summarize([], dels, NOW, {}, null, measured), {}, NOW)
+    .axes.find((a: any) => a.id === "reason").tiers.find((t: any) => t.id === "medium");
+  const a = medium(cheap);
+  expect(a.use.del).toBe(true);
+  expect(a.order[0].launch).toBe("gpt-6.2-sol");
+  expect(a.order[0].dcost).toBeCloseTo(0.05);
+  // 재어 둔 값이 3건이 안 되는 후보가 있으면 금액을 보지 않고 공개 수치(Opus 59 > Sol 57)로 갑니다.
+  const b = medium(cheap.slice(0, 4));
+  expect(b.use.del).toBe(false);
+  expect(b.order[0].launch).toBe("opus");
+  // 금액이 10% 차이면 같게 보고 공개 수치로 가릅니다.
+  const near = [...Array.from({ length: 3 }, () => m("claude", "claude-opus-5-5", 0.5)), ...Array.from({ length: 3 }, () => m("codex", "gpt-6.2-sol", 0.46))];
+  expect(medium(near).order[0].launch).toBe("opus");
+  expect(api.rankingText(api.rank(api.candidatesOf(agents, null), api.summarize([], dels, NOW, {}, null, cheap), {}, NOW))).toContain("$0.050");
+});
+
+// HERDR 한국어 판: 훅이 없는 대화 탭이 결과를 받은 맡김과 적은 줄을 셉니다(hc run 은 hc read 로 읽은 것만).
+test("the tally counts finished sub-agents, one-shot runs and hc agents that were read, against lines written to the delegation log", () => {
+  const run = (command: string, status = "done") => ({ kind: "tool", verb: "Run", command, status });
+  const entries = [
+    { kind: "tool", verb: "Agent", status: "done" },
+    { kind: "tool", verb: "Agent", status: "stopped" },
+    run('codex exec -m gpt-6-luna "찾기"'),
+    run('hc run --bg --name rev codex-review "검토"'),
+    run("hc run --bg --name other codex-review \"검토\""),
+    run("hc wait --children all"),
+    run("hc read --lines 200 rev"),
+    run('echo "2026-12-21 | codex/gpt-6-luna/medium | 추론 · 판단 | 찾기 | 받아들임 | 맞음" >> ~/.config/herdr-core/delegations.log'),
+    { kind: "tool", verb: "Edit", target: "delegations.log", status: "done", diffs: [{ path: "delegations.log", text: "+2026-12-21 | claude/claude-sonnet-5-5/x | 코드 작성 | a | 받아들임 | b\n+++ b/x" }] },
+  ];
+  expect(api.delegationTally(entries)).toEqual({ received: 3, logged: 2 });
 });

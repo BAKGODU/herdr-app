@@ -4,7 +4,7 @@
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess } from "herdr";
 import { fence, relative, firstLine, limitResetFromText, looksLimited } from "./common.js";
 import { launch, connect, end, moving, relayError, helloLine } from "./relay.js";
-import { hcGuide } from "./roster.js";
+import { hcGuide, inheritedNote, redirectNote } from "./roster.js";
 import { activeAccount } from "./accounts.js";
 
 // 권한 모드입니다. 모드마다 샌드박스와 승인 정책을 정하고, 다음 턴부터 적용합니다.
@@ -489,6 +489,13 @@ export class Codex {
     }
   }
 
+  // HERDR 한국어 판: Herdr 가 에이전트에게 알리는 글을 지금 턴에 넣고(turn/steer) 화면에도 흐리게 보입니다. 턴이 없으면 넣지 않습니다.
+  steerNote(text) {
+    if (!text || !this.thread || !this.turn) return;
+    this.ui.notice(text, "dim");
+    this.call("turn/steer", { threadId: this.thread, input: [{ type: "text", text, text_elements: [] }], expectedTurnId: this.turn }).catch(() => {});
+  }
+
   // 턴이 끝났습니다(turn/completed, 또는 하위 에이전트를 띄운 턴은 메인 스레드가 쉬는 상태가 됨).
   completeTurn(turn) {
     for (const t of [...this.items.values(), ...this.agents.values()]) if (t.status === "running") t.status = "stopped";
@@ -535,7 +542,11 @@ export class Codex {
         if (item.model) {
           t.model = this.models.find(x => x.value === item.model)?.label ?? item.model;
           t.inherited = false;
+          // HERDR 한국어 판: 탐색 중인 등급인데 다음이 다른 회사면 이 턴에 알립니다(Claude 의 Agent 훅과 같은 일, 한 에이전트에 한 번).
+          if (!t.noted) { t.noted = true; this.steerNote(redirectNote("codex", item.model)); }
         }
+        // HERDR 한국어 판: 모델 없이 띄운 하위 에이전트가 끝나면, 등급에 맞는 모델을 적으라고 이 턴에 알립니다.
+        if (item.kind === "completed" && t.inherited && !t.noted) { t.noted = true; this.steerNote(inheritedNote()); }
         if (item.kind === "completed") t.status = "done";
         else if (item.kind === "interrupted") t.status = "stopped";
         return;

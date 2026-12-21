@@ -32,6 +32,9 @@ This fork adds the following.
   - A chat's agent starts other agents with `hc run` to review or do work, then reads their results.
   - Models are picked from official notes, public benchmarks and the results you accept.
   - A ranking per tier is kept and shown in the sidebar's Models tab.
+  - Each delegation's time and cost are measured from the agents' session files, so a cheaper model wins when quality is close.
+  - Pair comparisons (the same review to two models) and the share of right findings tell models apart more finely.
+  - Short read-only jobs go to a one-shot run (`codex exec` · `claude -p`) without a terminal.
 - **Releases**
   - Each release has a macOS dmg (Apple Silicon) and a Windows zip (x64, ARM64 under emulation).
   - Versions read `<upstream version>-ko.<fork version>`, for example `0.1.21-ko.0.1.7`.

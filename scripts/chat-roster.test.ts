@@ -8,6 +8,8 @@ const strip = (s: string) => s.replace(/^import [\s\S]*?;\n/gm, "").replace(/^ex
 const strengths = strip(await readFile(new URL("../defaults/mods/chat/strengths.js", import.meta.url), "utf8"));
 const turnlog = strip(await readFile(new URL("../defaults/mods/chat/turnlog.js", import.meta.url), "utf8"));
 const roster = strip(await readFile(new URL("../defaults/mods/chat/roster.js", import.meta.url), "utf8"));
+// HERDR 한국어 판: roster.js 가 부르는 재기(measure.js)도 같이 묶습니다.
+const measure = strip(await readFile(new URL("../defaults/mods/chat/measure.js", import.meta.url), "utf8"));
 // 안내의 글은 영어 원문이고 사전(defaults/i18n/ko.json)으로 한국어가 됩니다. lang 이 en 이면 원문 그대로입니다.
 const ko = JSON.parse(await readFile(new URL("../defaults/i18n/ko.json", import.meta.url), "utf8")).exact as Record<string, string>;
 const tr = (lang: string) => (s: string) => (lang === "ko" ? ko[s] ?? s : s);
@@ -16,7 +18,7 @@ const tr = (lang: string) => (s: string) => (lang === "ko" ? ko[s] ?? s : s);
 function guide(value: unknown, measured: unknown[] = [], lang = "ko") {
   const stub = () => { throw new Error("not in this test"); };
   return new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile", "measured", "translate",
-    `${strengths}\n${turnlog}\n${roster}; localMeasured = measured; return hcGuide;`)(stub, stub, stub, stub, stub, () => value, stub, stub, stub, stub, stub, stub, measured, tr(lang));
+    `${strengths}\n${turnlog}\n${measure}\n${roster}; localMeasured = measured; return hcGuide;`)(stub, stub, stub, stub, stub, () => value, stub, stub, stub, stub, stub, stub, measured, tr(lang));
 }
 
 const model = (value: string) => ({ value, description: value, efforts: [] });
@@ -92,7 +94,7 @@ function app(files: Record<string, string>, codexModels: () => string[]) {
     translate: tr("ko"),
   };
   const names = Object.keys(values);
-  const api = new Function(...names, `${strengths}\n${turnlog}\n${roster}; return { refreshRoster, refreshRanking, rankingStale, hcGuide };`)(...names.map(n => values[n]));
+  const api = new Function(...names, `${strengths}\n${turnlog}\n${measure}\n${roster}; return { refreshRoster, refreshRanking, rankingStale, hcGuide };`)(...names.map(n => values[n]));
   return { api, store, written, files };
 }
 

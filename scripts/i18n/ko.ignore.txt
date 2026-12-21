@@ -233,6 +233,12 @@ OpenAI 모델 고르기 안내(developers.openai.com/api/docs/guides/model-selec
 --permission-mode plan
 --permission-mode acceptEdits
 codex --no-daemon
+claude -p --permission-mode plan --model
+codex exec -c approval_policy=never -s read-only -o <answer file> -m
+# 세션 기록에서 고를 줄의 글자(defaults/mods/chat/measure.js 의 readLines contains)
+"turn_context"
+"token_count"
+"usage"
 -s read-only -a never
 -s workspace-write -a never
 --approval-mode plan

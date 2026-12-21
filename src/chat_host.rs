@@ -1220,6 +1220,9 @@ const NEXT_STALE_MS: u64 = 2 * 86_400_000;
 const USER_CHOSEN: &str = "[user chosen]";
 /// 한국어 안내가 쓰는 표시입니다. 둘 다 알아봅니다.
 const USER_CHOSEN_KO: &str = "[사용자 지정]";
+/// HERDR 한국어 판: 같은 일을 두 회사 모델에 같이 맡기는 짝 비교 표시입니다. 등급에 "pair": true 가 있을 때만 통과시킵니다.
+const PAIR: &str = "[pair]";
+const PAIR_KO: &str = "[짝 비교]";
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -1241,6 +1244,7 @@ fn claude_tier(model: &str) -> Option<&'static str> {
 /// 1. model 을 비웠으면(또는 inherit) 되돌립니다. 비우면 하위 에이전트가 이 대화의 모델을 물려받습니다. fork 는 늘 대화 모델이라 예외입니다.
 /// 2. 고른 Claude 모델의 등급이 탐색 중인데 그 등급의 다음 모델이 다른 회사면 되돌리고, 그 모델을 hc 로 띄우는 명령을 알려 줍니다.
 ///    다음 회사가 한도에 닿았거나, 사용자가 설정 › 모델에서 Claude 를 먼저 쓰게 했거나, description 에 [사용자 지정] 이 있으면 통과입니다.
+///    HERDR 한국어 판: 짝 비교 차례(등급의 "pair": true + description 의 [짝 비교])도 통과입니다. 다음 모델에 exec 가 있으면 짧은 실행 안내를 붙입니다.
 fn agent_model_refusal(input: &str, next: Option<&Value>, now: u64) -> Option<String> {
     let v: Value = serde_json::from_str(input).ok()?;
     if !matches!(v["tool_name"].as_str(), Some("Agent" | "Task")) {
@@ -1267,7 +1271,12 @@ fn agent_model_refusal(input: &str, next: Option<&Value>, now: u64) -> Option<St
     if tier["exploring"] != true || kind == "claude" || listed("limited", kind) || listed("pinned", "claude") {
         return None;
     }
-    if [USER_CHOSEN, USER_CHOSEN_KO].iter().any(|m| tool["description"].as_str().unwrap_or("").contains(m)) {
+    let description = tool["description"].as_str().unwrap_or("");
+    if [USER_CHOSEN, USER_CHOSEN_KO].iter().any(|m| description.contains(m)) {
+        return None;
+    }
+    // HERDR 한국어 판: 짝 비교 차례면 Claude 쪽 맡김도 그대로 둡니다.
+    if tier["pair"] == true && [PAIR, PAIR_KO].iter().any(|m| description.contains(m)) {
         return None;
     }
     let name = to["name"].as_str().unwrap_or(kind);
@@ -1277,13 +1286,20 @@ fn agent_model_refusal(input: &str, next: Option<&Value>, now: u64) -> Option<St
         Some("light") => tr("Light tier"),
         _ => tr("Mini tier"),
     };
-    Some(trf(
+    let mut reason = trf(
         "Herdr: The {} is still exploring, so its next model is {} (model ranking file model-ranking.md). Hand this job to that model with hc so the records fill evenly. Read-only: `hc run --bg --name <name> --cwd <folder> {} \"<scope · files to read · result shape>\"`, to make changes: `hc run --bg --name <name> --cwd <folder> {} \"<files to change · task>\"`. If the user chose {}, put {} at the start of the description and call again. Log the result you get in delegations.log as one line.",
         &[&tier_name, &name, &to["review"].as_str().unwrap_or(kind), &to["work"].as_str().unwrap_or(kind), &model, &tr(USER_CHOSEN)],
-    ))
+    );
+    // HERDR 한국어 판: 한 번 돌리고 끝나는 명령(codex exec 등)이 있으면 짧은 읽기 전용 일에 쓰라고 덧붙입니다.
+    if let Some(exec) = to["exec"].as_str().map(str::trim).filter(|e| !e.is_empty()) {
+        reason.push(' ');
+        reason.push_str(&trf("For a short read-only job, run `{} \"<task>\"` once and read the answer file.", &[&exec]));
+    }
+    Some(reason)
 }
 
 /// Stop 훅 입력을 보고, 결과를 받은 맡김보다 적은 줄이 적으면 되돌릴 까닭을 돌려줍니다. 이미 한 번 되돌렸으면(stop_hook_active) 그냥 끝냅니다.
+/// HERDR 한국어 판: 받은 맡김 가운데 마지막 (받은 수 - 적은 수) 건마다 적을 줄의 초안을 붙입니다.
 fn unlogged_reason(input: &str, since: &str) -> Option<String> {
     let v: Value = serde_json::from_str(input).ok()?;
     if v["stop_hook_active"] == true {
@@ -1291,29 +1307,327 @@ fn unlogged_reason(input: &str, since: &str) -> Option<String> {
     }
     let file = std::fs::File::open(v["transcript_path"].as_str()?).ok()?;
     let me = std::env::var("HC_TERMINAL_ID").ok().filter(|t| !t.is_empty());
-    let (received, logged) = delegation_counts(BufReader::new(file), since, me.as_deref());
-    (received > logged).then(|| {
-        trf("Herdr: {} delegations in this chat returned results, but delegations.log has {} lines for them. Write one line per result you got (date | company/model/effort | axis | task | accepted · revised · rejected · unused | one-line reason). A delegation that ended without being used (stopped · restarted) gets the result unused. If you already wrote them, you can end as is.", &[&received, &logged])
+    let (received, logged) = delegation_scan(BufReader::new(file), since, me.as_deref());
+    (received.len() > logged).then(|| {
+        let mut reason = trf("Herdr: {} delegations in this chat returned results, but delegations.log has {} lines for them. Write one line per result you got (date | company/model/effort | axis | task | accepted · revised · rejected · unused | one-line reason). A delegation that ended without being used (stopped · restarted) gets the result unused. If you already wrote them, you can end as is.", &[&received.len(), &logged]);
+        reason.push('\n');
+        reason.push_str(&tr("Drafts for the missing lines (fill in each <…> and fix the task if needed):"));
+        for r in &received[logged..] {
+            reason.push('\n');
+            reason.push_str(&r.draft());
+        }
+        reason
     })
 }
 
-/// 대화 기록(jsonl)에서 since(ISO 시각) 뒤의 줄만 보고 (결과를 받은 맡김 수, delegations.log 에 적은 줄 수) 를 셉니다.
+/// HERDR 한국어 판: 결과를 받은 맡김 한 건입니다. 모르는 모델 · 수준은 None 입니다.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Received {
+    /// 결과를 받은 줄의 시각(UTC ISO)입니다.
+    at: String,
+    /// 회사(claude · codex · gemini)입니다.
+    kind: String,
+    model: Option<String>,
+    effort: Option<String>,
+    task: String,
+}
+
+impl Received {
+    fn received_at(&self, stamp: &str) -> Self {
+        Self { at: stamp.to_owned(), ..self.clone() }
+    }
+
+    /// delegations.log 에 적을 줄의 초안입니다. 축 · 결과 · 이유와 모르는 자리는 꺾쇠로 둡니다.
+    fn draft(&self) -> String {
+        let day = local_day(&self.at).unwrap_or_else(|| self.at.chars().take(10).collect());
+        // 칸 구분자(|)와 줄바꿈이 줄 모양을 깨지 않게 합니다.
+        let task = self.task.replace('|', "/").split_whitespace().collect::<Vec<_>>().join(" ");
+        format!(
+            "{day} | {}/{}/{} | {} | {} | {} | {}",
+            self.kind,
+            self.model.clone().unwrap_or_else(|| tr("<model>")),
+            self.effort.clone().unwrap_or_else(|| tr("<effort>")),
+            tr("<axis>"),
+            if task.is_empty() { tr("<task>") } else { task },
+            tr("<result>"),
+            tr("<reason>"),
+        )
+    }
+}
+
+/// HERDR 한국어 판: 대화 기록의 UTC 시각(`2026-12-18T10:00:01.000Z`)을 이 컴퓨터 시간대의 날짜(YYYY-MM-DD)로 바꿉니다.
+fn local_day(at: &str) -> Option<String> {
+    let secs = utc_seconds(at)?;
+    day_of(secs + local_offset(secs))
+}
+
+/// ISO 시각의 초까지를 유닉스 초로 읽습니다.
+fn utc_seconds(at: &str) -> Option<i64> {
+    let n = |from: usize| at.get(from..from + 2)?.parse::<u8>().ok();
+    let date = time::Date::from_calendar_date(at.get(..4)?.parse().ok()?, time::Month::try_from(n(5)?).ok()?, n(8)?).ok()?;
+    let clock = time::Time::from_hms(n(11)?, n(14)?, n(17)?).ok()?;
+    Some(time::PrimitiveDateTime::new(date, clock).assume_utc().unix_timestamp())
+}
+
+/// 유닉스 초가 가리키는 UTC 날짜입니다.
+fn day_of(secs: i64) -> Option<String> {
+    let t = time::OffsetDateTime::from_unix_timestamp(secs).ok()?;
+    Some(format!("{:04}-{:02}-{:02}", t.year(), u8::from(t.month()), t.day()))
+}
+
+/// 이 컴퓨터 시간대와 UTC 의 차이(초, 서머타임 포함)입니다. time 크레이트는 local-offset 기능이 꺼져 있어 libc 의 localtime_r 로 읽습니다.
+#[cfg(unix)]
+fn local_offset(secs: i64) -> i64 {
+    let t = secs as libc::time_t;
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&t, &mut tm).is_null() { 0 } else { i64::from(tm.tm_gmtoff) }
+    }
+}
+
+/// 윈도우는 시간대를 읽지 않고 UTC 날짜를 씁니다.
+#[cfg(not(unix))]
+fn local_offset(_secs: i64) -> i64 {
+    0
+}
+
+/// HERDR 한국어 판: 셸 명령 속 맡김 띄우기 한 건(hc run 이나 한 번 실행 codex exec · claude -p)입니다. defaults/mods/chat/turnlog.js 의 launchesOf 와 같은 방식으로 읽습니다.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Launch {
+    /// hc run 이면 true, 한 번 실행이면 false 입니다.
+    hc: bool,
+    /// 한 번 실행의 회사입니다(claude -p 면 true, codex exec 면 false).
+    claude: bool,
+    /// hc run 의 --name 입니다.
+    name: Option<String>,
+    /// 뒤 인자가 --version · -V · --help · -h 뿐이라 정보만 봅니다(맡김 아님).
+    info: bool,
+    model: Option<String>,
+    effort: Option<String>,
+}
+
+/// hc run 에서 값을 받는 옵션입니다(turnlog.js 의 HC_RUN_VALUE).
+const HC_RUN_VALUE: [&str; 6] = ["--name", "--cwd", "--on", "--label", "--parent", "--timeout"];
+
+/// 셸 명령에서 hc run · codex exec 를 찾습니다. heredoc · 따옴표 안의 글자는 보지 않고, 앞의 변수 지정(X=1)과 $( 는 건너뜁니다.
+fn launches(command: &str) -> Vec<Launch> {
+    let program = |w: Option<&String>, name: &str| {
+        w.is_some_and(|w| {
+            let base = w.rsplit(['/', '\\']).next().unwrap_or("").to_ascii_lowercase();
+            base.strip_prefix(name).is_some_and(|ext| ext.is_empty() || ext == ".exe" || ext == ".cmd")
+        })
+    };
+    let mut out = Vec::new();
+    for part in shell_parts(&without_heredocs(command)) {
+        let mut w = shell_words(&part.replace("$(", " ").replace('`', " "));
+        let vars = w.iter().take_while(|x| assignment(x)).count();
+        w.drain(..vars);
+        let (hc, name, rest) = if program(w.first(), "hc") && w.get(1).is_some_and(|x| x == "run") {
+            // 옵션을 건너뛴 첫 인자(또는 -- 뒤)가 띄우는 프로그램입니다.
+            let (mut name, mut at, mut i) = (None, None, 2);
+            while i < w.len() {
+                let a = w[i].as_str();
+                if a == "--" {
+                    at = Some(i + 1);
+                    break;
+                }
+                if a == "-h" || a == "--help" {
+                    break;
+                }
+                if let Some(n) = a.strip_prefix("--name=") {
+                    name = Some(n.to_owned());
+                } else if HC_RUN_VALUE.contains(&a) {
+                    if a == "--name" {
+                        name = w.get(i + 1).cloned();
+                    }
+                    i += 1;
+                } else if !a.starts_with('-') {
+                    at = Some(i);
+                    break;
+                }
+                i += 1;
+            }
+            let Some(at) = at.filter(|&at| at < w.len()) else { continue };
+            (true, name, at + 1)
+        } else if program(w.first(), "codex") && w.get(1).is_some_and(|x| x == "exec") {
+            (false, None, 2)
+        } else if program(w.first(), "claude") && w.iter().skip(1).any(|x| x == "-p" || x == "--print") {
+            (false, None, 1)
+        } else {
+            continue;
+        };
+        let claude = !hc && program(w.first(), "claude");
+        let args: Vec<&str> = w[rest..].iter().map(String::as_str).filter(|a| !redirect(a) && !(claude && (*a == "-p" || *a == "--print"))).collect();
+        let info = !args.is_empty() && args.iter().all(|a| matches!(*a, "--version" | "-V" | "--help" | "-h"));
+        let (model, effort) = model_effort(&args);
+        out.push(Launch { hc, claude, name, info, model, effort });
+    }
+    out
+}
+
+/// 띄우는 명령의 인자에서 모델(-m · --model)과 추론 수준(-c model_reasoning_effort= · --effort)을 읽습니다.
+fn model_effort(args: &[&str]) -> (Option<String>, Option<String>) {
+    let clean = |v: &str| Some(v.trim_matches(['"', '\'']).to_owned()).filter(|v| !v.is_empty());
+    let (mut model, mut effort) = (None, None);
+    let mut it = args.iter();
+    while let Some(&a) = it.next() {
+        match a {
+            "-m" | "--model" => model = it.next().and_then(|v| clean(v)),
+            "--effort" => effort = it.next().and_then(|v| clean(v)),
+            "-c" | "--config" => {
+                if let Some(v) = it.next().and_then(|v| v.strip_prefix("model_reasoning_effort=")) {
+                    effort = clean(v);
+                }
+            }
+            _ => {
+                if let Some(v) = a.strip_prefix("--model=") {
+                    model = clean(v);
+                } else if let Some(v) = a.strip_prefix("--effort=") {
+                    effort = clean(v);
+                }
+            }
+        }
+    }
+    (model, effort)
+}
+
+/// 앞의 변수 지정(`X=1`)인지입니다.
+fn assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(k, _)| {
+        k.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// 출력 돌리기(`2>&1` · `>/dev/null`) · 백그라운드 `&` · `$(` 의 닫는 괄호입니다. 띄우는 프로그램의 인자로 보지 않습니다.
+fn redirect(word: &str) -> bool {
+    word == ")" || word.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(['>', '<', '&'])
+}
+
+/// 파일 내용을 담은 부분(<<'EOF' 아래 · 같은 끝 표시 줄까지)을 뺍니다. <<< 는 heredoc 이 아닙니다.
+fn without_heredocs(command: &str) -> String {
+    static START: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r#"<<-?\s*['"]?([A-Za-z_]\w*)"#).unwrap());
+    let mut kept = Vec::new();
+    let mut until: Option<String> = None;
+    for line in command.split('\n') {
+        if let Some(end) = &until {
+            if line.trim() == end {
+                until = None;
+            }
+            continue;
+        }
+        kept.push(line);
+        until = START.captures_iter(line).find(|c| !line[..c.get(0).map_or(0, |m| m.start())].ends_with('<')).map(|c| c[1].to_owned());
+    }
+    kept.join("\n")
+}
+
+/// 명령을 조각(줄 · && · || · ; · | 로 나눔)으로 나눕니다. 따옴표 안의 구분자 · 줄바꿈은 나누지 않고, 줄 끝 \ 는 이어 씁니다.
+fn shell_parts(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if let Some(q) = quote {
+            cur.push(ch);
+            if ch == '\\' && q == '"' {
+                cur.extend(chars.next());
+            } else if ch == q {
+                quote = None;
+            }
+        } else if ch == '"' || ch == '\'' {
+            quote = Some(ch);
+            cur.push(ch);
+        } else if ch == '\\' {
+            match chars.next() {
+                Some('\n') => cur.push(' '),
+                next => {
+                    cur.push(ch);
+                    cur.extend(next);
+                }
+            }
+        } else if ch == '\n' || ch == ';' || ch == '|' || (ch == '&' && chars.peek() == Some(&'&')) {
+            parts.push(std::mem::take(&mut cur));
+            if (ch == '|' && chars.peek() == Some(&'|')) || ch == '&' {
+                chars.next();
+            }
+        } else {
+            cur.push(ch);
+        }
+    }
+    parts.push(cur);
+    parts
+}
+
+/// 명령 조각을 낱말로 나눕니다. 따옴표 안의 빈칸은 나누지 않고 따옴표는 벗깁니다.
+fn shell_words(part: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut cur = String::new();
+    let (mut started, mut quote) = (false, None::<char>);
+    let mut chars = part.chars();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some('"') if ch == '\\' => cur.extend(chars.next()),
+            Some(_) => cur.push(ch),
+            None if ch == '"' || ch == '\'' => {
+                quote = Some(ch);
+                started = true;
+            }
+            None if ch == '\\' => {
+                // 빈칸 · 따옴표 · \ 앞의 \ 만 벗기고, 그 밖(윈도우 경로 C:\bin\codex.exe)은 \ 를 둡니다.
+                match chars.next() {
+                    Some(n) if n.is_whitespace() || matches!(n, '"' | '\'' | '\\') => cur.push(n),
+                    next => {
+                        cur.push(ch);
+                        cur.extend(next);
+                    }
+                }
+                started = true;
+            }
+            None if ch.is_whitespace() => {
+                if started {
+                    words.push(std::mem::take(&mut cur));
+                    started = false;
+                }
+            }
+            None => {
+                cur.push(ch);
+                started = true;
+            }
+        }
+    }
+    if started {
+        words.push(cur);
+    }
+    words
+}
+
+/// 대화 기록(jsonl)에서 since(ISO 시각) 뒤의 줄만 보고 (결과를 받은 맡김(받은 차례대로), delegations.log 에 적은 줄 수) 를 돌려줍니다.
 /// 맡김: 결과가 온 Agent 호출(바로 온 결과, 또는 백그라운드로 띄운 것의 끝남 알림)과, hc run 으로 띄운 뒤 hc read 로 읽은 에이전트입니다.
 /// HERDR 한국어 판: hc run 은 명령 글자가 아니라 그 답({"agent", "name", "parent"})으로 셉니다. 에이전트가 claude · codex · gemini 이고
 /// 부모가 이 대화의 터미널(me, HC_TERMINAL_ID)인 것만 맡김입니다. 다른 컴퓨터 · VM 에 보낸 스크립트 속 hc run, 띄우기에 실패한 것, 가짜 claude 시험은 빠집니다.
 /// me 를 모르면(코어 없이 바로 띄운 대화) 부모가 적힌 답만 셉니다. 읽기는 hc read 의 대상으로 그 이름을 적었을 때만입니다.
+/// HERDR 한국어 판: 정보만 보는 hc run(에이전트 뒤가 --version · --help 뿐)은 빼고, 셸 명령의 codex exec 는 결과가 오면(백그라운드면 끝남 알림) 그 수만큼 셉니다.
 /// 적은 줄: delegations.log 를 고친 셸 명령 · 편집에 든 "날짜 |" 로 시작하는 줄입니다. 하위 에이전트 기록(isSidechain)은 보지 않습니다.
-fn delegation_counts(reader: impl BufRead, since: &str, me: Option<&str>) -> (usize, usize) {
-    use std::collections::HashSet;
+fn delegation_scan(reader: impl BufRead, since: &str, me: Option<&str>) -> (Vec<Received>, usize) {
+    use std::collections::{HashMap, HashSet};
     // HERDR 한국어 판: echo "$(date +%F) | …" >> delegations.log 처럼 날짜를 명령으로 넣은 줄도 셉니다.
     let log_line = regex::Regex::new(r#"(?m)(?:^|["'\s])(?:20\d\d-\d\d-\d\d|\$\(date[^)]*\)) \|"#).unwrap();
     let run_reply = regex::Regex::new(r#"\{[^{}]*"agent"[^{}]*\}"#).unwrap();
     let read_args = regex::Regex::new(r#"\bhc\s+read\b([^\n;&|]*)"#).unwrap();
     let notice = regex::Regex::new(r"<tool-use-id>([^<]+)</tool-use-id>[\s\S]*?<status>completed</status>").unwrap();
     let count = |text: &str| log_line.find_iter(text).count();
-    let (mut agents, mut got, mut launched, mut read) = (HashSet::new(), HashSet::new(), HashSet::<String>::new(), HashSet::new());
-    // hc run 을 부른 셸 호출 id 입니다. 그 결과(답)에서 띄운 에이전트를 읽습니다.
-    let mut runs = HashSet::<String>::new();
+    // Agent 호출 id → 그 맡김입니다. 모델은 결과 줄의 실제 모델로 바꿉니다.
+    let mut agents = HashMap::<String, Received>::new();
+    // HERDR 한국어 판: codex exec 를 부른 셸 호출 id → 그 명령 속 codex exec 마다 한 건입니다.
+    let mut execs = HashMap::<String, Vec<Received>>::new();
+    // hc run 을 부른 셸 호출 id → 그 명령에서 읽은 hc run 들입니다. 그 결과(답)에서 띄운 에이전트를 읽습니다.
+    let mut runs = HashMap::<String, Vec<Launch>>::new();
+    // 이 대화가 띄운 에이전트 이름 → 그 맡김입니다. hc read 로 읽으면 받은 것입니다.
+    let mut launched = HashMap::<String, Received>::new();
+    let (mut got, mut read) = (HashSet::<String>::new(), HashSet::<String>::new());
+    let mut received = Vec::new();
     let mut logged = 0usize;
     for line in reader.lines().map_while(Result::ok) {
         let at = line.find("\"timestamp\":\"").map(|i| &line[i + 13..]).unwrap_or("");
@@ -1324,25 +1638,44 @@ fn delegation_counts(reader: impl BufRead, since: &str, me: Option<&str>) -> (us
         if v["isSidechain"] == true {
             continue;
         }
+        let stamp = v["timestamp"].as_str().unwrap_or("");
         let blocks = v["message"]["content"].as_array().cloned().unwrap_or_default();
         match v["type"].as_str() {
             Some("assistant") => {
                 for b in blocks.iter().filter(|b| b["type"] == "tool_use") {
                     let input = &b["input"];
+                    let id = b["id"].as_str().unwrap_or("").to_owned();
                     match b["name"].as_str().unwrap_or("") {
                         "Agent" | "Task" => {
-                            agents.insert(b["id"].as_str().unwrap_or("").to_owned());
+                            let model = input["model"].as_str().map(str::trim).filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("inherit"));
+                            let effort = input["effort"].as_str().filter(|e| !e.is_empty()).unwrap_or("default");
+                            let task = input["description"].as_str().unwrap_or("").to_owned();
+                            agents.insert(id, Received { kind: "claude".into(), model: model.map(str::to_owned), effort: Some(effort.to_owned()), task, ..Received::default() });
                         }
                         "Bash" => {
                             let command = input["command"].as_str().unwrap_or("");
+                            let found = launches(command);
+                            let exec: Vec<Received> = found
+                                .iter()
+                                .filter(|l| !l.hc && !l.info)
+                                .map(|l| {
+                                    let (kind, task) = if l.claude { ("claude", "claude -p") } else { ("codex", "codex exec") };
+                                    Received { kind: kind.into(), model: l.model.clone(), effort: l.effort.clone(), task: task.into(), ..Received::default() }
+                                })
+                                .collect();
+                            if !exec.is_empty() {
+                                execs.insert(id.clone(), exec);
+                            }
                             if command.contains("hc run") {
-                                runs.insert(b["id"].as_str().unwrap_or("").to_owned());
+                                runs.insert(id, found.into_iter().filter(|l| l.hc).collect());
                             }
                             // hc read 뒤의 인자(따옴표를 벗긴 낱말)가 띄운 에이전트 이름과 같을 때만 읽은 것으로 봅니다.
                             for c in read_args.captures_iter(command) {
                                 for word in c[1].split_whitespace().map(|w| w.trim_matches(|ch| ch == '"' || ch == '\'')) {
-                                    if launched.contains(word) {
-                                        read.insert(word.to_owned());
+                                    if let Some(r) = launched.get(word)
+                                        && read.insert(word.to_owned())
+                                    {
+                                        received.push(r.received_at(stamp));
                                     }
                                 }
                             }
@@ -1359,6 +1692,9 @@ fn delegation_counts(reader: impl BufRead, since: &str, me: Option<&str>) -> (us
                 }
             }
             Some("user") => {
+                // HERDR 한국어 판: Agent 결과 줄의 toolUseResult.resolvedModel 이 실제 모델입니다(바로 온 결과 · 백그라운드로 띄운 결과 둘 다). 결과가 하나인 줄만 믿습니다.
+                let results = blocks.iter().filter(|b| b["type"] == "tool_result").count();
+                let resolved = v["toolUseResult"]["resolvedModel"].as_str().filter(|_| results == 1);
                 for b in &blocks {
                     if b["type"] == "tool_result" {
                         let id = b["tool_use_id"].as_str().unwrap_or("");
@@ -1367,33 +1703,64 @@ fn delegation_counts(reader: impl BufRead, since: &str, me: Option<&str>) -> (us
                             Some(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
                             None => b["content"].to_string(),
                         });
-                        if agents.contains(id) && b["is_error"] != true && !text.contains("Async agent launched") {
-                            got.insert(id.to_owned());
+                        let ok = b["is_error"] != true;
+                        if let Some(a) = agents.get_mut(id) {
+                            if let Some(m) = resolved {
+                                a.model = Some(m.to_owned());
+                            }
+                            if ok && !text.contains("Async agent launched") && got.insert(id.to_owned()) {
+                                received.push(a.received_at(stamp));
+                            }
                         }
-                        if runs.contains(id) {
+                        // HERDR 한국어 판: 포그라운드로 끝난 codex exec 입니다. 백그라운드로 돌면 끝남 알림 때 셉니다.
+                        if let Some(list) = execs.get(id)
+                            && ok
+                            && !text.contains("Command running in background")
+                            && got.insert(id.to_owned())
+                        {
+                            received.extend(list.iter().map(|r| r.received_at(stamp)));
+                        }
+                        if let Some(list) = runs.get(id) {
                             for m in run_reply.find_iter(&text) {
                                 let Ok(r) = serde_json::from_str::<Value>(m.as_str()) else { continue };
                                 let agent = r["agent"].as_str().unwrap_or("");
                                 let parent = r["parent"].as_str().unwrap_or("");
                                 let mine = match me { Some(me) => parent == me, None => !parent.is_empty() };
                                 if mine && ["claude", "codex", "gemini"].contains(&agent) && let Some(name) = r["name"].as_str() {
-                                    launched.insert(name.to_owned());
+                                    // HERDR 한국어 판: 그 이름으로 띄운 hc run(없으면 이름 없이 띄운 것이 하나뿐일 때 그것)에서 모델 · 수준을 읽고, 정보만 본 띄우기는 뺍니다.
+                                    let unnamed: Vec<&Launch> = list.iter().filter(|l| l.name.is_none()).collect();
+                                    let launch = list.iter().find(|l| l.name.as_deref() == Some(name)).or_else(|| (unnamed.len() == 1).then(|| unnamed[0]));
+                                    if launch.is_some_and(|l| l.info) {
+                                        continue;
+                                    }
+                                    let (model, effort) = launch.map_or((None, None), |l| (l.model.clone(), l.effort.clone()));
+                                    launched.insert(name.to_owned(), Received { kind: agent.to_owned(), model, effort, task: name.to_owned(), ..Received::default() });
                                 }
                             }
                         }
                     }
                 }
                 let text = v["message"]["content"].as_str().map(str::to_owned).unwrap_or_else(|| blocks.iter().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n"));
-                for c in notice.captures_iter(&text) {
-                    if agents.contains(&c[1]) {
-                        got.insert(c[1].to_owned());
+                // HERDR 한국어 판: 알림 하나 안에서만 id 와 상태를 짝짓습니다(앞 알림의 id 가 뒤 알림의 completed 와 짝지어지지 않게).
+                for one in text.split("</task-notification>") {
+                    for c in notice.captures_iter(one) {
+                        let id = &c[1];
+                        if let Some(a) = agents.get(id)
+                            && got.insert(id.to_owned())
+                        {
+                            received.push(a.received_at(stamp));
+                        } else if let Some(list) = execs.get(id)
+                            && got.insert(id.to_owned())
+                        {
+                            received.extend(list.iter().map(|r| r.received_at(stamp)));
+                        }
                     }
                 }
             }
             _ => {}
         }
     }
-    (got.len() + read.len(), logged)
+    (received, logged)
 }
 
 pub fn main(args: &[String]) -> i32 {
@@ -1688,6 +2055,12 @@ mod tests {
             .collect()
     }
 
+    /// HERDR 한국어 판: (결과를 받은 맡김 수, 적은 줄 수) 만 봅니다.
+    fn delegation_counts(reader: impl BufRead, since: &str, me: Option<&str>) -> (usize, usize) {
+        let (received, logged) = delegation_scan(reader, since, me);
+        (received.len(), logged)
+    }
+
     #[test]
     fn bracketed_paste_keeps_newlines_and_enter_submits() {
         assert_eq!(events("\x1b[200~안녕 첫 줄\n둘째 줄\x1b[201~\r".as_bytes()), vec!["submit:안녕 첫 줄\n둘째 줄"]);
@@ -1805,6 +2178,158 @@ mod tests {
         // HERDR 한국어 판: 날짜를 $(date +%F) 로 넣어 적은 줄도 셉니다.
         let dated = line("2026-12-18T10:19:00.000Z", tool("w3", "Bash", json!({ "command": "echo \"$(date +%F) | codex/x/low | 추론 · 판단 | 일 | 받아들임 | 맞음\" >> ~/.config/herdr-core/delegations.log" })));
         assert_eq!(delegation_counts(std::io::Cursor::new(format!("{parts}\n{dated}")), "2026-12-18T09:30:00", Some("t3n")), (1, 1));
+    }
+
+    /// HERDR 한국어 판: 셸 명령 속 hc run · codex exec 를 읽습니다. 따옴표 · heredoc 안 글자는 빼고, 변수 지정 · 경로 · 줄 이음은 받아들입니다.
+    #[test]
+    fn launches_are_read_from_the_shell_command() {
+        let exec = |model: Option<&str>, effort: Option<&str>| Launch { model: model.map(String::from), effort: effort.map(String::from), ..Launch::default() };
+        assert_eq!(launches("X=1 /opt/homebrew/bin/codex exec -m gpt-6-luna -c model_reasoning_effort=medium -s read-only -o /tmp/a.md \"요약\""), [exec(Some("gpt-6-luna"), Some("medium"))]);
+        assert_eq!(launches("C:\\bin\\codex.exe exec --model=gpt-6-sol 'q' 2>&1 | tail -3"), [exec(Some("gpt-6-sol"), None)]);
+        assert_eq!(launches("codex exec \\\n  -m gpt-6-luna \\\n  -c 'model_reasoning_effort=\"high\"' \"q\"; codex exec \"r\""), [exec(Some("gpt-6-luna"), Some("high")), exec(None, None)]);
+        assert_eq!(launches("out=$(codex exec -m m1 q)"), [exec(Some("m1"), None)]);
+        assert_eq!(launches("echo \"codex exec q\"; git commit -m 'codex exec 추가'"), []);
+        assert_eq!(launches("cat > a.sh <<'EOF'\ncodex exec q\nEOF\nbash a.sh"), []);
+        assert_eq!(launches("codex exec --help"), [Launch { info: true, ..Launch::default() }]);
+        let hc = |name: &str, info: bool, model: Option<&str>, effort: Option<&str>| Launch { hc: true, claude: false, name: Some(name.into()), info, model: model.map(String::from), effort: effort.map(String::from) };
+        assert_eq!(
+            launches("hc run --bg --name ver --cwd /w codex --version 2>&1 && hc run --bg --name=rev --cwd /w -- claude --model sonnet --effort high \"검토\""),
+            [hc("ver", true, None, None), hc("rev", false, Some("sonnet"), Some("high"))]
+        );
+        assert_eq!(launches("hc run --help"), []);
+        // claude -p 도 한 번 실행입니다. -p 를 빼고 --version 뿐이면 정보만 봅니다.
+        assert_eq!(launches("claude -p --permission-mode plan --model haiku \"요약\""), [Launch { claude: true, model: Some("haiku".into()), ..Launch::default() }]);
+        assert_eq!(launches("claude --version"), []);
+    }
+
+    /// HERDR 한국어 판: 정보만 보는 hc run 은 맡김이 아니고, codex exec 는 결과가 오면(백그라운드면 끝남 알림) 명령 속 수만큼 맡김입니다.
+    #[test]
+    fn version_checks_are_skipped_and_codex_exec_results_count() {
+        let line = |at: &str, v: serde_json::Value| { let mut v = v; v["timestamp"] = json!(at); v.to_string() };
+        let tool = |id: &str, input: serde_json::Value| json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": id, "name": "Bash", "input": input }] } });
+        let result = |id: &str, text: &str, error: bool| json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": text, "is_error": error }] } });
+        let notice = |id: &str, status: &str| format!("<task-notification>\n<task-id>x</task-id>\n<tool-use-id>{id}</tool-use-id>\n<status>{status}</status>\n</task-notification>");
+        let count = |rows: &[String]| delegation_counts(std::io::Cursor::new(rows.join("\n")), "2026-12-20T00:00:00", Some("t3n"));
+        // --version 만 본 띄우기(이름이 없어도)는 읽어도 세지 않고, 같은 명령의 진짜 띄우기는 셉니다.
+        let hc = [
+            line("2026-12-20T01:00:00.000Z", tool("h1", json!({ "command": "hc run --bg --name ver codex --version && hc run --bg --name rev --cwd /w codex -m gpt-6.1-terra \"검토\"" }))),
+            line("2026-12-20T01:00:01.000Z", result("h1", "{\"agent\":\"codex\",\"name\":\"ver\",\"parent\":\"t3n\"}\n{\"agent\":\"codex\",\"name\":\"rev\",\"parent\":\"t3n\"}", false)),
+            line("2026-12-20T01:00:02.000Z", tool("h2", json!({ "command": "hc run --bg claude -V" }))),
+            line("2026-12-20T01:00:03.000Z", result("h2", "{\"agent\":\"claude\",\"name\":\"t5\",\"parent\":\"t3n\"}", false)),
+            line("2026-12-20T01:01:00.000Z", tool("h3", json!({ "command": "hc read ver; hc read rev; hc read t5" }))),
+        ];
+        assert_eq!(count(&hc), (1, 0));
+        let mut rows = vec![
+            // 포그라운드는 결과가 오면 명령 속 codex exec 수만큼 셉니다.
+            line("2026-12-20T02:00:00.000Z", tool("c1", json!({ "command": "codex exec -m gpt-6-luna \"a\" > /tmp/a.md; codex exec -m gpt-6-luna \"b\"" }))),
+            line("2026-12-20T02:00:01.000Z", result("c1", "done", false)),
+            // 실패한 실행 · 따옴표 안 글자는 세지 않습니다.
+            line("2026-12-20T02:01:00.000Z", tool("c2", json!({ "command": "codex exec \"c\"" }))),
+            line("2026-12-20T02:01:01.000Z", result("c2", "Exit code 1", true)),
+            line("2026-12-20T02:02:00.000Z", tool("c3", json!({ "command": "echo \"codex exec 를 씁니다\"" }))),
+            line("2026-12-20T02:02:01.000Z", result("c3", "codex exec 를 씁니다", false)),
+            // 백그라운드는 끝남 알림이 completed 일 때 셉니다.
+            line("2026-12-20T02:03:00.000Z", tool("c4", json!({ "command": "codex exec \"d\"", "run_in_background": true }))),
+            line("2026-12-20T02:03:01.000Z", result("c4", "Command running in background with ID: bx1. Output is being written to: /tmp/bx1.output", false)),
+            line("2026-12-20T02:04:00.000Z", tool("c5", json!({ "command": "codex exec \"e\"", "run_in_background": true }))),
+            line("2026-12-20T02:04:01.000Z", result("c5", "Command running in background with ID: bx2.", false)),
+        ];
+        assert_eq!(count(&rows), (2, 0));
+        // 실패한 알림의 id 가 뒤 알림의 completed 와 짝지어지지 않습니다.
+        rows.push(line("2026-12-20T02:05:00.000Z", json!({ "type": "user", "message": { "content": format!("{}\n{}", notice("c4", "failed"), notice("z9", "completed")) } })));
+        assert_eq!(count(&rows), (2, 0));
+        rows.push(line("2026-12-20T02:06:00.000Z", json!({ "type": "user", "message": { "content": notice("c5", "completed") } })));
+        assert_eq!(count(&rows), (3, 0));
+    }
+
+    /// HERDR 한국어 판: 되돌릴 때 적지 않은 마지막 건마다 초안 줄을 붙입니다. Agent 는 결과 줄의 실제 모델, hc run · codex exec 는 띄운 명령의 모델 · 수준을 씁니다.
+    #[test]
+    fn missing_lines_come_with_drafts() {
+        let line = |at: &str, v: serde_json::Value| { let mut v = v; v["timestamp"] = json!(at); v.to_string() };
+        let tool = |id: &str, name: &str, input: serde_json::Value| json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "id": id, "name": name, "input": input }] } });
+        let result = |id: &str, text: &str, resolved: Option<&str>| {
+            let mut v = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": id, "content": text }] } });
+            if let Some(m) = resolved {
+                v["toolUseResult"] = json!({ "status": "completed", "resolvedModel": m });
+            }
+            v
+        };
+        let day = |at: &str| local_day(at).unwrap();
+        let rows = [
+            line("2026-12-20T01:00:00.000Z", tool("a1", "Agent", json!({ "description": "판정", "prompt": "…", "model": "sonnet" }))),
+            line("2026-12-20T01:00:05.000Z", result("a1", "판정 결과", Some("claude-sonnet-5-5"))),
+            line("2026-12-20T01:01:00.000Z", tool("a2", "Agent", json!({ "description": "자료 | 찾기", "prompt": "…", "model": "haiku", "effort": "low", "run_in_background": true }))),
+            line("2026-12-20T01:01:01.000Z", result("a2", "Async agent launched successfully.", Some("claude-haiku-5-5"))),
+            line("2026-12-20T01:02:00.000Z", tool("c1", "Bash", json!({ "command": "codex exec -m gpt-6-luna -c model_reasoning_effort=medium -s read-only -o /tmp/a.md \"요약\"" }))),
+            line("2026-12-20T01:02:30.000Z", result("c1", "", None)),
+            line("2026-12-20T23:30:00.000Z", json!({ "type": "user", "message": { "content": "<task-notification>\n<tool-use-id>a2</tool-use-id>\n<status>completed</status>\n</task-notification>" } })),
+            line("2026-12-20T23:31:00.000Z", tool("b1", "Bash", json!({ "command": "echo \"2026-12-20 | claude/claude-sonnet-5-5/default | 판단 | 판정 | 받아들임 | 맞음\" >> ~/.config/herdr-core/delegations.log" }))),
+        ];
+        let dir = std::env::temp_dir().join(format!("herdr-drafts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("transcript.jsonl");
+        std::fs::write(&path, rows.join("\n")).unwrap();
+        let reason = unlogged_reason(&json!({ "transcript_path": path.to_string_lossy() }).to_string(), "2026-12-20T00:00:00");
+        let _ = std::fs::remove_dir_all(&dir);
+        let reason = reason.unwrap();
+        assert!(reason.starts_with("Herdr: 3 delegations in this chat returned results, but delegations.log has 1 lines"), "{reason}");
+        // 받은 차례로 마지막 두 건(codex exec · 백그라운드 Agent)입니다. 칸 구분자(|)는 / 로 바꿉니다.
+        let drafts: Vec<&str> = reason.lines().skip_while(|l| !l.starts_with("Drafts for the missing lines")).skip(1).collect();
+        assert_eq!(
+            drafts,
+            [
+                format!("{} | codex/gpt-6-luna/medium | <axis> | codex exec | <result> | <reason>", day("2026-12-20T01:02:30.000Z")),
+                format!("{} | claude/claude-haiku-5-5/low | <axis> | 자료 / 찾기 | <result> | <reason>", day("2026-12-20T23:30:00.000Z")),
+            ],
+            "{reason}"
+        );
+        // hc run 은 회사가 답의 agent, 모델 · 수준은 띄운 명령에서, 맡긴 일은 hc 이름입니다. 명령에 없으면 꺾쇠로 둡니다.
+        let hc = [
+            line("2026-12-20T02:00:00.000Z", tool("h1", "Bash", json!({ "command": "hc run --bg --name rev1 --cwd /w codex -m gpt-6.1-terra -c model_reasoning_effort=high \"검토\"; hc run --bg --name w1 --cwd /w codex-work \"고침\"" }))),
+            line("2026-12-20T02:00:01.000Z", result("h1", "{\"agent\":\"codex\",\"name\":\"rev1\",\"parent\":\"t3n\"}\n{\"agent\":\"codex\",\"name\":\"w1\",\"parent\":\"t3n\"}", None)),
+            line("2026-12-20T03:00:00.000Z", tool("h2", "Bash", json!({ "command": "hc read --lines 200 rev1 w1" }))),
+        ];
+        let (got, logged) = delegation_scan(std::io::Cursor::new(hc.join("\n")), "2026-12-20T00:00:00", Some("t3n"));
+        let at = day("2026-12-20T03:00:00.000Z");
+        assert_eq!(
+            (got.iter().map(Received::draft).collect::<Vec<_>>(), logged),
+            (vec![format!("{at} | codex/gpt-6.1-terra/high | <axis> | rev1 | <result> | <reason>"), format!("{at} | codex/<model>/<effort> | <axis> | w1 | <result> | <reason>")], 0)
+        );
+        // 이미 한 번 되돌렸으면 그냥 끝냅니다.
+        assert_eq!(unlogged_reason(&json!({ "stop_hook_active": true, "transcript_path": "x" }).to_string(), "2026-12-20T00:00:00"), None);
+    }
+
+    /// HERDR 한국어 판: 기록의 UTC 시각을 날짜로 바꿉니다. 이 컴퓨터 시간대 차이(최대 -12 ~ +14시간)만큼만 UTC 날짜와 어긋납니다.
+    #[test]
+    fn transcript_times_become_local_days() {
+        assert_eq!(utc_seconds("1970-01-02T00:00:01.000Z"), Some(86_401));
+        assert_eq!(utc_seconds("not a time"), None);
+        assert_eq!(day_of(utc_seconds("2026-12-20T23:30:00.000Z").unwrap() + 9 * 3600).as_deref(), Some("2026-12-21"));
+        assert_eq!(day_of(utc_seconds("2026-12-20T01:00:00.000Z").unwrap() - 5 * 3600).as_deref(), Some("2026-12-19"));
+        let noon = local_day("2026-12-20T12:00:00.000Z").unwrap();
+        assert!(["2026-12-20", "2026-12-21"].contains(&noon.as_str()), "{noon}");
+    }
+
+    /// HERDR 한국어 판: 짝 비교 차례(등급의 "pair": true + description 의 [짝 비교] · [pair])는 통과하고, 다음 모델에 exec 가 있으면 짧은 실행 안내를 붙입니다.
+    #[test]
+    fn a_pair_turn_passes_and_an_exec_command_is_suggested() {
+        let exec = "codex exec -m gpt-6-luna -c model_reasoning_effort=medium -c approval_policy=never -s read-only -o <answer file>";
+        let next = |pair: bool, exec: Option<&str>| {
+            let mut to = json!({ "kind": "codex", "name": "GPT-6 Luna", "review": "codex-review", "work": "codex-work" });
+            if let Some(e) = exec {
+                to["exec"] = json!(e);
+            }
+            json!({ "at": 1000, "limited": [], "pinned": [], "tiers": { "lightest": { "exploring": true, "pair": pair, "next": to } } })
+        };
+        let haiku = |description: &str| json!({ "tool_name": "Agent", "tool_input": { "description": description, "prompt": "…", "model": "haiku" } }).to_string();
+        assert_eq!(agent_model_refusal(&haiku("[짝 비교] 요약"), Some(&next(true, None)), 2000), None);
+        assert_eq!(agent_model_refusal(&haiku("[pair] summary"), Some(&next(true, None)), 2000), None);
+        // 등급이 짝 비교 차례가 아니면 표시가 있어도, 차례여도 표시가 없으면 되돌립니다.
+        assert!(agent_model_refusal(&haiku("[짝 비교] 요약"), Some(&next(false, None)), 2000).is_some());
+        let plain = agent_model_refusal(&haiku("요약"), Some(&next(true, None)), 2000).unwrap();
+        assert!(plain.ends_with("Log the result you get in delegations.log as one line."), "{plain}");
+        let hinted = agent_model_refusal(&haiku("요약"), Some(&next(false, Some(exec))), 2000).unwrap();
+        assert!(hinted.ends_with(&format!(" For a short read-only job, run `{exec} \"<task>\"` once and read the answer file.")), "{hinted}");
     }
 
     /// 터미널의 /허용 · /거부 가 에이전트마다 맞는 승인 답이 됩니다. 질문 도구와 승인 아닌 요청은 건너뜁니다.
