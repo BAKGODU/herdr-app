@@ -7,14 +7,17 @@ self.addEventListener("push", e => {
   let data = {};
   try { data = e.data ? e.data.json() : {}; } catch {}
   // 아이폰은 푸시마다 알림을 꼭 띄워야 해서, 내용이 비어도 이름만으로 띄웁니다.
-  e.waitUntil(self.registration.showNotification(data.title || "Herdr", {
+  const shown = self.registration.showNotification(data.title || "Herdr", {
     body: data.body || "",
     tag: data.tag || "herdr",
     renotify: true,
-    icon: "/icon.png",
+    icon: "/icon-192.png",
     badge: "/icon.png",
     data: { t: data.t || null },
-  }));
+  });
+  // HERDR 한국어 판: 앱 아이콘 배지는 화면을 본 뒤 알린 대화 수(컴퓨터가 셈)로 맞춥니다. 알림 수만큼 쌓이지 않게 합니다.
+  const badge = typeof data.badge === "number" && self.navigator.setAppBadge ? self.navigator.setAppBadge(data.badge).catch(() => {}) : null;
+  e.waitUntil(Promise.all([shown, badge]));
 });
 
 self.addEventListener("notificationclick", e => {

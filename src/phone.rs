@@ -62,7 +62,9 @@ const NACL: &str = include_str!("phone/nacl-fast.min.js");
 const JSQR: &str = include_str!("phone/jsqr.js");
 /// https 페이지의 서비스 워커(웹 푸시를 받아 알림을 띄움)와, 홈 화면에 추가할 때 쓰는 앱 정보입니다.
 const SERVICE_WORKER: &str = include_str!("phone/sw.js");
-const MANIFEST: &str = r##"{"name":"Herdr","short_name":"Herdr","start_url":"/","scope":"/","display":"standalone","background_color":"#16171d","theme_color":"#16171d","icons":[{"src":"/icon.png","sizes":"160x160","type":"image/png"}]}"##;
+// HERDR 한국어 판: 홈 화면 · 알림 아이콘은 바탕색으로 꽉 채운 정사각형입니다(src/phone/icon-<크기>.png, scripts/icons/square-icon.swift 로 만듦).
+// 아이폰 홈 화면 · 애플워치는 자기 모양을 씌우므로, 둥근 모서리 · 투명 여백이 있는 그림(/icon.png)은 모서리가 검게 채워져 다르게 보입니다.
+const MANIFEST: &str = r##"{"name":"Herdr","short_name":"Herdr","start_url":"/","scope":"/","display":"standalone","background_color":"#16171d","theme_color":"#16171d","icons":[{"src":"/icon-192.png","sizes":"192x192","type":"image/png"},{"src":"/icon-512.png","sizes":"512x512","type":"image/png"}]}"##;
 /// 홈 화면에 더할 때 쓰는 아이콘입니다(160px, 시작 화면의 Herdr 아이콘).
 const ICON: &[u8] = include_bytes!("../defaults/frame/welcome/herdr.png");
 
@@ -187,6 +189,9 @@ struct Shared {
     send_push: PushSend,
     /// 화면을 보고 있는 연결 수(기기 공개키 → 수)입니다. 보고 있는 기기에는 푸시를 보내지 않습니다.
     visible: Mutex<HashMap<String, usize>>,
+    /// HERDR 한국어 판: 기기마다 마지막으로 화면을 본 뒤 알린 터미널입니다(기기 공개키 → 터미널 주소). 앱 아이콘 배지는 이 수입니다.
+    /// 한 대화가 여러 번 끝나도 한 번만 세고, 기기가 화면을 보면 비웁니다.
+    unseen: Mutex<HashMap<String, std::collections::HashSet<String>>>,
 }
 
 struct Running {
@@ -318,16 +323,13 @@ fn prepare_https(p: &mut Phone) -> Result<(TlsState, Vec<u8>), String> {
 }
 
 fn start(p: &mut Phone) {
-    let (tls_state, vapid) = if p.saved.https {
-        match prepare_https(p) {
-            Ok((t, v)) => (Some(t), Some(v)),
-            Err(e) => {
-                p.error = Some(format!("https: {e}"));
-                (None, None)
-            }
+    // HERDR 한국어 판: https 는 늘 켭니다. 기기는 https 화면에서만 짝을 맺습니다(기기 키를 WebCrypto 로 두려면 https 가 필요).
+    let (tls_state, vapid) = match prepare_https(p) {
+        Ok((t, v)) => (Some(t), Some(v)),
+        Err(e) => {
+            p.error = Some(format!("https: {e}"));
+            (None, None)
         }
-    } else {
-        (None, None)
     };
     let shared = Arc::new(Shared {
         secret: secret_of(&p.saved),
@@ -349,6 +351,7 @@ fn start(p: &mut Phone) {
         vapid,
         send_push: Arc::new(push::send),
         visible: Mutex::new(HashMap::new()),
+        unseen: Mutex::new(HashMap::new()),
     });
     let https = shared.tls.is_some();
     match serve(p.saved.port, shared.clone()) {
@@ -358,7 +361,7 @@ fn start(p: &mut Phone) {
                 let _ = std::thread::Builder::new().name("phone-push".into()).spawn(move || push_watch(&watched));
             }
             p.running = Some(Running { port, shared });
-            if !p.saved.https || https {
+            if https {
                 p.error = None;
             }
         }
@@ -413,7 +416,8 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
     while !shared.stop.load(Ordering::Relaxed) {
         match listener.accept() {
             Ok((stream, peer)) => {
-                if !allowed(peer.ip()) && !on_link(peer.ip()) {
+                let local = stream.local_addr().ok().map(|a| a.ip());
+                if !allowed(peer.ip()) && !on_link(peer.ip()) && !tailnet(peer.ip(), local) {
                     continue;
                 }
                 if shared.connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
@@ -448,6 +452,75 @@ pub fn allowed(ip: IpAddr) -> bool {
             v6.is_loopback() || (first & 0xffc0) == 0xfe80 || (first & 0xfe00) == 0xfc00
         }
     }
+}
+
+/// HERDR 한국어 판: 폰의 변경 사항 보기입니다. git 을 셸 없이 불러 파일 목록(status)과 HEAD 와의 차이(diff)를 돌려줍니다.
+/// diff 는 200KB 까지 보내고 넘으면 잘랐다고(cut) 알립니다. 색 · 외부 diff 도구 · 잠금 파일은 쓰지 않습니다.
+const DIFF_LIMIT: usize = 200_000;
+
+fn git_changes(cwd: &str) -> Result<(String, String, bool), String> {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(cwd)
+            .args(["-c", "core.quotepath=off", "--no-optional-locks"])
+            .args(args)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .output()
+            .map_err(|e| format!("git: {e}"))
+    };
+    let status = git(&["status", "--porcelain=v1", "-uall"])?;
+    if !status.status.success() {
+        return Err(crate::i18n::tr("This folder isn't a git repository, so there are no changes to show."));
+    }
+    let diff = git(&["diff", "HEAD", "--no-color", "--no-ext-diff"])?;
+    let mut text = String::from_utf8_lossy(&diff.stdout).into_owned();
+    let cut = text.len() > DIFF_LIMIT;
+    if cut {
+        let mut end = DIFF_LIMIT;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+    }
+    Ok((String::from_utf8_lossy(&status.stdout).into_owned(), text, cut))
+}
+
+/// HERDR 한국어 판: Tailscale 망의 기기인지 봅니다. 연결이 이 컴퓨터의 Tailscale 주소로 들어왔고, 상대도 100.64/10 입니다.
+/// Tailscale 이 아닌 통신사 CGNAT(100.64/10) 주소로 들어온 연결은 받지 않습니다(그쪽은 on_link 가 같은 대역일 때만 받음).
+fn tailnet(peer: IpAddr, local: Option<IpAddr>) -> bool {
+    let ifaces: Vec<(String, Ipv4Addr, Ipv4Addr)> = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|i| match i.addr {
+            if_addrs::IfAddr::V4(a) => Some((i.name, a.ip, a.netmask)),
+            _ => None,
+        })
+        .collect();
+    tailnet_in(peer, local, &ifaces)
+}
+
+fn v4_of(ip: IpAddr) -> Option<Ipv4Addr> {
+    match ip {
+        IpAddr::V4(v4) => Some(v4),
+        IpAddr::V6(v6) => v6.to_ipv4_mapped(),
+    }
+}
+
+/// 100.64.0.0/10(CGNAT 대역, Tailscale 이 씀)입니다.
+fn cgnat(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    o[0] == 100 && (o[1] & 0xc0) == 64
+}
+
+/// 인터페이스(이름 · 주소 · 넷마스크)가 Tailscale 인지 봅니다. macOS · Linux 는 100.64/10 을 /32 로, 윈도우는 이름이 Tailscale 인 어댑터로 잡습니다.
+fn tailnet_iface(name: &str, ip: Ipv4Addr, mask: Ipv4Addr) -> bool {
+    cgnat(ip) && (mask == Ipv4Addr::BROADCAST || name.to_ascii_lowercase().contains("tailscale"))
+}
+
+fn tailnet_in(peer: IpAddr, local: Option<IpAddr>, ifaces: &[(String, Ipv4Addr, Ipv4Addr)]) -> bool {
+    let (Some(peer), Some(local)) = (v4_of(peer), local.and_then(v4_of)) else { return false };
+    cgnat(peer) && ifaces.iter().any(|(name, ip, mask)| *ip == local && tailnet_iface(name, *ip, *mask))
 }
 
 /// 이 컴퓨터의 주소와 같은 네트워크(접두사)에서 온 주소인지 봅니다. 테더링은 통신사 IPv6 접두사나 CGNAT IPv4 대역을 폰과 나눠 씁니다.
@@ -678,7 +751,10 @@ fn handle(stream: TcpStream, shared: Arc<Shared>) {
         ("GET", "/" | "/index.html") => ("200 OK", "text/html; charset=utf-8", page.as_bytes()),
         ("GET", "/nacl.js") => ("200 OK", "text/javascript; charset=utf-8", NACL.as_bytes()),
         ("GET", "/jsqr.js") => ("200 OK", "text/javascript; charset=utf-8", JSQR.as_bytes()),
-        ("GET", "/icon.png" | "/apple-touch-icon.png") => ("200 OK", "image/png", ICON),
+        ("GET", "/icon.png") => ("200 OK", "image/png", ICON),
+        ("GET", "/apple-touch-icon.png") => ("200 OK", "image/png", include_bytes!("phone/icon-180.png").as_slice()),
+        ("GET", "/icon-192.png") => ("200 OK", "image/png", include_bytes!("phone/icon-192.png").as_slice()),
+        ("GET", "/icon-512.png") => ("200 OK", "image/png", include_bytes!("phone/icon-512.png").as_slice()),
         // HERDR 한국어 판: 에이전트 아이콘입니다(PC 대화 목록과 같은 defaults/icons 의 그림). 폰 목록 · 대화 머리에 씁니다.
         ("GET", "/icons/claude.svg") => ("200 OK", "image/svg+xml", include_bytes!("../defaults/icons/claude.svg").as_slice()),
         ("GET", "/icons/codex.svg") => ("200 OK", "image/svg+xml", include_bytes!("../defaults/icons/codex.svg").as_slice()),
@@ -990,6 +1066,10 @@ impl Seen<'_> {
             let n = v.entry(self.1.clone()).or_default();
             if on {
                 *n += 1;
+                // 화면을 봤으니 그동안 알린 것은 본 것으로 칩니다(배지를 비움).
+                if let Ok(mut u) = self.0.unseen.lock() {
+                    u.remove(&self.1);
+                }
             } else {
                 *n = n.saturating_sub(1);
                 if *n == 0 {
@@ -1364,6 +1444,12 @@ fn claude_events(v: &Value) -> Vec<Value> {
                     }
                     Some(e)
                 }
+                // HERDR 한국어 판: 글이 남은 생각은 PC 대화 탭처럼 접힌 "생각" 줄로 보냅니다(끝 4000자). 글 없이 서명만 남은 생각은 뺍니다.
+                "thinking" => {
+                    let t = c["thinking"].as_str()?.trim();
+                    let chars: Vec<char> = t.chars().collect();
+                    (!t.is_empty()).then(|| json!({ "k": "think", "t": chars[chars.len().saturating_sub(4000)..].iter().collect::<String>(), "at": at }))
+                }
                 _ => None,
             })
             .collect();
@@ -1615,9 +1701,11 @@ fn push_test(shared: &Shared, key: &str) -> Value {
 }
 
 /// 터미널 상태가 바뀐 것 가운데 알릴 것입니다: (주소, 이름, 입력 필요인지). 하위 터미널(hc run)은 알리지 않습니다.
+/// HERDR 한국어 판: 대화 탭과 에이전트가 도는 터미널만 알립니다. 셸 명령이 끝난 터미널은 알리지 않습니다.
 fn transitions(before: &HashMap<String, String>, now: &[Terminal]) -> Vec<(String, String, bool)> {
     now.iter()
         .filter(|t| t.parent.is_none())
+        .filter(|t| t.chat.is_some() || t.agent.as_str().is_some_and(|a| !a.is_empty()))
         .filter_map(|t| {
             let was = before.get(&t.t)?;
             let title = t.chat.as_ref().map_or_else(|| t.name.clone(), |c| c.title.clone());
@@ -1639,12 +1727,18 @@ fn notify(shared: &Shared, changes: &[(String, String, bool)]) {
     let targets: Vec<(String, push::PushSub)> =
         shared.devices.lock().map(|d| d.iter().filter(|x| !visible.contains_key(&x.key)).filter_map(|x| Some((x.key.clone(), x.push.clone()?))).collect()).unwrap_or_default();
     for (t, title, blocked) in changes {
-        let payload = json!({ "title": title, "body": if *blocked { crate::i18n::tr("Waiting for your input") } else { crate::i18n::tr("Finished the work") }, "t": t, "tag": t }).to_string();
         for (key, sub) in &targets {
             // https 를 껐거나(서버 멈춤) 그사이 기기를 지웠으면 보내지 않습니다.
             if shared.stop.load(Ordering::Relaxed) || !shared.devices.lock().is_ok_and(|d| d.iter().any(|x| &x.key == key && x.push.as_ref() == Some(sub))) {
                 continue;
             }
+            // 배지: 이 기기가 화면을 본 뒤 알린 대화 수입니다(같은 대화는 한 번).
+            let badge = shared.unseen.lock().map_or(1, |mut u| {
+                let set = u.entry(key.clone()).or_default();
+                set.insert(t.clone());
+                set.len()
+            });
+            let payload = json!({ "title": title, "body": if *blocked { crate::i18n::tr("Waiting for your input") } else { crate::i18n::tr("Finished the work") }, "t": t, "tag": t, "badge": badge }).to_string();
             match (shared.send_push)(sub, vapid, &payload) {
                 push::Sent::Ok => {}
                 push::Sent::Gone => drop_push(shared, key, &sub.endpoint),
@@ -1739,6 +1833,21 @@ fn act(shared: &Shared, request: &Value, state: &mut State) -> Option<Value> {
             state.key = target.clone();
             state.watch = target;
             None
+        }
+        // HERDR 한국어 판: 그 대화(지금 도는 터미널 또는 보고 있는 지난 대화)의 작업 폴더에서 git 변경을 읽기만 해 보냅니다.
+        // 폴더는 컴퓨터의 터미널 목록 · 세션 파일에서 찾아, 기기가 경로를 고르지 못합니다.
+        "diff" => {
+            let cwd = match &target {
+                Some(t) => terminals(shared)?.into_iter().find(|i| &i.t == t).map(|i| i.cwd),
+                None => state.chat.as_ref().and_then(session_cwd),
+            };
+            let Some(cwd) = cwd.filter(|c| !c.is_empty()) else {
+                return Some(json!({ "op": "error", "of": "diff", "id": request["id"], "message": crate::i18n::tr("This chat has no folder to read changes from.") }));
+            };
+            Some(match git_changes(&cwd) {
+                Ok((status, diff, cut)) => json!({ "op": "diff", "t": request["t"], "folder": cwd, "status": status, "diff": diff, "cut": cut }),
+                Err(e) => json!({ "op": "error", "of": "diff", "id": request["id"], "message": e }),
+            })
         }
         "send" => {
             let t = target?;
@@ -2032,11 +2141,18 @@ fn list(shared: &Shared) -> Option<Value> {
                 // HERDR 한국어 판: 그 대화 중계가 알아듣는 명령(allow · answer)입니다. 옛 중계면 비어, 화면이 승인 · 질문 카드에서 답하지 못함을 먼저 알립니다.
                 "caps": i.chat.as_ref().map(|c| c.caps.clone()),
                 "preview": text, "at": at,
+                // HERDR 한국어 판: 작업 폴더가 git 저장소 안인지입니다. 폰은 이때만 변경 사항 단추를 보입니다.
+                "git": in_git(&i.cwd),
                 "model": model, "context": live.and_then(|l| l["context"].as_u64()), "subs": subs,
             })
         })
         .collect();
     Some(json!(items))
+}
+
+/// 폴더가 git 저장소(작업 트리) 안인지 봅니다. 위로 올라가며 .git(폴더, 또는 worktree 의 파일)을 찾고 git 은 부르지 않습니다.
+fn in_git(cwd: &str) -> bool {
+    !cwd.is_empty() && std::path::Path::new(cwd).ancestors().any(|d| d.join(".git").exists())
 }
 
 /// hc 로 띄운 하위 터미널의 실행 모델입니다(sheet-side 의 launchedModel 과 같은 규칙). 실행 인자 자체는 폰에 보내지 않습니다(중계 확인 값 등이 들어 있음).
@@ -2303,8 +2419,10 @@ fn addresses() -> Vec<Value> {
         let virtual_like = ["bridge", "vnic", "utun", "docker", "veth", "vethernet", "vmnet", "vboxnet", "virtual", "hyper-v", "tailscale", "llw", "awdl"]
             .iter()
             .any(|v| lower.contains(v));
+        // HERDR 한국어 판: Tailscale 주소도 후보에 둡니다(가상 어댑터라 뒤쪽). 같은 Tailscale 망의 기기가 밖에서도 붙습니다.
+        let tailscale = matches!(&i.addr, if_addrs::IfAddr::V4(a) if tailnet_iface(&i.name, a.ip, a.netmask));
         match i.ip() {
-            IpAddr::V4(ip) if !ip.is_loopback() && allowed(IpAddr::V4(ip)) => found.push((u8::from(virtual_like), i.name.clone(), 4, ip.to_string())),
+            IpAddr::V4(ip) if !ip.is_loopback() && (allowed(IpAddr::V4(ip)) || tailscale) => found.push((u8::from(virtual_like || tailscale), i.name.clone(), 4, ip.to_string())),
             IpAddr::V6(ip) if !ip.is_loopback() && !ip.is_multicast() && (ip.segments()[0] & 0xffc0) != 0xfe80 && with_v6.insert(i.name.clone()) => {
                 found.push((u8::from(virtual_like), i.name.clone(), 6, ip.to_string()));
             }
@@ -2349,7 +2467,7 @@ pub fn status() -> Value {
             .collect();
         json!({
             "enabled": p.saved.enabled,
-            "https": p.saved.https,
+            "https": true,
             "ca": p.saved.ca.as_ref().map(|c| json!({ "name": c.cn, "fingerprint": c.fingerprint() })),
             "running": p.running.is_some(),
             "port": p.running.as_ref().map_or(p.saved.port, |r| r.port),
@@ -2476,6 +2594,7 @@ mod tests {
             vapid: None,
             send_push: Arc::new(|_, _, _| push::Sent::Ok),
             visible: Mutex::new(HashMap::new()),
+            unseen: Mutex::new(HashMap::new()),
         })
     }
 
@@ -2563,9 +2682,11 @@ mod tests {
             { "type": "text", "text": "했습니다" },
             { "type": "tool_use", "name": "Bash", "input": { "command": "cargo build", "description": "빌드" } },
             { "type": "thinking", "thinking": "..." },
+            { "type": "thinking", "thinking": "", "signature": "x" },
         ] } });
         let e = claude_events(&answer);
-        assert_eq!((e.len(), e[0]["k"].as_str(), e[1]["t"].as_str()), (2, Some("answer"), Some("Bash 빌드")));
+        // 글이 남은 생각은 "생각" 줄(think)이고, 글 없는 생각은 빠집니다.
+        assert_eq!((e.len(), e[0]["k"].as_str(), e[1]["t"].as_str(), e[2]["k"].as_str()), (3, Some("answer"), Some("Bash 빌드"), Some("think")));
         // HERDR 한국어 판: 화면 번역은 T("…") 글과 스크립트 · 스타일 · 주석 밖 HTML 의 글 · 속성만 봅니다.
         let sample = r#"<html lang="en"><!-- 주석 --><style>.a{content:"x"}</style><button title="Back to the list">New chat</button>
             <input placeholder="Find &amp; open"><script>const a = T("Sent {}", 3) + T("Say \"hi\""); const b = "not this";</script></html>"#;
@@ -2691,6 +2812,50 @@ mod tests {
         assert_eq!(safe_name(""), "file");
         let long = format!("{}.png", "a".repeat(200));
         assert!(safe_name(&long).ends_with(".png") && safe_name(&long).chars().count() <= 80);
+    }
+
+    /// HERDR 한국어 판: 변경 사항 보기는 git 저장소에서 파일 목록 · diff 를 주고, 저장소가 아니면 알립니다.
+    #[test]
+    fn changes_come_from_git_in_the_chat_folder() {
+        let dir = std::env::temp_dir().join(format!("herdr-diff-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&dir).args(args).output().unwrap().status.success(), "{args:?}");
+        let cwd = dir.to_str().unwrap();
+        assert!(git_changes(cwd).is_err());
+        // 폰은 저장소 안일 때만 변경 사항 단추를 보입니다(하위 폴더도 저장소 안).
+        assert!(!in_git(cwd) && !in_git(""));
+        run(&["init", "-q"]);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        assert!(in_git(cwd) && in_git(dir.join("sub").to_str().unwrap()));
+        run(&["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "first"]);
+        std::fs::write(dir.join("새 파일.txt"), "hello\n").unwrap();
+        run(&["add", "새 파일.txt"]);
+        std::fs::write(dir.join("other.txt"), "x\n").unwrap();
+        let (status, diff, cut) = git_changes(cwd).unwrap();
+        // 띄어쓰기가 든 이름은 git 이 따옴표로 감쌉니다(A  "새 파일.txt").
+        assert!(status.contains("새 파일.txt") && status.starts_with("A ") && status.contains("?? other.txt"), "{status}");
+        assert!(diff.contains("+hello") && !cut, "{diff}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// HERDR 한국어 판: Tailscale 주소로 들어온 100.64/10 상대만 받고, 통신사 CGNAT 주소로 들어온 것 · 다른 대역은 받지 않습니다.
+    #[test]
+    fn tailnet_peers_come_in_only_through_the_tailscale_address() {
+        let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        let ifaces = vec![
+            ("utun4".to_owned(), ip("100.101.102.103"), ip("255.255.255.255")),
+            ("Tailscale".to_owned(), ip("100.90.1.2"), ip("255.192.0.0")),
+            ("en0".to_owned(), ip("100.70.0.5"), ip("255.255.255.0")),
+        ];
+        let peer: IpAddr = "100.64.9.9".parse().unwrap();
+        assert!(tailnet_in(peer, Some("100.101.102.103".parse().unwrap()), &ifaces));
+        assert!(tailnet_in(peer, Some("100.90.1.2".parse().unwrap()), &ifaces));
+        // 통신사 CGNAT(/24, 이름도 Tailscale 아님)으로 들어온 연결, 100.64/10 밖의 상대, 들어온 주소를 모를 때는 받지 않습니다.
+        assert!(!tailnet_in(peer, Some("100.70.0.5".parse().unwrap()), &ifaces));
+        assert!(!tailnet_in("8.8.8.8".parse().unwrap(), Some("100.101.102.103".parse().unwrap()), &ifaces));
+        assert!(!tailnet_in(peer, None, &ifaces));
+        assert!(!tailnet_iface("en0", ip("192.168.0.2"), ip("255.255.255.255")));
     }
 
     #[test]
@@ -3082,6 +3247,18 @@ mod tests {
             let reply = get(&format!("/icons/{kind}.svg"), false);
             assert!(reply.starts_with("HTTP/1.1 200") && reply.contains("image/svg+xml") && reply.contains("<svg"), "{kind}");
         }
+        // HERDR 한국어 판: 홈 화면 · 알림 아이콘은 투명한 곳이 없는 정사각형 PNG(색 형식 2 = RGB)이고, manifest 가 그 그림을 가리킵니다.
+        for (path, size) in [("/apple-touch-icon.png", 180u32), ("/icon-192.png", 192), ("/icon-512.png", 512)] {
+            let png = match path {
+                "/apple-touch-icon.png" => include_bytes!("phone/icon-180.png").as_slice(),
+                "/icon-192.png" => include_bytes!("phone/icon-192.png").as_slice(),
+                _ => include_bytes!("phone/icon-512.png").as_slice(),
+            };
+            let dim = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+            assert_eq!((dim(16), dim(20), png[25]), (size, size, 2), "{path}");
+            assert!(get(path, false).starts_with("HTTP/1.1 200"), "{path}");
+        }
+        assert!(MANIFEST.contains("/icon-192.png") && MANIFEST.contains("/icon-512.png") && !MANIFEST.contains("/icon.png"));
         // http: https 를 켠 것과 지문, 설치할 인증 기관. 서비스 워커 · 연결 시험은 https 에서만 줍니다.
         let info = get("/info", false);
         assert!(info.contains(&format!(r#"{{"https":true,"ca":"{}","local":"test-mac.local:{port}"}}"#, ca.fingerprint())), "{info}");
@@ -3160,21 +3337,28 @@ mod tests {
     }
 
     /// 입력 필요 · 작업 끝으로 바뀐 것만 알리고, 화면을 보고 있는 기기 · 구독 없는 기기에는 보내지 않습니다. 끝난 구독은 지웁니다.
+    /// HERDR 한국어 판: 에이전트가 아닌 셸 터미널은 알리지 않고, 배지는 기기가 화면을 본 뒤 알린 대화 수(같은 대화는 한 번)입니다.
     #[test]
     fn push_goes_to_subscribed_devices_that_are_not_looking() {
         let term = |t: &str, status: &str, parent: Option<&str>| Terminal {
-            t: t.into(), name: format!("name-{t}"), agent: Value::Null, parent: parent.map(str::to_owned), cwd: String::new(), folder: String::new(), status: status.into(), chat: None,
+            t: t.into(), name: format!("name-{t}"), agent: json!("claude-code"), parent: parent.map(str::to_owned), cwd: String::new(), folder: String::new(), status: status.into(), chat: None,
         };
-        let before = HashMap::from([("t1".to_owned(), "working".to_owned()), ("t2".to_owned(), "working".to_owned()), ("t3".to_owned(), "idle".to_owned()), ("t4".to_owned(), "working".to_owned())]);
-        let now = [term("t1", "idle", None), term("t2", "blocked", None), term("t3", "idle", None), term("t4", "idle", Some("t1")), term("t5", "blocked", None)];
+        let shell = Terminal { agent: Value::Null, ..term("t6", "idle", None) };
+        let before = HashMap::from([("t1".to_owned(), "working".to_owned()), ("t2".to_owned(), "working".to_owned()), ("t3".to_owned(), "idle".to_owned()), ("t4".to_owned(), "working".to_owned()), ("t6".to_owned(), "working".to_owned())]);
+        let now = [term("t1", "idle", None), term("t2", "blocked", None), term("t3", "idle", None), term("t4", "idle", Some("t1")), term("t5", "blocked", None), shell];
         assert_eq!(transitions(&before, &now), vec![("t1".to_owned(), "name-t1".to_owned(), false), ("t2".to_owned(), "name-t2".to_owned(), true)]);
         let dir = scratch("notify");
         let hc: Hc = Arc::new(|_| Ok(String::new()));
         let sent = Arc::new(Mutex::new(Vec::<String>::new()));
         let log = sent.clone();
+        let badges = Arc::new(Mutex::new(Vec::<u64>::new()));
+        let badge_log = badges.clone();
         let mut shared = Arc::try_unwrap(shared_in(hc, dir.clone())).ok().unwrap();
         shared.vapid = Some(push::new_vapid().unwrap());
-        shared.send_push = Arc::new(move |sub, _, _| {
+        shared.send_push = Arc::new(move |sub, _, payload| {
+            if sub.endpoint.ends_with("away") {
+                badge_log.lock().unwrap().push(serde_json::from_str::<Value>(payload).unwrap()["badge"].as_u64().unwrap());
+            }
             log.lock().unwrap().push(sub.endpoint.clone());
             if sub.endpoint.ends_with("gone") { push::Sent::Gone } else { push::Sent::Ok }
         });
@@ -3192,6 +3376,14 @@ mod tests {
         // 끝났다고 온 구독이 지금 구독과 다르면(기기가 새로 구독함) 지우지 않습니다.
         drop_push(&shared, "away", "https://fcm.googleapis.com/fcm/send/older");
         assert!(shared.devices.lock().unwrap().iter().find(|d| d.key == "away").unwrap().push.is_some());
+        // 같은 대화가 또 끝나면 배지는 그대로이고, 기기가 화면을 보면 비워 다시 1 부터 셉니다.
+        notify(&shared, &[("t1".to_owned(), "name-t1".to_owned(), false)]);
+        assert_eq!(*badges.lock().unwrap(), vec![1, 2, 2]);
+        let seen = Seen(&shared, "away".into(), std::cell::Cell::new(false));
+        seen.set(true);
+        drop(seen);
+        notify(&shared, &[("t2".to_owned(), "name-t2".to_owned(), true)]);
+        assert_eq!(badges.lock().unwrap().last(), Some(&1));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

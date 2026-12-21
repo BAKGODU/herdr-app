@@ -1,6 +1,7 @@
 <!doctype html>
 <!-- HERDR 한국어 판: 폰 · 태블릿에서 보기 화면입니다(src/phone.rs 가 줍니다). 컴퓨터의 Herdr 설정 › 브라우저에서 QR 을 찍으면 열립니다.
-     암호는 tweetnacl(/nacl.js)의 nacl.box 입니다. 컴퓨터 공개키는 QR 에서 받아 고정하고, 이 기기의 키쌍은 이 브라우저의 localStorage 에 둡니다.
+     암호는 NaCl box(X25519 + XSalsa20-Poly1305)입니다. 컴퓨터 공개키는 QR 에서 받아 고정하고, 이 기기의 X25519 키쌍은 WebCrypto 로 내보낼 수 없게 만들어 IndexedDB 에 둡니다.
+     공유 키는 WebCrypto deriveBits 로 얻은 X25519 값에 HSalsa20(tweetnacl 의 crypto_core_hsalsa20)을 한 번 거쳐 nacl.box.before 와 같게 만듭니다.
      받은 글은 textContent 로만 넣습니다(HTML 로 해석하지 않음). 답의 마크다운도 요소를 직접 만들어 그립니다.
      배치: 폭 720px 아래(폰)는 목록 → 대화 한 칸씩, 그 위(태블릿 · 폴드 · 가로)는 왼쪽 목록 · 오른쪽 대화 두 칸입니다.
      화면이 둘인 기기(듀오 · 펼친 폴드)는 viewport-segments 로 경첩을 사이에 두고 한쪽에 목록, 다른 쪽에 대화를 둡니다.
@@ -8,7 +9,8 @@
      대화: 세션 파일(Claude · Codex)로 처음부터 전체를 채팅 모양으로 보이고, 없으면 중계 대화 기록 · 화면 글을 씁니다. 지난 대화에 글을 쓰면 PC 에 이어서 엽니다.
      입력 아래 줄(PC 와 같음): 모델 · 추론 수준 · 권한 모드(누르면 바꿈) · 컨텍스트 · 상태 · 세션.
      첨부: 사진은 긴 변 2048px JPEG 로 줄여 64KB 조각으로 올리고, 앱이 hc put 으로 에이전트 옆에 놓은 경로를 보낼 글 끝에 붙입니다.
-     https(컴퓨터에서 켰을 때): http 로 열리면 https 로 붙어지는지 보고, 되면 https 로 옮깁니다(짝 맺은 값은 #m= 로 넘김). 안 되면 인증서 설치 안내를 보입니다.
+     https 에서만 짝을 맺고 씁니다(WebCrypto 는 https 화면에서만 됨). http 로 열리면 짝을 맺지 않고, QR · 링크의 일회용 코드(#p=)를 들고 https 로 옮깁니다.
+     https 로 붙지 못하면(인증서를 아직 믿지 않음) 인증서 설치 안내를 보입니다.
      https 에서는 서비스 워커(/sw.js)를 두고, 알림 켜기를 누르면 웹 푸시를 구독해 컴퓨터에 넘깁니다. 화면을 보고 있는지(vis)도 알려, 보는 동안은 푸시가 오지 않습니다. -->
 <html lang="en">
 <head>
@@ -19,7 +21,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Herdr">
 <meta name="referrer" content="no-referrer">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <link rel="icon" href="/icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <title>Herdr</title>
@@ -220,11 +222,10 @@
     font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
   .tool .outbox .copy { display: block; margin-left: auto; }
   .tool .ok.err { color: var(--err); }
-  details.more { display: flex; flex-direction: column; }
-  details.more summary { cursor: pointer; list-style: none; font-size: 12.5px; color: var(--muted); padding: 2px 4px 4px; }
-  details.more summary::-webkit-details-marker { display: none; }
-  details.more summary::before { content: "▸ "; } details.more[open] summary::before { content: "▾ "; }
-  details.more .old { display: flex; flex-direction: column; gap: 4px; margin-bottom: 4px; }
+  details.think summary { cursor: pointer; list-style: none; font-size: 12.5px; color: var(--muted); padding: 2px 4px; }
+  details.think summary::-webkit-details-marker { display: none; }
+  details.think summary::before { content: "▸ "; } details.think[open] summary::before { content: "▾ "; }
+  details.think .body { white-space: pre-wrap; font-size: 12.5px; color: var(--muted); padding: 2px 4px 6px 16px; }
   .wait { border: 1.5px solid var(--need); background: var(--card); border-radius: 14px; padding: 11px 13px; }
   .wait b { display: block; color: var(--need); font-size: 13px; margin-bottom: 4px; }
   .wait .what { font: 12.5px/1.5 ui-monospace, Menlo, monospace; word-break: break-all; }
@@ -332,6 +333,14 @@
   #toast { position: fixed; left: 50%; bottom: calc(120px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 10px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; z-index: 12; }
   #toast.show { opacity: .94; }
   #pick { display: none; }
+  /* HERDR 한국어 판: 변경 사항 시트(git status · diff, 읽기만). 더한 줄 · 뺀 줄은 바탕색으로 나눠 밝은 · 어두운 화면 모두 읽힙니다. */
+  .diffSheet { max-height: 85vh; overflow: auto; }
+  .diffSheet ul.files { margin: 6px 0 10px; padding-left: 18px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+  pre.diff { margin: 0 0 10px; padding: 8px; background: var(--raised); border-radius: 8px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; overflow-x: auto; }
+  pre.diff .add { background: rgba(46, 160, 67, .2); }
+  pre.diff .del { background: rgba(248, 81, 73, .2); }
+  pre.diff .hunk { opacity: .7; }
+  pre.diff .file { font-weight: 600; }
 </style>
 </head>
 <body>
@@ -405,7 +414,7 @@
 <script src="/nacl.js"></script>
 <script>
 "use strict";
-(() => {
+(async () => {
   // 화면 글은 영어 원문입니다. 앱이 이 페이지를 줄 때 지금 화면 언어의 번역(원문 → 번역)을 TR 에 넣습니다(src/phone.rs 의 page_for, 사전은 defaults/i18n/<코드>.json).
   // 스크립트의 글은 T 로 감싸고(첫 인자는 큰따옴표 원문 하나), "{}" 자리는 뒤 인자로 차례로 채웁니다. HTML 의 글 · placeholder · title · aria-label 은 아래에서 한 번 바꿉니다.
   const TR = /*TR*/{};
@@ -467,21 +476,38 @@
     box.remove();
   };
 
-  // 이 컴퓨터(주소 · 포트)마다 짝 맺은 값 { server: 컴퓨터 공개키, sk: 이 기기의 비밀키 } 을 둡니다.
+  // 짝 맺은 값은 https 주소마다 IndexedDB(herdr.phone 의 pair)에 { server: 컴퓨터 공개키, keys: 이 기기의 X25519 키쌍 } 으로 둡니다.
+  // 비밀키는 WebCrypto 로 내보낼 수 없게(extractable false) 만들어, 화면의 스크립트도 키 값을 꺼내지 못합니다. WebCrypto 는 https 화면에서만 됩니다.
   const KEY = "herdr.phone:" + location.host;
+  // 예전 판이 localStorage 에 둔 비밀키는 지웁니다(이제 쓰지 않음).
+  try { localStorage.removeItem(KEY); } catch {}
+  const httpOnly = location.protocol !== "https:";
+  const secure = !httpOnly && Boolean(window.crypto?.subtle) && "indexedDB" in window;
+  const pairStore = (mode, run) => new Promise((resolve, reject) => {
+    const req = indexedDB.open("herdr.phone", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("pair");
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const tx = req.result.transaction("pair", mode);
+      const got = run(tx.objectStore("pair"));
+      tx.oncomplete = () => { req.result.close(); resolve(got?.result); };
+      tx.onerror = () => { req.result.close(); reject(tx.error); };
+    };
+  });
   let saved = null;
-  try { saved = JSON.parse(localStorage.getItem(KEY) || "null"); } catch {}
-  // http 페이지가 https 로 옮기며 넘긴 짝 맺은 값(#m=)입니다. 이 기기의 비밀키라 바로 주소에서 지우고,
-  // 컴퓨터가 받아 준(ready) 뒤에만 이 주소(https)에 저장합니다(그 전에는 이미 있던 짝 맺은 값을 덮지 않음).
-  const movedCred = location.hash.match(/^#m=([A-Za-z0-9_-]+)$/);
-  let moved = null;
-  if (movedCred) {
-    try {
-      const m = JSON.parse(dec.decode(unb64url(movedCred[1])));
-      if (m && typeof m.server === "string" && typeof m.sk === "string" && unb64(m.server).length === 32 && unb64(m.sk).length === 32) moved = { server: m.server, sk: m.sk, moved: true };
-    } catch {}
-    history.replaceState(history.state, "", location.pathname);
+  if (secure) { try { saved = (await pairStore("readonly", st => st.get(location.host))) || null; } catch {} }
+  // NaCl box.before 와 같은 상자 키: X25519 공유 값(WebCrypto) → HSalsa20(0 16바이트, "expand 32-byte k").
+  const SIGMA = new TextEncoder().encode("expand 32-byte k");
+  async function boxKey(keys, server) {
+    const pub = await crypto.subtle.importKey("raw", unb64(server), { name: "X25519" }, false, []);
+    const raw = new Uint8Array(await crypto.subtle.deriveBits({ name: "X25519", public: pub }, keys.privateKey, 256));
+    const k = new Uint8Array(32);
+    nacl.lowlevel.crypto_core_hsalsa20(k, new Uint8Array(16), raw, SIGMA);
+    raw.fill(0);
+    return k;
   }
+  // http 로 열렸을 때 https 로 들고 갈 주소 꼬리(#p= 일회용 코드 · #t= 알림 대화)입니다.
+  const carry = httpOnly && /^#[pt]=/.test(location.hash) ? location.hash : "";
   // 알림을 눌러 열린 화면(#t=<터미널 주소>)이면 목록을 받은 뒤 그 대화를 엽니다.
   const openHash = location.hash.match(/^#t=(.+)$/);
   let openFirst = openHash ? decodeURIComponent(openHash[1]) : null;
@@ -497,21 +523,29 @@
   } else if (hash) {
     try { const p = JSON.parse(dec.decode(unb64url(hash[1]))); if (p.v === 1) offer = { k: p.k, t: p.t }; } catch {}
   }
-  if (offer && offer.t && unb64(offer.k).length === 32) {
-    const keep = saved && saved.server === offer.k ? saved.sk : null;
-    pending = { server: offer.k, sk: keep || b64(nacl.box.keyPair().secretKey), token: offer.t };
+  // 키를 만들지 못하면(X25519 를 모르는 오래된 브라우저) 짝을 맺지 않고 알립니다.
+  let unsupported = false;
+  if (secure && offer && offer.t && unb64(offer.k).length === 32) {
+    let keys = saved && saved.server === offer.k ? saved.keys : null;
+    if (!keys) { try { keys = await crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"]); } catch { unsupported = true; } }
+    if (keys) pending = { server: offer.k, keys, token: offer.t };
   }
   const dropHash = () => { if (location.hash) history.replaceState(history.state, "", location.pathname); };
   const note = (where, text) => $(where).replaceChildren(el("p", { className: "note-box", textContent: text }));
-  const cred = pending || moved || saved;
+  const cred = pending || saved;
   // 짝이 없으면 QR 을 찍거나, 링크 복사로 받은 링크를 붙여 넣게 합니다(카메라 없는 컴퓨터, 아이폰 홈 화면 앱은 Safari 와 저장소가 따로라 다시 짝을 맺음).
-  // 붙여 넣은 링크의 #p=(새 짝) · #m=(짝 맺은 값)만 이 주소에 붙여 다시 엽니다.
-  if (!cred) {
+  // 붙여 넣은 링크의 #p=(새 짝)만 이 주소에 붙여 다시 엽니다.
+  // http 화면은 짝을 맺지 않으므로 이 안내를 건너뛰고, 맨 끝에서 https 로 옮깁니다(startHttp).
+  if (!httpOnly && (unsupported || !secure)) {
+    note("list", T("This browser can't keep the device key safely. Use a recent Chrome, Safari, Edge or Firefox."));
+    return;
+  }
+  if (!httpOnly && !cred) {
     dropHash();
     const input = el("input", { type: "url", placeholder: T("Pairing link (…/#p=…)"), autocomplete: "off", autocapitalize: "off", spellcheck: false });
     const go = el("button", { textContent: T("Pair") });
     go.onclick = () => {
-      const m = input.value.trim().match(/#([pm])=([A-Za-z0-9_.-]+)/);
+      const m = input.value.trim().match(/#(p)=([A-Za-z0-9_.-]+)/);
       if (!m) { input.value = ""; input.placeholder = T("The link has no #p="); return; }
       history.replaceState(history.state, "", `${location.pathname}#${m[1]}=${m[2]}`);
       location.reload();
@@ -532,8 +566,17 @@
       paste);
     return;
   }
-  const me = nacl.box.keyPair.fromSecretKey(unb64(cred.sk));
-  const shared = nacl.box.before(unb64(cred.server), me.secretKey);
+  // 이 기기의 공개키(auth 에 보냄)와 상자 키입니다. http 화면은 연결하지 않아 만들지 않습니다.
+  let pub = "", shared = null;
+  if (cred) {
+    try {
+      pub = b64(new Uint8Array(await crypto.subtle.exportKey("raw", cred.keys.publicKey)));
+      shared = await boxKey(cred.keys, cred.server);
+    } catch {
+      note("list", T("This browser can't keep the device key safely. Use a recent Chrome, Safari, Edge or Firefox."));
+      return;
+    }
+  }
   const ua = navigator.userAgent;
   const device = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "iPad" : /iPhone/.test(ua) ? "iPhone" : /Android/.test(ua) ? (/Mobile/.test(ua) ? "Android" : "Android \ud0dc\ube14\ub9bf") : "\ube0c\ub77c\uc6b0\uc800";
 
@@ -550,6 +593,53 @@
   let rewindAsked = false;
   let tab = "agents", tabData = {}, waitOpen = null;
   const pendingSent = [];
+  // HERDR 한국어 판: 끊겨 있을 때 보낸 글입니다({ t, past, message, at }). 다시 붙어 목록을 받으면 차례로 보냅니다(flushOutbox).
+  // 한 번도 보내지 않은 글이라 다시 보내도 두 번 들어가지 않습니다. 새로 읽어도 남게 이 탭의 sessionStorage 에 둡니다.
+  const OUTBOX = "herdr.outbox:" + location.host;
+  let outbox = [];
+  try { outbox = JSON.parse(sessionStorage.getItem(OUTBOX) || "[]"); } catch {}
+  const saveOutbox = () => { try { sessionStorage.setItem(OUTBOX, JSON.stringify(outbox)); } catch {} };
+  for (const o of outbox) pendingSent.push({ t: o.t, text: o.message, at: o.at, offline: true });
+  // HERDR 한국어 판: 변경 사항 시트입니다. 파일 목록(git status)과 HEAD 와의 diff 를 줄마다 나눠 보입니다(읽기만, 200KB 까지).
+  function drawDiff(body) {
+    $("diffSheet")?.remove();
+    const files = String(body.status || "").split("\n").filter(Boolean);
+    const text = String(body.diff || "");
+    const kind = l => l.startsWith("diff --git") ? "file" : l.startsWith("@@") ? "hunk" : l.startsWith("+") && !l.startsWith("+++") ? "add" : l.startsWith("-") && !l.startsWith("---") ? "del" : "";
+    const pre = text ? el("pre", { className: "diff" }, ...text.split("\n").map(l => el("span", { className: kind(l), textContent: l + "\n" }))) : null;
+    const close = button(T("Close"), () => wrap.remove(), "yes");
+    const wrap = el("div", { id: "diffSheet", className: "sheetWrap on" }, el("div", { className: "sheet diffSheet" },
+      el("h3", { textContent: T("Changes · {}", String(body.folder || "").split(/[\\/]/).filter(Boolean).pop() || "") }),
+      files.length ? el("ul", { className: "files" }, ...files.map(f => el("li", { textContent: f }))) : el("p", { textContent: T("No changes.") }),
+      pre,
+      body.cut ? el("p", { className: "note-box", textContent: T("The diff is long, so only the first 200 KB is shown.") }) : null,
+      el("div", { className: "row" }, close)));
+    wrap.onclick = e => { if (e.target === wrap) wrap.remove(); };
+    document.body.append(wrap);
+  }
+  // HERDR 한국어 판: 화면이 보이면 이미 처리된 알림(그 대화가 더는 입력을 기다리지 않음)을 거둡니다.
+  // 웹 푸시는 알림 없는 조용한 푸시를 보낼 수 없어(Chrome · 아이폰 규칙), 컴퓨터가 지우라고 보내지 않고 화면이 열릴 때 정리합니다.
+  async function tidyNotifications() {
+    if (!("serviceWorker" in navigator) || document.hidden) return;
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const shown = (await reg?.getNotifications()) ?? [];
+      const waiting = new Set(items.filter(i => i.status === "blocked").map(i => i.t));
+      for (const n of shown) if (!waiting.has(n.data?.t)) n.close();
+    } catch {}
+  }
+  function flushOutbox() {
+    while (outbox.length && isLive()) {
+      const o = outbox.shift();
+      const ok = o.past ? ask({ op: "resume", agent: o.past.kind, id: o.past.id, title: o.past.title, folder: o.past.folder, task: o.message }) : ask({ op: "send", t: o.t, text: o.message });
+      if (!ok) { outbox.unshift(o); break; }
+      const p = pendingSent.find(x => x.offline && x.t === o.t && x.text === o.message);
+      if (p) { delete p.offline; p.at = Date.now(); }
+    }
+    saveOutbox();
+    const box = $("chat");
+    if (box) drawPending(box);
+  }
   const statuses = new Map();
   const waiters = new Map();
   const seal = body => {
@@ -583,7 +673,7 @@
         const n = nacl.randomBytes(24);
         const body = { c: v.c, name: device };
         if (cred.token) body.pair = cred.token;
-        ws.send(JSON.stringify({ t: "auth", pub: b64(me.publicKey), n: b64(n), b: b64(nacl.box.after(enc.encode(JSON.stringify(body)), n, shared)) }));
+        ws.send(JSON.stringify({ t: "auth", pub, n: b64(n), b: b64(nacl.box.after(enc.encode(JSON.stringify(body)), n, shared)) }));
         return;
       }
       if (v.t === "denied") {
@@ -613,7 +703,7 @@
     if (op === "ready") {
       // 앱이 바뀌어 화면 코드 판이 다르면 한 번 새로 읽습니다. 같은 판으로 두 번 새로 읽지 않습니다(새로 읽어도 그대로면 되풀이하지 않음).
       // 새 짝 · 넘겨받은 짝(token · moved)은 아직 저장 전이라 새로 읽지 않습니다.
-      if (body.ver && body.ver !== PAGE_VER && !cred.token && !cred.moved) {
+      if (body.ver && body.ver !== PAGE_VER && !cred.token) {
         let tried = null;
         try { tried = sessionStorage.getItem("herdr.reloaded"); } catch {}
         if (tried !== body.ver) {
@@ -623,11 +713,10 @@
         }
       }
       ready = true; everReady = true; retry = 0; setLive(true);
-      // 새 짝 · 넘겨받은 짝은 이제 저장하고, 토큰은 다시 쓰지 않습니다.
-      if (cred.token || cred.moved) {
+      // 새 짝은 이제 저장하고(키는 내보낼 수 없는 CryptoKey 그대로), 토큰은 다시 쓰지 않습니다.
+      if (cred.token) {
         delete cred.token;
-        delete cred.moved;
-        try { localStorage.setItem(KEY, JSON.stringify({ server: cred.server, sk: cred.sk })); } catch {}
+        pairStore("readwrite", st => st.put({ server: cred.server, keys: cred.keys }, location.host)).catch(() => {});
         dropHash();
       }
       ask({ op: "list" });
@@ -635,9 +724,12 @@
       if (open) watch();
       sendVisible();
       setupPush(body.push, body.subscribed);
-      upgradeAfterReady();
       maybeHomeSteps();
+    } else if (op === "diff") {
+      if (body.t === open) drawDiff(body);
     } else if (op === "list") {
+      if (outbox.length) setTimeout(flushOutbox, 0);
+      setTimeout(tidyNotifications, 0);
       items = body.items || [];
       notifyChanges();
       if (openFirst) {
@@ -962,6 +1054,8 @@
     // 대화 탭이 아닌 터미널은 멈추기 단추와 키 단추를 이 줄에 둡니다.
     if (it && !it.chat && it.status === "working") out.push(button(T("Stop"), () => ask({ op: "stop", t: open })));
     if (it && !it.chat) out.push(button(keysOn ? T("Hide keys") : T("Press keys"), () => { keysOn = !keysOn; $("keys").classList.toggle("on", keysOn); drawTools(); }));
+    // HERDR 한국어 판: 이 대화의 작업 폴더에서 바뀐 파일 · diff 를 봅니다(읽기만). 작업 폴더가 git 저장소 안일 때만 보입니다.
+    if (open && it && it.git) out.push(button(T("Changes"), () => { if (ask({ op: "diff", t: open })) toast(T("Loading changes…")); }));
     $("tools").replaceChildren(...out);
     drawSend();
   }
@@ -1144,21 +1238,18 @@
     ok.textContent = out.err ? "✕" : "✓";
     ok.classList.toggle("err", Boolean(out.err));
   }
-  // 이어진 도구가 4개를 넘으면 마지막 3개만 보이고, 앞은 "앞 도구 N개" 에 접습니다.
-  function compactRun(run) {
-    const rows = [...run.querySelectorAll(":scope > .tool")];
-    if (rows.length <= 4) return;
-    let more = run.querySelector(":scope > details.more");
-    if (!more) { more = el("details", { className: "more" }, el("summary"), el("div", { className: "old" })); run.prepend(more); }
-    const old = more.querySelector(".old");
-    for (const row of rows.slice(0, -3)) old.append(row);
-    more.querySelector("summary").textContent = T("Earlier tools: {}", old.children.length);
+  // HERDR 한국어 판: 생각 줄입니다(PC 대화 탭의 접힌 "생각"). 누르면 글을 펴고 접습니다.
+  function thinkRow(text) {
+    const box = el("details", { className: "think" }, el("summary", { textContent: T("Thinking") }), el("div", { className: "body", textContent: text }));
+    return box;
   }
-  // 대화 사건 하나를 요소로 만듭니다. 도구는 앞의 도구 줄 묶음에 더하고(그때는 null), 나머지는 새 요소입니다.
+  // 대화 사건 하나를 요소로 만듭니다. 도구 · 생각은 앞의 도구 줄 묶음에 더하고(그때는 null), 나머지는 새 요소입니다.
+  // HERDR 한국어 판: PC 대화 탭처럼 도구 줄을 접지 않고 모두 보입니다.
   function render(e, last) {
-    if (e.k === "tool") {
-      if (last && last.classList.contains("run")) { last.append(toolRow(e.t, e.id)); compactRun(last); return null; }
-      return el("div", { className: "run" }, toolRow(e.t, e.id));
+    if (e.k === "tool" || e.k === "think") {
+      const row = e.k === "tool" ? toolRow(e.t, e.id) : thinkRow(e.t);
+      if (last && last.classList.contains("run")) { last.append(row); return null; }
+      return el("div", { className: "run" }, row);
     }
     // 질문은 누르면 복사 · 여기로 되감기 줄이 펴집니다(PC 의 질문 위 Copy · Rewind to here). 되감기는 파일까지 되돌려, 고르기는 PC 탭에서 합니다.
     if (e.k === "user") {
@@ -1235,7 +1326,6 @@
     // 앞 기록의 보낸 글(queued)은 이미 들어간 글이라 뺍니다(들어간 글은 user 로 따로 있습니다).
     list = list.filter(e => e.k !== "use" && e.k !== "queued" && e.k !== "out");
     for (const e of list) { const node = render(e, last); if (node) { frag.append(node); last = node; } }
-    frag.querySelectorAll(".run").forEach(compactRun);
     box.prepend(frag);
     events = list.concat(events);
     start = from;
@@ -1259,6 +1349,8 @@
   function dropPending(text, queued) {
     for (let i = pendingSent.length - 1; i >= 0; i--) {
       const p = pendingSent[i];
+      // 끊긴 동안 쌓인 글(offline)은 보낼 때까지 남깁니다.
+      if (p.offline) continue;
       if (text.includes(p.text.slice(0, 200)) || Date.now() - p.at > 15 * 60000) pendingSent.splice(i, 1);
       else if (queued && p.text === text) pendingSent.splice(i, 1);
     }
@@ -1305,7 +1397,7 @@
       box.append(el("div", { className: "queue local" }, head, ...items));
     }
     for (const p of pendingSent.filter(p => p.t === open)) {
-      const node = el("div", { className: "msg user queued local", textContent: p.text }, el("span", { className: "q", textContent: p.working ? T("Queued · Will enter after the current turn") : T("Sending") }));
+      const node = el("div", { className: "msg user queued local", textContent: p.text }, el("span", { className: "q", textContent: p.offline ? T("Will send when connected") : p.working ? T("Queued · Will enter after the current turn") : T("Sending") }));
       box.append(node);
     }
   }
@@ -1784,7 +1876,13 @@
     const parts = [text || T("Please see the attached files.")];
     if (files.length) parts.push(T("Attached files:") + "\n" + files.map(a => `- ${a.path}`).join("\n"));
     const message = parts.join("\n\n");
-    if (past) {
+    if (!isLive()) {
+      // 끊겨 있으면 이 기기에 쌓아 두고, 다시 붙으면 차례로 보냅니다.
+      outbox.push({ t: open, past: past ? { kind: past.kind, id: past.id, title: past.title, folder: past.folder } : null, message, at: Date.now() });
+      saveOutbox();
+      pendingSent.push({ t: open, text: message, at: Date.now(), offline: true });
+      toast(T("Not connected. It will be sent when the connection is back."));
+    } else if (past) {
       if (!ask({ op: "resume", agent: past.kind, id: past.id, title: past.title, folder: past.folder, task: message })) return;
       past.resumed = true;
       const banner = document.querySelector(".banner");
@@ -1857,16 +1955,18 @@
     if (document.hidden) return;
     // 인증서 설치 안내를 보는 중이면(설정에 다녀옴) 다시 https 를 봅니다.
     if (holding) recheck(true);
-    if (!ws) { retry = 0; connect(); }
+    if (!httpOnly && !ws) { retry = 0; connect(); }
+    if (!httpOnly) tidyNotifications();
+    // HERDR 한국어 판: 화면을 보면 앱 아이콘 배지를 비웁니다(컴퓨터도 이 기기의 알린 대화 목록을 비움).
+    navigator.clearAppBadge?.().catch(() => {});
   });
   // 목록의 "몇 분 전" 을 30초마다 고칩니다.
   setInterval(() => { if (items.length && tab === "agents") drawList(); }, 30000);
 
   // ---- https 로 옮기기 · 인증서 설치 안내 ----
-  // 컴퓨터가 https 를 켰으면(/info) https 주소로 붙어지는지(/ping, 인증서를 믿는지) 보고, 되면 옮깁니다. 안 되면 설치 안내를 보이고 연결은 미룹니다
-  // (QR 의 일회용 토큰을 http 짝 맺기에 쓰지 않게). "http 로 계속" 을 고르면 이 주소에서는 다시 묻지 않고 위 줄로만 알립니다.
-  const SKIP = "herdr.phone.http:" + location.host;
-  let holding = false, httpsInfo = null, upgraded = false;
+  // 이 화면은 https 에서만 짝을 맺고 씁니다. http 로 열리면(QR · 링크) https 주소로 붙어지는지(/ping, 인증서를 믿는지) 보고,
+  // 되면 일회용 코드(#p=)를 들고 옮기고, 안 되면 인증서 설치 안내를 띄웁니다. 짝은 옮긴 https 주소에서 한 번만 맺습니다.
+  let holding = false, httpsInfo = null;
   async function canHttps(host) {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), 4000);
@@ -1881,21 +1981,19 @@
     const ok = await Promise.all(hosts.map(canHttps));
     return hosts[ok.indexOf(true)] ?? null;
   }
-  // 짝 맺은 값(이 기기 키)을 #m= 로 들고 옮깁니다(https 주소의 저장소는 따로라). 짝이 된 뒤에만 부르므로 QR 의 일회용 코드는 이미 썼습니다.
+  // https 주소로 옮깁니다. 일회용 코드(#p=) · 알림 대화(#t=)만 들고 갑니다(비밀키는 https 쪽에서 새로 만듦).
   function moveToHttps(host) {
-    location.replace(`https://${host}/#m=` + b64url(enc.encode(JSON.stringify({ server: cred.server, sk: cred.sk }))));
+    location.replace(`https://${host}/${carry}`);
   }
-  // http 로 열려 짝이 된 뒤 한 번: 컴퓨터가 https 를 켰고 붙어지면(인증서를 믿음) 바로 옮기고, 아니면 인증서 안내 시트를 띄웁니다.
-  // 짝은 이미 맺었으므로 설치에 시간이 걸려도 다시 맺지 않습니다("http 로 계속" 을 골랐으면 위 줄로만 알림).
-  async function upgradeAfterReady() {
-    if (upgraded || location.protocol !== "http:") return;
-    upgraded = true;
+  // http 로 열렸을 때 한 번: 컴퓨터의 https 로 붙어지면 옮기고, 아니면 인증서 설치 안내를 띄웁니다.
+  async function startHttp() {
+    note("list", T("Checking the secure connection…"));
     try { httpsInfo = await (await fetch("/info", { cache: "no-store" })).json(); } catch {}
-    drawPushbar();
-    if (!httpsInfo?.https) return;
+    if (!httpsInfo?.https) { note("list", T("The computer couldn't turn on HTTPS. Check Settings › Browser on the computer.")); return; }
     const host = await httpsHost();
     if (host) { moveToHttps(host); return; }
-    if (!localStorage.getItem(SKIP)) showInstall();
+    note("list", T("This screen opens only over HTTPS. Install the computer's certificate on this device once."));
+    showInstall();
   }
   // 다시 확인: 단추를 "확인하는 중…" 으로 바꾸고, 결과를 카드 안에 시각과 함께 적습니다(토스트는 놓치기 쉬움).
   // quiet 는 설정에 다녀와 화면이 다시 보일 때 저절로 하는 확인입니다(단추는 그대로, 결과만 적음).
@@ -1947,16 +2045,15 @@
     const get = el("a", { className: "btn yes", href: os === "ios" ? "/ca.cer" : "/ca.crt", textContent: T("Get certificate") });
     if (os !== "ios") get.setAttribute("download", "herdr-local-ca.crt");
     const card = el("div", { className: "install" },
-      el("h3", { textContent: T("Open over HTTPS · Receive notifications") }),
-      el("p", { textContent: T("Install the computer's certificate on this device once to use HTTPS and receive notifications when work finishes or input is needed, even with this screen closed.") }),
+      el("h3", { textContent: T("Install the certificate (once per device)") }),
+      el("p", { textContent: T("This screen opens only over HTTPS. Install the computer's certificate on this device once. It also lets you receive notifications when work finishes or input is needed, even with this screen closed.") }),
       el("ol", {}, ...steps.map(t => el("li", { textContent: t }))),
       el("p", { className: "fp", textContent: T("Certificate fingerprint (SHA-256): {}", httpsInfo?.ca || "") }),
-      el("div", { className: "row" }, get, Object.assign(button(T("Check again"), () => recheck(false)), { id: "recheckBtn" }),
-        button(T("Later (continue over HTTP)"), () => { localStorage.setItem(SKIP, "1"); closeInstall(); drawPushbar(); })),
+      el("div", { className: "row" }, get, Object.assign(button(T("Check again"), () => recheck(false)), { id: "recheckBtn" })),
       el("p", { id: "installCheck", className: "check" }),
       // https 주소를 직접 열면, 아직 믿지 않을 때 브라우저가 경고 화면을 보여 무엇이 막혔는지 알 수 있습니다(믿으면 ok 만 보임).
       el("p", {}, el("a", { className: "direct", href: `https://${location.host}/ping`, target: "_blank", rel: "noopener", textContent: T("Open HTTPS directly (if you see ok without a warning, the certificate is installed and trusted)") })));
-    // 짝은 이미 맺어 목록이 뒤에서 계속 바뀌므로, 안내는 목록 칸이 아니라 시트로 띄웁니다.
+    // 안내는 목록 칸이 아니라 시트로 띄웁니다(목록 칸에는 https 로만 연다는 안내를 둠).
     closeInstall();
     holding = true;
     card.className = "sheet install";
@@ -2002,7 +2099,8 @@
   function drawPushbar() {
     const bar = $("pushbar");
     let text = "", go = null;
-    if (location.protocol === "http:" && httpsInfo?.https) { text = T("Install the certificate to receive notifications when this screen is closed"); go = [T("Guide"), showInstall]; }
+    // http 화면은 https 로 옮기는 길목이라(설치 안내는 시트로 띄움) 위 줄을 두지 않습니다.
+    if (httpOnly) { /* 위 줄 없음 */ }
     else if (pushKey && /iPhone|iPad/.test(device) && !standalone()) {
       // 아이폰은 홈 화면에 추가한 앱에서만 알림을 받습니다. 방법은 시트로 단계별로 보입니다.
       text = T("Add to the home screen as an app to receive notifications");
@@ -2018,7 +2116,6 @@
   }
   $("pushClose").onclick = () => { pushHidden = true; drawPushbar(); };
   // 아이폰 홈 화면 앱 만들기 안내입니다. 홈 화면 앱은 Safari 와 저장소가 따로라 앱 안에서 QR 찍기로 짝을 한 번 더 맺습니다.
-  // QR 대신 이 기기의 짝을 링크로 복사해 앱의 붙여넣기 칸에 넣어도 됩니다.
   // 안드로이드 Chrome 이 앱처럼 설치할 수 있다고 알리면(https · 앱 정보 · 서비스 워커) 설치 단추를 둡니다.
   let installPrompt = null;
   window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installPrompt = e; drawPushbar(); });
@@ -2044,18 +2141,12 @@
       T("The home screen app is separate from Safari, so pair it again. Tap 'Scan QR code' and scan the computer's code."),
       T("Tap 'Enable' at the top of the app and allow notifications."),
     ];
-    const copy = el("button", { className: "linkBtn", textContent: T("Use a link instead of QR (copy this device's link)") });
-    copy.onclick = async () => {
-      const link = `https://${location.host}/#m=` + b64url(enc.encode(JSON.stringify({ server: cred.server, sk: cred.sk })));
-      try { await navigator.clipboard.writeText(link); toast(T("Copied. Paste it into the home screen app.")); } catch { toast(T("Could not copy")); }
-    };
     const close = el("button", { className: "yes", textContent: T("Close") });
     const wrap = el("div", { className: "sheetWrap on" }, el("div", { className: "sheet install" },
       el("h3", { textContent: T("Add to home screen as an app") }),
       el("p", { textContent: T("On iPhone, notifications are available only in the Herdr app added to the home screen. Once added, open it from its icon like any other app.") }),
       el("ol", {}, ...steps.map(t => el("li", { textContent: t }))),
-      el("div", { className: "row" }, close),
-      copy));
+      el("div", { className: "row" }, close)));
     close.onclick = () => wrap.remove();
     wrap.onclick = e => { if (e.target === wrap) wrap.remove(); };
     document.body.append(wrap);
@@ -2091,7 +2182,7 @@
         canvas.height = Math.round(video.videoHeight * scale);
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const m = window.jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" })?.data?.match(/#([pm])=([A-Za-z0-9_.-]+)/);
+        const m = window.jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" })?.data?.match(/#(p)=([A-Za-z0-9_.-]+)/);
         if (m) {
           close();
           history.replaceState(history.state, "", `${location.pathname}#${m[1]}=${m[2]}`);
@@ -2104,9 +2195,10 @@
     requestAnimationFrame(tick);
   }
 
-  // 바로 붙어 짝을 맺습니다(QR 의 일회용 코드를 그 자리에서 씀). https 로 옮길지는 짝이 된 뒤 봅니다(upgradeAfterReady).
+  // https 화면은 바로 붙어 짝을 맺습니다(QR 의 일회용 코드를 그 자리에서 씀). http 화면은 https 로 옮깁니다(startHttp).
   drawPushbar();
-  connect();
+  if (httpOnly) startHttp(); else connect();
+  if (!document.hidden) navigator.clearAppBadge?.().catch(() => {});
 })();
 </script>
 </body>

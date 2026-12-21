@@ -120,13 +120,16 @@ test("markdown nests mixed lists and attaches indented continuation lines", () =
 });
 
 // HERDR 한국어 판: https · 알림입니다. 서비스 워커도 바깥 주소를 부르지 않고, https 로 넘긴 짝 맺은 값(#m=)은 바로 주소창에서 지웁니다.
-test("the service worker stays on this computer and the moved pairing leaves the address bar", async () => {
+test("the service worker stays on this computer and the device key can't leave the browser", async () => {
   const sw = await readFile(new URL("../src/phone/sw.js", import.meta.url), "utf8");
   expect(sw).not.toMatch(/https?:\/\/|importScripts|fetch\(/);
   expect(sw).toContain("showNotification");
-  const moved = page.indexOf("const movedCred");
-  expect(moved).toBeGreaterThan(0);
-  expect(page.slice(moved, moved + 600)).toContain("history.replaceState(history.state, \"\", location.pathname)");
-  // https 로 옮길 때는 짝이 된 뒤 맺은 값(#m=)만 들고 갑니다(QR 의 일회용 코드는 http 에서 이미 씀).
-  expect(page).toContain("location.replace(`https://${host}/#m=` + b64url(");
+  // 기기 키는 WebCrypto 로 내보낼 수 없게(extractable false) 만들고 IndexedDB 에 둡니다. 비밀키를 localStorage · 주소에 싣지 않습니다.
+  expect(page).toContain('crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"])');
+  expect(page).not.toMatch(/localStorage\.setItem\(KEY,/);
+  expect(page).not.toContain("#m=");
+  // http 화면은 짝을 맺지 않고, 일회용 코드(#p=) · 알림 대화(#t=)만 들고 https 로 옮깁니다.
+  expect(page).toContain("const carry = httpOnly && /^#[pt]=/.test(location.hash) ? location.hash : \"\";");
+  expect(page).toContain("location.replace(`https://${host}/${carry}`)");
+  expect(page).toContain("if (httpOnly) startHttp(); else connect();");
 });

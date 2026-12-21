@@ -1,10 +1,10 @@
 // HERDR 한국어 판: 설정 › 폰입니다. 같은 와이파이 · 테더링의 폰 브라우저로 에이전트를 보고 시키는 서버(src/phone.rs)를 켜고 끄고,
 // 일회용 QR 로 짝을 맺고, 짝 맺은 폰을 지웁니다. 상태는 phoneStatus() 로 읽고, 이 화면을 보는 동안 3초마다 다시 읽습니다(main.js).
 // 켜져 있으면 화면을 열 때 첫 주소의 코드를 바로 보입니다. 주소를 바꾸면 그 주소의 코드를 새로 만듭니다.
-// https · 알림(고르면 켬)은 이 컴퓨터가 만든 인증 기관을 기기에 설치해 https 로 열고 웹 푸시를 받게 합니다(src/phone/tls.rs · push.rs).
+// https 는 늘 켭니다. 이 컴퓨터가 만든 인증 기관을 기기마다 한 번 설치해 https 로 열고 웹 푸시를 받습니다(src/phone/tls.rs · push.rs).
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { phoneStatus, phoneSet, phonePair, phoneForget, phoneHttps, window } from "herdr";
+import { phoneStatus, phoneSet, phonePair, phoneForget, window } from "herdr";
 import { MONO } from "../ui.js";
 
 // QR 둘레 여백 칸 수(QR 규격 4칸)와, 칸 크기를 정할 때 쓰는 QR 전체 폭(px)입니다. 폭 안에서 칸을 가장 크게(6~10px) 그립니다.
@@ -62,22 +62,15 @@ export const phonePage = {
     const platform = window()?.platform;
     const access = this.group(t, "Browser access", [
       this.row(t, "Open from another device",
-        "A phone, tablet or another computer on the same Wi-Fi or hotspot opens your agents in its browser: read the screen, send messages, stop, allow or deny. No app or keys to install.",
+        "A phone, tablet or another computer on the same Wi-Fi, hotspot or Tailscale network opens your agents in its browser: read the screen, send messages, stop, allow or deny. No app to install; each device installs this computer's certificate once.",
         this.toggle(t, "st-phone-on", Boolean(s.enabled), (_e, cx) => {
           this.phoneState = phoneSet(!s.enabled);
           this.phoneQr = null;
           if (this.phoneState.running) this.openPhone(cx);
           cx.notify();
         }), null),
-      s.enabled ? this.row(t, "HTTPS and notifications",
-        "Serve the page over HTTPS with this computer's own certificate authority. Install it once on each device; then the page opens over HTTPS and notifications arrive even when the screen is closed. On an iPhone, add the page to the Home Screen and open it like an app to get notifications.",
-        this.toggle(t, "st-phone-https", Boolean(s.https), (_e, cx) => {
-          this.phoneState = phoneHttps(!s.https);
-          this.phoneQr = null;
-          if (this.phoneState.running) this.openPhone(cx);
-          cx.notify();
-        }), null) : null,
-      s.enabled && s.https && s.ca ? this.row(t, "Certificate", `Devices install it from the page that opens after scanning the code. SHA-256: ${s.ca.fingerprint}`, null) : null,
+      // HERDR 한국어 판: https 는 늘 켭니다(기기 키를 WebCrypto 로 두려면 https 가 필요). 켜기 단추는 없습니다.
+      s.enabled && s.ca ? this.row(t, "Certificate", `Devices install it from the page that opens after scanning the code. SHA-256: ${s.ca.fingerprint}`, null) : null,
       s.error ? this.row(t, "Could not start", s.error, null) : null,
       s.running && addresses.length > 1 ? this.row(t, "This computer's address (in the code)",
         "Pick the address on the device's network. On an iPhone hotspot pick the long (IPv6) address or the .local name. The .local name stays the same when the address changes. Virtual adapters (VMs, VPN) are listed last.", null) : null,
@@ -87,9 +80,8 @@ export const phonePage = {
         addresses.length ? this.button(t, "st-phone-pair", code ? "New code" : "Show code", (_e, cx) => this.showPhoneCode(ip, cx)) : null) : null,
       this.phoneError ? this.row(t, "Could not make a code", this.phoneError, null) : null,
       code ? this.phoneCode(t, code) : null,
-      s.running ? this.row(t, "What the encryption covers", s.https
-        ? "Messages are encrypted, so others on the network can't read them. Devices with the certificate get the page over HTTPS too; others get it over plain HTTP, which someone who takes over the network could swap."
-        : "Messages are encrypted, so others on the network can't read them. The page itself comes over plain HTTP, so someone who takes over the network could swap it. Use it on your own hotspot or a network you trust.", null) : null,
+      s.running ? this.row(t, "What the encryption covers",
+        "Messages are encrypted, so others on the network can't read them. The page opens only over HTTPS with this computer's certificate, and each device keeps its key where the page's scripts can't read it.", null) : null,
     ]);
     const devices = s.devices ?? [];
     const paired = this.group(t, "Paired devices", devices.length
@@ -97,7 +89,7 @@ export const phonePage = {
         this.button(t, `st-phone-forget-${i}`, "Remove", (_e, cx) => { this.phoneState = phoneForget(d.key); cx.notify(); }, "danger")))
       : [this.row(t, "No devices yet", "Paired devices open without a code from then on.", null)]);
     const help = this.group(t, "If the device can't connect", [
-      this.row(t, "Same network", "The device and this computer must be on the same Wi-Fi, or this computer on the device's hotspot. Guest and some office Wi-Fi keep devices apart.", null),
+      this.row(t, "Same network", "The device and this computer must be on the same Wi-Fi, this computer on the device's hotspot, or both on the same Tailscale network. Guest and some office Wi-Fi keep devices apart.", null),
       platform === "macos" ? this.row(t, "macOS firewall", "If macOS asks whether Herdr may accept incoming connections, choose Allow. To change it later, see System Settings › Network › Firewall.", null) : null,
       platform === "windows" ? this.row(t, "Windows Firewall", "When Windows asks, allow Herdr on private networks. If this Wi-Fi is set to Public, change it to Private in Settings › Network & internet.", null) : null,
       this.row(t, "Keep this computer awake", "Sleep ends the connection. Set the cup at the bottom of the sidebar to keep awake always.", null),
