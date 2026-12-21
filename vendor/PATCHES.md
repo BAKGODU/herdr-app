@@ -27,7 +27,7 @@ To upgrade a crate later, import the new pristine tarball and replay only the `f
 | `quickjs-jit-runtime` | `vendor/quickjs-jit-runtime` | `0.12.11` | 2 | Kept untouched for Stage 2a; verified `0.14.1` still lacks both Q1 and Q2 |
 | `zed-xim` | `vendor/zed-xim` | `0.4.0-zed` | 2 | Kept untouched (`gpui-pre-linux 0.3.14` still pins `0.4.0-zed`) |
 | `xim-ctext` | `vendor/xim-ctext` | `0.3.0` | 1 | Kept untouched (`zed-xim 0.4.0-zed` still pins `0.3.0`) |
-| `gpui-base` | `vendor/gpui-kit/crates/base` | `832cfdc0` (v0.11.0+) | 29 | Updated `1ccf011 -> 832cfdc0` (B1, B6, B7 dropped; B5 literal HTML; B13–B28, B30 preserve master input, focus, scroll, selection, slider, scrollbar, tab-stop, backspace, and caret behavior; B31 replaces `instant`; B32 hands copied files to `paste_other`; B33 keeps link clicks through small pointer jitter; tested on Linux via `just test-base`) |
+| `gpui-base` | `vendor/gpui-kit/crates/base` | `832cfdc0` (v0.11.0+) | 30 | Updated `1ccf011 -> 832cfdc0` (B1, B6, B7 dropped; B5 literal HTML; B13–B28, B30 preserve master input, focus, scroll, selection, slider, scrollbar, tab-stop, backspace, and caret behavior; B31 replaces `instant`; B32 hands copied files to `paste_other`; B33 keeps link clicks through small pointer jitter; B34 makes diagnostic underlines visible; tested on Linux via `just test-base`) |
 | `gpui-fps` | `vendor/gpui-kit/crates/fps` | `832cfdc0` (v0.11.0+) | 0 | Updated `1ccf011 -> 832cfdc0` (pristine upstream, 0 patches) |
 | `taffy` | *(deleted)* | `0.15.x` (crates.io) | 0 | Dropped — fix is upstream in `taffy 0.15.0` (used by `gpui-pre 0.3.14`) |
 
@@ -174,7 +174,7 @@ Pristine import commit: `chore(vendor): import gpui-pre-windows 0.3.14`
 
 Base import commit: `chore(vendor): import gpui-kit base and fps at 832cfdc0`
 
-#### Carried patches (26)
+#### Carried patches (27)
 
 | Crate | Patch / Commit | What | Why | Upstream status (`832cfdc0`) | How it's tested | Delete-when |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -207,6 +207,7 @@ Base import commit: `chore(vendor): import gpui-kit base and fps at 832cfdc0`
 | `gpui-base` | B31 · `61a8dc8` | Replaces `instant::Instant` with `web_time::Instant` and uses `std::time::Duration` where only durations are needed. Removes the `instant` dependency from the vendored workspace and base manifests. | Drops an unmaintained crate while keeping monotonic timing on native and browser targets. | Base `832cfdc0` uses `instant`. | `just test-base` | Upstream replaces `instant`. |
 | `gpui-base` | B32 · `fix(vendor): hand copied files to PasteWithoutText on opted-in inputs` | Adds `InputBaseState::set_files_paste_other` and, when on, makes `insert_clipboard` emit `InputEvent::PasteWithoutText` instead of the bare names when the clipboard holds `ClipboardEntry::ExternalPaths`. (`src/input/base/state.rs`) | Lets the chat tab attach files copied in Finder; `herdr-shell` turns it on only for inputs with a `paste_other` handler (`entities.rs` `subscribe_to_events`), so other inputs still paste names. | Missing | `just test-base copied_files_reach_paste_other_only_when_opted_in` + sandbox: copy a file in Finder, paste into a chat tab composer, verify a file chip and no name text | Upstream adds a file paste event on `InputEvent`. |
 | `gpui-base` | B33 · `fix(vendor): keep link clicks when the pointer jitters a few pixels` | Adds `WindowSelectionState::press_at` and `SELECTION_DRAG_START` (4px): a single-click press doesn't extend the shared text selection until the pointer leaves 4px of where it went down; double and triple clicks clear it. (`src/text_selection.rs`) | A trackpad click that moved 1px made a selection, and `inline.rs` then dropped the link click, so links in selectable markdown (chat tab answers) didn't open. GPUI starts drags at 2px. | Missing | `cargo test -p herdr-shell markdown_link_survives_small_pointer_motion` (0 · 1 · 3px moves open the link) | Upstream adds a drag threshold to text selection. |
+| `gpui-base` | B34 · `fix(vendor): fill unset diagnostic underline colours from the palette` | Resolves unset `InputEditorStyle::diagnostics` colours in `InputEditorStyle::resolved`: error from `colors.destructive`, warning from a fixed amber, info from `colors.ring`, hint from `colors.muted_foreground`. (`src/input/editor/highlighting.rs`) | `DiagnosticColors::default()` is fully transparent, so language-server errors were underlined in an invisible colour. | Missing (upstream leaves diagnostics as projected) | `just test-base diagnostic_underlines_take_visible_palette_colours`, and a TypeScript typo shows a wavy underline in the editor on macOS | Upstream resolves unset diagnostic colours from the palette. |
 
 #### Host compatibility overrides (not vendored — applied in `herdr-shell`)
 

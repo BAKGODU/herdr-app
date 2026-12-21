@@ -157,6 +157,15 @@ impl InputEditorStyle {
             border: or(self.border, colors.border),
             selection,
             caret: or(self.caret, foreground),
+            // HERDR: fill unset diagnostic underline colours from the palette too.
+            // Left at `DiagnosticColors::default()` they are fully transparent, so a
+            // language server's errors were underlined in an invisible colour.
+            diagnostics: DiagnosticColors {
+                error: or(self.diagnostics.error, colors.destructive),
+                warning: or(self.diagnostics.warning, gpui::hsla(38. / 360., 0.92, 0.55, 1.)),
+                info: or(self.diagnostics.info, colors.ring),
+                hint: or(self.diagnostics.hint, colors.muted_foreground),
+            },
             ..self.clone()
         }
     }
@@ -218,6 +227,22 @@ mod tests {
             resolved.muted_foreground,
             resolved.selection,
         ] {
+            assert!(colour.a > 0., "{colour:?} is still invisible");
+        }
+    }
+
+    #[test]
+    fn diagnostic_underlines_take_visible_palette_colours() {
+        // HERDR: unset diagnostic colours were transparent, so errors a language
+        // server reported were underlined in nothing at all.
+        let mut tokens = dark();
+        tokens.colors.destructive = hsla(0., 0.8, 0.6, 1.0);
+        tokens.colors.ring = hsla(0.6, 0.7, 0.6, 1.0);
+        let resolved = InputEditorStyle::default().resolved(&tokens).diagnostics;
+        assert_eq!(resolved.error, tokens.colors.destructive);
+        assert_eq!(resolved.info, tokens.colors.ring);
+        assert_eq!(resolved.hint, tokens.colors.muted_foreground);
+        for colour in [resolved.error, resolved.warning, resolved.info, resolved.hint] {
             assert!(colour.a > 0., "{colour:?} is still invisible");
         }
     }
