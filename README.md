@@ -89,8 +89,8 @@ Each release on this repo's [Releases](../../releases) page has a macOS dmg and 
 Needs Rust 1.95.0 and Zig 0.16.0, the same versions as upstream CI.
 
 ```sh
-git clone --recurse-submodules <this repo> herdr-app-ko
-cd herdr-app-ko
+git clone --recurse-submodules <this repo> herdr-app
+cd herdr-app
 scripts/install-macos
 ```
 

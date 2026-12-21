@@ -2,7 +2,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a vulnerability privately
-    url: https://github.com/BAKGODU/herdr-app-ko/security/advisories/new
+    url: https://github.com/BAKGODU/herdr-app/security/advisories/new
     about: Don't post security details in a public issue.
   - name: Upstream Herdr Discord
     url: https://discord.gg/PsgRfzmUDg

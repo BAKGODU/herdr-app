@@ -82,8 +82,8 @@
 - **빌드 및 설치**
 
   ```sh
-  git clone --recurse-submodules <이 레포 주소> herdr-app-ko
-  cd herdr-app-ko
+  git clone --recurse-submodules <이 레포 주소> herdr-app
+  cd herdr-app
   scripts/install-macos
   ```
 
