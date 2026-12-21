@@ -61,7 +61,9 @@ vmexec() {
 step "소스 넘기기"
 vmexec powershell -NoProfile -Command "\$ErrorActionPreference='Stop'; \$B='C:\herdr-build'; if (Test-Path \$B\src) { Rename-Item \$B\src ('src-old-' + (Get-Date -Format HHmmss)) }; New-Item -ItemType Directory \$B\src | Out-Null; & curl.exe -fsSL -o \$B\src.tgz http://10.211.55.2:8765/src.tgz; if (\$LASTEXITCODE) { throw 'download' }; if ((Get-FileHash \$B\src.tgz -Algorithm SHA256).Hash -ne '$SRC_SHA') { throw 'source hash' }; & tar.exe -xzf \$B\src.tgz -C \$B\src; if (\$LASTEXITCODE) { throw 'tar' }; 'src ok'" >> "$WORK/steps.log" 2>&1 || { step "소스 넘기기 실패"; exit 1; }
 step "빌드 시작"
-vmexec cmd /c 'set RUSTUP_HOME=C:\herdr-build\rustup&& set CARGO_HOME=C:\herdr-build\cargo&& set ZIG=C:\herdr-build\zig-x64\zig.exe&& set "LIBCLANG_PATH=C:\Program Files\LLVM\bin"&& set "PATH=C:\herdr-build\cargo\bin;C:\Program Files\LLVM\bin;%PATH%"&& cd /d C:\herdr-build\src && cargo build --release --locked --target x86_64-pc-windows-msvc --target-dir C:\herdr-build\target -p herdr-app > C:\herdr-build\cargo.log 2>&1'
+# HERDR 한국어 판: scripts/release-ko 가 주는 릴리스 페이지 주소를 빌드에 넣습니다(설정 › 업데이트의 릴리스 페이지 단추). 주소에는 cmd 특수 문자가 없습니다.
+releases=${HERDR_KO_RELEASES:+set HERDR_KO_RELEASES=$HERDR_KO_RELEASES&& }
+vmexec cmd /c "$releases"'set RUSTUP_HOME=C:\herdr-build\rustup&& set CARGO_HOME=C:\herdr-build\cargo&& set ZIG=C:\herdr-build\zig-x64\zig.exe&& set "LIBCLANG_PATH=C:\Program Files\LLVM\bin"&& set "PATH=C:\herdr-build\cargo\bin;C:\Program Files\LLVM\bin;%PATH%"&& cd /d C:\herdr-build\src && cargo build --release --locked --target x86_64-pc-windows-msvc --target-dir C:\herdr-build\target -p herdr-app > C:\herdr-build\cargo.log 2>&1'
 code=$?
 step "빌드 끝 $code"
 [ "$code" = 0 ] || { vmexec powershell -NoProfile -Command "Get-Content C:\herdr-build\cargo.log | Select-String '^error' -Context 0,12 | Select-Object -First 3" >> "$WORK/steps.log" 2>&1; exit 1; }

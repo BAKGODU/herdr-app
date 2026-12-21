@@ -67,6 +67,12 @@ export const updatesPage = {
     return [v_flex().gap(2).children(lines.map((l) => div().child(l))), buttons];
   },
 
+  // HERDR 한국어 판: 내려받은 릴리스 판은 업데이트를 확인하지 않고, 새 판을 받을 릴리스 페이지를 엽니다.
+  releaseUpdate(t, url) {
+    return [div().child("This build doesn't check for updates. New releases are on the releases page."),
+      this.button(t, "st-releases", "Open releases page", () => run("app.open_link", { link: url }))];
+  },
+
   stopUpdateCheck() {
     this.updateCheck?.cancel();
     this.updateCheck = null;
@@ -120,6 +126,8 @@ export const updatesPage = {
     let app;
     if (u.off_because) {
       app = [disabled, null];
+    } else if (!a.updates && u.source?.releases) {
+      app = this.releaseUpdate(t, u.source.releases);
     } else if (!a.updates && u.source) {
       // HERDR 한국어 판: 소스에서 빌드한 판은 그 소스 폴더의 새 커밋을 확인하고, 받아서 다시 빌드합니다.
       app = this.sourceUpdate(t, u.source);

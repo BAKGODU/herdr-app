@@ -187,6 +187,7 @@ The linked docs under `docs/` are in Korean.
 - A mod you added that lists `permissions` (`exec`, `network`, `files`, `clipboard`) in its `mod.json` gets only those.
 - A mod that lists none runs with all permissions and is shown under user-installed mods in Settings › Privacy.
 - A build from source finds new commits in its source folder from Settings › Updates and can rebuild itself.
+- A downloaded release doesn't check for updates, and Settings › Updates opens the releases page instead.
 - This fork doesn't check upstream's release server or send usage statistics.
 
 ### Releases

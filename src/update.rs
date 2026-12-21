@@ -384,12 +384,19 @@ pub fn status() -> serde_json::Value {
     })
 }
 
-/// HERDR 한국어 판: 소스에서 빌드한 판이면 그 소스 폴더와 빌드한 커밋입니다(릴리스 판은 null).
+/// HERDR 한국어 판: scripts/release-ko 가 빌드할 때 넣는 이 판의 릴리스 페이지 주소입니다.
+/// 있으면 내려받은 릴리스 판이라, 빌드한 컴퓨터의 소스 폴더 대신 이 주소를 설정 › 업데이트에 보입니다.
+const KO_RELEASES: Option<&str> = option_env!("HERDR_KO_RELEASES");
+
+/// HERDR 한국어 판: 소스에서 빌드한 판이면 그 소스 폴더와 빌드한 커밋입니다(공식 릴리스 판은 null, 이 판의 릴리스 판은 릴리스 페이지).
 /// scripts/install-macos 가 앱 번들의 Contents/Resources/source.json 에 남긴 값을 읽고,
 /// 없으면(cargo 로 바로 띄운 판) 컴파일한 폴더를 쓰고 커밋은 모릅니다.
 fn source_build() -> serde_json::Value {
     if checks_app().is_some() {
         return serde_json::Value::Null;
+    }
+    if let Some(url) = KO_RELEASES {
+        return serde_json::json!({ "releases": url });
     }
     let recorded = std::env::current_exe().ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("../Resources/source.json")))

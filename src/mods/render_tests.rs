@@ -1792,6 +1792,18 @@ fn settings_sections_and_updates(cx: &mut TestAppContext) {
             assert_eq!(tree.matches("st-check-updates").count(), usize::from(app != "source"), "{tree}");
         }
     }
+    // HERDR 한국어 판: 내려받은 릴리스 판은 빌드한 컴퓨터의 소스 폴더 대신 릴리스 페이지 단추를, 소스 판은 새 커밋 확인을 보입니다.
+    for (source, has, lacks) in [
+        (json!({"releases": "https://example.com/me/herdr-app/releases"}), "st-releases", "Built from source"),
+        (json!({"dir": "/src/herdr-app", "commit": null}), "st-source-check", "st-releases"),
+    ] {
+        let mut p = props();
+        p["section"] = json!("updates");
+        let mut u = updates("source", "current");
+        u["source"] = source;
+        let tree = describe(cx, &staged, "frame/settings", true, p, u, None).unwrap();
+        assert!(tree.contains(has) && !tree.contains(lacks), "{tree}");
+    }
     for (checking, checked, asked) in [
         (false, None, false), (false, None, true),
         (true, None, false), (true, None, true),

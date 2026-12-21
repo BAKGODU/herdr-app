@@ -964,6 +964,8 @@
     "Find in this file": "이 파일에서 찾기",
     "Fit": "맞춤",
     "Actual size (0)": "실제 크기 (0)",
+    "Open releases page": "릴리스 페이지 열기",
+    "This build doesn't check for updates. New releases are on the releases page.": "이 판은 업데이트를 확인하지 않습니다. 새 판은 릴리스 페이지에서 받습니다.",
     "Fit to pane (0)": "창에 맞춤 (0)",
     "Fix the unclosed quote in source to edit cells": "셀을 편집하려면 원본의 닫히지 않은 따옴표를 고치세요",
     "Go to this line in the text, with the keyboard there": "텍스트의 이 줄로 이동하고 키보드 입력을 그쪽으로 옮깁니다",
