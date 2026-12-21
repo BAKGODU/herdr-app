@@ -1,6 +1,22 @@
 --- a/main.js
 +++ b/main.js
-@@ -115,7 +115,13 @@
+@@ -95,6 +95,15 @@
+ const CSV_WIDTH = 150, CSV_MIN_WIDTH = 64, CSV_MAX_WIDTH = 800, CSV_GUTTER = 52;
+ const CSV_ROW = 27, CSV_EDIT_ROW = 76;
+ const csvWidth = width => Math.max(CSV_MIN_WIDTH, Math.min(CSV_MAX_WIDTH, width));
++// HERDR ko: 처음 열 폭은 그 쪽 칸 글의 폭에 맞추되 CSV_AUTO_MAX 까지입니다. 열 경계를 두 번 누르면 글 전체 폭(CSV_MAX_WIDTH 까지)으로 맞춥니다.
++// 글 폭은 대략으로 셉니다(한글 · 한자 · 가나 같은 넓은 글자 13px, 그 밖 7.5px, 좌우 여백 CSV_PAD).
++const CSV_AUTO_MAX = 320, CSV_PAD = 20;
++const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/;
++const textWidth = text => { let w = 0; for (const ch of text) w += WIDE.test(ch) ? 13 : 7.5; return Math.ceil(w); };
++const csvFit = fit => fit ? csvWidth(fit + CSV_PAD) : CSV_MIN_WIDTH;
++// HERDR ko: 표 확대 단계와, 확대 · 축소 키(+ · - · 0)가 표를 키우는 문서(엑셀 표 · 미리보기로 연 CSV)입니다.
++const CSV_ZOOMS = [0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2], CSV_TEXT = 13;
++const csvGrid = d => Boolean(d?.csv) && (d.kind === "sheet" || (d.kind === "csv" && d.preview));
+ const zoomable = d => d?.media && !d.mediaError && (d.kind === "image" || d.media.pages || (d.kind === "svg" && d.preview));
+ const mediaViewport = d => d.side.mediaSize ?? { width: 360, height: 360 };
+ const mediaLayout = d => d.media.cache
+@@ -115,7 +124,13 @@
  }
  // At most this many of the find bar's matches are lit in the preview: each is a call in render().
  const LIT_MOST = 300;
@@ -15,7 +31,16 @@
  // The step a task begun in render() waits before it does anything: out of the draw, and
  // still this pane's. Not `await null`: that continuation waits in the one job queue every mod
  // shares, and runs in whichever view's drain comes first, under that mod's scope. What it then
-@@ -373,10 +379,11 @@
+@@ -286,7 +301,7 @@
+           const cell = this.csvReplacement(d);
+           const draft = cell ? d.text.slice(0, cell.range.start) + cell.insert + d.text.slice(cell.range.end) : d.text;
+           return { path: d.path, on: d.on, preview: d.preview, wrap: d.wrap, pinned: d.pinned, temporary: d.temporary, ...side,
+-            ...(d.csvWidths ? { csvWidths: d.csvWidths } : {}),
++            ...(d.csvWidths ? { csvWidths: d.csvWidths } : {}), ...(d.csvZoom ? { csvZoom: d.csvZoom } : {}),
+             ...(d.dirty || Boolean(cell) ? { draft, base: d.base } : {}) };
+         }),
+       }));
+@@ -373,10 +388,12 @@
        base: o.base ?? null, // the file's text as last read or saved: what a save must still find there. null: no file
        text: draft ?? "", prev: draft ?? "", // preserve a restored draft even before the file is read
        dirty: draft !== null && draft !== (o.base ?? null), readonly: null, // or why, as the pane says it
@@ -25,11 +50,12 @@
        info: null, stats: null, media: null, mediaError: null, page: 1, csvPage: 0, csvColumnPage: 0,
        csvWidths: o.csvWidths && typeof o.csvWidths === "object" ? o.csvWidths : null,
 -      wrap: o.wrap !== false, // long lines wrapped (the default), or scrolled sideways
++      csvZoom: CSV_ZOOMS.includes(o.csvZoom) ? o.csvZoom : undefined,
 +      wrap: typeof o.wrap === "boolean" ? o.wrap : wraps(o.path), // HERDR ko: 글 파일만 줄바꿈이 기본입니다
        pinned: Boolean(o.pinned),
        temporary: o.temporary === true && !o.pinned && draft === null,
        place: null, picked: "", // the preview's last selection: its range in the text, and what it says
-@@ -429,8 +436,9 @@
+@@ -429,8 +446,9 @@
          if (draft !== null && text !== d.base) { if (text === null) { d.base = null; d.notice = "gone"; } else { d.notice = "changed"; d.disk = text; } }
          const t = theme(), ext = d.name.includes(".") ? d.name.split(".").pop().toLowerCase() : "txt";
          const indent = indentOf(d);
@@ -41,7 +67,7 @@
            font_family: settings().font_family, font_size: textSize(), tab_size: indent.size, hard_tabs: indent.hard,
            // Markdown's own as code's: headings and list marks as keywords, code as strings,
            // quotes as comments, links as functions; bold and italic as types and constants.
-@@ -438,13 +446,26 @@
+@@ -438,13 +456,26 @@
              keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6,
              heading: t.ansi5, list: t.ansi5, code: t.ansi2, quote: t.dim, link: t.ansi4, strong: t.ansi3, emphasis: t.ansi6,
            },
@@ -69,3 +95,176 @@
          if (this.shown(d)) this.found(d.side);
          if (show && this.want?.id === id && this.want.grab && this.shown(d) && d.side === this.cur) this.focus();
          reveal(d);
+@@ -701,7 +732,10 @@
+       cell.link = d.kind === "csv" && Boolean(edit.firstUrl(cell.display));
+       cell.label = cell.display.replace(/\r\n|\r|\n/g, " ↵ ");
+     }
+-    d.csv = { ...result, text: d.text, page: d.csvPage, columnPage: d.csvColumnPage };
++    // HERDR ko: 열마다 이 쪽 칸 글 가운데 가장 넓은 폭입니다(csvTable 의 처음 폭 · 두 번 누르기).
++    const fit = [];
++    for (const row of result.rows) row.cells.forEach((cell, i) => { fit[i] = Math.max(fit[i] ?? 0, textWidth(cell.label)); });
++    d.csv = { ...result, fit, text: d.text, page: d.csvPage, columnPage: d.csvColumnPage };
+   }
+ 
+   startCsv(d, rowIndex, column, cx) {
+@@ -1343,7 +1377,10 @@
+       return;
+     }
+     if (name === "refresh-preview" && d) return this.refreshPreview(d, cx, true);
+-    if (["zoom-in", "zoom-out", "zoom-fit", "zoom-actual"].includes(name)) return this.zoomCommand(d, name);
++    if (["zoom-in", "zoom-out", "zoom-fit", "zoom-actual"].includes(name)) {
++      if (csvGrid(d)) return this.csvZoom(d, name === "zoom-in" ? 1 : name === "zoom-out" ? -1 : 0, cx);
++      return this.zoomCommand(d, name);
++    }
+     if (name === "page-next" || name === "page-prev") return this.previewPage(d, name === "page-next" ? 1 : -1, cx);
+     if (name === "find-next") return this.step(1);
+     if (name === "find-prev") return this.step(-1);
+@@ -1834,52 +1871,58 @@
+     const firstCol = result.columnPage * previews.CSV_COLS;
+     const cols = Math.min(result.columns - firstCol, previews.CSV_COLS);
+     const id = `fe-csv-${d.n}-${d.sheet ?? "csv"}-${result.page}-${result.columnPage}`, first = result.page * previews.CSV_ROWS;
+-    const widths = Array.from({ length: cols }, (_, i) => {
++    // HERDR ko: 표 확대(d.csvZoom)는 칸 폭 · 줄 높이 · 글자 크기를 같이 곱합니다. 저장하는 열 폭(csvWidths)은 100% 기준입니다.
++    const z = d.csvZoom ?? 1, rowH = Math.round(CSV_ROW * z), editH = Math.round(CSV_EDIT_ROW * z), gut = Math.round(CSV_GUTTER * z);
++    const bases = Array.from({ length: cols }, (_, i) => {
+       const width = d.csvWidths?.[firstCol + i];
+-      return Number.isFinite(width) ? csvWidth(width) : CSV_WIDTH;
++      return Number.isFinite(width) ? csvWidth(width) : Math.min(CSV_AUTO_MAX, csvFit(result.fit?.[i]));
+     });
++    const widths = bases.map(width => Math.round(width * z));
+     const editing = d.csvEdit;
+-    const sizes = editing ? result.rows.map((_, i) => i === editing.rowIndex ? CSV_EDIT_ROW : CSV_ROW) : null;
++    const sizes = editing ? result.rows.map((_, i) => i === editing.rowIndex ? editH : rowH) : null;
+     const cell = width => div().w(width).h_full().flex_none().flex().items_center().px(8).border_r(1).border_color(t.border);
+     const label = (value, color) => div().min_w(0).truncate().text_color(color).child(value);
+-    const gutter = value => cell(CSV_GUTTER).child(label(value, t.dim));
+-    const row = (record, index) => h_flex().h(editing?.rowIndex === index ? CSV_EDIT_ROW : CSV_ROW)
++    const gutter = value => cell(gut).child(label(value, t.dim));
++    const row = (record, index) => h_flex().h(editing?.rowIndex === index ? editH : rowH)
+       .items_center().border_b(1).border_color(t.border).bg(index % 2 ? t.surface : t.background)
+       .child(gutter(String(first + index + 1)))
+       .children(widths.map((width, i) => {
+         const value = record.cells[i];
+         if (editing?.rowIndex === index && editing.column === firstCol + i) {
+-          return cell(width).px(3).child(Textarea.new(editing.state).w_full().h(CSV_EDIT_ROW - 8).p(4).rounded(4)
++          return cell(width).px(3).child(Textarea.new(editing.state).w_full().h(editH - 8).p(4).rounded(4)
+             .bg(t.background).border(1).border_color(t.accent).text_size(12));
+         }
+         return cell(width).child(label(value?.label ?? "", value?.link ? t.accent : t.foreground));
+       }));
+-    const header = h_flex().h(CSV_ROW).flex_none().items_center().border_b(1).border_color(t.border).bg(t.raised)
++    const header = h_flex().h(rowH).flex_none().items_center().border_b(1).border_color(t.border).bg(t.raised)
+       .child(gutter("#")).children(widths.map((width, i) => {
+         const col = firstCol + i;
+         return cell(width).relative().child(label(String(col + 1), t.dim))
+           .child(div().id(`fe-csv-grip-${d.n}-${col}`).absolute().right(0).top(0).bottom(0).w(8).cursor_col_resize()
+             .when(this.csvDrag?.doc === d && this.csvDrag.col === col, el => el.bg(t.accent))
+-            .hover(s => s.bg(t.accent)).tooltip("Drag to resize column")
++            .hover(s => s.bg(t.accent)).tooltip("Drag to resize, double-click to fit")
+             .on_mouse_down("left", (e, cx) => {
+               cx.stop_propagation();
+               if (e.click_count === 2) {
+-                if (d.csvWidths) delete d.csvWidths[col];
++                // HERDR ko: 글 전체 폭으로 맞추고, 이미 맞춰져 있으면 처음 폭으로 돌립니다.
++                const full = csvFit(result.fit?.[i]);
++                if (d.csvWidths?.[col] === full) delete d.csvWidths[col];
++                else (d.csvWidths ??= {})[col] = full;
+                 this.csvDrag = null;
+                 this.store();
+-              } else this.csvDrag = { doc: d, col, x: e.position.x, width };
++              } else this.csvDrag = { doc: d, col, x: e.position.x, width: bases[i] };
+               cx.notify();
+             }));
+       }));
+     const hitCell = (e, cx) => {
+       if (sheet || !e.local_position || (!linkModifier(e) && e.click_count !== 2)) return;
+       const zoom = settings().zoom || 1;
+-      let x = e.local_position.x / zoom - CSV_GUTTER;
++      let x = e.local_position.x / zoom - gut;
+       if (x < 0) return;
+       let y = e.local_position.y / zoom + d.csvScroll.offset().y;
+       let index = 0;
+-      while (index < result.rows.length && y >= (sizes?.[index] ?? CSV_ROW)) {
+-        y -= sizes?.[index] ?? CSV_ROW;
++      while (index < result.rows.length && y >= (sizes?.[index] ?? rowH)) {
++        y -= sizes?.[index] ?? rowH;
+         index++;
+       }
+       if (y < 0 || index >= result.rows.length) return;
+@@ -1901,8 +1944,8 @@
+         const drag = this.csvDrag;
+         if (drag?.doc !== d) return;
+         if (e.pressed_button !== "left") { this.csvDrag = null; this.store(); cx.notify(); return; }
+-        const width = csvWidth(Math.round(drag.width + (e.position.x - drag.x) / (settings().zoom || 1)));
+-        if (width === (d.csvWidths?.[drag.col] ?? CSV_WIDTH)) return;
++        const width = csvWidth(Math.round(drag.width + (e.position.x - drag.x) / (settings().zoom || 1) / z));
++        if (width === (d.csvWidths?.[drag.col] ?? drag.width)) return;
+         (d.csvWidths ??= {})[drag.col] = width;
+         cx.notify();
+       })
+@@ -1921,22 +1964,37 @@
+         .child(this.button(t, `fe-next-col-${d.n}`, "›", "Next columns", cx => this.csvColumns(d, 1, cx), { off: firstCol + cols >= result.columns }))))
+       .when(result.clipped || result.unclosed, el => el.child(div().px(8).py(4).flex_none().text_size(11).text_color(t.muted)
+         .child([result.clipped ? "Long cells shortened in the grid" : "", result.unclosed ? "Fix the unclosed quote in source to edit cells" : ""].filter(Boolean).join(" · "))))
+-      .child(div().id(`fe-csv-scroll-${d.n}`).flex_1().min_h(0).min_w(0).overflow_x_scrollbar()
+-        .child(v_flex().w(CSV_GUTTER + widths.reduce((sum, width) => sum + width, 0)).h_full().min_h(0)
+-          .child(header)
+-          .child(v_flex().id(`${id}-body`).relative().flex_1().min_h(0).on_mouse_down("left", hitCell)
+-            .child(v_virtual_list(id, result.rows.length, sizes ?? CSV_ROW,
+-              i => String(first + i),
+-              range => result.rows.slice(range.start, range.end).map((record, i) => row(record, i + range.start)))
+-              .track_scroll(d.csvScroll).flex_1().min_h(0))
+-            .child(Scrollbar.vertical(id).absolute().inset_0()))))
++      // HERDR ko: 가로 막대는 늘 보이게 하고, 세로 막대는 넓은 표의 오른쪽 끝이 아니라 보이는 칸의 오른쪽(머리줄 아래)에 둡니다.
++      .child(div().flex_1().min_h(0).min_w(0).relative()
++        .child(div().id(`fe-csv-scroll-${d.n}`).size_full().overflow_x_scrollbar().mode("always")
++          .child(v_flex().w(gut + widths.reduce((sum, width) => sum + width, 0)).h_full().min_h(0).text_size(Math.round(CSV_TEXT * z))
++            .child(header)
++            .child(v_flex().id(`${id}-body`).relative().flex_1().min_h(0).on_mouse_down("left", hitCell)
++              .child(v_virtual_list(id, result.rows.length, sizes ?? rowH,
++                i => String(first + i),
++                range => result.rows.slice(range.start, range.end).map((record, i) => row(record, i + range.start)))
++                .track_scroll(d.csvScroll).flex_1().min_h(0)))))
++        .child(Scrollbar.vertical(id).viewport_from_layout().absolute().top(rowH).left(0).right(0).bottom(0)))
+       .child(h_flex().h(29).flex_none().items_center().px(8).gap(6).border_t(1).border_color(t.border).text_size(11).text_color(t.muted)
+-        .child(div().flex_1().min_w(0).truncate().child(sheet ? "Read-only · drag a column edge to resize" : editing ? "Editing cell · changes are saved with the file" : "Double-click a cell to edit · drag a column edge to resize"))
++        .child(this.button(t, `fe-csv-zoom-out-${d.n}`, "−", "Zoom out (-)", cx => this.csvZoom(d, -1, cx), { off: z <= CSV_ZOOMS[0] }))
++        .child(this.button(t, `fe-csv-zoom-${d.n}`, `${Math.round(z * 100)}%`, "Actual size (0)", cx => this.csvZoom(d, 0, cx)))
++        .child(this.button(t, `fe-csv-zoom-in-${d.n}`, "+", "Zoom in (+)", cx => this.csvZoom(d, 1, cx), { off: z >= CSV_ZOOMS.at(-1) }))
++        .child(div().flex_1().min_w(0).truncate().child(sheet ? "Read-only · drag a column edge to resize, double-click it to fit" : editing ? "Editing cell · changes are saved with the file" : "Double-click a cell to edit · drag a column edge to resize, double-click it to fit"))
+         .when(Boolean(editing), el => el
+           .child(this.button(t, `fe-csv-cancel-${d.n}`, "Cancel", "Discard typing in this cell", cx => this.finishCsv(d, cx, true)))
+           .child(this.button(t, `fe-csv-apply-${d.n}`, "Apply cell", "Apply to the unsaved CSV draft", cx => this.finishCsv(d, cx), { on: true }))));
+   }
++  // HERDR ko: 표 확대를 한 단계 옮기거나(dir ±1) 100% 로 돌립니다(dir 0).
++  csvZoom(d, dir, cx) {
++    const z = d.csvZoom ?? 1;
++    const next = dir === 0 ? 1 : dir > 0 ? CSV_ZOOMS.find(step => step > z) : CSV_ZOOMS.findLast(step => step < z);
++    if (next == null || next === z) return;
++    d.csvZoom = next === 1 ? undefined : next;
++    this.store();
++    cx?.notify();
++  }
+ 
++
+   zoomCommand(d, name) {
+     if (!zoomable(d)) return;
+     const current = mediaLayout(d);
+@@ -1956,14 +2014,15 @@
+ 
+   previewKey(e, cx) {
+     const d = this.doc(), m = e.modifiers ?? {};
+-    if (!zoomable(d) || this.closing || d.csvEdit || (d.state && (d.side.find.open || d.side.find.focused))
++    if ((!zoomable(d) && !csvGrid(d)) || this.closing || d.csvEdit || (d.state && (d.side.find.open || d.side.find.focused))
+       || m.control || m.alt || m.platform || m.function) return;
+     // A reported character already accounts for the keyboard layout and Shift.
+     const key = e.key_char || e.key;
+     if (!e.key_char && m.shift && key !== "+" && key !== "=") return;
+     const name = key === "+" || key === "=" ? "zoom-in" : key === "-" || key === "−" ? "zoom-out" : key === "0" ? "zoom-fit" : null;
+     if (!name) return;
+-    this.zoomCommand(d, name);
++    if (csvGrid(d)) this.csvZoom(d, name === "zoom-in" ? 1 : name === "zoom-out" ? -1 : 0, cx);
++    else this.zoomCommand(d, name);
+     cx.stop_propagation();
+     cx.notify();
+   }
