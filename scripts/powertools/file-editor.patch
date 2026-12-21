@@ -1,6 +1,14 @@
 --- a/main.js
 +++ b/main.js
-@@ -95,6 +95,48 @@
+@@ -44,6 +44,7 @@
+ import * as remote from "./remote.js";
+ import * as fieldKeys from "./fieldkeys.js";
+ import * as previews from "./preview.js";
++import { pageTexts } from "./documents.js";
+ import * as mediaZoom from "./media-zoom.mjs";
+ import { formatShortcut } from "./shortcut.js";
+ import { scanMarkdownImages } from "./markdown-images.mjs";
+@@ -95,6 +96,48 @@
  const CSV_WIDTH = 150, CSV_MIN_WIDTH = 64, CSV_MAX_WIDTH = 800, CSV_GUTTER = 52;
  const CSV_ROW = 27, CSV_EDIT_ROW = 76;
  const csvWidth = width => Math.max(CSV_MIN_WIDTH, Math.min(CSV_MAX_WIDTH, width));
@@ -49,7 +57,7 @@
  const zoomable = d => d?.media && !d.mediaError && (d.kind === "image" || d.media.pages || (d.kind === "svg" && d.preview));
  const mediaViewport = d => d.side.mediaSize ?? { width: 360, height: 360 };
  const mediaLayout = d => d.media.cache
-@@ -115,7 +157,13 @@
+@@ -115,7 +158,13 @@
  }
  // At most this many of the find bar's matches are lit in the preview: each is a call in render().
  const LIT_MOST = 300;
@@ -64,7 +72,7 @@
  // The step a task begun in render() waits before it does anything: out of the draw, and
  // still this pane's. Not `await null`: that continuation waits in the one job queue every mod
  // shares, and runs in whichever view's drain comes first, under that mod's scope. What it then
-@@ -286,7 +334,7 @@
+@@ -286,7 +335,7 @@
            const cell = this.csvReplacement(d);
            const draft = cell ? d.text.slice(0, cell.range.start) + cell.insert + d.text.slice(cell.range.end) : d.text;
            return { path: d.path, on: d.on, preview: d.preview, wrap: d.wrap, pinned: d.pinned, temporary: d.temporary, ...side,
@@ -73,7 +81,7 @@
              ...(d.dirty || Boolean(cell) ? { draft, base: d.base } : {}) };
          }),
        }));
-@@ -373,10 +421,13 @@
+@@ -373,10 +422,13 @@
        base: o.base ?? null, // the file's text as last read or saved: what a save must still find there. null: no file
        text: draft ?? "", prev: draft ?? "", // preserve a restored draft even before the file is read
        dirty: draft !== null && draft !== (o.base ?? null), readonly: null, // or why, as the pane says it
@@ -89,7 +97,7 @@
        pinned: Boolean(o.pinned),
        temporary: o.temporary === true && !o.pinned && draft === null,
        place: null, picked: "", // the preview's last selection: its range in the text, and what it says
-@@ -429,8 +480,9 @@
+@@ -429,8 +481,9 @@
          if (draft !== null && text !== d.base) { if (text === null) { d.base = null; d.notice = "gone"; } else { d.notice = "changed"; d.disk = text; } }
          const t = theme(), ext = d.name.includes(".") ? d.name.split(".").pop().toLowerCase() : "txt";
          const indent = indentOf(d);
@@ -101,7 +109,7 @@
            font_family: settings().font_family, font_size: textSize(), tab_size: indent.size, hard_tabs: indent.hard,
            // Markdown's own as code's: headings and list marks as keywords, code as strings,
            // quotes as comments, links as functions; bold and italic as types and constants.
-@@ -438,13 +490,26 @@
+@@ -438,13 +491,26 @@
              keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6,
              heading: t.ansi5, list: t.ansi5, code: t.ansi2, quote: t.dim, link: t.ansi4, strong: t.ansi3, emphasis: t.ansi6,
            },
@@ -129,10 +137,12 @@
          if (this.shown(d)) this.found(d.side);
          if (show && this.want?.id === id && this.want.grab && this.shown(d) && d.side === this.cur) this.focus();
          reveal(d);
-@@ -676,6 +741,15 @@
+@@ -674,6 +740,15 @@
+     if (d.kind === "svg") d.stats.dimensions = previews.svgDimensions(text);
+     if (d.kind === "csv") this.loadCsv(d);
      if (d.kind === "html" || d.kind === "svg") d.sourceLinks = edit.sourceUrls(text);
-   }
- 
++  }
++
 +  // HERDR ko: 문서를 기본 앱에서 엽니다(미리보기를 못 그렸거나 글자만 보일 때의 단추).
 +  openOriginal(d, cx) {
 +    const { path, on } = d;
@@ -140,12 +150,10 @@
 +      try { await previews.openExternal(path, on); }
 +      catch { notify({ title: "Could not open this file externally", level: "info" }); }
 +    });
-+  }
-+
+   }
+ 
    selectSheet(d, index) {
-     d.sheet = index;
-     d.csv = null;
-@@ -687,7 +761,8 @@
+@@ -687,7 +762,8 @@
    loadCsv(d) {
      if (d.readonly || (d.csv && d.csv.text === d.text && d.csv.page === d.csvPage && d.csv.columnPage === d.csvColumnPage)) return;
      d.csvScroll ??= VirtualListScrollHandle.new();
@@ -155,7 +163,7 @@
        : previews.csv(d.text, d.csvPage, d.csvColumnPage);
      let result = read();
      const lastRowPage = Math.max(0, Math.ceil(result.rowCount / previews.CSV_ROWS) - 1);
-@@ -700,8 +775,13 @@
+@@ -700,8 +776,13 @@
      for (const row of result.rows) for (const cell of row.cells) {
        cell.link = d.kind === "csv" && Boolean(edit.firstUrl(cell.display));
        cell.label = cell.display.replace(/\r\n|\r|\n/g, " ↵ ");
@@ -170,7 +178,7 @@
    }
  
    startCsv(d, rowIndex, column, cx) {
-@@ -1343,7 +1423,10 @@
+@@ -1343,7 +1424,10 @@
        return;
      }
      if (name === "refresh-preview" && d) return this.refreshPreview(d, cx, true);
@@ -182,7 +190,7 @@
      if (name === "page-next" || name === "page-prev") return this.previewPage(d, name === "page-next" ? 1 : -1, cx);
      if (name === "find-next") return this.step(1);
      if (name === "find-prev") return this.step(-1);
-@@ -1834,52 +1917,144 @@
+@@ -1834,52 +1918,144 @@
      const firstCol = result.columnPage * previews.CSV_COLS;
      const cols = Math.min(result.columns - firstCol, previews.CSV_COLS);
      const id = `fe-csv-${d.n}-${d.sheet ?? "csv"}-${result.page}-${result.columnPage}`, first = result.page * previews.CSV_ROWS;
@@ -346,7 +354,7 @@
          index++;
        }
        if (y < 0 || index >= result.rows.length) return;
-@@ -1901,12 +2076,13 @@
+@@ -1901,12 +2077,13 @@
          const drag = this.csvDrag;
          if (drag?.doc !== d) return;
          if (e.pressed_button !== "left") { this.csvDrag = null; this.store(); cx.notify(); return; }
@@ -362,7 +370,7 @@
          if (this.csvDrag?.doc !== d) return;
          this.csvDrag = null;
          this.store();
-@@ -1921,22 +2097,123 @@
+@@ -1921,22 +2098,151 @@
          .child(this.button(t, `fe-next-col-${d.n}`, "›", "Next columns", cx => this.csvColumns(d, 1, cx), { off: firstCol + cols >= result.columns }))))
        .when(result.clipped || result.unclosed, el => el.child(div().px(8).py(4).flex_none().text_size(11).text_color(t.muted)
          .child([result.clipped ? "Long cells shortened in the grid" : "", result.unclosed ? "Fix the unclosed quote in source to edit cells" : ""].filter(Boolean).join(" · "))))
@@ -410,14 +418,14 @@
          .when(Boolean(editing), el => el
            .child(this.button(t, `fe-csv-cancel-${d.n}`, "Cancel", "Discard typing in this cell", cx => this.finishCsv(d, cx, true)))
            .child(this.button(t, `fe-csv-apply-${d.n}`, "Apply cell", "Apply to the unsaved CSV draft", cx => this.finishCsv(d, cx), { on: true }))));
-   }
++  }
 +  // HERDR ko: 행 · 열 전체를 고를 때의 범위입니다. 엑셀은 시트 전체 글이 있어 전체 행 · 열을, CSV 는 지금 쪽만 씁니다.
 +  csvSpan(d) {
 +    const r = d.csv, first = r.page * previews.CSV_ROWS, firstCol = r.columnPage * previews.CSV_COLS;
 +    if (this.sheetRows(d)) return { r0: 0, r1: r.rowCount - 1, c0: 0, c1: r.columns - 1 };
 +    return { r0: first, r1: first + r.rows.length - 1, c0: firstCol, c1: firstCol + Math.min(r.columns - firstCol, previews.CSV_COLS) - 1 };
 +  }
- 
++
 +  sheetRows(d) {
 +    const rows = d.kind === "sheet" ? d.media?.sheets?.[d.sheet]?.rows : null;
 +    return Array.isArray(rows) ? rows : null;
@@ -473,13 +481,41 @@
 +      out.push(line.join("\t"));
 +    }
 +    return out.join(app()?.platform === "windows" ? "\r\n" : "\n");
-+  }
-+
+   }
+ 
 +  csvCopy(d, cx) {
 +    if (!d.csvSel) return;
 +    cx.write_to_clipboard(this.csvCopyText(d));
 +    d.csvCopied = true;
 +    cx.notify();
++  }
++
++  // HERDR ko: 쪽 그림으로 보이는 문서(PDF · 워드 · 파워포인트)의 지금 쪽 글을 복사합니다.
++  // 처음 한 번 모든 쪽의 글을 읽어 두고(documents.js 의 pageTexts), 같은 파일이면 다음부터 바로 복사합니다.
++  copyPageText(d, cx) {
++    const m = d.media;
++    if (!m?.pages || d.pageTextJob) return;
++    const page = m.page, key = `${m.key}|${m.source}`;
++    const write = (texts, cx) => {
++      const text = String(texts[page - 1] ?? "").trim();
++      if (text) cx.write_to_clipboard(text);
++      d.pageTextNote = { page, text: text ? `Copied the text of page ${page}` : "This page has no text to copy" };
++      cx.notify();
++    };
++    if (d.pageTexts?.key === key) return write(d.pageTexts.texts, cx);
++    d.pageTextNote = { page, text: "Reading page text…" };
++    cx.notify();
++    d.pageTextJob = cx.spawn(async cx => {
++      try {
++        const texts = await pageTexts(m);
++        d.pageTexts = { key, texts };
++        write(texts, cx);
++      } catch {
++        d.pageTextNote = { page, text: "Can't read this page's text here" };
++        cx.notify();
++      }
++      d.pageTextJob = null;
++    });
 +  }
 +
 +  // HERDR ko: 표 확대를 한 단계 옮기거나(dir ±1) 100% 로 돌립니다(dir 0).
@@ -496,25 +532,27 @@
    zoomCommand(d, name) {
      if (!zoomable(d)) return;
      const current = mediaLayout(d);
-@@ -1956,14 +2233,28 @@
+@@ -1956,14 +2262,30 @@
  
    previewKey(e, cx) {
      const d = this.doc(), m = e.modifiers ?? {};
 -    if (!zoomable(d) || this.closing || d.csvEdit || (d.state && (d.side.find.open || d.side.find.focused))
 -      || m.control || m.alt || m.platform || m.function) return;
 +    if ((!zoomable(d) && !csvGrid(d)) || this.closing || d.csvEdit || (d.state && (d.side.find.open || d.side.find.focused))) return;
++    const command = (app()?.platform === "macos" ? m.platform : m.control) && !m.alt && !m.shift;
++    const pressed = String(e.key || "").toLowerCase();
++    // HERDR ko: 쪽 그림으로 보이는 문서에서 ⌘C(윈도우 Ctrl+C)는 지금 쪽의 글을 복사합니다.
++    if (zoomable(d) && d.media.pages && command && pressed === "c") { this.copyPageText(d, cx); cx.stop_propagation(); return; }
 +    // HERDR ko: 표에서 ⌘C(윈도우 Ctrl+C)는 고른 칸을 복사하고, ⌘A(Ctrl+A)는 전체를 고르고, Esc 는 고른 것을 지웁니다.
 +    if (csvGrid(d)) {
-+      const command = (app()?.platform === "macos" ? m.platform : m.control) && !m.alt && !m.shift;
-+      const key = String(e.key || "").toLowerCase();
-+      if (command && key === "c" && d.csvSel) { this.csvCopy(d, cx); cx.stop_propagation(); return; }
-+      if (command && key === "a") {
++      if (command && pressed === "c" && d.csvSel) { this.csvCopy(d, cx); cx.stop_propagation(); return; }
++      if (command && pressed === "a") {
 +        const span = this.csvSpan(d);
 +        this.csvPick(d, span.r0, span.c0, span.r1, span.c1, false, null, cx);
 +        cx.stop_propagation();
 +        return;
 +      }
-+      if (key === "escape" && d.csvSel) { d.csvSel = null; cx.stop_propagation(); cx.notify(); return; }
++      if (pressed === "escape" && d.csvSel) { d.csvSel = null; cx.stop_propagation(); cx.notify(); return; }
 +    }
 +    if (m.control || m.alt || m.platform || m.function) return;
      // A reported character already accounts for the keyboard layout and Shift.
@@ -528,7 +566,25 @@
      cx.stop_propagation();
      cx.notify();
    }
-@@ -2157,10 +2448,16 @@
+@@ -1982,6 +2304,8 @@
+       }, { on: !d.hideThumbs }));
+       const label = current.vw < 420 ? `${page} / ${pages}` : `Page ${page} of ${pages}`;
+       row.children(this.pageButtons(t, d, label, !d.previewJob && page > 1, !d.previewJob && page < pages))
++        // HERDR ko: 지금 쪽의 글을 복사합니다(⌘C 도 같음).
++        .child(this.button(t, `fe-page-text-${d.n}`, "Copy text", `Copy the text of this page (${copyKey()})`, cx => this.copyPageText(d, cx)))
+         .child(div().w(1).h(14).mx(3).flex_none().bg(t.border));
+     }
+     row.child(button("out", "−", "Zoom out (-)", "zoom-out", { off: current.scale <= current.minScale }))
+@@ -1990,6 +2314,8 @@
+       .child(button("fit", "Fit", "Fit to pane (0)", "zoom-fit", { on: current.mode === "fit" }));
+     if (labels.actual) row.child(button("actual", labels.actual, labels.actualTip, "zoom-actual", { on: labels.actualOn }));
+     if (labels.resolution) row.child(div().ml(4).flex_none().text_size(11).text_color(t.dim).child(labels.resolution));
++    const note = d.pageTextNote;
++    if (note && note.page === d.media.page) row.child(div().ml(6).flex_none().text_size(11).text_color(t.dim).child(note.text));
+     return h_flex().id(`fe-zoom-bar-${d.n}`).h(32).flex_none().min_w(0).overflow_x_scroll().items_center()
+       .border_b(1).border_color(t.border).bg(t.surface).text_size(12).text_color(t.muted).child(row);
+   }
+@@ -2157,10 +2483,16 @@
      const message = d.mediaError ?? "Loading preview…";
      if (!media || d.mediaError) return v_flex().flex_1().min_h(0)
        .child(empty(message))
@@ -812,7 +868,7 @@
  
 --- a/documents.js
 +++ b/documents.js
-@@ -27,9 +27,72 @@
+@@ -27,9 +27,193 @@
    return r.stdout;
  }
  
@@ -865,9 +921,14 @@
 +const psQuote = text => "'" + String(text).replace(/['‘’‚‛]/g, "$&$&") + "'";
 +const winPath = path => String(path).replace(/\//g, "\\");
 +
++// HERDR ko: PowerShell 5.1 은 WinRT 개체를 남긴 채 끝나면 그림을 다 쓰고도 접근 위반(0xC0000005)으로 끝날 때가 있습니다.
++// 그래서 종료 코드 대신 마지막 줄(쪽 수, 또는 다 그린 뒤의 ok)로 성공을 봅니다(파일 패널 defaults/mods/files/main.js 와 같음).
 +async function windowsPdf(pdf, page, png = "", edge = 0) {
 +  const script = `& {\n${WIN_PDF}\n} ${psQuote(winPath(pdf))} ${page} ${psQuote(png ? winPath(png) : "")} ${edge}`;
-+  return (await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], 120000)).trim();
++  const r = await exec("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 120000 });
++  const last = String(r.stdout ?? "").trim().split(/\r?\n/).pop() ?? "";
++  if (page > 0 ? last !== "ok" : !/^\d+$/.test(last)) throw new Error("Conversion failed");
++  return last;
 +}
 +
 +async function officeApp(dir, source) {
@@ -875,6 +936,122 @@
 +  const pdf = dir + "/office.pdf";
 +  await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", `& {\n${WIN_OFFICE}\n} ${psQuote(winPath(source))} ${psQuote(winPath(pdf))} ${kind}`], 180000);
 +  return pdf;
++}
++
++// HERDR ko: 모드에 같이 넣은 렌더러(vendor/, scripts/powertools/file-editor/vendor/README.md)를 윈도우에 기본으로 있는 Edge 로 창 없이 돌립니다.
++// 렌더러 · 문서는 Edge 가 파일 주소로 직접 읽습니다(모드의 파일 읽기는 허락된 폴더 밖인 vendor/ 를 못 읽음).
++// 프로필은 미리보기 폴더 안에 따로 두어 켜 둔 Edge 와 섞이지 않고, CSP 가 file: 밖의 요청(네트워크)을 막습니다.
++const fileUrl = path => "file:///" + encodeURI(String(path).replace(/\\/g, "/").replace(/^\/+/, ""));
++const vendorUrl = () => fileUrl(appHome() + "/mods/file-editor/vendor");
++const EDGE = ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe", "C:/Program Files/Microsoft/Edge/Application/msedge.exe"];
++const CSP = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' file:; connect-src file:; style-src \'unsafe-inline\'; img-src data: blob:; font-src data: blob:">';
++
++async function headless(dir, html, output) {
++  const page = dir + "/render.html";
++  await writeFile(page, html);
++  const args = ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--allow-file-access-from-files",
++    "--user-data-dir=" + winPath(dir + "/edge-profile"), "--virtual-time-budget=30000", ...output, fileUrl(page)];
++  for (const command of EDGE) {
++    try { return await run(command, args, 120000); } catch { /* the other install location */ }
++  }
++  throw new Error("Edge unavailable");
++}
++
++// HERDR ko: 오피스가 없는 윈도우의 워드(docx)는 docx-preview 로 쪽을 그려 Edge 로 PDF 인쇄합니다.
++// 워드가 저장할 때 남긴 쪽 나눔 표시를 따르고, 쪽 크기는 문서의 첫 쪽 크기입니다.
++async function docxPreview(dir, source) {
++  const html = `<!doctype html><html><head><meta charset="utf-8">${CSP}
++<style>html,body{margin:0;padding:0;background:#fff}.docx-wrapper{background:#fff!important;padding:0!important;display:block!important}
++.docx-wrapper>section.docx{box-shadow:none!important;margin:0!important;break-after:page}</style>
++<script src="${vendorUrl()}/jszip.min.js"></script><script src="${vendorUrl()}/docx-preview.min.js"></script></head><body><div id="c"></div><script>
++// 쪽 번호 필드(PAGE)는 워드가 저장해 둔 값으로 그려져 모든 쪽이 같은 번호가 됩니다.
++// 머리말 · 꼬리말 XML 에서 그 저장값을 찾아, 그린 쪽마다 그 쪽의 번호로 바꿉니다.
++async function pageFieldValues(bytes) {
++  const zip = await JSZip.loadAsync(bytes), found = new Set();
++  const texts = xml => [...xml.matchAll(/<w:t(?:\\s[^>]*)?>([^<]*)<\\/w:t>/g)].map(m => m[1].trim());
++  for (const name of Object.keys(zip.files).filter(n => /^word\\/(header|footer)\\d*\\.xml$/.test(n))) {
++    const xml = await zip.file(name).async("string");
++    for (const m of xml.matchAll(/<w:fldSimple[^>]*w:instr="\\s*PAGE\\b[^"]*"[^>]*>([\\s\\S]*?)<\\/w:fldSimple>/g)) texts(m[1]).forEach(t => found.add(t));
++    for (const m of xml.matchAll(/<w:instrText[^>]*>\\s*PAGE\\b[^<]*<\\/w:instrText>([\\s\\S]*?)w:fldCharType="end"/g)) texts(m[1].split('w:fldCharType="separate"')[1] ?? "").forEach(t => found.add(t));
++  }
++  found.delete("");
++  return found;
++}
++(async () => {
++  const bytes = new Uint8Array(await (await fetch("${fileUrl(source)}")).arrayBuffer());
++  await docx.renderAsync(bytes, document.getElementById("c"), null, { breakPages: true, ignoreLastRenderedPageBreak: false, inWrapper: true, experimental: true, useBase64URL: true });
++  const values = await pageFieldValues(bytes).catch(() => new Set());
++  document.querySelectorAll("section.docx").forEach((section, i) => section.querySelectorAll("header *, footer *").forEach(el => {
++    const text = el.textContent.trim();
++    if (el.children.length === 0 && values.has(text)) el.textContent = el.textContent.replace(text, String(i + 1));
++  }));
++  const first = document.querySelector("section.docx");
++  const css = document.createElement("style");
++  css.textContent = "@page { size: " + first.style.width + " " + first.style.minHeight + "; margin: 0 }";
++  document.head.appendChild(css);
++})();
++</script></body></html>`;
++  const pdf = dir + "/docx-preview.pdf";
++  await headless(dir, html, ["--no-pdf-header-footer", "--print-to-pdf=" + winPath(pdf)]);
++  return pdf;
++}
++
++// HERDR ko: 쪽 글 복사가 쓰는 쪽마다의 글입니다(쪽 그림으로 보이는 PDF · 워드 · 파워포인트).
++// Poppler(pdftotext) → 맥은 PDFKit(맥 기본), 윈도우는 같이 넣은 pdf.js 를 Edge 로 돌립니다. 그림만 있는 쪽은 빈 글입니다.
++const PDFKIT_TEXT = [
++  'ObjC.import("PDFKit");',
++  "function run(argv) {",
++  "  const doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));",
++  '  if (!doc || doc.isNil()) throw new Error("unreadable");',
++  "  const out = [];",
++  "  for (let i = 0; i < doc.pageCount; i++) { const text = doc.pageAtIndex(i).string; out.push(text && !text.isNil() ? text.js : String()); }",
++  "  return JSON.stringify(out);",
++  "}",
++];
++
++// 유니코드 표(ToUnicode)가 없는 한중일 CID 글꼴은 vendor/cmaps 의 문자 표(CMap)로 글을 풉니다(맥 Pages 가 내보낸 PDF 의 한글이 그렇습니다).
++async function pdfjsTexts(dir, source) {
++  // 작업자 모듈이 globalThis.pdfjsWorker 를 두면 pdf.js 는 따로 작업자를 띄우지 않고 이 페이지에서 읽습니다(모듈은 적힌 순서로 돎).
++  // 다 읽으면 스크립트를 지워, --dump-dom 이 결과(<pre id="out">)만 내보내게 합니다.
++  const html = `<!doctype html><html><head><meta charset="utf-8">${CSP}</head><body><pre id="out"></pre>
++<script type="module" src="${vendorUrl()}/pdf.worker.min.mjs"></script>
++<script type="module" src="${vendorUrl()}/pdf.min.mjs"></script>
++<script type="module">
++const doc = await globalThis.pdfjsLib.getDocument({ url: "${fileUrl(source)}", isEvalSupported: false, useSystemFonts: false, disableFontFace: true, useWasm: false,
++  cMapUrl: "${vendorUrl()}/cmaps/", cMapPacked: true, useWorkerFetch: false }).promise;
++const pages = [];
++for (let i = 1; i <= doc.numPages; i++) {
++  const content = await (await doc.getPage(i)).getTextContent();
++  pages.push(content.items.map(item => (item.str ?? "") + (item.hasEOL ? "\\n" : "")).join(""));
++}
++document.querySelectorAll("script").forEach(el => el.remove());
++document.getElementById("out").textContent = JSON.stringify(pages);
++</script></body></html>`;
++  const dom = await headless(dir, html, ["--dump-dom"]);
++  const found = /<pre id="out">([\s\S]*?)<\/pre>/.exec(dom);
++  if (!found || !found[1]) throw new Error("No text");
++  const entities = { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&amp;": "&" };
++  return JSON.parse(found[1].replace(/&(lt|gt|quot|#39|amp);/g, m => entities[m]));
++}
++
++// 읽은 글의 제어 문자(줄바꿈 · 탭 빼고)는 띄어쓰기로 바꿉니다. Chromium 이 인쇄한 PDF 는 띄어쓰기를 \u0001 로 읽힙니다.
++const cleanText = text => String(text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, " ");
++
++export async function pageTexts(media) {
++  return (await readPageTexts(media)).map(cleanText);
++}
++
++async function readPageTexts(media) {
++  const pages = media.pages;
++  try {
++    const parts = (await run("pdftotext", ["-enc", "UTF-8", media.source, "-"], 60000)).split("\f");
++    if (parts.length >= pages) return parts.slice(0, pages);
++  } catch { /* no Poppler */ }
++  if (app()?.platform === "macos") {
++    return JSON.parse(await run("/usr/bin/osascript", ["-l", "JavaScript", ...PDFKIT_TEXT.flatMap(line => ["-e", line]), media.source], 60000));
++  }
++  if (app()?.platform === "windows") return pdfjsTexts(media.dir, media.source);
++  throw new Error("No reader for page text");
 +}
 +
  export async function renderPage(media, page, prefix, edge) {
@@ -886,7 +1063,7 @@
      await run("mutool", ["draw", "-q", "-w", size, "-h", size, "-o", prefix + ".png", media.source, n]);
    } else {
      await run("pdftoppm", ["-f", n, "-l", n, "-scale-to", size, "-singlefile", "-png", media.source, prefix]);
-@@ -37,15 +100,22 @@
+@@ -37,15 +221,22 @@
  }
  
  async function paged(source, start) {
@@ -911,7 +1088,7 @@
  }
  
  async function python(mode, source) {
-@@ -58,6 +128,113 @@
+@@ -58,6 +249,113 @@
    return JSON.parse(await run(command, ["-E", "-B", helper, mode, source]));
  }
  
@@ -1025,7 +1202,7 @@
  async function office(dir, source, grid) {
    const choices = ["soffice", "libreoffice"];
    if (app()?.platform === "macos") choices.push("/Applications/LibreOffice.app/Contents/MacOS/soffice");
-@@ -80,8 +257,16 @@
+@@ -80,8 +378,16 @@
    return run(command, ["-env:UserInstallation=" + uri, "--headless", "--norestore", "--convert-to", format, "--outdir", dir, source], 30000);
  }
  
@@ -1043,7 +1220,7 @@
    try {
      const log = await office(dir, source, true);
      const files = (await readdir(dir)).filter(f => /^file(?:-.*)?\.csv$/i.test(f));
-@@ -102,16 +287,25 @@
+@@ -102,16 +408,29 @@
    if (!source.endsWith(".xls")) {
      try { return await python("portable", source); } catch { /* report options below */ }
    }
@@ -1068,10 +1245,14 @@
 +  if (app()?.platform === "macos") {
 +    try { return await paged(await quicklook(dir, source), start); } catch { /* fall back to the text below */ }
 +  }
++  // HERDR ko: 오피스 · LibreOffice 가 없는 윈도우의 docx 는 같이 넣은 docx-preview 로 그립니다(Edge 로 PDF 인쇄).
++  if (app()?.platform === "windows" && /\.docx$/i.test(source)) {
++    try { return await paged(await docxPreview(dir, source), start); } catch { /* fall back to the text below */ }
++  }
    if (app()?.platform === "macos" && /\.(docx?|rtf|odt)$/.test(source)) {
      try {
        const text = await run("/usr/bin/textutil", ["-convert", "txt", "-stdout", source]);
-@@ -121,5 +315,5 @@
+@@ -121,5 +440,5 @@
    if (/\.(docx|odt|pptx|odp)$/.test(source)) {
      try { return await python("portable", source); } catch { /* report options below */ }
    }

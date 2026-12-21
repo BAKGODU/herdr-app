@@ -235,3 +235,9 @@ Preview 1272 × 1800
 Copied 12 cells
 Copy the selected cells (⌘C)
 Copy the selected cells (Ctrl+C)
+
+# Power Tools 편집기 쪽 글 복사(file-editor/main.js 의 copyPageText)와 아래 줄의 쪽 수(한 쪽이면 page)
+1 page
+12 pages
+Copy the text of this page (⌘C)
+Copied the text of page 3

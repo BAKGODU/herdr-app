@@ -633,3 +633,12 @@ end tell
 end run
 Not a readable document
 Keynote
+# Power Tools 편집기가 같이 넣은 렌더러를 Edge 로 돌리는 HTML 틀 · CSP · Edge 경로 · PDFKit 스크립트 줄 · 잡아서 넘기는 내부 오류(documents.js). 화면 글자가 아닙니다
+re:(?s)<!doctype html>.*
+re:<meta http-equiv="Content-Security-Policy".*
+C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe
+C:/Program Files/Microsoft/Edge/Application/msedge.exe
+const out = [];
+UTF-8
+Edge unavailable
+No text

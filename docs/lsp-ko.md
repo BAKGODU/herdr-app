@@ -198,6 +198,19 @@
     - 매크로는 강제로 끄고(`AutomationSecurity = 3`) 읽기 전용으로, 창을 띄우지 않고 엽니다.
     - 엑셀은 Python 이 있으면 서식 표로, 없으면 Excel 이 내보낸 쪽 그림으로 보입니다.
     - PDF 쪽 그림은 Poppler · MuPDF 가 없어도 Windows.Data.Pdf 로 그립니다.
+      - PowerShell 5.1 은 그림을 다 쓰고도 끝날 때 접근 위반으로 끝날 때가 있어, 종료 코드 대신 마지막 줄(쪽 수 · `ok`)로 성공을 봅니다.
+  - 오피스 · LibreOffice 가 없는 윈도우의 워드(docx)는 같이 넣은 docx-preview 로 쪽을 그려, 윈도우 기본 Edge 로 PDF 인쇄합니다.
+    - Edge 는 창 없이(headless) 미리보기 폴더 안의 따로 둔 프로필로 뜨고, 페이지의 CSP 가 file: 밖의 요청(네트워크)을 막습니다.
+    - 렌더러와 문서는 Edge 가 파일 주소로 직접 읽습니다(`--allow-file-access-from-files`).
+      - 모드 코드의 파일 읽기는 허락된 폴더 밖인 모드 폴더의 `vendor/` 를 못 읽기 때문입니다.
+    - 워드가 저장할 때 남긴 쪽 나눔 표시를 따라, 쪽 나눔이 원본과 조금 다를 수 있습니다.
+    - 쪽 번호 필드는 워드가 저장해 둔 값으로 그려져, 머리말 · 꼬리말의 그 값을 그린 쪽의 번호로 바꿉니다.
+    - 파워포인트는 쓸 만한 공개 렌더러의 조건이 맞지 않아 넣지 않았고, 글자만 보기와 `앱에서 열기` 로 남습니다.
+  - 쪽 그림으로 보이는 문서(PDF · 워드 · 파워포인트)는 위 막대의 `글 복사` 단추와 ⌘C(윈도우 Ctrl+C)로 지금 쪽의 글을 복사합니다.
+    - 처음 한 번 모든 쪽의 글을 읽어 두고, 같은 파일이면 다음부터 바로 복사합니다.
+    - 글은 Poppler(`pdftotext`)가 있으면 그것으로, 없으면 맥은 PDFKit(맥 기본), 윈도우는 같이 넣은 pdf.js 를 Edge 로 돌려 읽습니다.
+    - 유니코드 표가 없는 한중일 글꼴(맥 Pages 가 내보낸 한글 등)은 같이 넣은 문자 표(`vendor/cmaps`)로 풉니다.
+    - 그림만 있는 쪽(스캔)은 복사할 글이 없다고 알립니다.
   - 그릴 방법이 없으면 설치를 권하지 않고, 미리보기 자리에 `앱에서 열기` 단추를 둡니다.
     - 글자만 뽑아 보일 때도 같은 줄에 그 단추를 둡니다.
   - 표 글자는 굵은 판이 있는 시스템 글꼴(맥 Apple SD Gothic Neo, 윈도우 맑은 고딕)로 그립니다.
@@ -214,6 +227,7 @@
   ```bash
   cd <레포 폴더>
   patch -p1 -d ~/.config/herdr-app/mods/file-editor < scripts/powertools/file-editor.patch
+  rm -rf ~/.config/herdr-app/mods/file-editor/vendor && cp -R scripts/powertools/file-editor/vendor ~/.config/herdr-app/mods/file-editor/vendor
   patch -p1 -d ~/.config/herdr-app/mods/file-explorer < scripts/powertools/file-explorer.patch
   ~/.local/bin/herdr-app check ~/.config/herdr-app/mods/file-editor
   ~/.local/bin/herdr-app check ~/.config/herdr-app/mods/file-explorer
@@ -228,6 +242,7 @@
   ```
   - 맞지 않으면 원본 파일의 같은 자리(`HERDR ko` 주석이 붙은 줄)에 패치의 덩어리를 손으로 옮깁니다.
   - 편집기 패치는 `main.js` · `preview.js` · `document-preview.py` · `documents.js` 를 고치고 `quicklook-pdf.jxa` 를 새로 둡니다.
+  - 같이 넣은 렌더러(docx-preview · JSZip · pdf.js)는 패치가 아니라 `scripts/powertools/file-editor/vendor/` 폴더를 그대로 복사합니다(판 · 라이선스는 그 폴더의 `README.md`).
   - 옮긴 뒤 파일마다 `diff -u --label a/<파일> --label b/<파일> <원본> <고친 것>` 을 이어 붙여 패치를 다시 만듭니다.
 
 <br>

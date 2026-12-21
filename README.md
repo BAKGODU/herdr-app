@@ -117,7 +117,8 @@ The linked docs under `docs/` are in Korean.
 - Excel sheets keep their look: cell colors, font colors, alignment, wrapping and column widths, on a white background (Theme colors switches to the app's colors).
 - Click or drag across table cells to select them, and ⌘C copies them so they paste into Excel or Numbers as cells.
 - On macOS, Word files preview as pages through Pages and PowerPoint files through Keynote, keeping the original page breaks and fonts; without those apps, Quick Look draws them.
-- On Windows, Word, PowerPoint and Excel files preview as pages through Office, and a file nothing can draw offers Open externally instead.
+- On Windows, Word, PowerPoint and Excel files preview as pages through Office; without Office, Word files are drawn by a bundled renderer, and a file nothing can draw offers Open externally instead.
+- PDF, Word and PowerPoint previews copy the current page's text with Copy text or ⌘C.
 - Tables zoom from 60% to 200% with the − and + buttons below them or the + - 0 keys, and each file keeps its zoom.
 - More in [docs/lsp-ko.md](docs/lsp-ko.md) (Korean).
 

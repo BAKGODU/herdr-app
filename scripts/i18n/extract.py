@@ -220,7 +220,7 @@ def extract_mods(mods_dir, shipped, raw=None):
         top = os.path.join(mods_dir, name)
         if name in shipped or not os.path.isdir(top): continue
         for dp, dn, fn in os.walk(top):
-            dn[:] = [d for d in dn if d != "node_modules"]
+            dn[:] = [d for d in dn if d not in ("node_modules", "vendor")]  # vendor: 같이 넣은 공개 라이브러리
             for f in sorted(fn):
                 if not f.endswith((".js", ".mjs")) or f.endswith(".test.mjs"): continue
                 path = os.path.join(dp, f); src = open(path, encoding="utf-8").read()
