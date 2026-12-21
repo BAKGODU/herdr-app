@@ -63,7 +63,7 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
   Object.assign(herdr, { translate }, extra);
   const names = ["exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "withAccount", "splitEnv", "translate"];
   const values = names.map(n => herdr[n] ?? (() => { throw new Error(`${n} is not in this test`); }));
-  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, handoffParts, handoffTask, writeHandoff };`)(...values);
+  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, handoffParts, handoffTask, writeHandoff, codexAccount };`)(...values);
   return { api, calls };
 }
 
@@ -286,6 +286,37 @@ test("deleting and archiving a Codex chat go through codex app-server, and a ref
   refuse = true;
   await expect(api.deleteChat("codex", "C:/work/app", "t4")).rejects.toThrow("Codex did not delete it");
   await expect(api.archiveCodex("t5", true)).rejects.toThrow("Codex did not archive it");
+});
+
+// HERDR 한국어 판: Codex 계정 조회(codexAccount)가 오류 응답을 받거나 응답 없이 끝나면 로그아웃으로 보지 않고 실패로 던집니다.
+// 던지면 roster.js 가 직전 에이전트 목록을 두고 1분 뒤 다시 물어, Codex 가 모델 순위에서 빠지지 않습니다.
+test("a Codex account lookup that errors or gets no answer is a failure, not a logout", async () => {
+  const lookup = (answers: Record<number, unknown>) => {
+    const replies: string[] = [];
+    const { api } = machine(new Map(), {
+      withAccount: (_kind: string, argv: string[]) => argv,
+      splitEnv: (argv: string[]) => ({ command: argv[0], args: argv.slice(1), env: {} }),
+      startProcess: () => 1,
+      writeProcess: (_pid: number, line: string) => {
+        const m = JSON.parse(line);
+        if (m.id in answers) replies.push(JSON.stringify({ id: m.id, ...(answers[m.id] as object) }));
+        return true;
+      },
+      readProcess: async () => replies.shift() ?? null,
+      stopProcess: () => null,
+    });
+    return api.codexAccount();
+  };
+  await expect(lookup({ 2: { error: { code: -32603, message: "busy" } } })).rejects.toThrow("codex account/read: busy");
+  await expect(lookup({})).rejects.toThrow("codex account/read: no response");
+  // 계정이 없다고 답한 것만 로그아웃입니다.
+  expect((await lookup({ 2: { result: { account: null } } })).none).toBe(true);
+  const ok = await lookup({
+    2: { result: { account: { type: "chatgpt", email: "me@example.com", planType: "team" } } },
+    3: { result: { rateLimits: {} } },
+    4: { result: { data: [{ model: "gpt-x", displayName: "GPT X" }] } },
+  });
+  expect([ok.email, ok.models.map((m: { value: string }) => m.value)]).toEqual(["me@example.com", ["gpt-x"]]);
 });
 
 test("handing off writes the talk in 40000-character parts, newest first, without Python", async () => {

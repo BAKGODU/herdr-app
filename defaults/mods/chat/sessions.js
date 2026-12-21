@@ -324,6 +324,8 @@ export async function codexAccount(id) {
       let m;
       try { m = JSON.parse(line); } catch { continue; }
       if (m.id === 2) {
+        // HERDR 한국어 판: 오류 응답은 로그아웃이 아니라 조회 실패입니다. 던지면 roster.js 가 직전 목록을 두고 1분 뒤 다시 묻습니다.
+        if (m.error) throw new Error(`codex account/read: ${m.error.message ?? "error"}`);
         const a = m.result?.account;
         account = !a ? { none: true } : a.type === "apiKey" ? { email: null, plan: "API key" } : { email: a.email ?? null, plan: plan(a.planType) };
         if (account.none) break;
@@ -337,7 +339,9 @@ export async function codexAccount(id) {
         }));
       }
     }
-    return { ...(account ?? { none: true }), usage: usage ?? [], models: models ?? [] };
+    // HERDR 한국어 판: 계정 응답을 받기 전에 앱 서버가 끝났으면 로그아웃이 아니라 조회 실패입니다.
+    if (account === null) throw new Error("codex account/read: no response");
+    return { ...account, usage: usage ?? [], models: models ?? [] };
   } finally {
     stopProcess(pid);
   }
