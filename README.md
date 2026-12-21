@@ -1,7 +1,7 @@
 # Herdr (unofficial fork)
 
 > An **unofficial** fork of [Herdr](https://github.com/herdrdev/herdr-app). It is not affiliated with the Herdr project.
-> It has no permission to use Herdr's name or trademark. Report problems with this fork here, not upstream.
+> Report problems with this fork here, not upstream.
 
 [한국어 README](README.ko.md) · [Upstream README](README.upstream.md)
 
@@ -25,11 +25,14 @@ This fork adds the following.
 Shown with the Korean interface.
 
 - **Chat tab**
+
   ![A Codex chat tab finding a bug, fixing it and running it again](docs/images/chat-tab.png)
 - **Multi-agent (Settings › Models)**
+
   ![Exploration progress per tier and the next model to delegate to](docs/images/models.png)
 - **Browser access (phone)**
-  <img src="docs/images/phone-chat.png" width="280" alt="A chat seen on a phone"> <img src="docs/images/phone-changes.png" width="280" alt="Changes seen on a phone">
+
+  <p><img src="docs/images/phone-chat.png" width="280" alt="A chat seen on a phone"> <img src="docs/images/phone-changes.png" width="280" alt="Changes seen on a phone"></p>
 
 ## Features
 

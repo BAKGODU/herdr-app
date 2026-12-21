@@ -114,7 +114,7 @@ $notes = @()
 if (-not $portable) {
     # 시작 메뉴 폴더를 못 얻으면 바로가기만 빼고 이어 갑니다(앱 파일은 이미 바뀌었음).
     $programs = [Environment]::GetFolderPath("Programs")
-    # 시작 메뉴 이름은 본가와 같은 "Herdr" 입니다. 예전 한국어 판이 만든 "Herdr KO" 바로 가기(이 exe 를 가리킴)는 지웁니다.
+    # 시작 메뉴 이름은 원본과 같은 "Herdr" 입니다. 예전 한국어 판이 만든 "Herdr KO" 바로 가기(이 exe 를 가리킴)는 지웁니다.
     $menu = if ($programs) { Join-Path $programs "Herdr.lnk" } else { $null }
     $old = if ($programs) { Join-Path $programs "Herdr KO.lnk" } else { $null }
     if ($old -and (Test-Path -LiteralPath $old)) {
@@ -138,7 +138,7 @@ if (-not $portable) {
         $powershell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
         & $powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $uninstaller -RegisterVersion $version
         if ($LASTEXITCODE) { Write-Warning "Herdr was installed, but its Installed Apps entry could not be registered (exit $LASTEXITCODE)." }
-        # 설치된 앱 목록의 이름은 Herdr 이고, 게시자는 본가 회사가 아니라 비공식 판으로 적습니다(등록은 본가 uninstall.ps1 이 하고 값만 바꿈).
+        # 설치된 앱 목록의 이름은 Herdr 이고, 게시자는 원본 회사가 아니라 비공식 판으로 적습니다(등록은 원본 uninstall.ps1 이 하고 값만 바꿈).
         $entry = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\Uninstall\Herdr", $true)
         if ($entry) {
             $entry.SetValue("DisplayName", "Herdr")
@@ -147,7 +147,7 @@ if (-not $portable) {
         }
     }
 
-    # 사용자 PATH 는 %변수% 를 펼치지 않은 날 값으로 읽어, 값의 종류를 그대로 둡니다(본가 install.ps1 과 같음).
+    # 사용자 PATH 는 %변수% 를 펼치지 않은 날 값으로 읽어, 값의 종류를 그대로 둡니다(원본 install.ps1 과 같음).
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
     $raw = [string]$key.GetValue("Path", "", [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
     $listed = $raw -split ";" | Where-Object { $_.Trim().TrimEnd("\") -ieq $dir.TrimEnd("\") }

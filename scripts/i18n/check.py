@@ -1,6 +1,6 @@
 """화면 언어 사전(defaults/i18n/<코드>.json, 기본 ko) 점검.
 
-본가를 병합한 뒤 돌려 무엇을 번역해야 하는지 봅니다.
+원본을 병합한 뒤 돌려 무엇을 번역해야 하는지 봅니다.
 
   python3 -I scripts/i18n/check.py                 # 저장소 루트에서(한국어)
   python3 -I scripts/i18n/check.py --lang ja       # 다른 언어(defaults/i18n/ja.json)
@@ -10,7 +10,7 @@
 
 보는 것
   빠진 글자  mod · frame 코드의 화면 글자 중 사전 · 제외 목록에 없는 것
-  안 쓰는 항목  사전에 있지만 코드에서 사라진 것(본가가 글자를 바꿨을 때)
+  안 쓰는 항목  사전에 있지만 코드에서 사라진 것(원본이 글자를 바꿨을 때)
   번역 점검  틀 자리 수가 다른 것, 번역문이 영어 그대로인 것, 금지 표기
   실행 중 빠진 글자  HERDR_I18N_DUMP 로 모은 파일(--seen)에서 아직 없는 것
   조립 글자  ko.samples.txt 의 화면 예시(코드가 조각을 이어 만드는 글자)가 한글로 바뀌는지
@@ -228,7 +228,7 @@ def main(argv):
     for s in list(rust) + seen_lines: covered(table, s, used)
     stale_e = [k for k in table.exact if ("e", k) not in used and k not in rust and k not in raw]
     stale_p = [k for *_, k in table.patterns if ("p", k) not in used]
-    print(f"\n## 안 쓰는 항목 {len(stale_e) + len(stale_p)} (본가에서 사라졌거나, 화면에서만 조립되는 글자)")
+    print(f"\n## 안 쓰는 항목 {len(stale_e) + len(stale_p)} (원본에서 사라졌거나, 화면에서만 조립되는 글자)")
     for k in stale_e: print(f"- exact\t{json.dumps(k, ensure_ascii=False)}")
     for k in stale_p: print(f"- pattern\t{json.dumps(k, ensure_ascii=False)}")
 

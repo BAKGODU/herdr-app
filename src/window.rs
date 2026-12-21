@@ -4366,7 +4366,7 @@ impl AppWindow {
                 if person && a.get("reopen").and_then(Value::as_bool) != Some(false) {
                     self.remember_closed(&id, None);
                 }
-                // HERDR 한국어 판: 마지막 탭도 탭만 닫고, 스페이스는 빈 채로 남깁니다(본가는 스페이스 닫기를 물었습니다).
+                // HERDR 한국어 판: 마지막 탭도 탭만 닫고, 스페이스는 빈 채로 남깁니다(원본은 스페이스 닫기를 물었습니다).
                 let (addrs, _) = self.model.remove_tab(&id);
                 self.close_terminals(addrs, cx);
             }

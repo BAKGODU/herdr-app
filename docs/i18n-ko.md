@@ -1,6 +1,6 @@
 # 한국어 번역 관리
 
-본가(herdrdev/herdr-app)를 따라잡을 때마다 이 순서로 번역을 맞춥니다.
+원본(herdrdev/herdr-app)을 따라잡을 때마다 이 순서로 번역을 맞춥니다.
 
 <br>
 <br>
@@ -25,16 +25,16 @@
 
 - 번역은 `settings.json` 의 `"language": "ko"` 일 때만 켜집니다.
   - 설정 › 화면 › 모양 › 언어에서도 고를 수 있습니다.
-- 소스 빌드는 업데이트를 받지 않으므로, 본가의 새 버전은 아래 절차로 직접 가져옵니다.
+- 소스 빌드는 업데이트를 받지 않으므로, 원본의 새 버전은 아래 절차로 직접 가져옵니다.
 
 <br>
 <br>
 
-## 2. 본가를 따라잡는 순서
+## 2. 원본을 따라잡는 순서
 
 **병합**
 
-- `ko` 브랜치에서 본가를 병합합니다.
+- `ko` 브랜치에서 원본을 병합합니다.
 
   ```bash
   cd <레포 폴더>
@@ -46,8 +46,8 @@
   - `defaults/frame/settings/pages/look.js` 의 `LANGUAGES` 와 `languagePicker`
   - `src/macos.rs` 의 `tr(...)`
   - `src/window.rs` 의 `render_update_pill` 과 `apply_look`(언어가 바뀌면 메뉴 막대를 다시 만듦)
-- `README.md` 는 한국어 판 소개와 본가 사용법 번역이라 본가 README 로 덮지 않습니다.
-  - 본가 README 의 변경은 `README.upstream.md` 에 옮기고, 한국어 판 소개(`README.md` 영어 · `README.ko.md` 한국어)의 해당 절도 맞춥니다.
+- `README.md` 는 한국어 판 소개와 원본 사용법 번역이라 원본 README 로 덮지 않습니다.
+  - 원본 README 의 변경은 `README.upstream.md` 에 옮기고, 한국어 판 소개(`README.md` 영어 · `README.ko.md` 한국어)의 해당 절도 맞춥니다.
 
 <br>
 
@@ -67,7 +67,7 @@
   | 따로 설치한 모드의 빠진 글자 | 빠진 글자와 같음 |
   | 사전을 거치지 않는 Rust 글자 | `herdr_shell::translate_text` 로 감쌈 |
   | 조립 글자 | 틀을 고치거나 추가 |
-  | 안 쓰는 항목 | 본가가 바꾼 문구로 고치거나 지움 |
+  | 안 쓰는 항목 | 원본이 바꾼 문구로 고치거나 지움 |
   | 번역 점검 | 틀 자리 수 · 금지 표기를 고침 |
 
   - 안 쓰는 항목이 화면에서 조각을 이어 만드는 글자면 지우지 않고 `ko.samples.txt` 에 예시를 넣습니다.
@@ -109,7 +109,7 @@
 
   - 전체 시험은 `--release` 없이 돌립니다.
     - 요소 위치를 재는 시험(`debug_bounds`)은 디버그 빌드에서만 위치가 기록됩니다.
-  - macOS 에서는 본가 CI 처럼 `-p herdr-app` 만 돌립니다.
+  - macOS 에서는 원본 CI 처럼 `-p herdr-app` 만 돌립니다.
     - herdr-shell 시험은 macOS 에서 원래 실패하는 것이 있어 CI 도 Linux 에서만 돌립니다.(`.github/workflows/ci.yml` 「Pick packages」)
     - herdr-shell 을 고쳤으면 고친 부분의 시험만 이름으로 골라 돌립니다.
 

@@ -1074,7 +1074,7 @@ fn herdr_tabs_keep_window_controls_and_the_active_tab_in_narrow_windows(cx: &mut
 }
 
 // HERDR 한국어 판: 오른쪽 패널의 panel-body 에 대화 목록(sessions)이 있으면 대화 단추가 붙습니다.
-// 자리가 모자라면 대화 단추부터 빼고, 파일 · 변경 사항 단추는 본가와 같은 폭에서 남습니다.
+// 자리가 모자라면 대화 단추부터 빼고, 파일 · 변경 사항 단추는 원본과 같은 폭에서 남습니다.
 #[gpui::test]
 fn herdr_tabs_show_the_chats_panel_button_when_there_is_room(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);

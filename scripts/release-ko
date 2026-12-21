@@ -14,9 +14,9 @@
 #     gitlab <git 원격 이름> <호스트> <프로젝트 경로>   예: gitlab origin gitlab.com me/herdr-app-ko
 #     github <git 원격 이름> <소유자/레포>              예: github github me/herdr-app-ko(gh 로그인 필요)
 #   - 다른 파일은 RELEASE_TARGETS_FILE=<파일> 로 고릅니다. 줄이 갈라진 원격(공개 · 사내)은 파일을 나눠 각 줄의 HEAD 에서 따로 돌립니다.
-# - 태그는 v<앱 버전>(예: v0.1.21-ko.0.1.7)입니다. 앱 버전은 <본가 버전>-ko.<한국어 판 버전>이고, 이미 있는 태그면 멈춥니다. 적은 원격마다 push 합니다.
+# - 태그는 v<앱 버전>(예: v0.1.21-ko.0.1.7)입니다. 앱 버전은 <원본 버전>-ko.<한국어 판 버전>이고, 이미 있는 태그면 멈춥니다. 적은 원격마다 push 합니다.
 #   - GitLab 은 파일을 각 프로젝트의 generic 패키지(herdr-app-ko)로 올리고, 릴리스에 그 링크를 붙입니다. GitHub 은 릴리스에 파일을 바로 붙입니다.
-# - 배포판 앱 이름 · 번들 id 는 본가와 같은 Herdr · dev.herdr.app 입니다(scripts/install-macos 로 깐 앱과 같음). 아이콘만 색을 반전합니다.
+# - 배포판 앱 이름 · 번들 id 는 원본과 같은 Herdr · dev.herdr.app 입니다(scripts/install-macos 로 깐 앱과 같음). 아이콘만 색을 반전합니다.
 #   - 릴리스 설명은 HEAD 에 들어 있는 앞 ko-* 태그 뒤의 커밋 제목입니다(앞 태그가 없으면 최근 20개).
 # - 토큰은 git 자격 증명(git credential fill)에서 읽어 curl -K - 의 표준 입력으로만 넘깁니다(명령 줄 · 출력에 남기지 않음).
 # - 적은 원격의 ko 브랜치에 HEAD 가 올라가 있어야 합니다.
@@ -43,8 +43,8 @@ for line in "${TARGET_LINES[@]}"; do
 done
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 sha=$(git rev-parse --short=7 HEAD)
-# 버전은 <본가 버전>-ko.<한국어 판 버전>입니다(예: 0.1.21-ko.0.1.7). 릴리스마다 Cargo.toml 의 한국어 판 버전을 올리고 CHANGELOG.md 에 그 항목을 씁니다.
-[[ $version == *-ko.* ]] || { echo "Cargo.toml 의 버전($version)이 <본가 버전>-ko.<한국어 판 버전> 꼴이 아닙니다." >&2; exit 1; }
+# 버전은 <원본 버전>-ko.<한국어 판 버전>입니다(예: 0.1.21-ko.0.1.7). 릴리스마다 Cargo.toml 의 한국어 판 버전을 올리고 CHANGELOG.md 에 그 항목을 씁니다.
+[[ $version == *-ko.* ]] || { echo "Cargo.toml 의 버전($version)이 <원본 버전>-ko.<한국어 판 버전> 꼴이 아닙니다." >&2; exit 1; }
 tag="v${version}"
 pkg="${version}"
 git rev-parse -q --verify "refs/tags/$tag" >/dev/null && { echo "태그 $tag 가 이미 있습니다. Cargo.toml 의 한국어 판 버전을 올립니다." >&2; exit 1; }
@@ -141,9 +141,9 @@ api() { # api <호스트> <메서드> <경로> [curl 인자…]
   printf 'header = "PRIVATE-TOKEN: %s"\n' "$tok" | curl -sS --fail-with-body -K - -X "$method" "https://$host/api/v4$path" "$@"
 }
 about=$(printf '%s\n' \
-  '본가(herdrdev/herdr-app)와 관계없는 비공식 한국어 판입니다. 본가의 이름 · 상표를 쓸 허락을 받은 것이 아닙니다.' '' \
+  '원본(herdrdev/herdr-app)과 관계없는 비공식 한국어 판입니다.' '' \
   '받는 법' '' \
-  '- 맥(Apple Silicon): dmg 를 열어 Herdr 를 Applications 로 끕니다. 본가 앱과 이름 · 설정 폴더가 같아 함께 쓰지 않습니다.' \
+  '- 맥(Apple Silicon): dmg 를 열어 Herdr 를 Applications 로 끕니다. 원본 앱과 이름 · 설정 폴더가 같아 함께 쓰지 않습니다.' \
   '- 윈도우(x64): zip 을 풀고 install.cmd 를 두 번 누릅니다.' \
   '- 게시자 서명이 없어 처음 열 때 경고가 뜹니다. 맥은 시스템 설정 › 개인정보 보호 및 보안의 그래도 열기, 윈도우는 zip 차단 해제 뒤 추가 정보 › 실행입니다.' \
   '- 터미널은 herdr-core(hc)가 실행합니다. 없으면 앱이 설치를 돕습니다.' '' \

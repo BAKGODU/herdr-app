@@ -150,7 +150,7 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
   - herdr-core 는 `%LOCALAPPDATA%\Programs\herdr-core` 에 들어가고, `hc` 도 같이 깔리며 사용자 PATH 에 추가됩니다.
   - herdr-core 에는 ARM64 판이 없어, ARM64 윈도우에서는 설치하는 동안만 PROCESSOR_ARCHITECTURE 를 AMD64 로 넘겨 x64 판을 깝니다.
   - 앱 안의 herdr-core 설치 단추(`src/core_bin.rs`)도 같은 방식입니다.
-  - 본가 설치 스크립트(`distribution/install.ps1`)는 본가 서버의 영어판을 내려받아, 한국어 판 묶음에는 쓰지 않습니다.
+  - 원본 설치 스크립트(`distribution/install.ps1`)는 원본 서버의 영어판을 내려받아, 한국어 판 묶음에는 쓰지 않습니다.
   - `HERDR_APP_DIR` 을 주면 그 폴더에만 넣고 시작 메뉴 · PATH · 설치된 앱 목록 · herdr-core 는 건드리지 않습니다(시험용).
 
 <br>

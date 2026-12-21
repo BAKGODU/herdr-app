@@ -1,18 +1,18 @@
 # Herdr 한국어 판
 
-> 본가(herdrdev/herdr-app)와 관계없는 **비공식** 한국어 판입니다.
-> 본가의 이름 · 상표를 쓸 허락을 받은 것이 아니며, 이 판의 문제는 본가가 아니라 이 레포에 알립니다.
+> 원본(herdrdev/herdr-app)과 관계없는 **비공식** 한국어 판입니다.
+> 이 판의 문제는 원본이 아니라 이 레포에 알립니다.
 
-[English README](README.md) · [본가 원문](README.upstream.md)
+[English README](README.md) · [원본 README](README.upstream.md)
 
 | 항목 | 내용 |
 |---|---|
 | 앱 | 터미널과 코딩 에이전트를 스페이스로 묶어 쓰는 데스크톱 앱 |
-| 본가 | [herdrdev/herdr-app](https://github.com/herdrdev/herdr-app) |
+| 원본(upstream) | [herdrdev/herdr-app](https://github.com/herdrdev/herdr-app) |
 | 화면 | 영어(기본) · 한국어, 언어 파일 하나로 다른 언어 추가 |
 | 추가한 기능 | 대화 탭 · 멀티 에이전트 · 브라우저로 보기 · 편집기 등 |
 | 설치 | 릴리스의 맥 dmg · 윈도우 zip, 또는 소스에서 빌드 |
-| 본가 원문 | [README.upstream.md](README.upstream.md)(공식 배포판 설치 포함) |
+| 원본 README | [README.upstream.md](README.upstream.md)(공식 배포판 설치 포함) |
 
 <br>
 <br>
@@ -20,11 +20,14 @@
 ## 화면
 
 - **대화 탭**
+
   ![Codex 대화 탭에서 버그를 찾아 고치고 다시 돌려 확인한 대화](docs/images/chat-tab.png)
 - **멀티 에이전트(설정 › 모델)**
+
   ![등급마다 모델별 탐색 진행과 다음에 맡길 모델](docs/images/models.png)
 - **브라우저로 보기(폰)**
-  <img src="docs/images/phone-chat.png" width="280" alt="폰에서 본 대화"> <img src="docs/images/phone-changes.png" width="280" alt="폰에서 본 변경 사항">
+
+  <p><img src="docs/images/phone-chat.png" width="280" alt="폰에서 본 대화"> <img src="docs/images/phone-changes.png" width="280" alt="폰에서 본 변경 사항"></p>
 
 <br>
 <br>
@@ -36,8 +39,8 @@
   |---|---|
   | `herdr-app-ko-<버전>-macos-arm64.dmg` | Applications 로 끌기 |
   | `herdr-app-ko-<버전>-windows-x86_64.zip` | 풀고 `install.cmd` 를 두 번 누릅니다 |
-  - 앱 이름은 본가와 같은 Herdr 입니다.
-  - 설정 폴더는 본가와 같아, 본가 앱과 함께 쓰지 않습니다.
+  - 앱 이름은 원본과 같은 Herdr 입니다.
+  - 설정 폴더는 원본과 같아, 원본 앱과 함께 쓰지 않습니다.
   - 맥 판은 Apple Silicon 전용입니다.
   - Apple · 윈도우 게시자 인증서로 서명하지 않아, 처음 열 때 OS 가 경고합니다.
     - 맥: 경고 창을 닫고 시스템 설정 › 개인정보 보호 및 보안의 Herdr 안내 아래 `그래도 열기` 를 누릅니다(macOS 15 부터는 오른쪽 클릭 › 열기로 넘어가지지 않음).
@@ -52,9 +55,9 @@
   scripts/release-ko             # 빌드 → dmg · zip → 태그 → 릴리스
   ```
 
-  - 버전은 `<본가 버전>-ko.<한국어 판 버전>` 입니다(예: `0.1.21-ko.0.1.7`, 태그 `v0.1.21-ko.0.1.7`).
+  - 버전은 `<원본 버전>-ko.<한국어 판 버전>` 입니다(예: `0.1.21-ko.0.1.7`, 태그 `v0.1.21-ko.0.1.7`).
     - 릴리스마다 `Cargo.toml` 의 한국어 판 버전을 올리고, `CHANGELOG.md` 맨 위에 그 버전의 바뀐 것을 씁니다.
-    - 본가를 합치면 한국어 판 버전을 이어서 올리고 앞의 본가 버전만 바꿉니다.
+    - 원본을 합치면 한국어 판 버전을 이어서 올리고 앞의 원본 버전만 바꿉니다.
   - 올릴 곳은 레포 최상위의 `.release-targets` 에 한 줄씩 적습니다(git 에 넣지 않음).
     - GitLab 은 `gitlab <원격 이름> <호스트> <프로젝트 경로>` 꼴로 적습니다.
     - GitHub 은 `github <원격 이름> <소유자/레포>` 꼴로 적고, `gh` 로그인이 필요합니다.
@@ -73,7 +76,7 @@
   |---|---|
   | Rust | 1.95.0 |
   | Zig | 0.16.0 |
-  - 본가 CI(`.github/workflows/ci.yml`)와 같은 버전입니다.
+  - 원본 CI(`.github/workflows/ci.yml`)와 같은 버전입니다.
   - `vendor/ghostty` 서브모듈을 GitHub 에서 받으므로 GitHub 에 접속할 수 있어야 합니다.
 - **빌드 및 설치**
 
@@ -84,8 +87,8 @@
   ```
 
   - `scripts/install-macos` 가 릴리스로 빌드해 `/Applications/Herdr.app` 에 설치합니다.
-  - 아이콘은 색을 반전해 본가 앱과 구분합니다.
-  - 번들 id(`dev.herdr.app`)가 본가 앱과 같아, 본가 앱은 지우고 씁니다.
+  - 아이콘은 색을 반전해 원본 앱과 구분합니다.
+  - 번들 id(`dev.herdr.app`)가 원본 앱과 같아, 원본 앱은 지우고 씁니다.
   - 새로 설치한 뒤에는 Herdr 를 ⌘Q 로 끄고 다시 엽니다.
   - `scripts/restart-macos` 는 끄고 다시 켠 뒤 창이 화면에 나왔는지까지 확인합니다(대화 중계 · 터미널은 그대로).
 - **한국어 화면**
@@ -125,7 +128,7 @@
 
 ## 공식 배포판 설치
 
-- **공식 배포판은 본가가 내는 판이라 이 한국어 판에서 추가한 기능이 없습니다.**
+- **공식 배포판은 원본이 내는 판이라 이 한국어 판에서 추가한 기능이 없습니다.**
   - 한국어 화면 · 대화 탭 · 언어 서버를 쓰려면 위의 설치(macOS) · 설치(윈도우)를 따릅니다.
 - **macOS**
 
@@ -222,8 +225,8 @@
 - **macOS · Windows**
   - 릴리스마다 맥 dmg(Apple Silicon)와 Windows zip(x64, ARM64 는 에뮬레이션)을 올립니다.
   - Windows 에서는 앱이 켜져 있어도 설치 · 업데이트가 됩니다.
-  - 버전은 `<본가 버전>-ko.<한국어 판 버전>` 입니다(예: `0.1.21-ko.0.1.7`).
-  - 본가에서 바꾼 것 전체는 [docs/herdr/README.md](docs/herdr/README.md) 에, Orca 에서 참고한 것은 [docs/orca/README.md](docs/orca/README.md) 에 있습니다.
+  - 버전은 `<원본 버전>-ko.<한국어 판 버전>` 입니다(예: `0.1.21-ko.0.1.7`).
+  - 원본에서 바꾼 것 전체는 [docs/herdr/README.md](docs/herdr/README.md) 에, Orca 에서 참고한 것은 [docs/orca/README.md](docs/orca/README.md) 에 있습니다.
 
 <br>
 <br>
@@ -436,7 +439,7 @@
 
 - **이 판은 업데이트를 확인하지 않고 사용 통계도 보내지 않습니다.**
   - 둘 다 빌드할 때 `HERDR_APP_RELEASE` 를 넣은 공식 빌드에서만 켜집니다(`src/update.rs` · `src/telemetry.rs`).
-  - 본가 새 판은 [docs/i18n-ko.md](docs/i18n-ko.md) 「본가를 따라잡는 순서」 절을 따라 병합한 뒤 다시 설치합니다.
+  - 원본 새 판은 [docs/i18n-ko.md](docs/i18n-ko.md) 「원본을 따라잡는 순서」 절을 따라 병합한 뒤 다시 설치합니다.
 - **이 판의 새 커밋은 설정 › 업데이트에서 받습니다.**
   - `scripts/install-macos` 가 소스 폴더와 빌드한 커밋을 앱 번들의 `Contents/Resources/source.json` 에 남깁니다.
   - `새 커밋 확인` 은 그 폴더에서 `git fetch` 를 하고 원격의 새 커밋 수 · 제목과 아직 빌드하지 않은 커밋 수를 보입니다.
@@ -509,10 +512,10 @@
   cargo test --locked -p herdr-app
   ```
 
-  - 본가의 `just build` · `just test` 와 같고, 설치는 `just install` 대신 `scripts/install-macos` 를 씁니다.
-  - 본가의 `just install` 은 릴리스를 빌드해 데스크톱에 앱을 넣습니다.
+  - 원본의 `just build` · `just test` 와 같고, 설치는 `just install` 대신 `scripts/install-macos` 를 씁니다.
+  - 원본의 `just install` 은 릴리스를 빌드해 데스크톱에 앱을 넣습니다.
   - 새 빌드를 쓰려면 Herdr 를 끄고 다시 엽니다.
-  - [just](https://github.com/casey/just) 를 깔아야 본가의 레시피를 씁니다.
+  - [just](https://github.com/casey/just) 를 깔아야 원본의 레시피를 씁니다.
   - 버그 제보 · 모드 API 요청 · 코드 기여 방법은 [기여 안내](CONTRIBUTING.md)에 있습니다.
 - **문서 점검**
   - [Bun](https://bun.sh) 이 필요하고, `just docs-check` 가 생성 문서와 명령 예시를 검사합니다.

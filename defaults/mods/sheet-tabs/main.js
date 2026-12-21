@@ -356,7 +356,7 @@ export default class Tabs extends View {
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
     // Keep room for the active tab before giving any of it to the panels.
-    // 대화(sessions) 단추는 자리가 모자라면 먼저 뺍니다. 파일 · 변경 사항 단추는 본가와 같은 폭에서 보입니다.
+    // 대화(sessions) 단추는 자리가 모자라면 먼저 뺍니다. 파일 · 변경 사항 단추는 원본과 같은 폭에서 보입니다.
     const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0) + (chats ? 72 : 0);
     const iconWidths = enabled.filter(panel => panel === "files" || panel === "changes").length * 32;
     const panelLabels = tabRoom >= 110 + panelWidths;
