@@ -10,6 +10,7 @@ import { saved, markMoving, remember } from "./relay.js";
 import { coreReady } from "./roster.js";
 import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAccount, activate, autoSwitch, setAutoSwitch } from "./accounts.js";
 import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeUsage, claudeLogin, codexLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv } from "./sessions.js";
+import { phoneListPlan } from "./phonelist.js";
 
 // 목록은 30초, 상태(점)는 4초마다 다시 읽습니다. 패널이 보일 때만 읽습니다.
 const LIST_MS = 30000;
@@ -83,17 +84,21 @@ export class SessionPanel {
 
   // HERDR 한국어 판: src/phone.rs 가 <앱 폴더>/data/phone/remote.json 에 쌓은 목록 요청({ seq, at, list: { action, kind, id, name, folder } })입니다.
   // 창이 여럿이면 목록도 여럿이라, 공유 값 chat.remote-list-seq 로 한 곳만 처리합니다. 메뉴와 같은 함수를 쓰고, 지우기도 메뉴처럼 열린 대화는 지우지 않습니다.
+  // 폰이 목록을 볼 때(list.refresh, src/phone.rs 의 ask_list_refresh)나 목록을 아직 읽지 않았을 때는 먼저 읽습니다.
+  // 목록은 이 칸이 보일 때만 읽어서(shown), 왼쪽 메뉴의 대화 탭이 닫혀 있으면 폰이 낡은 목록을 보고 지우기 요청도 버려졌습니다.
   async applyListRequests(cx) {
-    if (!this.claude && !this.codex) return;
     const text = await readTextFile(`${appHome()}/data/phone/remote.json`).catch(() => null);
     if (!text || text === this.listRemoteText) return;
-    this.listRemoteText = text;
     let all;
-    try { all = JSON.parse(text)?.requests ?? []; } catch { return; }
-    const fresh = all.filter(r => r?.list && Date.now() - (r.at ?? 0) <= 60000).sort((a, b) => a.seq - b.seq);
+    try { all = JSON.parse(text)?.requests ?? []; } catch { this.listRemoteText = text; return; }
+    const { fresh, refresh } = phoneListPlan(all, shared(LIST_SEQ), Boolean(this.claude || this.codex));
+    if (refresh) await this.refresh(cx, false).catch(() => {});
+    this.listRemoteText = text;
     for (const r of fresh) {
       const l = r.list;
-      if ((shared(LIST_SEQ) ?? 0) >= r.seq || (l.folder && l.folder !== this.folder)) continue;
+      if ((shared(LIST_SEQ) ?? 0) >= r.seq) continue;
+      if (l.action === "refresh") { setShared(LIST_SEQ, r.seq); continue; }
+      if (l.folder && l.folder !== this.folder) continue;
       const item = l.kind === "claude" ? this.claude?.list.find(x => x.id === l.id) : this.codex?.threads.find(x => x.id === l.id);
       if (!item) continue;
       setShared(LIST_SEQ, r.seq);

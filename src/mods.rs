@@ -1472,7 +1472,7 @@ export function languages(): { code: string; name: string }[];";
 /// HERDR 한국어 판: 폰에서 보기(src/phone.rs)는 설정 화면만 켜고 끄고 짝을 맺습니다.
 pub(crate) const PHONE_DECLARATIONS: &str = "export type PhoneStatus = { enabled: boolean; running: boolean; port: number; error: string | null; \
 https: boolean; ca: { name: string; fingerprint: string } | null; \
-addresses: { ip: string; name: string; virtual: boolean }[]; devices: { key: string; name: string; paired: number; seen: number; online: boolean; push: boolean }[] };
+addresses: { ip: string; name: string; virtual: boolean }[]; devices: { key: string; name: string; paired: number; seen: number; online: boolean; push: boolean; host: string | null }[] };
 /** Phone access: whether it is on, the port, this computer's LAN addresses and the paired phones. */
 export function phoneStatus(): PhoneStatus;
 /** Turns phone access on or off; it stays that way across restarts. */

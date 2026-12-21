@@ -266,11 +266,13 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>, phone_mod:
             let reply = match name {
                 // HERDR 한국어 판: 대화 탭은 이 컴퓨터의 실측 기록(~/.config/herdr-core/measured.json)을 읽고, 없으면 빈 목록으로 둡니다.
                 // 개인 정보 설정 페이지는 대화 보관 기간을 ~/.claude/settings.json 에서 읽고, 없으면 기본값으로 둡니다.
+                // 대화 목록은 브라우저로 보기의 요청(<앱 폴더>/data/phone/remote.json)을 1.5초마다 읽고, 없으면 할 일이 없습니다.
                 "readTextFile"
                     if first == "/fixture/app/settings.json"
                         || first == "/fixture/.ssh/config"
                         || first == "/fixture/.config/herdr-core/measured.json"
-                        || first == "/fixture/.claude/settings.json" =>
+                        || first == "/fixture/.claude/settings.json"
+                        || first == "/fixture/app/data/phone/remote.json" =>
                 {
                     Some(Value::Null)
                 }

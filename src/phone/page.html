@@ -592,6 +592,9 @@
   const outs = new Map();
   let rewindAsked = false;
   let tab = "agents", tabData = {}, waitOpen = null;
+  // HERDR 한국어 판: 새 대화를 열어 달라고 한 뒤 그 대화가 목록에 나타나면 바로 엽니다(startedNew → waitNew, 60초까지).
+  // indexFollow: 대화 탭을 연 뒤 한 번 더 받았는지입니다(PC 가 목록을 새로 읽는 동안 낡은 목록을 받기 때문).
+  let startedNew = null, waitNew = null, indexFollow = false;
   const pendingSent = [];
   // HERDR 한국어 판: 끊겨 있을 때 보낸 글입니다({ t, past, message, at }). 다시 붙어 목록을 받으면 차례로 보냅니다(flushOutbox).
   // 한 번도 보내지 않은 글이라 다시 보내도 두 번 들어가지 않습니다. 새로 읽어도 남게 이 탭의 sessionStorage 에 둡니다.
@@ -720,17 +723,23 @@
         dropHash();
       }
       ask({ op: "list" });
+      indexFollow = false;
       if (tab !== "agents") loadTab();
       if (open) watch();
       sendVisible();
       setupPush(body.push, body.subscribed);
       maybeHomeSteps();
+      maybeLocalHint();
     } else if (op === "diff") {
       if (body.t === open) drawDiff(body);
     } else if (op === "list") {
       if (outbox.length) setTimeout(flushOutbox, 0);
       setTimeout(tidyNotifications, 0);
       items = body.items || [];
+      if (waitNew) {
+        const hit = Date.now() > waitNew.until ? null : items.find(i => !waitNew.known.has(i.t) && i.chat === waitNew.agent && (!waitNew.base || i.folder === waitNew.base));
+        if (hit || Date.now() > waitNew.until) { waitNew = null; if (hit) setTimeout(() => show(hit.t), 0); }
+      }
       notifyChanges();
       if (openFirst) {
         const t = openFirst;
@@ -764,6 +773,8 @@
     } else if (["index", "activity", "models"].includes(op)) {
       tabData[op === "index" ? "chats" : op] = body;
       if (tab === (op === "index" ? "chats" : op)) drawList();
+      // PC 가 목록을 새로 읽는 동안 처음 받은 목록은 낡았을 수 있어, 대화 탭을 연 뒤 3초 뒤에 한 번 더 받습니다.
+      if (op === "index" && !indexFollow) { indexFollow = true; setTimeout(() => { if (tab === "chats" && isLive()) ask({ op: "index" }); }, 3000); }
     } else if (["file-ok", "file-ack", "file"].includes(op) || (op === "error" && body.of === "file")) {
       const w = waiters.get(body.id);
       if (w) { waiters.delete(body.id); op === "error" ? w.reject(new Error(body.message)) : w.resolve(body); }
@@ -776,7 +787,14 @@
       // 보낸 글이 거절되면 글 · 첨부를 입력 칸에 되돌립니다.
       if (unsent && body.of === unsent.kind) restoreUnsent();
     } else if (op === "done") {
-      if (body.of === "new") { resetStartNew(); closeSheet("sheet"); $("task").value = ""; toast(T("Opened a new chat on the computer. It will appear in the list shortly.")); return; }
+      if (body.of === "new") {
+        resetStartNew(); closeSheet("sheet"); $("task").value = "";
+        toast(T("Opened a new chat on the computer. It opens here when it is ready, and shows in Chats after the first message."));
+        // 에이전트 탭으로 옮기고, 새 대화가 목록에 나타나면(서버가 2초마다 밀어 줌) 바로 엽니다.
+        if (startedNew) { waitNew = { ...startedNew, until: Date.now() + 60000 }; startedNew = null; }
+        if (tab !== "agents") $("tabs").querySelector('[data-tab="agents"]')?.click();
+        return;
+      }
       if (body.of === "resume") { if (unsent?.kind === "resume") unsent = null; toast(T("Resumed on the computer. This screen will switch to the chat when it opens.")); return; }
       // 보낸 글 · 대기열 동작은 대화의 말풍선 · 대기열로 바로 보이므로(보내는 중 · 대기열 · 보냄) 따로 알리지 않습니다.
       if (body.of === "set") {
@@ -836,6 +854,7 @@
     tab = b.dataset.tab;
     for (const x of $("tabs").children) { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); }
     $("listHead").textContent = TAB_NAMES[tab];
+    indexFollow = false;
     loadTab();
     drawList();
   };
@@ -1788,6 +1807,7 @@
   $("startNew").onclick = () => {
     const folder = $("folderPath").value.trim() || pickFolder;
     if (!pickAgent || !folder) { toast(T("Choose an agent and folder")); return; }
+    startedNew = { agent: pickAgent, base: folder.replace(/[\\/]+$/, "").split(/[\\/]/).pop(), known: new Set(items.map(i => i.t)) };
     if (!ask({ op: "new", agent: pickAgent, folder, task: $("task").value })) return;
     $("startNew").disabled = true;
     $("startNew").textContent = T("Opening…");
@@ -2147,6 +2167,43 @@
       el("p", { textContent: T("On iPhone, notifications are available only in the Herdr app added to the home screen. Once added, open it from its icon like any other app.") }),
       el("ol", {}, ...steps.map(t => el("li", { textContent: t }))),
       el("div", { className: "row" }, close)));
+    close.onclick = () => wrap.remove();
+    wrap.onclick = e => { if (e.target === wrap) wrap.remove(); };
+    document.body.append(wrap);
+  }
+  // HERDR 한국어 판: IP 주소로 짝을 맺은 기기는 컴퓨터의 네트워크가 바뀌면 다시 짝을 맺어야 합니다(기기 키가 주소마다 따로).
+  // 컴퓨터에 .local 이름(맥 Bonjour)이 있고 이 기기에서 닿으면, 그 주소로 한 번 다시 맺으라고 주소마다 한 번 안내합니다.
+  // 다른 안내 시트가 떠 있으면 닫힐 때까지 5초마다 다시 보고, 조회가 실패하면 다음 연결 때 다시 봅니다.
+  let localHintTried = false;
+  const ipHost = h => /^\d{1,3}(\.\d{1,3}){3}$/.test(h) || h.startsWith("[");
+  const within = (p, ms) => Promise.race([p, new Promise(ok => setTimeout(() => ok(null), ms))]);
+  async function maybeLocalHint() {
+    if (localHintTried || location.protocol !== "https:" || !ipHost(location.hostname)) return;
+    const KEY_SEEN = "herdr.phone.localHint:" + location.host;
+    const seen = () => { try { return Boolean(localStorage.getItem(KEY_SEEN)); } catch { return true; } };
+    if (seen()) return;
+    if (document.querySelector(".sheetWrap.on")) { setTimeout(maybeLocalHint, 5000); return; }
+    localHintTried = true;
+    const info = await within(fetch("/info", { cache: "no-store" }).then(r => r.json()).catch(() => null), 4000);
+    if (!info) { localHintTried = false; return; }
+    const host = info.local || null;
+    if (!host) return;
+    // 닿는지만 봅니다(다른 주소라 응답은 읽지 않음). 4초 안에 안 닿으면 안내하지 않습니다(안드로이드는 .local 을 못 찾는 기기가 많음).
+    const reach = await within(fetch(`https://${host}/ping`, { mode: "no-cors", cache: "no-store" }).then(() => true, () => false), 4000);
+    // 확인하는 동안 끊겼거나, 다른 시트가 떴거나, 같은 주소의 다른 탭이 먼저 보였으면 이번에는 띄우지 않습니다.
+    if (seen()) return;
+    if (!reach || !isLive()) { localHintTried = false; return; }
+    if (document.querySelector(".sheetWrap.on")) { localHintTried = false; setTimeout(maybeLocalHint, 5000); return; }
+    try { localStorage.setItem(KEY_SEEN, "1"); } catch {}
+    const go = el("button", { className: "yes", textContent: T("Open {}", host) });
+    const close = el("button", { textContent: T("Close") });
+    const wrap = el("div", { className: "sheetWrap on" }, el("div", { className: "sheet install" },
+      el("h3", { textContent: T("Keep the pairing when the network changes") }),
+      el("p", { textContent: T("This device is paired over the IP address {}, so it has to pair again whenever the computer's Wi-Fi or hotspot changes.", location.hostname) }),
+      el("p", { textContent: T("Pair once at {} and it keeps working across networks. Scan the computer's QR code again there.", host) }),
+      ...(standalone() && /iPhone|iPad/.test(device) ? [el("p", { textContent: T("For the home screen app, remove it, open that address in Safari, add it to the home screen again and pair.") })] : []),
+      el("div", { className: "row" }, close, go)));
+    go.onclick = () => { location.href = `https://${host}/`; };
     close.onclick = () => wrap.remove();
     wrap.onclick = e => { if (e.target === wrap) wrap.remove(); };
     document.body.append(wrap);

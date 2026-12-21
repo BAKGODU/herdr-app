@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -111,6 +111,28 @@ pub struct Device {
     /// 웹 푸시 구독입니다(https 로 연 기기가 알림 켜기를 눌렀을 때).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push: Option<push::PushSub>,
+    /// HERDR 한국어 판: 짝을 맺은 주소(포트 뺀 이름, 예: `<이름>.local` · `192.168.0.5`)입니다.
+    /// 기기 키는 브라우저가 주소마다 따로 두므로, IP 로 맺은 기기는 네트워크가 바뀌면 다시 짝을 맺습니다(설정 화면 · 진단에 보임).
+    /// 브라우저가 보낸 Host 그대로라 표시용이고, 인증에는 쓰지 않습니다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+/// HERDR 한국어 판: 요청 머리의 Host 에서 포트를 뺀 이름입니다(IPv6 는 대괄호째). 짝 기록에 남기는 값입니다.
+/// Host 는 상대가 보내는 값이라 모양이 맞을 때만 씁니다: `[IPv6]:포트` · `[IPv6]` · `이름:포트` · `이름`.
+/// 빈 이름, 대괄호 없는 IPv6(콜론 둘 이상), 대괄호 뒤의 다른 글자, 숫자 아닌 포트는 버립니다.
+fn host_only(host: &str) -> Option<String> {
+    let digits = |p: &str| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit());
+    if let Some(rest) = host.strip_prefix('[') {
+        let (ip, tail) = rest.split_once(']')?;
+        return (!ip.is_empty() && (tail.is_empty() || tail.strip_prefix(':').is_some_and(digits))).then(|| format!("[{ip}]"));
+    }
+    let name = match host.split_once(':') {
+        None => host,
+        Some((name, port)) if digits(port) => name,
+        Some(_) => return None,
+    };
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -747,8 +769,9 @@ fn handle(stream: TcpStream, shared: Arc<Shared>) {
             });
         }
         let config = tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
+        let host = clean_host(head.host.as_deref()).and_then(host_only);
         if let Ok(ws) = tungstenite::accept_with_config(Replay { head: head.bytes, pos: 0, inner: conn }, Some(config)) {
-            session(ws, &shared, &counted);
+            session(ws, &shared, &counted, host);
         }
         return;
     }
@@ -904,14 +927,14 @@ fn open_box(boxed: &SalsaBox, v: &Value) -> Option<Value> {
 }
 
 /// 도전 값 → 인증(짝 맺기) → 요청 처리 · 밀어 주기 순서로 한 연결을 다룹니다.
-fn session(mut ws: Ws, shared: &Shared, counted: &Uncount<'_>) {
+fn session(mut ws: Ws, shared: &Shared, counted: &Uncount<'_>, host: Option<String>) {
     let challenge = random_bytes::<32>();
     let server_pub = shared.secret.public_key();
     if ws.send(json!({ "t": "hello", "v": 1, "k": b64().encode(server_pub.as_bytes()), "c": b64().encode(challenge) }).to_string().into()).is_err() {
         return;
     }
     let _ = ws.get_mut().set_read_timeout(Some(AUTH_WITHIN));
-    let Some((mut channel, device)) = authenticate(&mut ws, shared, &challenge) else {
+    let Some((mut channel, device)) = authenticate(&mut ws, shared, &challenge, host) else {
         let _ = ws.send(json!({ "t": "denied" }).to_string().into());
         let _ = ws.close(None);
         return;
@@ -1678,7 +1701,7 @@ fn preview_of(source: &Source) -> (Option<String>, Option<u64>) {
 }
 
 /// 첫 메시지 상자를 열어 기기를 알아봅니다. 짝 맺은 기기이거나, 살아 있는 일회용 토큰을 낸 새 기기면 통과입니다.
-fn authenticate(ws: &mut Ws, shared: &Shared, challenge: &[u8; 32]) -> Option<(Channel, Device)> {
+fn authenticate(ws: &mut Ws, shared: &Shared, challenge: &[u8; 32], host: Option<String>) -> Option<(Channel, Device)> {
     let tungstenite::Message::Text(text) = ws.read().ok()? else { return None };
     let v: Value = serde_json::from_str(&text).ok()?;
     if v["t"] != "auth" {
@@ -1695,6 +1718,10 @@ fn authenticate(ws: &mut Ws, shared: &Shared, challenge: &[u8; 32]) -> Option<(C
     let mut devices = shared.devices.lock().ok()?;
     let device = if let Some(d) = devices.iter_mut().find(|d| d.key == key) {
         d.seen = now;
+        // 이 기록을 넣기 전에 맺은 기기는 다음에 붙을 때 주소를 채웁니다(키가 주소마다라 그 주소가 곧 맺은 주소).
+        if d.host.is_none() {
+            d.host = host;
+        }
         d.clone()
     } else {
         let token = body["pair"].as_str()?;
@@ -1705,7 +1732,7 @@ fn authenticate(ws: &mut Ws, shared: &Shared, challenge: &[u8; 32]) -> Option<(C
         }
         *pairing = None;
         let name: String = body["name"].as_str().map(str::to_owned).unwrap_or_else(|| crate::i18n::tr("Phone")).chars().filter(|c| !c.is_control()).take(40).collect();
-        let d = Device { key: key.clone(), name, paired: now, seen: now, push: None };
+        let d = Device { key: key.clone(), name, paired: now, seen: now, push: None, host };
         devices.push(d.clone());
         d
     };
@@ -1974,7 +2001,10 @@ fn act(shared: &Shared, request: &Value, state: &mut State) -> Option<Value> {
             let (events, start) = read_source_before(&source, request["before"].as_u64()?)?;
             Some(json!({ "op": "older", "t": state.key, "start": start, "events": events }))
         }
-        "index" => Some(index(shared)),
+        "index" => {
+            ask_list_refresh(shared);
+            Some(index(shared))
+        }
         "activity" => Some(activity(shared)),
         "models" => Some(models(shared)),
         "resume" | "fork" => Some(resume_chat(shared, request)),
@@ -2427,6 +2457,19 @@ fn chat_action(shared: &Shared, request: &Value) -> Value {
     }
 }
 
+/// HERDR 한국어 판: 폰이 대화 목록을 볼 때 PC 의 대화 목록에 새로 읽기를 부탁합니다(remote.json 의 list.refresh, chat mod 의 panel.js 가 처리).
+/// PC 의 대화 목록은 왼쪽 메뉴의 대화 탭이 보일 때만 읽어, 탭이 닫혀 있으면 폰이 낡은 목록을 보고 지우기 같은 요청도 처리되지 않았습니다.
+/// 폰은 그 탭을 보는 동안 15초마다 목록을 받으므로, 부탁은 5초에 한 번만 쌓습니다.
+fn ask_list_refresh(shared: &Shared) {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let now = now_ms();
+    if now.saturating_sub(LAST.load(Ordering::Relaxed)) < 5_000 {
+        return;
+    }
+    LAST.store(now, Ordering::Relaxed);
+    let _ = push_remote(shared, json!({ "pane": null, "list": { "action": "refresh" } }));
+}
+
 /// 폰 요청 하나를 remote.json 에 쌓습니다. 연달아 누른 동작이 서로 덮어쓰지 않게, 60초 안의 것 50개까지 둡니다(대화 탭 · 대화 목록이 1초마다 읽음).
 fn push_remote(shared: &Shared, mut entry: Value) -> std::io::Result<()> {
     static WRITE: Mutex<()> = Mutex::new(());
@@ -2537,7 +2580,7 @@ pub fn status() -> Value {
         let live: HashMap<String, usize> = p.running.as_ref().and_then(|r| r.shared.live.lock().ok().map(|l| l.clone())).unwrap_or_default();
         let devices: Vec<Value> = devices
             .iter()
-            .map(|d| json!({ "key": d.key, "name": d.name, "paired": d.paired, "seen": d.seen, "online": live.contains_key(&d.key), "push": d.push.is_some() }))
+            .map(|d| json!({ "key": d.key, "name": d.name, "paired": d.paired, "seen": d.seen, "online": live.contains_key(&d.key), "push": d.push.is_some(), "host": d.host }))
             .collect();
         json!({
             "enabled": p.saved.enabled,
@@ -2949,6 +2992,20 @@ mod tests {
         assert!(!via_tailscale(Some("fd00::5".parse().unwrap())));
         assert!(!via_tailscale(Some("192.168.0.5".parse().unwrap())));
         assert!(!via_tailscale(None));
+    }
+
+    /// HERDR 한국어 판: 짝 기록에 남기는 주소는 Host 에서 포트만 뗍니다(IPv6 는 대괄호째, 포트 없으면 그대로).
+    #[test]
+    fn the_paired_host_keeps_the_name_without_the_port() {
+        assert_eq!(host_only("woong-mbp.local:6790").as_deref(), Some("woong-mbp.local"));
+        assert_eq!(host_only("192.168.0.5:6790").as_deref(), Some("192.168.0.5"));
+        assert_eq!(host_only("[fe80::1]:6790").as_deref(), Some("[fe80::1]"));
+        assert_eq!(host_only("[fe80::1]").as_deref(), Some("[fe80::1]"));
+        assert_eq!(host_only("woong-mbp.local").as_deref(), Some("woong-mbp.local"));
+        // 상대가 보낸 이상한 Host 는 남기지 않습니다(빈 이름 · 대괄호 없는 IPv6 · 대괄호 뒤 글자 · 숫자 아닌 포트).
+        for bad in [":6790", "2001:db8::1234", "[fe80::1]x", "[]:6790", "[fe80::1]:", "host:port", ""] {
+            assert_eq!(host_only(bad), None, "{bad}");
+        }
     }
 
     #[test]
@@ -3457,7 +3514,7 @@ mod tests {
         });
         let b64u = base64::engine::general_purpose::URL_SAFE_NO_PAD;
         let sub = |end: &str| Some(push::PushSub { endpoint: format!("https://fcm.googleapis.com/fcm/send/{end}"), p256dh: b64u.encode([4u8; 65]), auth: b64u.encode([1u8; 16]) });
-        let device = |key: &str, push: Option<push::PushSub>| Device { key: key.into(), name: key.into(), paired: 1, seen: 1, push };
+        let device = |key: &str, push: Option<push::PushSub>| Device { key: key.into(), name: key.into(), paired: 1, seen: 1, push, host: None };
         *shared.devices.lock().unwrap() = vec![device("away", sub("away")), device("looking", sub("looking")), device("none", None), device("old", sub("gone"))];
         shared.visible.lock().unwrap().insert("looking".into(), 1);
         notify(&shared, &transitions(&before, &now));

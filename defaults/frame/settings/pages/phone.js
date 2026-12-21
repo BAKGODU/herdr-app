@@ -85,7 +85,8 @@ export const phonePage = {
     ]);
     const devices = s.devices ?? [];
     const paired = this.group(t, "Paired devices", devices.length
-      ? devices.map((d, i) => this.row(t, d.name, d.push ? `Paired ${when(d.paired)} · Last seen ${when(d.seen)} · Notifications on` : `Paired ${when(d.paired)} · Last seen ${when(d.seen)}`,
+      // HERDR 한국어 판: 이름 옆에 짝을 맺은 주소를 둡니다. IP 로 맺은 기기는 네트워크가 바뀌면 다시 짝을 맺어야 해서 원인을 바로 보게 합니다.
+      ? devices.map((d, i) => this.row(t, d.host ? `${d.name} · ${d.host}` : d.name, d.push ? `Paired ${when(d.paired)} · Last seen ${when(d.seen)} · Notifications on` : `Paired ${when(d.paired)} · Last seen ${when(d.seen)}`,
         // HERDR 한국어 판: 지우면 그 기기에서 다시 짝을 맺어야 하므로 한 번 더 눌러야 지웁니다.
         this.button(t, `st-phone-forget-${i}`, this.confirmForget === d.key ? "Click again to remove" : "Remove", (_e, cx) => {
           if (this.confirmForget !== d.key) { this.confirmForget = d.key; cx.notify(); return; }
