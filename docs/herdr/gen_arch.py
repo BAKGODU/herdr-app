@@ -40,7 +40,7 @@ for n, v in enumerate(['창 · 탭 그룹 · 떼어 낸 창\n끌어 나누기 ·
                        '대화 탭 (mods · JavaScript)\n대화 목록 · 계정 · 되감기 · 대기열 · 사용량',
                        '왼쪽 메뉴\n스페이스 · 파일 · 대화 · 활동 · 모델',
                        '편집기 · 언어 서버(LSP)\n코드 색 · 오류 표시 · 정의 이동',
-                       '브라우저로 보기 서버 (src/phone.rs)\nWebSocket · 암호 · https · 웹 푸시']):
+                       '브라우저로 보기 서버 (src/phone.rs)\nWebSocket · https · WebCrypto 키 · 웹 푸시']):
     node('a%d' % n, v, AX + 15, row(n), AW - 30, RH, APP, 12)
 
 # ── 코어 ──
@@ -61,7 +61,7 @@ txt('cn', '설치 · 로그인된 다른 회사 모델을 하위 에이전트로
 LY = TOP + GH + 40
 DEV = '#5A6B7B'
 grp('gE', '폰 · 태블릿 · 다른 PC', AX, LY, AW, 110, '#F5F7F9', DEV)
-node('e0', '기기 브라우저 (앱 설치 없음)\n같은 와이파이 · 핫스팟, QR 로 짝 맺기', AX + 15, LY + 45, AW - 30, RH, DEV, 12)
+node('e0', '기기 브라우저 (앱 설치 없음)\n같은 와이파이 · Tailscale, QR 로 연결하기', AX + 15, LY + 45, AW - 30, RH, DEV, 12)
 grp('gD', '기록 및 모델 고르기', BX, LY, CX + CW - BX, 110, '#F7F3FF', LOG)
 DW = (CX + CW - BX - 30 - 2 * 40) // 3
 node('d0', '턴 기록 · 맡긴 결과\ndelegations.log', BX + 15, LY + 45, DW, RH, LOG, 12)
