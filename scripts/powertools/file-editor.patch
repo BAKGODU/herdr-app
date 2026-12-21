@@ -1,6 +1,6 @@
 --- a/main.js
 +++ b/main.js
-@@ -95,6 +95,15 @@
+@@ -95,6 +95,35 @@
  const CSV_WIDTH = 150, CSV_MIN_WIDTH = 64, CSV_MAX_WIDTH = 800, CSV_GUTTER = 52;
  const CSV_ROW = 27, CSV_EDIT_ROW = 76;
  const csvWidth = width => Math.max(CSV_MIN_WIDTH, Math.min(CSV_MAX_WIDTH, width));
@@ -13,10 +13,30 @@
 +// HERDR ko: 표 확대 단계와, 확대 · 축소 키(+ · - · 0)가 표를 키우는 문서(엑셀 표 · 미리보기로 연 CSV)입니다.
 +const CSV_ZOOMS = [0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2], CSV_TEXT = 13;
 +const csvGrid = d => Boolean(d?.csv) && (d.kind === "sheet" || (d.kind === "csv" && d.preview));
++// HERDR ko: 칸 안 줄바꿈은 실제 줄로 그립니다(칸마다 CSV_LINES 줄까지, 넘으면 끝에 …). 줄 하나는 CSV_LINE 픽셀입니다.
++const CSV_LINES = 12, CSV_LINE = 18;
++// HERDR ko: 앱 글꼴(Geist 가변 글꼴)은 굵기를 바꿔도 두께가 같아, 표 글자는 굵은 판이 있는 시스템 글꼴로 그립니다.
++// 굵은 조각과 보통 조각이 같은 글꼴이라 높이가 맞습니다. 한글은 원래 이 글꼴로 대신 그려집니다.
++const GRID_FONTS = { macos: "Apple SD Gothic Neo", windows: "Malgun Gothic" };
++// HERDR ko: 칸 글을 줄마다 [글, 굵게] 조각으로 나눕니다(엑셀의 칸 전체 굵게 · 일부만 굵은 글).
++const cellLines = cell => {
++  const lines = [[]];
++  for (const [text, bold] of cell.runs ?? [[cell.display, false]]) {
++    String(text).split(/\r\n|\r|\n/).forEach((part, i) => {
++      if (i) lines.push([]);
++      if (part) lines.at(-1).push([part, Boolean(bold || cell.bold)]);
++    });
++  }
++  if (lines.length <= CSV_LINES) return lines;
++  const shown = lines.slice(0, CSV_LINES);
++  shown.at(-1).push(["…", false]);
++  return shown;
++};
++const linesWidth = lines => Math.ceil(Math.max(0, ...lines.map(line => line.reduce((w, [text, bold]) => w + textWidth(text) * (bold ? 1.06 : 1), 0))));
  const zoomable = d => d?.media && !d.mediaError && (d.kind === "image" || d.media.pages || (d.kind === "svg" && d.preview));
  const mediaViewport = d => d.side.mediaSize ?? { width: 360, height: 360 };
  const mediaLayout = d => d.media.cache
-@@ -115,7 +124,13 @@
+@@ -115,7 +144,13 @@
  }
  // At most this many of the find bar's matches are lit in the preview: each is a call in render().
  const LIT_MOST = 300;
@@ -31,7 +51,7 @@
  // The step a task begun in render() waits before it does anything: out of the draw, and
  // still this pane's. Not `await null`: that continuation waits in the one job queue every mod
  // shares, and runs in whichever view's drain comes first, under that mod's scope. What it then
-@@ -286,7 +301,7 @@
+@@ -286,7 +321,7 @@
            const cell = this.csvReplacement(d);
            const draft = cell ? d.text.slice(0, cell.range.start) + cell.insert + d.text.slice(cell.range.end) : d.text;
            return { path: d.path, on: d.on, preview: d.preview, wrap: d.wrap, pinned: d.pinned, temporary: d.temporary, ...side,
@@ -40,7 +60,7 @@
              ...(d.dirty || Boolean(cell) ? { draft, base: d.base } : {}) };
          }),
        }));
-@@ -373,10 +388,12 @@
+@@ -373,10 +408,12 @@
        base: o.base ?? null, // the file's text as last read or saved: what a save must still find there. null: no file
        text: draft ?? "", prev: draft ?? "", // preserve a restored draft even before the file is read
        dirty: draft !== null && draft !== (o.base ?? null), readonly: null, // or why, as the pane says it
@@ -55,7 +75,7 @@
        pinned: Boolean(o.pinned),
        temporary: o.temporary === true && !o.pinned && draft === null,
        place: null, picked: "", // the preview's last selection: its range in the text, and what it says
-@@ -429,8 +446,9 @@
+@@ -429,8 +466,9 @@
          if (draft !== null && text !== d.base) { if (text === null) { d.base = null; d.notice = "gone"; } else { d.notice = "changed"; d.disk = text; } }
          const t = theme(), ext = d.name.includes(".") ? d.name.split(".").pop().toLowerCase() : "txt";
          const indent = indentOf(d);
@@ -67,7 +87,7 @@
            font_family: settings().font_family, font_size: textSize(), tab_size: indent.size, hard_tabs: indent.hard,
            // Markdown's own as code's: headings and list marks as keywords, code as strings,
            // quotes as comments, links as functions; bold and italic as types and constants.
-@@ -438,13 +456,26 @@
+@@ -438,13 +476,26 @@
              keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6,
              heading: t.ansi5, list: t.ansi5, code: t.ansi2, quote: t.dim, link: t.ansi4, strong: t.ansi3, emphasis: t.ansi6,
            },
@@ -95,19 +115,30 @@
          if (this.shown(d)) this.found(d.side);
          if (show && this.want?.id === id && this.want.grab && this.shown(d) && d.side === this.cur) this.focus();
          reveal(d);
-@@ -701,7 +732,10 @@
+@@ -687,6 +738,7 @@
+   loadCsv(d) {
+     if (d.readonly || (d.csv && d.csv.text === d.text && d.csv.page === d.csvPage && d.csv.columnPage === d.csvColumnPage)) return;
+     d.csvScroll ??= VirtualListScrollHandle.new();
++    d.csvXScroll ??= ScrollHandle.new(); // HERDR ko: 표 본문과 아래 가로 막대 줄이 함께 쓰는 가로 스크롤 위치
+     const read = () => d.kind === "sheet" ? previews.sheetPage(d.media.sheets[d.sheet], d.csvPage, d.csvColumnPage)
+       : previews.csv(d.text, d.csvPage, d.csvColumnPage);
+     let result = read();
+@@ -700,8 +752,13 @@
+     for (const row of result.rows) for (const cell of row.cells) {
        cell.link = d.kind === "csv" && Boolean(edit.firstUrl(cell.display));
        cell.label = cell.display.replace(/\r\n|\r|\n/g, " ↵ ");
++      cell.lines = cellLines(cell);
      }
 -    d.csv = { ...result, text: d.text, page: d.csvPage, columnPage: d.csvColumnPage };
++    for (const row of result.rows) row.lines = Math.max(1, ...row.cells.map(cell => cell.lines.length));
 +    // HERDR ko: 열마다 이 쪽 칸 글 가운데 가장 넓은 폭입니다(csvTable 의 처음 폭 · 두 번 누르기).
 +    const fit = [];
-+    for (const row of result.rows) row.cells.forEach((cell, i) => { fit[i] = Math.max(fit[i] ?? 0, textWidth(cell.label)); });
++    for (const row of result.rows) row.cells.forEach((cell, i) => { fit[i] = Math.max(fit[i] ?? 0, linesWidth(cell.lines)); });
 +    d.csv = { ...result, fit, text: d.text, page: d.csvPage, columnPage: d.csvColumnPage };
    }
  
    startCsv(d, rowIndex, column, cx) {
-@@ -1343,7 +1377,10 @@
+@@ -1343,7 +1400,10 @@
        return;
      }
      if (name === "refresh-preview" && d) return this.refreshPreview(d, cx, true);
@@ -119,7 +150,7 @@
      if (name === "page-next" || name === "page-prev") return this.previewPage(d, name === "page-next" ? 1 : -1, cx);
      if (name === "find-next") return this.step(1);
      if (name === "find-prev") return this.step(-1);
-@@ -1834,52 +1871,58 @@
+@@ -1834,52 +1894,68 @@
      const firstCol = result.columnPage * previews.CSV_COLS;
      const cols = Math.min(result.columns - firstCol, previews.CSV_COLS);
      const id = `fe-csv-${d.n}-${d.sheet ?? "csv"}-${result.page}-${result.columnPage}`, first = result.page * previews.CSV_ROWS;
@@ -134,13 +165,23 @@
 +    const widths = bases.map(width => Math.round(width * z));
      const editing = d.csvEdit;
 -    const sizes = editing ? result.rows.map((_, i) => i === editing.rowIndex ? CSV_EDIT_ROW : CSV_ROW) : null;
-+    const sizes = editing ? result.rows.map((_, i) => i === editing.rowIndex ? editH : rowH) : null;
++    // HERDR ko: 여러 줄인 칸이 있는 행은 줄 수만큼 높습니다.
++    const lineH = Math.round(CSV_LINE * z);
++    const heightOf = (record, i) => editing?.rowIndex === i ? editH : rowH + ((record.lines ?? 1) - 1) * lineH;
++    const sizes = editing || result.rows.some(record => (record.lines ?? 1) > 1) ? result.rows.map(heightOf) : null;
      const cell = width => div().w(width).h_full().flex_none().flex().items_center().px(8).border_r(1).border_color(t.border);
      const label = (value, color) => div().min_w(0).truncate().text_color(color).child(value);
 -    const gutter = value => cell(CSV_GUTTER).child(label(value, t.dim));
 -    const row = (record, index) => h_flex().h(editing?.rowIndex === index ? CSV_EDIT_ROW : CSV_ROW)
++    // HERDR ko: 칸 글을 줄마다 그리고 굵은 조각은 굵은 글꼴로 그립니다. 조각이 하나인 줄은 넘치면 … 로 줄입니다.
++    const gridFont = GRID_FONTS[app()?.platform];
++    const strong = el => el.font_weight(700);
++    const lines = (value, color) => v_flex().min_w(0).text_color(color).children((value?.lines ?? [[]]).map(line =>
++      line.length === 1 ? div().h(lineH).line_height(`${lineH}px`).min_w(0).truncate().when(line[0][1], strong).child(line[0][0])
++        : h_flex().h(lineH).items_baseline().min_w(0).overflow_hidden().whitespace_nowrap()
++          .children(line.map(([text, bold]) => div().flex_none().line_height(`${lineH}px`).when(bold, strong).child(text)))));
 +    const gutter = value => cell(gut).child(label(value, t.dim));
-+    const row = (record, index) => h_flex().h(editing?.rowIndex === index ? editH : rowH)
++    const row = (record, index) => h_flex().h(heightOf(record, index))
        .items_center().border_b(1).border_color(t.border).bg(index % 2 ? t.surface : t.background)
        .child(gutter(String(first + index + 1)))
        .children(widths.map((width, i) => {
@@ -150,7 +191,8 @@
 +          return cell(width).px(3).child(Textarea.new(editing.state).w_full().h(editH - 8).p(4).rounded(4)
              .bg(t.background).border(1).border_color(t.accent).text_size(12));
          }
-         return cell(width).child(label(value?.label ?? "", value?.link ? t.accent : t.foreground));
+-        return cell(width).child(label(value?.label ?? "", value?.link ? t.accent : t.foreground));
++        return cell(width).child(lines(value, value?.link ? t.accent : t.foreground));
        }));
 -    const header = h_flex().h(CSV_ROW).flex_none().items_center().border_b(1).border_color(t.border).bg(t.raised)
 +    const header = h_flex().h(rowH).flex_none().items_center().border_b(1).border_color(t.border).bg(t.raised)
@@ -191,7 +233,7 @@
          index++;
        }
        if (y < 0 || index >= result.rows.length) return;
-@@ -1901,8 +1944,8 @@
+@@ -1901,8 +1977,8 @@
          const drag = this.csvDrag;
          if (drag?.doc !== d) return;
          if (e.pressed_button !== "left") { this.csvDrag = null; this.store(); cx.notify(); return; }
@@ -202,7 +244,7 @@
          (d.csvWidths ??= {})[drag.col] = width;
          cx.notify();
        })
-@@ -1921,22 +1964,37 @@
+@@ -1921,22 +1997,40 @@
          .child(this.button(t, `fe-next-col-${d.n}`, "›", "Next columns", cx => this.csvColumns(d, 1, cx), { off: firstCol + cols >= result.columns }))))
        .when(result.clipped || result.unclosed, el => el.child(div().px(8).py(4).flex_none().text_size(11).text_color(t.muted)
          .child([result.clipped ? "Long cells shortened in the grid" : "", result.unclosed ? "Fix the unclosed quote in source to edit cells" : ""].filter(Boolean).join(" · "))))
@@ -215,10 +257,11 @@
 -              range => result.rows.slice(range.start, range.end).map((record, i) => row(record, i + range.start)))
 -              .track_scroll(d.csvScroll).flex_1().min_h(0))
 -            .child(Scrollbar.vertical(id).absolute().inset_0()))))
-+      // HERDR ko: 가로 막대는 늘 보이게 하고, 세로 막대는 넓은 표의 오른쪽 끝이 아니라 보이는 칸의 오른쪽(머리줄 아래)에 둡니다.
++      // HERDR ko: 가로 막대는 표 아래 따로 둔 줄(fe-csv-x)에 늘 보여 글을 가리지 않고, 본문과 같은 스크롤 위치(csvXScroll)를 씁니다.
++      // 세로 막대는 넓은 표의 오른쪽 끝이 아니라 보이는 칸의 오른쪽(머리줄 아래)에 둡니다.
 +      .child(div().flex_1().min_h(0).min_w(0).relative()
-+        .child(div().id(`fe-csv-scroll-${d.n}`).size_full().overflow_x_scrollbar().mode("always")
-+          .child(v_flex().w(gut + widths.reduce((sum, width) => sum + width, 0)).h_full().min_h(0).text_size(Math.round(CSV_TEXT * z))
++        .child(div().id(`fe-csv-scroll-${d.n}`).size_full().overflow_x_scroll().track_scroll(d.csvXScroll)
++          .child(v_flex().w(gut + widths.reduce((sum, width) => sum + width, 0)).h_full().min_h(0).text_size(Math.round(CSV_TEXT * z)).when(Boolean(gridFont), el => el.font_family(gridFont))
 +            .child(header)
 +            .child(v_flex().id(`${id}-body`).relative().flex_1().min_h(0).on_mouse_down("left", hitCell)
 +              .child(v_virtual_list(id, result.rows.length, sizes ?? rowH,
@@ -226,6 +269,8 @@
 +                range => result.rows.slice(range.start, range.end).map((record, i) => row(record, i + range.start)))
 +                .track_scroll(d.csvScroll).flex_1().min_h(0)))))
 +        .child(Scrollbar.vertical(id).viewport_from_layout().absolute().top(rowH).left(0).right(0).bottom(0)))
++      .child(h_flex().id(`fe-csv-x-${d.n}`).w_full().h(12).flex_none().overflow_x_scrollbar().mode("always").track_scroll(d.csvXScroll)
++        .child(div().w(gut + widths.reduce((sum, width) => sum + width, 0)).h(1).flex_none()))
        .child(h_flex().h(29).flex_none().items_center().px(8).gap(6).border_t(1).border_color(t.border).text_size(11).text_color(t.muted)
 -        .child(div().flex_1().min_w(0).truncate().child(sheet ? "Read-only · drag a column edge to resize" : editing ? "Editing cell · changes are saved with the file" : "Double-click a cell to edit · drag a column edge to resize"))
 +        .child(this.button(t, `fe-csv-zoom-out-${d.n}`, "−", "Zoom out (-)", cx => this.csvZoom(d, -1, cx), { off: z <= CSV_ZOOMS[0] }))
@@ -250,7 +295,7 @@
    zoomCommand(d, name) {
      if (!zoomable(d)) return;
      const current = mediaLayout(d);
-@@ -1956,14 +2014,15 @@
+@@ -1956,14 +2050,15 @@
  
    previewKey(e, cx) {
      const d = this.doc(), m = e.modifiers ?? {};
@@ -268,3 +313,135 @@
      cx.stop_propagation();
      cx.notify();
    }
+--- a/preview.js
++++ b/preview.js
+@@ -474,8 +474,14 @@
+ export function sheetPage(sheet, page, columnPage) {
+   if (sheet.csv != null) return csv(sheet.csv, page, columnPage, ",");
+   const first = page * CSV_ROWS, col = columnPage * CSV_COLS;
+-  const rows = sheet.rows.slice(first, first + CSV_ROWS).map(row => ({
+-    cells: row.slice(col, col + CSV_COLS).map(display => ({ display })),
++  // HERDR ko: 읽기가 넘긴 굵은 칸(sheet.bold)과 일부만 굵은 글(sheet.rich)을 칸에 붙입니다. 행 · 열은 시트 전체 기준입니다.
++  sheet.boldCells ??= new Set((sheet.bold ?? []).map(([r, c]) => `${r}:${c}`));
++  sheet.richCells ??= new Map((sheet.rich ?? []).map(([r, c, runs]) => [`${r}:${c}`, runs]));
++  const rows = sheet.rows.slice(first, first + CSV_ROWS).map((row, r) => ({
++    cells: row.slice(col, col + CSV_COLS).map((display, c) => {
++      const key = `${first + r}:${col + c}`;
++      return { display, bold: sheet.boldCells.has(key), runs: sheet.richCells.get(key) ?? null };
++    }),
+   }));
+   const columns = sheet.rows.reduce((max, row) => Math.max(max, row.length), 0);
+   return { rows, rowCount: sheet.rows.length, columns };
+--- a/document-preview.py
++++ b/document-preview.py
+@@ -14,6 +14,14 @@
+ ODF_TEXT = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+ 
+ 
++class Styled(str):
++    """HERDR ko: 굵게 정보가 붙은 칸 글입니다(bold: 칸 전체, runs: 서식 있는 글의 [글, 굵게] 조각)."""
++    def __new__(cls, text, bold, runs):
++        value = super().__new__(cls, text)
++        value.bold, value.runs = bold, runs
++        return value
++
++
+ class Workbook:
+     def __init__(self, chars=500000):
+         self.sheets = []
+@@ -36,11 +44,18 @@
+                 if len(cells) == COLS or not self.remaining or not self.chars:
+                     self.clipped = True
+                     break
++                # HERDR ko: 굵은 칸은 sheet.bold 에 [행, 열], 일부만 굵은 글은 sheet.rich 에 [행, 열, 조각] 으로 넘깁니다.
++                bold, runs = getattr(value, "bold", False), getattr(value, "runs", None)
+                 value = "" if value is None else str(value)
+                 shown = value[:min(CELL_LIMIT, self.chars)]
+                 self.clipped |= len(value) != len(shown)
+                 self.remaining -= 1
+                 self.chars -= len(shown)
++                sheet = self.sheets[-1]
++                if bold and len(sheet.setdefault("bold", [])) < 50000:
++                    sheet["bold"].append([len(rows), len(cells)])
++                if runs and shown == value and len(sheet.setdefault("rich", [])) < 10000:
++                    sheet["rich"].append([len(rows), len(cells), runs])
+                 cells.append(shown)
+             rows.append(cells)
+         return True
+@@ -142,7 +157,26 @@
+     return parts
+ 
+ 
+-def xlsx_rows(root, strings):
++def bold_of(node):
++    """HERDR ko: 글꼴(<font> · <rPr>)에 굵게(<b/>, val 이 0 · false 가 아님)가 있는지입니다."""
++    b = None if node is None else node.find("{*}b")
++    return b is not None and b.get("val", "1") not in ("0", "false")
++
++
++def runs_of(node):
++    """HERDR ko: 서식 있는 글(<r>)을 [글, 굵게] 조각으로 나눕니다. 굵은 조각이 없으면 None 입니다."""
++    runs = [["".join(t.text or "" for t in r.iterfind("{*}t")), bold_of(r.find("{*}rPr"))] for r in node.findall("{*}r")]
++    return runs if any(b for _, b in runs) else None
++
++
++def styled(value, bold, runs):
++    """HERDR ko: 칸 전체가 굵거나 모든 조각이 굵으면 칸 굵게, 일부만 굵으면 조각을 붙입니다."""
++    if runs and all(b for _, b in runs):
++        bold, runs = True, None
++    return Styled(value, bold, runs) if bold or runs else value
++
++
++def xlsx_rows(root, strings, rich=(), bold_styles=frozenset()):
+     index = 0
+     for row in root.findall(".//{*}sheetData/{*}row"):
+         target = int(row.get("r", index + 1))
+@@ -160,13 +194,16 @@
+             cells.extend([""] * (col - 1 - len(cells)))
+             fmt = cell.get("t")
+             value = cell.findtext("{*}v", "")
++            runs = None
+             if fmt == "s" and value:
++                runs = rich[int(value)] if int(value) < len(rich) else None
+                 value = strings[int(value)]
+             elif fmt == "inlineStr":
+                 value = "".join(t.text or "" for t in cell.iterfind(".//{*}t"))
++                runs = runs_of(cell.find("{*}is")) if cell.find("{*}is") is not None else None
+             elif fmt == "b":
+                 value = "TRUE" if value == "1" else "FALSE"
+-            cells.append(value)
++            cells.append(styled(value, cell.get("s", "0").isdigit() and int(cell.get("s", "0")) in bold_styles, runs))
+             if len(cells) > COLS:
+                 break
+         yield cells
+@@ -174,10 +211,20 @@
+ 
+ 
+ def xlsx(xml, names):
+-    strings = []
++    strings, rich = [], []
+     if "xl/sharedStrings.xml" in names:
+         for item in xml("xl/sharedStrings.xml").findall("{*}si"):
+             strings.append("".join(t.text or "" for t in item.iterfind(".//{*}t")))
++            rich.append(runs_of(item))
++    # HERDR ko: 굵은 글꼴을 쓰는 칸 서식 번호(styles.xml 의 cellXfs 순서)입니다.
++    bold_styles = set()
++    if "xl/styles.xml" in names:
++        styles = xml("xl/styles.xml")
++        fonts = [bold_of(font) for font in styles.findall("{*}fonts/{*}font")]
++        for i, xf in enumerate(styles.findall("{*}cellXfs/{*}xf")):
++            font = int(xf.get("fontId", "0") or 0)
++            if font < len(fonts) and fonts[font]:
++                bold_styles.add(i)
+     links = {r.get("Id"): r.get("Target") for r in xml("xl/_rels/workbook.xml.rels")
+              if r.get("TargetMode") != "External"}
+     out = Workbook()
+@@ -185,7 +232,7 @@
+         target = links.get(attr(sheet, "id"), "")
+         part = posixpath.normpath(posixpath.join("xl", target)).lstrip("/")
+         if part.startswith("xl/worksheets/"):
+-            if not out.add(sheet.get("name", "Sheet"), xlsx_rows(xml(part), strings)):
++            if not out.add(sheet.get("name", "Sheet"), xlsx_rows(xml(part), strings, rich, bold_styles)):
+                 break
+     return out.result()
+ 

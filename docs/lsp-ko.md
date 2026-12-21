@@ -176,7 +176,11 @@
   - 앱의 언어 묶음이 아는 TypeScript · TOML · Vue · Svelte 는 별칭 없이 넘깁니다.
   - CSV · 엑셀 표는 처음 열 폭을 그 쪽 칸 글의 폭에 맞추고, 320px 를 넘지 않게 둡니다.
   - 열 경계를 두 번 누르면 그 열을 글 전체 폭(800px 까지)으로 맞추고, 한 번 더 누르면 처음 폭으로 돌립니다.
-  - 표 아래 가로 스크롤 막대는 늘 보이고, 세로 막대는 넓은 표의 끝이 아니라 보이는 칸의 오른쪽에 둡니다.
+  - 가로 스크롤 막대는 표 아래 따로 둔 줄에 늘 보여 글을 가리지 않고, 세로 막대는 넓은 표의 끝이 아니라 보이는 칸의 오른쪽에 둡니다.
+  - 칸 안 줄바꿈은 실제 줄로 보이고(칸마다 12줄까지), 그 행은 줄 수만큼 높습니다.
+  - 엑셀의 굵은 칸과 일부만 굵은 글을 굵게 보입니다(`document-preview.py` 가 `styles.xml` · 서식 있는 글을 읽음).
+  - 표 글자는 굵은 판이 있는 시스템 글꼴(맥 Apple SD Gothic Neo, 윈도우 맑은 고딕)로 그립니다.
+    - 앱 글꼴 Geist 는 굵기를 바꿔도 두께가 같습니다.
   - 표 아래 줄의 `−` · `100%` · `+` 와 `+` · `-` · `0` 키로 표를 60\~200% 로 확대 · 축소하고, 파일마다 기억합니다.
 - **탐색기 패치(`file-explorer.patch`)**
   - 머리와 빈 패널에 폴더 열기 단추를 둡니다.
@@ -196,8 +200,9 @@
   patch -p1 --dry-run -d <원본 클론>/packages/file-editor/mods/file-editor < scripts/powertools/file-editor.patch
   patch -p1 --dry-run -d <원본 클론>/packages/file-explorer/mods/file-explorer < scripts/powertools/file-explorer.patch
   ```
-  - 맞지 않으면 원본 `main.js` 의 같은 자리(`HERDR ko` 주석이 붙은 줄)에 패치의 덩어리를 손으로 옮깁니다.
-  - 옮긴 뒤 `diff -u --label a/main.js --label b/main.js <원본> <고친 것>` 으로 패치를 다시 만듭니다.
+  - 맞지 않으면 원본 파일의 같은 자리(`HERDR ko` 주석이 붙은 줄)에 패치의 덩어리를 손으로 옮깁니다.
+  - 편집기 패치는 `main.js` · `preview.js` · `document-preview.py` 세 파일을 고칩니다.
+  - 옮긴 뒤 파일마다 `diff -u --label a/<파일> --label b/<파일> <원본> <고친 것>` 을 이어 붙여 패치를 다시 만듭니다.
 
 <br>
 <br>

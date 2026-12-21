@@ -32,7 +32,7 @@ The linked docs under `docs/` are in Korean.
 - **Chat tab**
 
   ![A Codex chat tab finding a bug, fixing it and running it again](docs/images/chat-tab-en.png)
-- **Editor (code and Markdown preview)**
+- **IDE (editor and Markdown preview)**
 
   ![A TypeScript file with syntax colors beside a rendered README](docs/images/editor-en.png)
 - **Multi-agent (Settings › Models)**
@@ -113,6 +113,7 @@ The linked docs under `docs/` are in Korean.
 - The Files panel shows the first 30 pages of a PDF as images, with nothing to install (PDFKit on macOS, Windows.Data.Pdf on Windows).
 - The Files panel has an Open folder button that opens the folder as a new space.
 - CSV and Excel tables open with each column fitted to its text, and double-clicking a column edge fits the whole text.
+- Line breaks inside a cell show as real lines, and bold cells or bold parts of a cell in Excel files show in bold.
 - Tables zoom from 60% to 200% with the − and + buttons below them or the + - 0 keys, and each file keeps its zoom.
 - More in [docs/lsp-ko.md](docs/lsp-ko.md) (Korean).
 

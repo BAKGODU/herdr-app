@@ -582,3 +582,6 @@ thinking reasoning
 plan auto
 claude.md agents.md gemini.md
 settings config
+# Power Tools 편집기 표가 쓰는 글꼴 이름(scripts/powertools/file-editor.patch 의 GRID_FONTS). 화면 글자가 아닙니다
+Apple SD Gothic Neo
+Malgun Gothic
