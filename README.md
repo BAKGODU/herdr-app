@@ -27,24 +27,11 @@ This fork adds the following.
 Everything below is what this fork adds to upstream Herdr.
 The linked docs under `docs/` are in Korean.
 
-## Screens
-
-- **Chat tab**
-
-  ![A Codex chat tab finding a bug, fixing it and running it again](docs/images/chat-tab-en.png)
-- **IDE (editor and Markdown preview)**
-
-  ![A TypeScript file with syntax colors beside a rendered README](docs/images/editor-en.png)
-- **Multi-agent (Settings › Models)**
-
-  ![Exploration progress per tier and the next model to delegate to](docs/images/models-en.png)
-- **Browser access (phone)**
-
-  <p><img src="docs/images/phone-chat-en.png" width="280" alt="A chat seen on a phone"> <img src="docs/images/phone-changes-en.png" width="280" alt="Changes seen on a phone"></p>
-
 ## Features
 
 ### Chat tabs
+
+![A Codex chat tab finding a bug, fixing it and running it again](docs/images/chat-tab-en.png)
 
 - Open Claude, Codex or Gemini as a chat in a tab, like the Claude extension for VS Code.
 - Chats open from the New menu (+) or the command palette, and the New menu lists only the agents you have installed.
@@ -70,6 +57,8 @@ The linked docs under `docs/` are in Korean.
 
 ### Multi-agent
 
+![Exploration progress per tier and the next model to delegate to](docs/images/models-en.png)
+
 - A chat's agent is told how to use `hc`, so it can start other agents to review or do work and then read their results.
 - Models are picked per tier (top, standard, light and mini) from official notes, independent benchmarks and the results you accept.
 - Results go to `~/.config/herdr-core/delegations.log`, which feeds a ranking file and the sidebar's Models tab.
@@ -83,6 +72,8 @@ The linked docs under `docs/` are in Korean.
 - Measurements from your own tasks can go in `~/.config/herdr-core/measured.json`, and they are added to the agent's guidance.
 
 ### Browser access
+
+<p><img src="docs/images/phone-chat-en.png" width="280" alt="A chat seen on a phone"> <img src="docs/images/phone-changes-en.png" width="280" alt="Changes seen on a phone"></p>
 
 - Turn it on from the Browser popup under the sidebar and scan the QR code to use your agents from a browser on the same Wi-Fi, hotspot or office network.
 - Phones show one column, and tablets, foldables and dual-screen devices show the list and the chat side by side.
@@ -109,6 +100,8 @@ The linked docs under `docs/` are in Korean.
 - When `.herdr/worktree-setup.sh` exists, you choose whether to run it in the new space's first terminal.
 
 ### Editor
+
+![A TypeScript file with syntax colors beside a rendered README](docs/images/editor-en.png)
 
 - About 200 languages get syntax colors, and Markdown files open as a rendered preview.
 - With a language server installed (22 languages), you get error underlines, go to definition, hover and completion.
