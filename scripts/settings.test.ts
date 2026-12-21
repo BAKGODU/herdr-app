@@ -128,6 +128,8 @@ mock.module("herdr", () => ({
   phoneHttps: () => ({ enabled: false, running: false, port: 6790, error: null, https: false, ca: null, addresses: [], devices: [] }),
   shared: (key: string) => key === "herd.enabled" ? herdEnabled : shown.name,
   home: () => "/home", appHome: () => "/home", setShared: () => {},
+  // HERDR 한국어 판: 설정 › 개인정보의 Claude 대화 보관 기간이 settings.json 을 찾을 때 씁니다(빈 폴더로 답함).
+  listDir: async () => null,
   translate: (text: string) => text, keys: () => [], defaultKeys: () => [],
   notify: (n: any) => { disk.toasts.push(n); },
   readTextFile: async () => {

@@ -320,11 +320,6 @@ export class SessionPanel {
     run("pane.split", { pane: target, direction: "right", mod: "chat", even: true, props: { ...this.props(item), attach: info } });
   }
 
-  fresh(agent) {
-    const name = agent === "codex" ? "Codex" : "Claude";
-    run("tab.new", { mod: "chat", name, props: { agent, folder: this.folder } });
-  }
-
   // ---- 이름 바꾸기 ----
 
   // 오른쪽 클릭 메뉴의 "이름 바꾸기" 입니다. 그 줄을 입력 칸으로 바꾸고, Enter 로 저장 · Esc 나 다른 곳 누르기로 그만둡니다.
@@ -634,18 +629,9 @@ export class SessionPanel {
     return v_flex().id("chat-sessions").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(12.5)
       .child(h_flex().h(36).px(10).gap(4).items_center().flex_none().border_b_1().border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(raw((this.folder ?? "").replace(home(), "~"))))
-        .child(button("new-claude", "+ Claude", () => this.fresh("claude")))
-        .child(button("new-codex", "+ Codex", () => this.fresh("codex")))
-        // HERDR 한국어 판: 새 git worktree(브랜치)를 만들어 그 스페이스에서 대화를 엽니다(worktree mod 의 대화 상자).
-        .child(button("new-worktree", "⑂", cx => { this.menu = this.menu === "worktree" ? null : "worktree"; cx.notify(); }))
+        // HERDR 한국어 판: 새 대화는 탭 줄의 + 메뉴(Claude · Codex · Gemini 대화 · 새 worktree)로 엽니다. 여기에는 다시 읽기만 둡니다.
         .child(button("reload", "↻", cx => this.refresh(cx, true))))
-      .when(this.menu === "worktree", el => el.child(v_flex().px(6).py(4).flex_none().border_b_1().border_color(t.border)
-        .children(["claude", "codex"].map(kind => h_flex().id(`wt-${kind}`).h(26).px(8).items_center().rounded(6).cursor_pointer().text_size(12)
-          .hover(s => s.bg(t.hover)).on_click((_e, cx) => {
-            this.menu = null;
-            openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 360, props: { space: this.space()?.id, folder: this.folder, action: "new", chat: kind } });
-            cx.notify();
-          }).child(kind === "claude" ? "Claude in a new worktree" : "Codex in a new worktree")))))
+
       .when(Boolean(this.notice), el => el.child(div().px(12).py(6).flex_none().text_size(11.5).text_color(t.ansi1).child(this.notice)))
       .child(v_flex().id("chat-sessions-list").flex_1().min_h(0).overflow_y_scrollbar().py(4).children(rows));
   }

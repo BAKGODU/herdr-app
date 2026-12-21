@@ -325,7 +325,7 @@ export default class Worktree extends View {
     }
     // Leave spaces unnamed so they follow the checkout folder and nest under the repo.
     run("space.new", { folder: path, machine: this.on ?? "", tab: p.tab, argv });
-    // HERDR 한국어 판: 대화 목록의 "새 worktree 에서" 로 열었으면(props.chat) 새 스페이스에 그 에이전트의 대화 탭을 엽니다.
+    // HERDR 한국어 판: props.chat 을 주고 열었으면 새 스페이스에 그 에이전트의 대화 탭을 엽니다.
     if (p.chat) run("tab.new", { mod: "chat", name: p.chat === "codex" ? "Codex" : "Claude", folder: path, props: { agent: p.chat, folder: path } });
     return "";
   }

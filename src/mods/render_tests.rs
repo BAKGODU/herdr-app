@@ -265,8 +265,12 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>, phone_mod:
             let first = a.get(0).map(from_host).unwrap_or(Value::Null);
             let reply = match name {
                 // HERDR 한국어 판: 대화 탭은 이 컴퓨터의 실측 기록(~/.config/herdr-core/measured.json)을 읽고, 없으면 빈 목록으로 둡니다.
+                // 개인 정보 설정 페이지는 대화 보관 기간을 ~/.claude/settings.json 에서 읽고, 없으면 기본값으로 둡니다.
                 "readTextFile"
-                    if first == "/fixture/app/settings.json" || first == "/fixture/.ssh/config" || first == "/fixture/.config/herdr-core/measured.json" =>
+                    if first == "/fixture/app/settings.json"
+                        || first == "/fixture/.ssh/config"
+                        || first == "/fixture/.config/herdr-core/measured.json"
+                        || first == "/fixture/.claude/settings.json" =>
                 {
                     Some(Value::Null)
                 }
@@ -1775,8 +1779,8 @@ fn settings_sections_and_updates(cx: &mut TestAppContext) {
         Some("this.selectSection(\"phone\", cx); this.showPhoneCode(\"192.168.0.5\", cx);")).unwrap();
     assert!(tree.contains("st-phone-forget-0") && tree.contains("st-phone-code") && tree.contains("http://192.168.0.5:6790/"), "{tree}");
     assert!(!tree.contains("#p=x"), "the one-time part of the link stays out of the page: {tree}");
-    // HERDR 한국어 판: https · 알림 스위치, 인증서 지문, 알림을 켠 기기 표시입니다.
-    assert!(tree.contains("st-phone-https") && tree.contains("SHA-256: AB:CD") && tree.contains("Notifications on"), "{tree}");
+    // HERDR 한국어 판: https 는 늘 켜져 있어 스위치가 없고, 인증서 지문과 알림을 켠 기기를 보입니다.
+    assert!(!tree.contains("st-phone-https") && tree.contains("SHA-256: AB:CD") && tree.contains("Notifications on"), "{tree}");
     // 다른 컴퓨터용 링크 복사 단추입니다(링크 글 자체는 화면에 그리지 않음).
     assert!(tree.contains("st-phone-copy") && tree.contains("Copy link"), "{tree}");
     for app in ["source", "current", "ready"] {

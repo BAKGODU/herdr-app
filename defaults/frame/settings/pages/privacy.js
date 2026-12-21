@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { appHome, telemetry } from "herdr";
+import { appHome, home, listDir, readTextFile, telemetry, writeTextFile } from "herdr";
 import { readdir, readFile } from "fs/promises";
 
 import { MONO } from "../ui.js";
@@ -8,7 +8,73 @@ import { MONO } from "../ui.js";
 // HERDR 한국어 판: mod.json 의 permissions 이름과 화면 글입니다.
 const PERMISSIONS = { exec: "Runs programs", network: "Network", files: "Writes any file", clipboard: "Clipboard" };
 
+// HERDR 한국어 판: Claude 대화 보관 기간입니다. Claude Code 는 마지막 활동 뒤 cleanupPeriodDays 일이 지난 대화 기록을 지웁니다(~/.claude/settings.json, 안 넣으면 30).
+// Codex 는 대화를 지우지 않아, 대화 목록의 보관 · 삭제로 정리합니다.
+const KEEP_DAYS = [[30, "30 days"], [90, "90 days"], [365, "1 year"], [3650, "10 years"]];
+
+// 고칠 settings.json 들입니다. 계정 폴더(<앱 폴더>/accounts/claude/<id>)의 것은 대개 ~/.claude 것을 가리키는 링크라 건너뛰고,
+// 윈도우처럼 복사본인 것만 같이 고칩니다. writeTextFile 은 파일을 통째로 바꿔 끼워, 링크에 쓰면 링크가 일반 파일로 바뀌기 때문입니다.
+async function claudeSettingsFiles() {
+  const main = `${home()}/.claude`;
+  const mainLink = ((await listDir(main)) ?? []).find((e) => e.name === "settings.json")?.link ?? false;
+  const files = [{ path: `${main}/settings.json`, main: true, link: mainLink }];
+  const accounts = `${appHome()}/accounts/claude`;
+  for (const a of (await listDir(accounts)) ?? []) {
+    if (!a.dir) continue;
+    const entry = ((await listDir(`${accounts}/${a.name}`)) ?? []).find((e) => e.name === "settings.json");
+    if (entry && !entry.link) files.push({ path: `${accounts}/${a.name}/settings.json`, main: false, link: false });
+  }
+  return files;
+}
+
 export const privacyPage = {
+  loadChatKeep(cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const text = await readTextFile(`${home()}/.claude/settings.json`);
+        const days = text ? JSON.parse(text).cleanupPeriodDays : undefined;
+        this.chatKeep = { days: Number.isInteger(days) && days > 0 ? days : 30, error: null };
+      } catch (e) {
+        this.chatKeep = { days: null, error: String(e?.message ?? e) };
+      }
+      cx.notify();
+    });
+  },
+
+  setChatKeep(days, cx) {
+    cx.spawn(async (cx) => {
+      let error = null;
+      for (const f of await claudeSettingsFiles()) {
+        if (f.link) { error = "~/.claude/settings.json is a link, so Herdr leaves it alone. Set cleanupPeriodDays in the file it points to."; break; }
+        try {
+          const old = await readTextFile(f.path);
+          if (old === null && !f.main) continue;
+          const value = old ? JSON.parse(old) : {};
+          value.cleanupPeriodDays = days;
+          await writeTextFile(f.path, `${JSON.stringify(value, null, 2)}\n`, old);
+        } catch (e) {
+          error = `${f.path}: ${e?.message ?? e}`;
+          break;
+        }
+      }
+      this.chatKeep = { days: error ? this.chatKeep?.days ?? null : days, error };
+      cx.notify();
+    });
+  },
+
+  chatKeepGroup(t) {
+    const keep = this.chatKeep;
+    const current = keep?.days ?? null;
+    const options = KEEP_DAYS.some(([d]) => d === current) || current === null ? KEEP_DAYS : [...KEEP_DAYS, [current, `${current} days`]];
+    return this.group(t, "Chat history", [
+      this.row(t, "Keep Claude chats for",
+        "Claude Code deletes chats that haven't been used for this long (cleanupPeriodDays in ~/.claude/settings.json). Codex keeps chats until you archive or delete them in the chat list.",
+        this.segmented(t, "st-chat-keep", options, current, (value, cx) => this.setChatKeep(value, cx))),
+      keep?.error ? this.row(t, "Could not change it", keep.error, null) : null,
+    ].filter(Boolean));
+  },
+
+
   // HERDR 한국어 판: 기본 mod 가 아닌 mod(직접 넣은 것)와 mod.json 의 permissions 를 읽습니다.
   // 기본 mod 는 installed.json 에 적힌 것입니다. permissions 가 없는 mod 는 제한 없이 돕니다.
   loadUserMods(cx) {
@@ -99,7 +165,7 @@ export const privacyPage = {
           }),
       ),
     ];
-    const page = (usage) => v_flex().w_full().gap(26).child(usage).child(this.userModsGroup(t));
+    const page = (usage) => v_flex().w_full().gap(26).child(usage).child(this.chatKeepGroup(t)).child(this.userModsGroup(t));
     if (!this.showData) return page(this.group(t, "Usage data", rows));
     if (!s?.enabled) return page(this.group(t, "Usage data", rows, "Nothing is collected or sent while it's off."));
     rows.push(...s.queued.map((r, i) => this.report(t, `st-tq-${i}`, `Waiting to send: ${r.day}`, "Sent as is, soon.", r)));

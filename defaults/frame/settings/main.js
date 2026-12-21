@@ -84,7 +84,7 @@ export default class Settings extends View {
       this.rootScroll = ScrollHandle.new();
       if (section === "machines") this.enterHerd(cx);
       // HERDR 한국어 판: 개인정보 화면은 직접 넣은 mod 와 그 권한을 함께 보입니다.
-      if (section === "privacy") this.loadUserMods(cx);
+      if (section === "privacy") { this.loadUserMods(cx); this.loadChatKeep(cx); }
       if (section === "phone") this.openPhone(cx);
     }
     this.focus(cx);
