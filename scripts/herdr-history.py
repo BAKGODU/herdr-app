@@ -24,7 +24,7 @@ def main():
     out = [
         "# 한국어 판 커밋 기록",
         "",
-        f"원본 `herdrdev/herdr-app` 의 `master` 와 갈라진 `{base_short}`({base_date}) 뒤의 커밋입니다(합치기 커밋 제외).<br>",
+        f"원본 `herdrdev/herdr-app` 의 `master` 와 갈라진 `{base_short}`({base_date}) 뒤의 커밋입니다.(합치기 커밋 제외)<br>",
         "`python3 -I scripts/herdr-history.py > docs/herdr/history.md` 로 다시 만듭니다.",
     ]
     for date in sorted(days, reverse=True):

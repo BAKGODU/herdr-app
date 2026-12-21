@@ -1,7 +1,7 @@
 # Power Tools 편집기가 같이 쓰는 렌더러
 
 편집기 패치(`scripts/powertools/file-editor.patch`)의 `documents.js` 가 쓰는 공개 라이브러리입니다.<br>
-설치한 편집기 모드 폴더의 `vendor/` 에 이 폴더를 그대로 복사합니다(`docs/lsp-ko.md` 「설치한 mod 에 적용」).
+설치한 편집기 모드 폴더의 `vendor/` 에 이 폴더를 그대로 복사합니다.(`docs/lsp-ko.md` 「설치한 mod 에 적용」)
 
 <br>
 

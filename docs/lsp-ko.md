@@ -59,7 +59,7 @@
   - PHP 서버는 brew 에 없어 `npm install -g intelephense` 로 설치합니다.
 - **rust-analyzer 는 brew 판을 씁니다.**
   - rustup 구성 요소의 실행 폴더(`/opt/homebrew/opt/rustup/bin`)가 로그인 셸 PATH 에 없으면 Finder 로 띄운 Herdr 가 찾지 못합니다.
-  - Herdr 는 기동할 때 로그인 셸의 PATH 를 읽어 서버를 찾습니다(`src/core_bin.rs` 의 `fill_path`).
+  - Herdr 는 기동할 때 로그인 셸의 PATH 를 읽어 서버를 찾습니다.(`src/core_bin.rs` 의 `fill_path`)
 - **YAML 스키마**
   - `.gitlab-ci.yml` 은 gitlab.com 의 GitLab CI 스키마로 키를 검사합니다.
   - compose 같은 파일은 schemastore.org 목록에서 파일 이름에 맞는 스키마를 받아 검사합니다.
@@ -132,7 +132,7 @@
   - 서버가 묻는 설정 칸이 없으면 빈 객체로 답합니다.
   - CSS 서버는 `null` 을 받으면 검사를 하지 못합니다.
 - **오류를 받는 두 방식**
-  - 대부분의 서버는 오류를 스스로 보냅니다(`textDocument/publishDiagnostics`).
+  - 대부분의 서버는 오류를 스스로 보냅니다.(`textDocument/publishDiagnostics`)
   - TypeScript 7 은 물어야 답하므로(`textDocument/diagnostic`), 글을 보낼 때마다 묻습니다.
 - **글 동기화**
   - 편집기의 글 번호(`document_revision`)가 바뀌면 0.15초 뒤 글 전체를 보냅니다.
@@ -178,9 +178,9 @@
   - 열 경계를 두 번 누르면 그 열을 글 전체 폭(800px 까지)으로 맞추고, 한 번 더 누르면 처음 폭으로 돌립니다.
   - 가로 스크롤 막대는 표 아래 따로 둔 줄에 늘 보여 글을 가리지 않고, 세로 막대는 넓은 표의 끝이 아니라 보이는 칸의 오른쪽에 둡니다.
   - 칸 안 줄바꿈은 실제 줄로 보이고(칸마다 12줄까지), 그 행은 줄 수만큼 높습니다.
-  - 엑셀 표는 원본 서식으로 그립니다(`document-preview.py` 가 `styles.xml` · 테마 색 · 열 폭을 읽음).
+  - 엑셀 표는 원본 서식으로 그립니다.(`document-preview.py` 가 `styles.xml` · 테마 색 · 열 폭을 읽음)
     - 서식이 없는 칸은 흰 바탕 · 검은 글자이고, 칸 배경색 · 글자색 · 굵게 · 가로 · 세로 정렬 · 열 폭을 따릅니다.
-    - 줄바꿈 서식이 있는 칸은 열 폭에서 접고, 행 높이는 그릴 때 잽니다(엑셀처럼 내용에 맞춤).
+    - 줄바꿈 서식이 있는 칸은 열 폭에서 접고, 행 높이는 그릴 때 잽니다.(엑셀처럼 내용에 맞춤)
     - 표 아래 `테마 색` 단추로 앱 테마 색 · 자동 열 폭으로 바꿉니다.
     - xlsx 는 서식까지 읽는 이 모드의 읽기를 먼저 쓰고(`documents.js`), python-calamine · LibreOffice 는 값만 읽어 다음 순서입니다.
   - 맥의 워드(docx · doc · rtf)는 Pages, 파워포인트(pptx · ppt)는 Keynote 에 PDF 내보내기를 시켜 쪽 그림을 그립니다.
@@ -191,7 +191,7 @@
     - 깨진 파일은 앱이 "열 수 없습니다" 알림을 띄우고 멈추므로, 앱에 넘기기 전에 zip 목차 · 본문 xml · 파일 머리를 봅니다.
     - 처음 한 번 macOS 가 "Herdr 가 Pages(Keynote)를 제어하려고 합니다" 를 묻습니다.
   - Pages · Keynote 가 없는 맥은 LibreOffice, 그것도 없으면 Quick Look 으로 그립니다.
-    - Quick Look 은 `qlmanage -p -o` 가 만든 미리보기 HTML 을 맥 WebKit 으로 PDF 로 인쇄합니다(`quicklook-pdf.jxa`).
+    - Quick Look 은 `qlmanage -p -o` 가 만든 미리보기 HTML 을 맥 WebKit 으로 PDF 로 인쇄합니다.(`quicklook-pdf.jxa`)
     - 원본의 쪽 나눔 · 글꼴은 따르지 않고, 슬라이드는 슬라이드 크기 한 장이 한 쪽, 문서는 A4 로 나눕니다.
     - PDF 쪽 그림은 Poppler(`pdftoppm`)나 MuPDF 가 그립니다.
   - 윈도우는 오피스가 있다는 전제로, PowerShell 에서 Word · PowerPoint · Excel 에 PDF 내보내기를 시켜 쪽 그림을 그립니다.
@@ -201,7 +201,7 @@
       - PowerShell 5.1 은 그림을 다 쓰고도 끝날 때 접근 위반으로 끝날 때가 있어, 종료 코드 대신 마지막 줄(쪽 수 · `ok`)로 성공을 봅니다.
   - 오피스 · LibreOffice 가 없는 윈도우의 워드(docx)는 같이 넣은 docx-preview 로 쪽을 그려, 윈도우 기본 Edge 로 PDF 인쇄합니다.
     - Edge 는 창 없이(headless) 미리보기 폴더 안의 따로 둔 프로필로 뜨고, 페이지의 CSP 가 file: 밖의 요청(네트워크)을 막습니다.
-    - 렌더러와 문서는 Edge 가 파일 주소로 직접 읽습니다(`--allow-file-access-from-files`).
+    - 렌더러와 문서는 Edge 가 파일 주소로 직접 읽습니다.(`--allow-file-access-from-files`)
       - 모드 코드의 파일 읽기는 허락된 폴더 밖인 모드 폴더의 `vendor/` 를 못 읽기 때문입니다.
     - 워드가 저장할 때 남긴 쪽 나눔 표시를 따라, 쪽 나눔이 원본과 조금 다를 수 있습니다.
     - 쪽 번호 필드는 워드가 저장해 둔 값으로 그려져, 머리말 · 꼬리말의 그 값을 그린 쪽의 번호로 바꿉니다.
@@ -220,7 +220,7 @@
     - ⌘C(윈도우 Ctrl+C) 와 아래 줄 `복사` 단추로 복사하고, ⌘A 는 전체를, Esc 는 선택을 지웁니다.
     - 여러 칸은 탭 · 줄바꿈으로 이어 엑셀 · Numbers 에 칸으로 붙고, 한 칸만 고르면 글 그대로 복사합니다.
     - 엑셀은 시트 전체 글을 읽어 두어 행 · 열 전체를 고르면 보이는 50행 밖까지, CSV 는 보이는 쪽까지 복사합니다.
-    - 원본 모양 표는 한 쪽(50행)을 보통 세로 줄로 그립니다(가상 목록의 행에는 칸마다 누르기를 달 수 없음).
+    - 원본 모양 표는 한 쪽(50행)을 보통 세로 줄로 그립니다.(가상 목록의 행에는 칸마다 누르기를 달 수 없음)
 - **탐색기 패치(`file-explorer.patch`)**
   - 머리와 빈 패널에 폴더 열기 단추를 둡니다.
 - **설치한 mod 에 적용**
@@ -242,7 +242,7 @@
   ```
   - 맞지 않으면 원본 파일의 같은 자리(`HERDR ko` 주석이 붙은 줄)에 패치의 덩어리를 손으로 옮깁니다.
   - 편집기 패치는 `main.js` · `preview.js` · `document-preview.py` · `documents.js` 를 고치고 `quicklook-pdf.jxa` 를 새로 둡니다.
-  - 같이 넣은 렌더러(docx-preview · JSZip · pdf.js)는 패치가 아니라 `scripts/powertools/file-editor/vendor/` 폴더를 그대로 복사합니다(판 · 라이선스는 그 폴더의 `README.md`).
+  - 같이 넣은 렌더러(docx-preview · JSZip · pdf.js)는 패치가 아니라 `scripts/powertools/file-editor/vendor/` 폴더를 그대로 복사합니다.(판 · 라이선스는 그 폴더의 `README.md`)
   - 옮긴 뒤 파일마다 `diff -u --label a/<파일> --label b/<파일> <원본> <고친 것>` 을 이어 붙여 패치를 다시 만듭니다.
 
 <br>

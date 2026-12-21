@@ -75,11 +75,11 @@ The linked docs under `docs/` are in Korean.
 
 <p><img src="docs/images/phone-chat-en.png" width="280" alt="A chat seen on a phone"> <img src="docs/images/phone-changes-en.png" width="280" alt="Changes seen on a phone"></p>
 
-- Turn it on from the Browser popup under the sidebar and scan the QR code to use your agents from a browser on the same Wi-Fi, hotspot or office network.
+- Turn it on from the Browser popup under the sidebar and scan the QR code (or open the one-time link from Copy link) to use your agents from a browser on the same Wi-Fi, hotspot or office network.
 - Phones show one column, and tablets, foldables and dual-screen devices show the list and the chat side by side.
 - The browser has the same Agents, Chats, Activity and Models tabs as the PC, with full history, model, effort and mode changes, the queue, attachments, approvals and stop.
 - Each finished turn shows its time, tokens and cost, as on the PC.
-- With https and notifications turned on and the certificate installed once, the device gets Input needed and Work finished notifications even with the page closed.
+- The page always opens over https; once the certificate is installed, the device gets Input needed and Work finished notifications even with the page closed.
 - Nothing is installed on the device, messages are encrypted, and Tailscale lets you reach it from outside.
 - More in [docs/phone-ko.md](docs/phone-ko.md) (Korean).
 

@@ -23,7 +23,7 @@
   | Rust | Homebrew rustup(`/opt/homebrew/opt/rustup/bin`) |
   | zig | 0.16.0(`~/.local/zig/zig-aarch64-macos-0.16.0`) |
   | bun | 없음, 시험 때 1.4.4 를 받아 씀 |
-  - bun 은 원본 CI 와 같은 1.4.4 를 `/private/tmp/claude-501/bun-dl` 에 받아 씁니다(지워졌으면 다시 받음).
+  - bun 은 원본 CI 와 같은 1.4.4 를 `/private/tmp/claude-501/bun-dl` 에 받아 씁니다.(지워졌으면 다시 받음)
 
 <br>
 
@@ -49,7 +49,7 @@ python3 -I scripts/i18n/check.py # 번역 점검
 bun scripts/docs.ts check        # 명령 문서(명령을 바꾸면 generate)
 ```
 
-- `files::tests` 의 폴더 감시 시험은 전체를 한꺼번에 돌릴 때 가끔 실패하고, 따로 돌리면 통과합니다(원본 코드).
+- `files::tests` 의 폴더 감시 시험은 전체를 한꺼번에 돌릴 때 가끔 실패하고, 따로 돌리면 통과합니다.(원본 코드)
 - mod 가 herdr 모듈에서 새 이름을 가져오면, 그 mod 를 읽는 bun 시험의 가짜 이름 목록에도 넣어야 합니다.
 
 <br>

@@ -1,6 +1,6 @@
 # 한국어 판 커밋 기록
 
-본가 `herdrdev/herdr-app` 의 `master` 와 갈라진 `3b155aa`(2026-12-12) 뒤의 커밋입니다(합치기 커밋 제외).<br>
+본가 `herdrdev/herdr-app` 의 `master` 와 갈라진 `3b155aa`(2026-12-12) 뒤의 커밋입니다.(합치기 커밋 제외)<br>
 `python3 -I scripts/herdr-history.py > docs/herdr/history.md` 로 다시 만듭니다.
 
 <br>
