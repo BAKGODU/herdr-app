@@ -564,6 +564,9 @@ herdr checkpoint
 {}^{tree}
 select id from threads where is_pinned = 1;
 threadSection/list
+# 대화 탭의 Codex 계정 조회(defaults/mods/chat/sessions.js 의 codexAccount)가 실패를 알리는 오류입니다. 부르는 쪽이 받아 처리하고 화면에 나오지 않습니다
+codex account/read: {}
+codex account/read: no response
 # 대화 탭이 에이전트에게 붙이는 맡긴 결과 예시(defaults/mods/chat/roster.js)입니다. 화면에 나오지 않습니다
 - 회사는 claude · codex · gemini 로 적습니다. 예: `2026-12-18 | codex/gpt-6.2-sol/medium | 추론 · 판단 | diff 검토 | 받아들임 | 찾은 문제가 맞음`
 # 브라우저로 보기 화면(src/phone/page.html)의 키 이름 · 앱 이름(번역하지 않음)

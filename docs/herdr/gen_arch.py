@@ -37,7 +37,7 @@ CX, CW = BX + BW + 150, 330
 # ── 앱 ──
 grp('gA', 'Herdr 앱 (Rust · GPUI)', AX, TOP, AW, GH, '#F2F8FF', APP)
 for n, v in enumerate(['창 · 탭 그룹 · 떼어 낸 창\n끌어 나누기 · 새 OS 윈도우로 떼기',
-                       '대화 탭 (mods · JavaScript)\n대화 목록 · 계정 · 되감기 · 대기열 · 사용량',
+                       '대화 탭 (mods · JavaScript)\n대화 목록 · 계정 · 대화 되돌리기 · 대기열 · 사용량',
                        '왼쪽 메뉴\n스페이스 · 파일 · 대화 · 활동 · 모델',
                        '편집기 · 언어 서버(LSP)\n구문 강조 · 오류 표시 · 정의로 이동',
                        '브라우저로 보기 서버 (src/phone.rs)\nWebSocket · https · WebCrypto 키 · 웹 푸시']):

@@ -28,7 +28,7 @@
 
 - **대화 탭(Claude · Codex · Gemini)**
   - VS Code 확장처럼 탭 하나에 대화 하나를 열고, 대화는 코어 터미널의 중계(`src/chat_host.rs`)에서 돕니다.
-  - 화면은 `defaults/mods/chat/` 이고, 대화 목록 · 계정 · 되감기 · 대기열 · 사용량 통계가 있습니다.
+  - 화면은 `defaults/mods/chat/` 이고, 대화 목록 · 계정 · 대화 되돌리기 · 대기열 · 사용량 통계가 있습니다.
   - 자세한 것은 [chat-ko.md](../chat-ko.md) 에 있습니다.
 
 <br>

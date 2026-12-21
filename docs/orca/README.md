@@ -20,9 +20,9 @@ Orca 의 기능을 하나씩 보고, 한국어 판에 맞는 것을 골라 넣�
 - **계정 여러 개 · 한도 때 다음 계정으로 이어 하기**
   - 한국어 판은 `defaults/mods/chat/accounts.js` 가 계정마다 설정 폴더를 나눕니다.
   - 한도에 걸리면 풀리는 시각에 이어 하거나 다음 계정으로 바꿔 같은 대화를 이어 보냅니다.(`defaults/mods/chat/main.js`)
-- **되감기 · 답에서 갈래 치기 · 대화 복제**
+- **대화 되돌리기 · 여기까지 대화 복제 · 대화 복제**
   - Claude 는 Orca 와 같은 숨은 옵션 `--resume-session-at <기록 줄 uuid>` 로 그 답까지만 이어 갑니다.(`defaults/mods/chat/claude.js`)
-  - 파일 되감기는 질문마다 작업 폴더를 `refs/herdr/checkpoints` 에 찍어 둡니다.(`defaults/mods/chat/checkpoints.js`)
+  - 파일 되돌리기는 질문마다 작업 폴더를 `refs/herdr/checkpoints` 에 찍어 둡니다.(`defaults/mods/chat/checkpoints.js`)
 - **보내기 대기열 · @ 파일 · / 명령 · 계획 판 · 하위 에이전트 기록**
   - 일하는 중 Enter 는 대기열에 넣고, ⌘Enter 는 바로 보내 하던 일 도중에 읽게 합니다.(`defaults/mods/chat/main.js`)
 - **쓰던 글 저장**
