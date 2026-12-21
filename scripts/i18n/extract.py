@@ -214,7 +214,7 @@ def extract(root, win98=False, raw=None):
 
 def extract_mods(mods_dir, shipped, raw=None):
     """따로 설치한 모드(Power Tools 등)의 화면 글자 후보 {글자: [위치]}입니다.
-    mods_dir 아래에서 기본 모드(shipped)에 없는 이름의 폴더만 봅니다. 시험 파일(*.test.mjs)은 .js 가 아니라 빠집니다."""
+    mods_dir 아래에서 기본 모드(shipped)에 없는 이름의 폴더만 봅니다. .js 와 .mjs 를 보고, 시험 파일(*.test.mjs)은 뺍니다."""
     out = {}
     for name in sorted(os.listdir(mods_dir)) if os.path.isdir(mods_dir) else []:
         top = os.path.join(mods_dir, name)
@@ -222,7 +222,7 @@ def extract_mods(mods_dir, shipped, raw=None):
         for dp, dn, fn in os.walk(top):
             dn[:] = [d for d in dn if d != "node_modules"]
             for f in sorted(fn):
-                if not f.endswith(".js"): continue
+                if not f.endswith((".js", ".mjs")) or f.endswith(".test.mjs"): continue
                 path = os.path.join(dp, f); src = open(path, encoding="utf-8").read()
                 for s, pos, kind in scan(src):
                     line = src[src.rfind("\n", 0, pos) + 1: src.find("\n", pos)]

@@ -585,3 +585,51 @@ settings config
 # Power Tools 편집기 표가 쓰는 글꼴 이름(scripts/powertools/file-editor.patch 의 GRID_FONTS). 화면 글자가 아닙니다
 Apple SD Gothic Neo
 Malgun Gothic
+# Power Tools 편집기가 Quick Look 미리보기에서 슬라이드 크기를 찾는 grep 틀(documents.js 의 quicklook). 화면 글자가 아닙니다
+div.slide, div.loading-slide { width: [0-9]*; height: [0-9]*;
+# Power Tools 편집기가 윈도우에서 오피스 · Windows.Data.Pdf 를 부르는 PowerShell 조각(documents.js 의 WIN_OFFICE · WIN_PDF). 화면 글자가 아닙니다
+'ok'
+} else {
+# Power Tools 편집기가 md 그림 참조를 찾는 정규식과 CDATA 머리(file-editor/markdown-images.mjs). 화면 글자가 아닙니다
+re:\^\[\(\[A-Za-z0-9_.*
+<![CDATA[
+# Power Tools 편집기 확대 툴팁의 SVG 크기 표기(file-editor/media-zoom.mjs 의 labels). viewBox · px 와 같은 기술 표기라 영어로 둡니다
+SVG ({} {})
+# Power Tools 편집기가 맥에서 Pages · Keynote 에 PDF 내보내기를 시키는 AppleScript 줄(documents.js 의 IWORK_PDF)과 프로세스 이름 · 잡아서 넘기는 내부 오류. 화면 글자가 아닙니다
+on run argv
+set src to item 1 of argv
+set out to POSIX file (item 2 of argv)
+set stem to item 3 of argv
+set wasRunning to application id "APP" is running
+if wasRunning then
+tell application id "APP" to set oldIds to id of every document
+else
+set oldIds to {}
+do shell script "/usr/bin/open -g -j -b APP " & quoted form of src
+repeat 80 times
+if application id "APP" is running then exit repeat
+delay 0.25
+end repeat
+end if
+tell application id "APP"
+set d to missing value
+try
+with timeout of 60 seconds
+if wasRunning then open (POSIX file src)
+repeat 240 times
+repeat with x in (every document)
+if oldIds does not contain (id of x) and (name of x) starts with stem then set d to contents of x
+if d is not missing value then exit repeat
+if d is missing value then error "document did not open"
+export d to out as PDF
+close d saving no
+end timeout
+on error e
+if d is not missing value then
+end try
+if not wasRunning then quit saving no
+error e
+end tell
+end run
+Not a readable document
+Keynote

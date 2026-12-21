@@ -1,23 +1,36 @@
 --- a/main.js
 +++ b/main.js
-@@ -95,6 +95,35 @@
+@@ -95,6 +95,48 @@
  const CSV_WIDTH = 150, CSV_MIN_WIDTH = 64, CSV_MAX_WIDTH = 800, CSV_GUTTER = 52;
  const CSV_ROW = 27, CSV_EDIT_ROW = 76;
  const csvWidth = width => Math.max(CSV_MIN_WIDTH, Math.min(CSV_MAX_WIDTH, width));
 +// HERDR ko: 처음 열 폭은 그 쪽 칸 글의 폭에 맞추되 CSV_AUTO_MAX 까지입니다. 열 경계를 두 번 누르면 글 전체 폭(CSV_MAX_WIDTH 까지)으로 맞춥니다.
-+// 글 폭은 대략으로 셉니다(한글 · 한자 · 가나 같은 넓은 글자 13px, 그 밖 7.5px, 좌우 여백 CSV_PAD).
++// 글 폭은 13px 글자 기준 대략으로 셉니다(한글 · 한자 · 가나 12.5px, 띄어쓰기 · 좁은 글자 3.6px, 대문자 · 숫자 7.8px, 그 밖 6.6px, 좌우 여백 CSV_PAD).
 +const CSV_AUTO_MAX = 320, CSV_PAD = 20;
 +const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/;
-+const textWidth = text => { let w = 0; for (const ch of text) w += WIDE.test(ch) ? 13 : 7.5; return Math.ceil(w); };
++const SLIM_CHAR = /[\s.,:;'|!iIljft()\[\]·]/, BROAD_CHAR = /[A-Z0-9@#%&mwMW]/;
++const textWidth = text => { let w = 0; for (const ch of text) w += WIDE.test(ch) ? 12.5 : SLIM_CHAR.test(ch) ? 3.6 : BROAD_CHAR.test(ch) ? 7.8 : 6.6; return Math.ceil(w); };
 +const csvFit = fit => fit ? csvWidth(fit + CSV_PAD) : CSV_MIN_WIDTH;
 +// HERDR ko: 표 확대 단계와, 확대 · 축소 키(+ · - · 0)가 표를 키우는 문서(엑셀 표 · 미리보기로 연 CSV)입니다.
 +const CSV_ZOOMS = [0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2], CSV_TEXT = 13;
 +const csvGrid = d => Boolean(d?.csv) && (d.kind === "sheet" || (d.kind === "csv" && d.preview));
++const copyKey = () => app()?.platform === "macos" ? "⌘C" : "Ctrl+C";
 +// HERDR ko: 칸 안 줄바꿈은 실제 줄로 그립니다(칸마다 CSV_LINES 줄까지, 넘으면 끝에 …). 줄 하나는 CSV_LINE 픽셀입니다.
 +const CSV_LINES = 12, CSV_LINE = 18;
 +// HERDR ko: 앱 글꼴(Geist 가변 글꼴)은 굵기를 바꿔도 두께가 같아, 표 글자는 굵은 판이 있는 시스템 글꼴로 그립니다.
 +// 굵은 조각과 보통 조각이 같은 글꼴이라 높이가 맞습니다. 한글은 원래 이 글꼴로 대신 그려집니다.
 +const GRID_FONTS = { macos: "Apple SD Gothic Neo", windows: "Malgun Gothic" };
++// HERDR ko: 원본 모양(엑셀 서식)일 때의 칸 경계선 · 행 번호와 열 번호 줄 색입니다(엑셀 기본 화면과 비슷하게).
++const SHEET_LINE = "#D4D4D4", SHEET_HEAD = "#F3F3F3", SHEET_HEAD_TEXT = "#666666";
++// HERDR ko: 고른 칸은 원래 배경에 강조색을 섞어 칠합니다(엑셀처럼 서식 색이 비침). #RRGGBB 가 아니면 강조색을 그대로 씁니다.
++const mixHex = (base, over, a) => {
++  const parts = h => [1, 3, 5].map(i => parseInt(String(h).slice(i, i + 2), 16));
++  const [x, y] = [parts(base), parts(over)];
++  if ([...x, ...y].some(Number.isNaN)) return over;
++  return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * a).toString(16).padStart(2, "0")).join("");
++};
++// 여러 칸은 탭 · 줄바꿈으로 잇습니다(엑셀 · Numbers 에 붙이면 칸으로 들어감). 탭 · 줄바꿈 · 큰따옴표가 든 칸은 큰따옴표로 감쌉니다.
++const tsvCell = v => /[\t\n\r\x22]/.test(v) ? '\x22' + v.replace(/\x22/g, '\x22\x22') + '\x22' : v;
 +// HERDR ko: 칸 글을 줄마다 [글, 굵게] 조각으로 나눕니다(엑셀의 칸 전체 굵게 · 일부만 굵은 글).
 +const cellLines = cell => {
 +  const lines = [[]];
@@ -36,7 +49,7 @@
  const zoomable = d => d?.media && !d.mediaError && (d.kind === "image" || d.media.pages || (d.kind === "svg" && d.preview));
  const mediaViewport = d => d.side.mediaSize ?? { width: 360, height: 360 };
  const mediaLayout = d => d.media.cache
-@@ -115,7 +144,13 @@
+@@ -115,7 +157,13 @@
  }
  // At most this many of the find bar's matches are lit in the preview: each is a call in render().
  const LIT_MOST = 300;
@@ -51,16 +64,16 @@
  // The step a task begun in render() waits before it does anything: out of the draw, and
  // still this pane's. Not `await null`: that continuation waits in the one job queue every mod
  // shares, and runs in whichever view's drain comes first, under that mod's scope. What it then
-@@ -286,7 +321,7 @@
+@@ -286,7 +334,7 @@
            const cell = this.csvReplacement(d);
            const draft = cell ? d.text.slice(0, cell.range.start) + cell.insert + d.text.slice(cell.range.end) : d.text;
            return { path: d.path, on: d.on, preview: d.preview, wrap: d.wrap, pinned: d.pinned, temporary: d.temporary, ...side,
 -            ...(d.csvWidths ? { csvWidths: d.csvWidths } : {}),
-+            ...(d.csvWidths ? { csvWidths: d.csvWidths } : {}), ...(d.csvZoom ? { csvZoom: d.csvZoom } : {}),
++            ...(d.csvWidths ? { csvWidths: d.csvWidths } : {}), ...(d.csvZoom ? { csvZoom: d.csvZoom } : {}), ...(d.csvThemeLook ? { csvThemeLook: true } : {}),
              ...(d.dirty || Boolean(cell) ? { draft, base: d.base } : {}) };
          }),
        }));
-@@ -373,10 +408,12 @@
+@@ -373,10 +421,13 @@
        base: o.base ?? null, // the file's text as last read or saved: what a save must still find there. null: no file
        text: draft ?? "", prev: draft ?? "", // preserve a restored draft even before the file is read
        dirty: draft !== null && draft !== (o.base ?? null), readonly: null, // or why, as the pane says it
@@ -71,11 +84,12 @@
        csvWidths: o.csvWidths && typeof o.csvWidths === "object" ? o.csvWidths : null,
 -      wrap: o.wrap !== false, // long lines wrapped (the default), or scrolled sideways
 +      csvZoom: CSV_ZOOMS.includes(o.csvZoom) ? o.csvZoom : undefined,
++      csvThemeLook: o.csvThemeLook === true,
 +      wrap: typeof o.wrap === "boolean" ? o.wrap : wraps(o.path), // HERDR ko: 글 파일만 줄바꿈이 기본입니다
        pinned: Boolean(o.pinned),
        temporary: o.temporary === true && !o.pinned && draft === null,
        place: null, picked: "", // the preview's last selection: its range in the text, and what it says
-@@ -429,8 +466,9 @@
+@@ -429,8 +480,9 @@
          if (draft !== null && text !== d.base) { if (text === null) { d.base = null; d.notice = "gone"; } else { d.notice = "changed"; d.disk = text; } }
          const t = theme(), ext = d.name.includes(".") ? d.name.split(".").pop().toLowerCase() : "txt";
          const indent = indentOf(d);
@@ -87,7 +101,7 @@
            font_family: settings().font_family, font_size: textSize(), tab_size: indent.size, hard_tabs: indent.hard,
            // Markdown's own as code's: headings and list marks as keywords, code as strings,
            // quotes as comments, links as functions; bold and italic as types and constants.
-@@ -438,13 +476,26 @@
+@@ -438,13 +490,26 @@
              keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6,
              heading: t.ansi5, list: t.ansi5, code: t.ansi2, quote: t.dim, link: t.ansi4, strong: t.ansi3, emphasis: t.ansi6,
            },
@@ -115,15 +129,33 @@
          if (this.shown(d)) this.found(d.side);
          if (show && this.want?.id === id && this.want.grab && this.shown(d) && d.side === this.cur) this.focus();
          reveal(d);
-@@ -687,6 +738,7 @@
+@@ -676,6 +741,15 @@
+     if (d.kind === "html" || d.kind === "svg") d.sourceLinks = edit.sourceUrls(text);
+   }
+ 
++  // HERDR ko: 문서를 기본 앱에서 엽니다(미리보기를 못 그렸거나 글자만 보일 때의 단추).
++  openOriginal(d, cx) {
++    const { path, on } = d;
++    cx.spawn(async () => {
++      try { await previews.openExternal(path, on); }
++      catch { notify({ title: "Could not open this file externally", level: "info" }); }
++    });
++  }
++
+   selectSheet(d, index) {
+     d.sheet = index;
+     d.csv = null;
+@@ -687,7 +761,8 @@
    loadCsv(d) {
      if (d.readonly || (d.csv && d.csv.text === d.text && d.csv.page === d.csvPage && d.csv.columnPage === d.csvColumnPage)) return;
      d.csvScroll ??= VirtualListScrollHandle.new();
+-    const read = () => d.kind === "sheet" ? previews.sheetPage(d.media.sheets[d.sheet], d.csvPage, d.csvColumnPage)
 +    d.csvXScroll ??= ScrollHandle.new(); // HERDR ko: 표 본문과 아래 가로 막대 줄이 함께 쓰는 가로 스크롤 위치
-     const read = () => d.kind === "sheet" ? previews.sheetPage(d.media.sheets[d.sheet], d.csvPage, d.csvColumnPage)
++    const read = () => d.kind === "sheet" ? previews.sheetPage(d.media.sheets[d.sheet], d.csvPage, d.csvColumnPage, d.media.xfs)
        : previews.csv(d.text, d.csvPage, d.csvColumnPage);
      let result = read();
-@@ -700,8 +752,13 @@
+     const lastRowPage = Math.max(0, Math.ceil(result.rowCount / previews.CSV_ROWS) - 1);
+@@ -700,8 +775,13 @@
      for (const row of result.rows) for (const cell of row.cells) {
        cell.link = d.kind === "csv" && Boolean(edit.firstUrl(cell.display));
        cell.label = cell.display.replace(/\r\n|\r|\n/g, " ↵ ");
@@ -138,7 +170,7 @@
    }
  
    startCsv(d, rowIndex, column, cx) {
-@@ -1343,7 +1400,10 @@
+@@ -1343,7 +1423,10 @@
        return;
      }
      if (name === "refresh-preview" && d) return this.refreshPreview(d, cx, true);
@@ -150,55 +182,108 @@
      if (name === "page-next" || name === "page-prev") return this.previewPage(d, name === "page-next" ? 1 : -1, cx);
      if (name === "find-next") return this.step(1);
      if (name === "find-prev") return this.step(-1);
-@@ -1834,52 +1894,68 @@
+@@ -1834,52 +1917,144 @@
      const firstCol = result.columnPage * previews.CSV_COLS;
      const cols = Math.min(result.columns - firstCol, previews.CSV_COLS);
      const id = `fe-csv-${d.n}-${d.sheet ?? "csv"}-${result.page}-${result.columnPage}`, first = result.page * previews.CSV_ROWS;
 -    const widths = Array.from({ length: cols }, (_, i) => {
 +    // HERDR ko: 표 확대(d.csvZoom)는 칸 폭 · 줄 높이 · 글자 크기를 같이 곱합니다. 저장하는 열 폭(csvWidths)은 100% 기준입니다.
 +    const z = d.csvZoom ?? 1, rowH = Math.round(CSV_ROW * z), editH = Math.round(CSV_EDIT_ROW * z), gut = Math.round(CSV_GUTTER * z);
++    // HERDR ko: 엑셀 표는 원본 서식(흰 바탕 · 칸 배경 · 글자색 · 정렬 · 줄바꿈 · 열 폭)으로 그리고, 아래 줄 단추로 테마 색으로 바꿉니다.
++    const original = sheet && Boolean(result.styled) && !d.csvThemeLook;
 +    const bases = Array.from({ length: cols }, (_, i) => {
        const width = d.csvWidths?.[firstCol + i];
 -      return Number.isFinite(width) ? csvWidth(width) : CSV_WIDTH;
-+      return Number.isFinite(width) ? csvWidth(width) : Math.min(CSV_AUTO_MAX, csvFit(result.fit?.[i]));
++      if (Number.isFinite(width)) return csvWidth(width);
++      return original && result.colWidths?.[i] ? csvWidth(result.colWidths[i]) : Math.min(CSV_AUTO_MAX, csvFit(result.fit?.[i]));
      });
 +    const widths = bases.map(width => Math.round(width * z));
      const editing = d.csvEdit;
 -    const sizes = editing ? result.rows.map((_, i) => i === editing.rowIndex ? CSV_EDIT_ROW : CSV_ROW) : null;
+-    const cell = width => div().w(width).h_full().flex_none().flex().items_center().px(8).border_r(1).border_color(t.border);
++    // HERDR ko: 고른 칸(d.csvSel)은 시트 전체 기준 행 · 열입니다. 행 번호 · 열 번호 · # 을 누르면 행 · 열 · 전체를 고릅니다.
++    const sel = !editing && d.csvSel?.key === (d.sheet ?? null) ? d.csvSel : null;
++    const [selR0, selR1] = sel ? [Math.min(sel.r0, sel.r1), Math.max(sel.r0, sel.r1)] : [-1, -2];
++    const [selC0, selC1] = sel ? [Math.min(sel.c0, sel.c1), Math.max(sel.c0, sel.c1)] : [-1, -2];
++    const span = this.csvSpan(d);
++    const rowOn = r => r >= selR0 && r <= selR1, colOn = c => c >= selC0 && c <= selC1;
++    const headOn = original ? mixHex(SHEET_HEAD, t.accent, 0.3) : t.selection;
++    // 가상 목록의 행 안에서는 처리기를 달 수 없어(그리기마다 다시 만들어짐), 칸마다 다는 것은 보통 줄로 그리는 원본 모양과 머리줄뿐입니다.
++    // 테마 색 · CSV 모양은 본문(hitCell)이 누른 위치로 칸을 찾습니다.
++    const pickAt = (r0, c0, r1, c1, drag, always = false) => el => !original && !always ? el
++      : el.on_mouse_down("left", (e, cx) => this.csvPick(d, r0, c0, r1, c1, drag, e, cx))
++        .when(drag, x => x.on_mouse_move((e, cx) => this.csvDragTo(d, r0, c0, e, cx)));
 +    // HERDR ko: 여러 줄인 칸이 있는 행은 줄 수만큼 높습니다.
 +    const lineH = Math.round(CSV_LINE * z);
-+    const heightOf = (record, i) => editing?.rowIndex === i ? editH : rowH + ((record.lines ?? 1) - 1) * lineH;
-+    const sizes = editing || result.rows.some(record => (record.lines ?? 1) > 1) ? result.rows.map(heightOf) : null;
-     const cell = width => div().w(width).h_full().flex_none().flex().items_center().px(8).border_r(1).border_color(t.border);
++    // 원본 모양에서 줄바꿈 서식이 있는 칸은 열 폭에 맞춰 접힌 줄 수를 어림합니다(엑셀도 높이를 적지 않고 맞춰 늘림, 글 폭은 조금 넉넉히 셈).
++    const shownLines = (value, i) => {
++      if (!original || !value?.style?.wrap) return value?.lines?.length ?? 1;
++      const room = Math.max(24, bases[i] - CSV_PAD);
++      return Math.min(40, (value.lines ?? [[]]).reduce((n, line) => n + Math.max(1, Math.ceil(linesWidth([line]) * 1.02 / room)), 0));
++    };
++    const rowLines = result.rows.map(record => Math.max(1, ...record.cells.slice(0, cols).map(shownLines)));
++    const heightOf = (record, i) => editing?.rowIndex === i ? editH : rowH + (rowLines[i] - 1) * lineH;
++    const sizes = editing || rowLines.some(n => n > 1) ? result.rows.map(heightOf) : null;
++    const line = original ? SHEET_LINE : t.border;
++    // 원본 모양의 칸은 서식의 배경(없으면 흰색) · 가로 정렬 · 세로 정렬(없으면 엑셀처럼 아래)을 씁니다.
++    const cell = (width, style = null) => {
++      const v = original ? style?.valign ?? "bottom" : "center";
++      return div().w(width).when(!original, el => el.h_full()).flex_none().flex().px(8).border_r(1).border_color(line)
++        .when(v === "center", el => el.items_center()).when(v === "top", el => el.items_start().pt(Math.round(4 * z)))
++        .when(v === "bottom", el => el.items_end().pb(Math.round(4 * z)))
++        .when(original, el => el.bg(style?.bg ?? "#FFFFFF"))
++        .when(original && style?.align === "center", el => el.justify_center())
++        .when(original && style?.align === "right", el => el.justify_end());
++    };
      const label = (value, color) => div().min_w(0).truncate().text_color(color).child(value);
 -    const gutter = value => cell(CSV_GUTTER).child(label(value, t.dim));
 -    const row = (record, index) => h_flex().h(editing?.rowIndex === index ? CSV_EDIT_ROW : CSV_ROW)
+-      .items_center().border_b(1).border_color(t.border).bg(index % 2 ? t.surface : t.background)
+-      .child(gutter(String(first + index + 1)))
 +    // HERDR ko: 칸 글을 줄마다 그리고 굵은 조각은 굵은 글꼴로 그립니다. 조각이 하나인 줄은 넘치면 … 로 줄입니다.
 +    const gridFont = GRID_FONTS[app()?.platform];
 +    const strong = el => el.font_weight(700);
++    // 줄바꿈 서식이 있는 칸은 줄을 열 폭에서 접어 그립니다(줄 안 일부만 굵은 글은 줄 전체가 굵을 때만 굵게).
++    const wrapped = (value, color, align) => v_flex().w_full().min_w(0).text_color(color)
++      .when(align === "center", el => el.text_center()).when(align === "right", el => el.text_right())
++      .children((value?.lines ?? [[]]).map(line => div().w_full().min_w(0).min_h(lineH).line_height(`${lineH}px`).whitespace_normal()
++        .when(line.length > 0 && line.every(([, bold]) => bold), strong).child(line.map(([text]) => text).join(""))));
 +    const lines = (value, color) => v_flex().min_w(0).text_color(color).children((value?.lines ?? [[]]).map(line =>
 +      line.length === 1 ? div().h(lineH).line_height(`${lineH}px`).min_w(0).truncate().when(line[0][1], strong).child(line[0][0])
 +        : h_flex().h(lineH).items_baseline().min_w(0).overflow_hidden().whitespace_nowrap()
 +          .children(line.map(([text, bold]) => div().flex_none().line_height(`${lineH}px`).when(bold, strong).child(text)))));
-+    const gutter = value => cell(gut).child(label(value, t.dim));
-+    const row = (record, index) => h_flex().h(heightOf(record, index))
-       .items_center().border_b(1).border_color(t.border).bg(index % 2 ? t.surface : t.background)
-       .child(gutter(String(first + index + 1)))
++    const gutter = (value, on = false) => cell(gut).when(original, el => el.bg(SHEET_HEAD).items_center().pb(0)).when(on, el => el.bg(headOn))
++      .child(label(value, original ? SHEET_HEAD_TEXT : t.dim));
++    // 원본 모양은 행 높이를 정하지 않고 그릴 때 잽니다(보통 세로 줄). 칸은 가장 높은 칸에 맞춰 늘어나 배경이 끝까지 칠해집니다.
++    const row = (record, index) => (original ? h_flex().flex_none().min_h(rowH).items_stretch() : h_flex().h(heightOf(record, index)).items_center())
++      .border_b(1).border_color(line).bg(original ? "#FFFFFF" : index % 2 ? t.surface : t.background)
++      .child(gutter(String(first + index + 1), rowOn(first + index)).cursor_pointer()
++        .map(pickAt(first + index, span.c0, first + index, span.c1, false)))
        .children(widths.map((width, i) => {
          const value = record.cells[i];
++        const at = [first + index, firstCol + i], on = rowOn(at[0]) && colOn(at[1]);
          if (editing?.rowIndex === index && editing.column === firstCol + i) {
 -          return cell(width).px(3).child(Textarea.new(editing.state).w_full().h(CSV_EDIT_ROW - 8).p(4).rounded(4)
 +          return cell(width).px(3).child(Textarea.new(editing.state).w_full().h(editH - 8).p(4).rounded(4)
              .bg(t.background).border(1).border_color(t.accent).text_size(12));
          }
 -        return cell(width).child(label(value?.label ?? "", value?.link ? t.accent : t.foreground));
-+        return cell(width).child(lines(value, value?.link ? t.accent : t.foreground));
++        if (original) {
++          const style = value?.style, color = style?.color ?? "#000000";
++          return cell(width, style).when(on, el => el.bg(mixHex(style?.bg ?? "#FFFFFF", t.accent, 0.22))).map(pickAt(...at, ...at, true))
++            .child(style?.wrap ? wrapped(value, color, style?.align) : lines(value, color));
++        }
++        return cell(width).when(on, el => el.bg(t.selection)).map(pickAt(...at, ...at, true))
++          .child(lines(value, value?.link ? t.accent : t.foreground));
        }));
 -    const header = h_flex().h(CSV_ROW).flex_none().items_center().border_b(1).border_color(t.border).bg(t.raised)
-+    const header = h_flex().h(rowH).flex_none().items_center().border_b(1).border_color(t.border).bg(t.raised)
-       .child(gutter("#")).children(widths.map((width, i) => {
+-      .child(gutter("#")).children(widths.map((width, i) => {
++    const header = h_flex().h(rowH).flex_none().items_center().border_b(1).border_color(line).bg(original ? SHEET_HEAD : t.raised)
++      .child(gutter("#").cursor_pointer().map(pickAt(span.r0, span.c0, span.r1, span.c1, false, true))).children(widths.map((width, i) => {
          const col = firstCol + i;
-         return cell(width).relative().child(label(String(col + 1), t.dim))
+-        return cell(width).relative().child(label(String(col + 1), t.dim))
++        return cell(width).when(original, el => el.bg(SHEET_HEAD).items_center().pb(0)).when(sel && colOn(col) && selR0 <= span.r0 && selR1 >= span.r1, el => el.bg(headOn))
++          .cursor_pointer().map(pickAt(span.r0, col, span.r1, col, false, true)).relative().child(label(String(col + 1), original ? SHEET_HEAD_TEXT : t.dim))
            .child(div().id(`fe-csv-grip-${d.n}-${col}`).absolute().right(0).top(0).bottom(0).w(8).cursor_col_resize()
              .when(this.csvDrag?.doc === d && this.csvDrag.col === col, el => el.bg(t.accent))
 -            .hover(s => s.bg(t.accent)).tooltip("Drag to resize column")
@@ -218,7 +303,35 @@
                cx.notify();
              }));
        }));
++    // HERDR ko: 테마 색 · CSV 모양에서 누른(끈) 자리의 행 · 열입니다. 행 번호 칸이면 col 이 null 입니다.
++    const locate = e => {
++      if (!e.local_position) return null;
++      const zoom = settings().zoom || 1;
++      let x = e.local_position.x / zoom - gut;
++      let y = e.local_position.y / zoom + d.csvScroll.offset().y;
++      let index = 0;
++      while (index < result.rows.length && y >= (sizes?.[index] ?? rowH)) {
++        y -= sizes?.[index] ?? rowH;
++        index++;
++      }
++      if (y < 0 || index >= result.rows.length) return null;
++      if (x < 0) return { row: first + index, col: null };
++      let col = 0;
++      while (col < cols && x >= widths[col]) x -= widths[col++];
++      return col < cols ? { row: first + index, col: firstCol + col } : null;
++    };
++    const pickHere = (e, cx) => {
++      const at = !original && !editing ? locate(e) : null;
++      if (!at) return;
++      if (at.col == null) this.csvPick(d, at.row, span.c0, at.row, span.c1, false, e, cx);
++      else this.csvPick(d, at.row, at.col, at.row, at.col, true, e, cx);
++    };
++    const dragHere = (e, cx) => {
++      const at = this.csvSelecting === d && !original ? locate(e) : null;
++      if (at?.col != null) this.csvDragTo(d, at.row, at.col, e, cx);
++    };
      const hitCell = (e, cx) => {
++      pickHere(e, cx);
        if (sheet || !e.local_position || (!linkModifier(e) && e.click_count !== 2)) return;
        const zoom = settings().zoom || 1;
 -      let x = e.local_position.x / zoom - CSV_GUTTER;
@@ -233,7 +346,7 @@
          index++;
        }
        if (y < 0 || index >= result.rows.length) return;
-@@ -1901,8 +1977,8 @@
+@@ -1901,12 +2076,13 @@
          const drag = this.csvDrag;
          if (drag?.doc !== d) return;
          if (e.pressed_button !== "left") { this.csvDrag = null; this.store(); cx.notify(); return; }
@@ -244,7 +357,12 @@
          (d.csvWidths ??= {})[drag.col] = width;
          cx.notify();
        })
-@@ -1921,22 +1997,40 @@
+       .on_window_mouse_up("left", (_e, cx) => {
++        if (this.csvSelecting === d) this.csvSelecting = null;
+         if (this.csvDrag?.doc !== d) return;
+         this.csvDrag = null;
+         this.store();
+@@ -1921,22 +2097,123 @@
          .child(this.button(t, `fe-next-col-${d.n}`, "›", "Next columns", cx => this.csvColumns(d, 1, cx), { off: firstCol + cols >= result.columns }))))
        .when(result.clipped || result.unclosed, el => el.child(div().px(8).py(4).flex_none().text_size(11).text_color(t.muted)
          .child([result.clipped ? "Long cells shortened in the grid" : "", result.unclosed ? "Fix the unclosed quote in source to edit cells" : ""].filter(Boolean).join(" · "))))
@@ -260,27 +378,110 @@
 +      // HERDR ko: 가로 막대는 표 아래 따로 둔 줄(fe-csv-x)에 늘 보여 글을 가리지 않고, 본문과 같은 스크롤 위치(csvXScroll)를 씁니다.
 +      // 세로 막대는 넓은 표의 오른쪽 끝이 아니라 보이는 칸의 오른쪽(머리줄 아래)에 둡니다.
 +      .child(div().flex_1().min_h(0).min_w(0).relative()
-+        .child(div().id(`fe-csv-scroll-${d.n}`).size_full().overflow_x_scroll().track_scroll(d.csvXScroll)
++        // 가로로만 스크롤하는 칸은 세로 휠을 가로로 바꿔 써, 세로로 굴리면 표가 좌우로도 움직였습니다.
++        // 두 방향 칸으로 두면 세로 휠은 바뀌지 않고(이 칸은 세로로 움직일 것이 없음), 세로 이동은 안쪽 목록이 맡습니다.
++        .child(div().id(`fe-csv-scroll-${d.n}`).size_full().overflow_scroll().track_scroll(d.csvXScroll)
 +          .child(v_flex().w(gut + widths.reduce((sum, width) => sum + width, 0)).h_full().min_h(0).text_size(Math.round(CSV_TEXT * z)).when(Boolean(gridFont), el => el.font_family(gridFont))
 +            .child(header)
-+            .child(v_flex().id(`${id}-body`).relative().flex_1().min_h(0).on_mouse_down("left", hitCell)
-+              .child(v_virtual_list(id, result.rows.length, sizes ?? rowH,
-+                i => String(first + i),
-+                range => result.rows.slice(range.start, range.end).map((record, i) => row(record, i + range.start)))
-+                .track_scroll(d.csvScroll).flex_1().min_h(0)))))
++            .child(v_flex().id(`${id}-body`).relative().flex_1().min_h(0).on_mouse_down("left", hitCell).on_mouse_move(dragHere)
++              // HERDR ko: 원본 모양은 한 쪽(CSV_ROWS 행)을 보통 세로 줄로 그려, 칸마다 누르기 · 끌기를 받습니다.
++              .child((original
++                ? v_flex().id(id).overflow_y_scroll().children(result.rows.map((record, i) => row(record, i)))
++                : v_virtual_list(id, result.rows.length, sizes ?? rowH,
++                  i => String(first + i),
++                  range => result.rows.slice(range.start, range.end).map((record, i) => row(record, i + range.start)))
++                  .track_scroll(d.csvScroll)).flex_1().min_h(0)))))
 +        .child(Scrollbar.vertical(id).viewport_from_layout().absolute().top(rowH).left(0).right(0).bottom(0)))
 +      .child(h_flex().id(`fe-csv-x-${d.n}`).w_full().h(12).flex_none().overflow_x_scrollbar().mode("always").track_scroll(d.csvXScroll)
 +        .child(div().w(gut + widths.reduce((sum, width) => sum + width, 0)).h(1).flex_none()))
        .child(h_flex().h(29).flex_none().items_center().px(8).gap(6).border_t(1).border_color(t.border).text_size(11).text_color(t.muted)
 -        .child(div().flex_1().min_w(0).truncate().child(sheet ? "Read-only · drag a column edge to resize" : editing ? "Editing cell · changes are saved with the file" : "Double-click a cell to edit · drag a column edge to resize"))
++        .when(Boolean(sheet && result.styled), el => el.child(this.button(t, `fe-csv-look-${d.n}`, d.csvThemeLook ? "Original colors" : "Theme colors",
++          d.csvThemeLook ? "Show the sheet with its own colors and column widths" : "Show the sheet in the app's colors", cx => {
++            d.csvThemeLook = !d.csvThemeLook;
++            this.store();
++            cx.notify();
++          })))
 +        .child(this.button(t, `fe-csv-zoom-out-${d.n}`, "−", "Zoom out (-)", cx => this.csvZoom(d, -1, cx), { off: z <= CSV_ZOOMS[0] }))
 +        .child(this.button(t, `fe-csv-zoom-${d.n}`, `${Math.round(z * 100)}%`, "Actual size (0)", cx => this.csvZoom(d, 0, cx)))
 +        .child(this.button(t, `fe-csv-zoom-in-${d.n}`, "+", "Zoom in (+)", cx => this.csvZoom(d, 1, cx), { off: z >= CSV_ZOOMS.at(-1) }))
-+        .child(div().flex_1().min_w(0).truncate().child(sheet ? "Read-only · drag a column edge to resize, double-click it to fit" : editing ? "Editing cell · changes are saved with the file" : "Double-click a cell to edit · drag a column edge to resize, double-click it to fit"))
++        .when(Boolean(sel), el => el.child(this.button(t, `fe-csv-copy-${d.n}`, "Copy", `Copy the selected cells (${copyKey()})`, cx => this.csvCopy(d, cx))))
++        .child(div().flex_1().min_w(0).truncate().child(sel ? this.csvSelLabel(d, sel) : sheet ? "Read-only · click a cell to select, drag a column edge to resize" : editing ? "Editing cell · changes are saved with the file" : "Double-click a cell to edit · drag a column edge to resize, double-click it to fit"))
          .when(Boolean(editing), el => el
            .child(this.button(t, `fe-csv-cancel-${d.n}`, "Cancel", "Discard typing in this cell", cx => this.finishCsv(d, cx, true)))
            .child(this.button(t, `fe-csv-apply-${d.n}`, "Apply cell", "Apply to the unsaved CSV draft", cx => this.finishCsv(d, cx), { on: true }))));
    }
++  // HERDR ko: 행 · 열 전체를 고를 때의 범위입니다. 엑셀은 시트 전체 글이 있어 전체 행 · 열을, CSV 는 지금 쪽만 씁니다.
++  csvSpan(d) {
++    const r = d.csv, first = r.page * previews.CSV_ROWS, firstCol = r.columnPage * previews.CSV_COLS;
++    if (this.sheetRows(d)) return { r0: 0, r1: r.rowCount - 1, c0: 0, c1: r.columns - 1 };
++    return { r0: first, r1: first + r.rows.length - 1, c0: firstCol, c1: firstCol + Math.min(r.columns - firstCol, previews.CSV_COLS) - 1 };
++  }
+ 
++  sheetRows(d) {
++    const rows = d.kind === "sheet" ? d.media?.sheets?.[d.sheet]?.rows : null;
++    return Array.isArray(rows) ? rows : null;
++  }
++
++  // HERDR ko: 칸을 누르면 고르고, Shift 를 누른 채 누르면 범위를 늘리고, 누른 채 끌면 끈 칸까지 고릅니다.
++  csvPick(d, r0, c0, r1, c1, drag, e, cx) {
++    if (d.csvEdit) return;
++    this.enter(d.side);
++    this.handle.focus();
++    const key = d.sheet ?? null, old = d.csvSel?.key === key ? d.csvSel : null;
++    d.csvSel = e?.modifiers?.shift && old ? { ...old, r1, c1 } : { key, r0, c0, r1, c1 };
++    d.csvCopied = false;
++    this.csvSelecting = drag ? d : null;
++    cx.notify();
++  }
++
++  csvDragTo(d, r, c, e, cx) {
++    const s = d.csvSel;
++    if (this.csvSelecting !== d || e.pressed_button !== "left" || !s || (s.r1 === r && s.c1 === c)) return;
++    d.csvSel = { ...s, r1: r, c1: c };
++    d.csvCopied = false;
++    cx.notify();
++  }
++
++  csvSelLabel(d, s) {
++    const n = (Math.abs(s.r1 - s.r0) + 1) * (Math.abs(s.c1 - s.c0) + 1);
++    if (d.csvCopied) return n === 1 ? "Copied 1 cell" : `Copied ${n} cells`;
++    return n === 1 ? "1 cell selected" : `${n} cells selected`;
++  }
++
++  // 엑셀은 시트 전체 글에서, CSV 는 지금 쪽의 칸 원문에서 읽습니다(그리기용으로 줄인 글이 아님).
++  csvCopyText(d) {
++    const s = d.csvSel, r = d.csv;
++    if (!s || !r || s.key !== (d.sheet ?? null)) return "";
++    const rows = this.sheetRows(d), span = this.csvSpan(d);
++    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
++    const r0 = clamp(Math.min(s.r0, s.r1), span.r0, span.r1), r1 = clamp(Math.max(s.r0, s.r1), span.r0, span.r1);
++    const c0 = clamp(Math.min(s.c0, s.c1), span.c0, span.c1), c1 = clamp(Math.max(s.c0, s.c1), span.c0, span.c1);
++    const first = r.page * previews.CSV_ROWS, firstCol = r.columnPage * previews.CSV_COLS;
++    const value = (row, col) => {
++      if (rows) return String(rows[row]?.[col] ?? "");
++      const cell = r.rows[row - first]?.cells[col - firstCol];
++      if (!cell) return "";
++      return d.kind === "csv" && cell.start != null ? previews.csvValue(r.text.slice(cell.start, cell.end)) : String(cell.display ?? "");
++    };
++    // 한 칸만 고르면 글 그대로 복사합니다(큰따옴표 감싸기는 여러 칸을 표에 붙일 때 칸이 갈라지지 않게 하려는 것).
++    if (r0 === r1 && c0 === c1) return value(r0, c0);
++    const out = [];
++    for (let row = r0; row <= r1; row++) {
++      const line = [];
++      for (let col = c0; col <= c1; col++) line.push(tsvCell(value(row, col)));
++      out.push(line.join("\t"));
++    }
++    return out.join(app()?.platform === "windows" ? "\r\n" : "\n");
++  }
++
++  csvCopy(d, cx) {
++    if (!d.csvSel) return;
++    cx.write_to_clipboard(this.csvCopyText(d));
++    d.csvCopied = true;
++    cx.notify();
++  }
++
 +  // HERDR ko: 표 확대를 한 단계 옮기거나(dir ±1) 100% 로 돌립니다(dir 0).
 +  csvZoom(d, dir, cx) {
 +    const z = d.csvZoom ?? 1;
@@ -290,18 +491,32 @@
 +    this.store();
 +    cx?.notify();
 +  }
- 
++
 +
    zoomCommand(d, name) {
      if (!zoomable(d)) return;
      const current = mediaLayout(d);
-@@ -1956,14 +2050,15 @@
+@@ -1956,14 +2233,28 @@
  
    previewKey(e, cx) {
      const d = this.doc(), m = e.modifiers ?? {};
 -    if (!zoomable(d) || this.closing || d.csvEdit || (d.state && (d.side.find.open || d.side.find.focused))
-+    if ((!zoomable(d) && !csvGrid(d)) || this.closing || d.csvEdit || (d.state && (d.side.find.open || d.side.find.focused))
-       || m.control || m.alt || m.platform || m.function) return;
+-      || m.control || m.alt || m.platform || m.function) return;
++    if ((!zoomable(d) && !csvGrid(d)) || this.closing || d.csvEdit || (d.state && (d.side.find.open || d.side.find.focused))) return;
++    // HERDR ko: 표에서 ⌘C(윈도우 Ctrl+C)는 고른 칸을 복사하고, ⌘A(Ctrl+A)는 전체를 고르고, Esc 는 고른 것을 지웁니다.
++    if (csvGrid(d)) {
++      const command = (app()?.platform === "macos" ? m.platform : m.control) && !m.alt && !m.shift;
++      const key = String(e.key || "").toLowerCase();
++      if (command && key === "c" && d.csvSel) { this.csvCopy(d, cx); cx.stop_propagation(); return; }
++      if (command && key === "a") {
++        const span = this.csvSpan(d);
++        this.csvPick(d, span.r0, span.c0, span.r1, span.c1, false, null, cx);
++        cx.stop_propagation();
++        return;
++      }
++      if (key === "escape" && d.csvSel) { d.csvSel = null; cx.stop_propagation(); cx.notify(); return; }
++    }
++    if (m.control || m.alt || m.platform || m.function) return;
      // A reported character already accounts for the keyboard layout and Shift.
      const key = e.key_char || e.key;
      if (!e.key_char && m.shift && key !== "+" && key !== "=") return;
@@ -313,10 +528,34 @@
      cx.stop_propagation();
      cx.notify();
    }
+@@ -2157,10 +2448,16 @@
+     const message = d.mediaError ?? "Loading preview…";
+     if (!media || d.mediaError) return v_flex().flex_1().min_h(0)
+       .child(empty(message))
+-      .when(!d.previewJob && Boolean(d.mediaError), el => el.child(h_flex().justify_center().pb(16)
+-        .child(this.button(t, `fe-retry-${d.n}`, "Retry", "Try the preview again", cx => this.refreshPreview(d, cx, true)))));
++      // HERDR ko: 그릴 수 없으면 설치를 권하지 않고, 다시 시도와 함께 앱에서 열기를 둡니다.
++      .when(!d.previewJob && Boolean(d.mediaError), el => el.child(h_flex().justify_center().gap(8).pb(16)
++        .child(this.button(t, `fe-retry-${d.n}`, "Retry", "Try the preview again", cx => this.refreshPreview(d, cx, true)))
++        .when(["document", "sheet", "pdf"].includes(d.kind), el => el.child(this.button(t, `fe-original-${d.n}`, "Open externally",
++          "Open in the default application", cx => this.openOriginal(d, cx), { on: true })))));
+     if (media.plain != null) return v_flex().flex_1().min_h(0)
+-      .child(div().px(12).py(6).text_color(t.muted).bg(t.surface).child("Text-only preview"))
++      // HERDR ko: 글자만 보일 때는 원래 모양을 볼 수 있게 앱에서 열기를 같은 줄에 둡니다.
++      .child(h_flex().px(12).py(4).gap(8).items_center().text_color(t.muted).bg(t.surface)
++        .child(div().flex_1().min_w(0).truncate().child("Text-only preview · open externally to see the original layout"))
++        .child(this.button(t, `fe-original-${d.n}`, "Open externally", "Open in the default application", cx => this.openOriginal(d, cx))))
+       .child(div().id(`fe-plain-${d.n}`).flex_1().min_h(0).overflow_y_scrollbar().p(18)
+         .child(div().w_full().child(media.plain)));
+     if (media.sheets) return v_flex().flex_1().min_h(0)
 --- a/preview.js
 +++ b/preview.js
-@@ -474,8 +474,14 @@
- export function sheetPage(sheet, page, columnPage) {
+@@ -471,12 +471,25 @@
+ 
+ // Reuse the CSV grid without ever creating an editable document. LibreOffice
+ // exports comma-delimited CSV. The two Python readers return positional cells.
+-export function sheetPage(sheet, page, columnPage) {
++export function sheetPage(sheet, page, columnPage, xfs = null) {
    if (sheet.csv != null) return csv(sheet.csv, page, columnPage, ",");
    const first = page * CSV_ROWS, col = columnPage * CSV_COLS;
 -  const rows = sheet.rows.slice(first, first + CSV_ROWS).map(row => ({
@@ -324,14 +563,23 @@
 +  // HERDR ko: 읽기가 넘긴 굵은 칸(sheet.bold)과 일부만 굵은 글(sheet.rich)을 칸에 붙입니다. 행 · 열은 시트 전체 기준입니다.
 +  sheet.boldCells ??= new Set((sheet.bold ?? []).map(([r, c]) => `${r}:${c}`));
 +  sheet.richCells ??= new Map((sheet.rich ?? []).map(([r, c, runs]) => [`${r}:${c}`, runs]));
++  // HERDR ko: 칸 서식(배경 · 글자색 · 정렬 · 줄바꿈, xfs 의 번호)과 시트에 적힌 열 폭(글자 수 → 픽셀, 엑셀처럼 7px · 5px)입니다.
++  sheet.styleCells ??= new Map((sheet.styles ?? []).map(([r, c, s]) => [`${r}:${c}`, s]));
 +  const rows = sheet.rows.slice(first, first + CSV_ROWS).map((row, r) => ({
 +    cells: row.slice(col, col + CSV_COLS).map((display, c) => {
 +      const key = `${first + r}:${col + c}`;
-+      return { display, bold: sheet.boldCells.has(key), runs: sheet.richCells.get(key) ?? null };
++      const style = xfs?.[sheet.styleCells.get(key)] ?? null;
++      return { display, bold: sheet.boldCells.has(key) || Boolean(style?.bold), runs: sheet.richCells.get(key) ?? null, style };
 +    }),
    }));
    const columns = sheet.rows.reduce((max, row) => Math.max(max, row.length), 0);
-   return { rows, rowCount: sheet.rows.length, columns };
+-  return { rows, rowCount: sheet.rows.length, columns };
++  const colWidths = Array.from({ length: CSV_COLS }, (_, i) => {
++    const span = (sheet.cols ?? []).find(([min, max]) => col + i + 1 >= min && col + i + 1 <= max);
++    return span ? Math.round(span[2] * 7 + 5) : null;
++  });
++  return { rows, rowCount: sheet.rows.length, columns, colWidths: (sheet.cols ?? []).length ? colWidths : null, styled: Boolean(xfs?.length) };
+ }
 --- a/document-preview.py
 +++ b/document-preview.py
 @@ -14,6 +14,14 @@
@@ -339,28 +587,45 @@
  
  
 +class Styled(str):
-+    """HERDR ko: 굵게 정보가 붙은 칸 글입니다(bold: 칸 전체, runs: 서식 있는 글의 [글, 굵게] 조각)."""
-+    def __new__(cls, text, bold, runs):
++    """HERDR ko: 서식이 붙은 칸 글입니다(bold: 칸 전체 굵게, runs: 서식 있는 글의 [글, 굵게] 조각, style: 칸 서식 번호)."""
++    def __new__(cls, text, bold, runs, style=0):
 +        value = super().__new__(cls, text)
-+        value.bold, value.runs = bold, runs
++        value.bold, value.runs, value.style = bold, runs, style
 +        return value
 +
 +
  class Workbook:
      def __init__(self, chars=500000):
          self.sheets = []
-@@ -36,11 +44,18 @@
+@@ -21,12 +29,12 @@
+         self.chars = chars
+         self.clipped = False
+ 
+-    def add(self, name, records):
++    def add(self, name, records, extra=None):
+         if len(self.sheets) >= SHEETS or not self.remaining or not self.chars:
+             self.clipped = True
+             return False
+         rows = []
+-        self.sheets.append(dict(name=name[:100], rows=rows))
++        self.sheets.append(dict(name=name[:100], rows=rows, **(extra or {})))
+         for record in records:
+             if len(rows) == ROWS or not self.remaining or not self.chars:
+                 self.clipped = True
+@@ -36,11 +44,20 @@
                  if len(cells) == COLS or not self.remaining or not self.chars:
                      self.clipped = True
                      break
 +                # HERDR ko: 굵은 칸은 sheet.bold 에 [행, 열], 일부만 굵은 글은 sheet.rich 에 [행, 열, 조각] 으로 넘깁니다.
-+                bold, runs = getattr(value, "bold", False), getattr(value, "runs", None)
++                bold, runs, style = getattr(value, "bold", False), getattr(value, "runs", None), getattr(value, "style", 0)
                  value = "" if value is None else str(value)
                  shown = value[:min(CELL_LIMIT, self.chars)]
                  self.clipped |= len(value) != len(shown)
                  self.remaining -= 1
                  self.chars -= len(shown)
 +                sheet = self.sheets[-1]
++                if style and len(sheet.setdefault("styles", [])) < 100000:
++                    sheet["styles"].append([len(rows), len(cells), style])
 +                if bold and len(sheet.setdefault("bold", [])) < 50000:
 +                    sheet["bold"].append([len(rows), len(cells)])
 +                if runs and shown == value and len(sheet.setdefault("rich", [])) < 10000:
@@ -368,7 +633,19 @@
                  cells.append(shown)
              rows.append(cells)
          return True
-@@ -142,7 +157,26 @@
+@@ -48,7 +65,10 @@
+     def result(self):
+         if not self.sheets:
+             raise ValueError("No readable sheets")
+-        return dict(sheets=self.sheets, clipped=self.clipped)
++        out = dict(sheets=self.sheets, clipped=self.clipped)
++        if getattr(self, "xfs", None):
++            out["xfs"] = self.xfs
++        return out
+ 
+ 
+ def calamine(path):
+@@ -142,7 +162,117 @@
      return parts
  
  
@@ -385,18 +662,109 @@
 +    return runs if any(b for _, b in runs) else None
 +
 +
-+def styled(value, bold, runs):
-+    """HERDR ko: 칸 전체가 굵거나 모든 조각이 굵으면 칸 굵게, 일부만 굵으면 조각을 붙입니다."""
++def styled(value, bold, runs, style=0):
++    """HERDR ko: 칸 전체가 굵거나 모든 조각이 굵으면 칸 굵게, 일부만 굵으면 조각을 붙이고, 칸 서식 번호도 붙입니다."""
 +    if runs and all(b for _, b in runs):
 +        bold, runs = True, None
-+    return Styled(value, bold, runs) if bold or runs else value
++    return Styled(value, bold, runs, style) if bold or runs or style else value
++
++
++# HERDR ko: 엑셀 테마 색 번호의 순서입니다(0 은 lt1, 1 은 dk1 로 앞 두 쌍이 clrScheme 과 엇갈림).
++THEME_ORDER = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"]
++
++
++def theme_colors(xml, names):
++    """HERDR ko: xl/theme/theme1.xml 의 색표(이름 → #RRGGBB)입니다."""
++    if "xl/theme/theme1.xml" not in names:
++        return {}
++    scheme = xml("xl/theme/theme1.xml").find(".//{*}clrScheme")
++    out = {}
++    for entry in [] if scheme is None else list(scheme):
++        rgb = entry.find("{*}srgbClr")
++        sys_ = entry.find("{*}sysClr")
++        value = rgb.get("val") if rgb is not None else sys_.get("lastClr") if sys_ is not None else None
++        if value:
++            out[local(entry.tag)] = "#" + value[-6:].upper()
++    return out
++
++
++def color_of(node, theme):
++    """HERDR ko: <color> · <fgColor> 를 #RRGGBB 로 바꿉니다(rgb, 테마 색 + 밝기 tint). 자동 색 · 모르는 색은 None 입니다."""
++    if node is None:
++        return None
++    rgb = node.get("rgb")
++    if rgb and len(rgb) >= 6:
++        return "#" + rgb[-6:].upper()
++    index = node.get("theme")
++    if index is None or not index.isdigit() or int(index) >= len(THEME_ORDER):
++        return None
++    base = theme.get(THEME_ORDER[int(index)])
++    try:
++        tint = float(node.get("tint", "0") or 0)
++    except ValueError:
++        tint = 0.0
++    if not base or not tint:
++        return base
++    import colorsys
++    r, g, b = (int(base[i:i + 2], 16) / 255 for i in (1, 3, 5))
++    h, l, s = colorsys.rgb_to_hls(r, g, b)
++    l = l * (1 + tint) if tint < 0 else l * (1 - tint) + tint
++    return "#" + "".join(f"{round(v * 255):02X}" for v in colorsys.hls_to_rgb(h, l, s))
++
++
++def xlsx_styles(xml, names):
++    """HERDR ko: 칸 서식(cellXfs 순서)마다 배경 · 글자색 · 굵게 · 정렬 · 줄바꿈을 뽑고, 굵은 서식 번호를 함께 돌려줍니다."""
++    if "xl/styles.xml" not in names:
++        return [], set()
++    theme = theme_colors(xml, names)
++    styles = xml("xl/styles.xml")
++    fonts = [(bold_of(font), color_of(font.find("{*}color"), theme)) for font in styles.findall("{*}fonts/{*}font")]
++    fills = []
++    for fill in styles.findall("{*}fills/{*}fill"):
++        pattern = fill.find("{*}patternFill")
++        solid = pattern is not None and pattern.get("patternType") == "solid"
++        fills.append(color_of(pattern.find("{*}fgColor"), theme) if solid else None)
++    xfs, bold = [], set()
++    for i, xf in enumerate(styles.findall("{*}cellXfs/{*}xf")):
++        number = lambda key: int(xf.get(key, "0") or 0) if (xf.get(key, "0") or "0").isdigit() else 0
++        font_bold, color = fonts[number("fontId")] if number("fontId") < len(fonts) else (False, None)
++        fill = fills[number("fillId")] if number("fillId") < len(fills) else None
++        style = {}
++        if font_bold:
++            style["bold"] = True
++            bold.add(i)
++        if color:
++            style["color"] = color
++        if fill:
++            style["bg"] = fill
++        align = xf.find("{*}alignment")
++        if align is not None:
++            if align.get("horizontal") in ("center", "right", "left"):
++                style["align"] = align.get("horizontal")
++            if align.get("vertical") in ("top", "center", "bottom"):
++                style["valign"] = align.get("vertical")
++            if align.get("wrapText") in ("1", "true"):
++                style["wrap"] = True
++        xfs.append(style)
++    return xfs, bold
++
++
++def xlsx_cols(root):
++    """HERDR ko: 시트에 적힌 열 폭입니다([처음 열, 마지막 열, 폭(글자 수)], 열 번호는 1부터)."""
++    out = []
++    for col in root.findall("{*}cols/{*}col"):
++        try:
++            out.append([int(col.get("min")), int(col.get("max")), float(col.get("width"))])
++        except (TypeError, ValueError):
++            continue
++    return out[:1000]
 +
 +
 +def xlsx_rows(root, strings, rich=(), bold_styles=frozenset()):
      index = 0
      for row in root.findall(".//{*}sheetData/{*}row"):
          target = int(row.get("r", index + 1))
-@@ -160,13 +194,16 @@
+@@ -160,13 +290,17 @@
              cells.extend([""] * (col - 1 - len(cells)))
              fmt = cell.get("t")
              value = cell.findtext("{*}v", "")
@@ -410,11 +778,12 @@
              elif fmt == "b":
                  value = "TRUE" if value == "1" else "FALSE"
 -            cells.append(value)
-+            cells.append(styled(value, cell.get("s", "0").isdigit() and int(cell.get("s", "0")) in bold_styles, runs))
++            style = int(cell.get("s", "0")) if cell.get("s", "0").isdigit() else 0
++            cells.append(styled(value, style in bold_styles, runs, style))
              if len(cells) > COLS:
                  break
          yield cells
-@@ -174,10 +211,20 @@
+@@ -174,18 +308,24 @@
  
  
  def xlsx(xml, names):
@@ -424,24 +793,335 @@
          for item in xml("xl/sharedStrings.xml").findall("{*}si"):
              strings.append("".join(t.text or "" for t in item.iterfind(".//{*}t")))
 +            rich.append(runs_of(item))
-+    # HERDR ko: 굵은 글꼴을 쓰는 칸 서식 번호(styles.xml 의 cellXfs 순서)입니다.
-+    bold_styles = set()
-+    if "xl/styles.xml" in names:
-+        styles = xml("xl/styles.xml")
-+        fonts = [bold_of(font) for font in styles.findall("{*}fonts/{*}font")]
-+        for i, xf in enumerate(styles.findall("{*}cellXfs/{*}xf")):
-+            font = int(xf.get("fontId", "0") or 0)
-+            if font < len(fonts) and fonts[font]:
-+                bold_styles.add(i)
++    # HERDR ko: 칸 서식(배경 · 글자색 · 굵게 · 정렬 · 줄바꿈)과 굵은 서식 번호입니다.
++    xfs, bold_styles = xlsx_styles(xml, names)
      links = {r.get("Id"): r.get("Target") for r in xml("xl/_rels/workbook.xml.rels")
               if r.get("TargetMode") != "External"}
      out = Workbook()
-@@ -185,7 +232,7 @@
++    out.xfs = xfs
+     for sheet in xml("xl/workbook.xml").findall(".//{*}sheet"):
          target = links.get(attr(sheet, "id"), "")
          part = posixpath.normpath(posixpath.join("xl", target)).lstrip("/")
          if part.startswith("xl/worksheets/"):
 -            if not out.add(sheet.get("name", "Sheet"), xlsx_rows(xml(part), strings)):
-+            if not out.add(sheet.get("name", "Sheet"), xlsx_rows(xml(part), strings, rich, bold_styles)):
++            root = xml(part)
++            cols = xlsx_cols(root)
++            if not out.add(sheet.get("name", "Sheet"), xlsx_rows(root, strings, rich, bold_styles), {"cols": cols} if cols else None):
                  break
      return out.result()
  
+--- a/documents.js
++++ b/documents.js
+@@ -27,9 +27,72 @@
+   return r.stdout;
+ }
+ 
++// HERDR ko: 윈도우는 Poppler · MuPDF 가 없어도 Windows.Data.Pdf(PowerShell)로 쪽 수를 세고 한 쪽씩 그립니다(파일 패널과 같은 방식).
++// 쪽 번호가 0 이면 쪽 수만 돌려줍니다. 큰따옴표는 쓰지 않습니다(PowerShell 5.1 이 다른 프로그램에 넘기는 인자에서 큰따옴표를 지움).
++const WIN_PDF = [
++  "param($pdf, $page, $png, $edge)",
++  "$ErrorActionPreference = 'Stop'",
++  "Add-Type -AssemblyName System.Runtime.WindowsRuntime",
++  "$m = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 }",
++  "$op = $m | Where-Object { $_.GetParameters()[0].ParameterType.Name -match '^IAsyncOperation.1$' } | Select-Object -First 1",
++  "$act = $m | Where-Object { $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' } | Select-Object -First 1",
++  "function Wait-Op($o, [type]$t) { $task = $op.MakeGenericMethod($t).Invoke($null, @($o)); $task.Wait(); $task.Result }",
++  "function Wait-Act($a) { $act.Invoke($null, @($a)).Wait() }",
++  "[void][Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]",
++  "[void][Windows.Data.Pdf.PdfDocument, Windows.Data.Pdf, ContentType = WindowsRuntime]",
++  "$file = Wait-Op ([Windows.Storage.StorageFile]::GetFileFromPathAsync($pdf)) ([Windows.Storage.StorageFile])",
++  "$doc = Wait-Op ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($file)) ([Windows.Data.Pdf.PdfDocument])",
++  "if ([int]$page -le 0) { return [string]$doc.PageCount }",
++  "$p = $doc.GetPage([int]$page - 1); $w = $p.Size.Width; $h = $p.Size.Height; $scale = [double]$edge / [Math]::Max($w, $h)",
++  "$o = New-Object Windows.Data.Pdf.PdfPageRenderOptions",
++  "$o.DestinationWidth = [uint32][Math]::Round($w * $scale); $o.DestinationHeight = [uint32][Math]::Round($h * $scale)",
++  "$folder = Wait-Op ([Windows.Storage.StorageFolder]::GetFolderFromPathAsync((Split-Path $png))) ([Windows.Storage.StorageFolder])",
++  "$out = Wait-Op ($folder.CreateFileAsync((Split-Path $png -Leaf), [Windows.Storage.CreationCollisionOption]::ReplaceExisting)) ([Windows.Storage.StorageFile])",
++  "$s = Wait-Op ($out.OpenAsync([Windows.Storage.FileAccessMode]::ReadWrite)) ([Windows.Storage.Streams.IRandomAccessStream])",
++  "Wait-Act ($p.RenderToStreamAsync($s, $o)); $s.Dispose(); $p.Dispose()",
++  "'ok'",
++].join("\n");
++
++// HERDR ko: 윈도우는 오피스가 있다는 전제로 PowerShell 에서 Word · PowerPoint · Excel 에 PDF 내보내기를 시켜 쪽 그림으로 보입니다.
++// 매크로는 강제로 끄고(AutomationSecurity 3) 읽기 전용으로, 창을 띄우지 않고 엽니다. 오피스가 없으면 New-Object 가 실패해 다음 방법으로 넘어갑니다.
++const WIN_OFFICE = [
++  "param($src, $pdf, $kind)",
++  "$ErrorActionPreference = 'Stop'",
++  "if ($kind -eq 'powerpoint') {",
++  "  $app = New-Object -ComObject PowerPoint.Application",
++  "  try { $app.AutomationSecurity = 3; $doc = $app.Presentations.Open($src, -1, 0, 0); $doc.SaveAs($pdf, 32); $doc.Close() } finally { $app.Quit() }",
++  "} elseif ($kind -eq 'excel') {",
++  "  $app = New-Object -ComObject Excel.Application",
++  "  try { $app.Visible = $false; $app.DisplayAlerts = $false; $app.AutomationSecurity = 3; $doc = $app.Workbooks.Open($src, 0, $true); $doc.ExportAsFixedFormat(0, $pdf); $doc.Close($false) } finally { $app.Quit() }",
++  "} else {",
++  "  $app = New-Object -ComObject Word.Application",
++  "  try { $app.Visible = $false; $app.DisplayAlerts = 0; $app.AutomationSecurity = 3; $doc = $app.Documents.Open($src, $false, $true, $false); $doc.ExportAsFixedFormat($pdf, 17); $doc.Close(0) } finally { $app.Quit() }",
++  "}",
++  "[void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($app)",
++  "'ok'",
++].join("\n");
++
++// PowerShell 의 홑따옴표 글자입니다. 둥근 홑따옴표도 따옴표로 읽으므로 같이 겹칩니다.
++const psQuote = text => "'" + String(text).replace(/['‘’‚‛]/g, "$&$&") + "'";
++const winPath = path => String(path).replace(/\//g, "\\");
++
++async function windowsPdf(pdf, page, png = "", edge = 0) {
++  const script = `& {\n${WIN_PDF}\n} ${psQuote(winPath(pdf))} ${page} ${psQuote(png ? winPath(png) : "")} ${edge}`;
++  return (await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], 120000)).trim();
++}
++
++async function officeApp(dir, source) {
++  const kind = /\.(pptx?|odp)$/i.test(source) ? "powerpoint" : /\.(xlsx?|xlsm|ods)$/i.test(source) ? "excel" : "word";
++  const pdf = dir + "/office.pdf";
++  await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", `& {\n${WIN_OFFICE}\n} ${psQuote(winPath(source))} ${psQuote(winPath(pdf))} ${kind}`], 180000);
++  return pdf;
++}
++
+ export async function renderPage(media, page, prefix, edge) {
+   const n = String(page), size = String(edge);
+-  if (media.renderer === "mutool") {
++  if (media.renderer === "windows") {
++    await windowsPdf(media.source, page, prefix + ".png", edge);
++  } else if (media.renderer === "mutool") {
+     await run("mutool", ["draw", "-q", "-w", size, "-h", size, "-o", prefix + ".png", media.source, n]);
+   } else {
+     await run("pdftoppm", ["-f", n, "-l", n, "-scale-to", size, "-singlefile", "-png", media.source, prefix]);
+@@ -37,15 +100,22 @@
+ }
+ 
+ async function paged(source, start) {
+-  for (const renderer of ["poppler", "mutool"]) {
++  const renderers = app()?.platform === "windows" ? ["windows", "poppler", "mutool"] : ["poppler", "mutool"];
++  for (const renderer of renderers) {
+     try {
++      if (renderer === "windows") {
++        const pages = Number(await windowsPdf(source, 0));
++        if (Number.isSafeInteger(pages) && pages > 0) return await start({ source, renderer, pages });
++        continue;
++      }
+       const poppler = renderer === "poppler";
+       const output = poppler ? await run("pdfinfo", [source]) : await run("mutool", ["show", source, "trailer/Root/Pages/Count"]);
+       const pages = Number(poppler ? /^Pages:\s*(\d+)/m.exec(output)?.[1] : output.trim());
+       if (Number.isSafeInteger(pages) && pages > 0) return await start({ source, renderer, pages });
+     } catch { /* missing renderer or unreadable first page */ }
+   }
+-  throw new Error("Cannot preview this PDF. Install Poppler or MuPDF (mutool), or open the file externally.");
++  // HERDR ko: 그릴 방법이 없으면 설치를 권하지 않고 앱에서 열도록 안내합니다(화면에 앱에서 열기 단추가 있음).
++  throw new Error("This PDF can't be previewed here. Open it externally to see it in its own app.");
+ }
+ 
+ async function python(mode, source) {
+@@ -58,6 +128,113 @@
+   return JSON.parse(await run(command, ["-E", "-B", helper, mode, source]));
+ }
+ 
++// HERDR ko: 맥은 Pages · Keynote 가 있으면 그 앱에 PDF 내보내기를 시켜 쪽 그림으로 보입니다(원본의 쪽 나눔 · 글꼴을 따름).
++// 꺼져 있던 앱은 사본을 넘기며 숨긴 채(open -g -j) 띄우고 끝나면 끕니다. 빈 채로 띄우면 문서 고르기 창이 화면에 뜹니다.
++// 켜 둔 앱이면 이 스크립트가 연 문서만 닫습니다. 새로 생긴 문서 중 이름이 사본(file)인 것을 id 로 찾아 씁니다.
++// open 이 돌려준 문서 참조로 export 하면 Pages 가 죽습니다. 앱이 없으면 osascript 가 바로 실패합니다.
++const IWORK_PDF = [
++  "on run argv",
++  "set src to item 1 of argv",
++  "set out to POSIX file (item 2 of argv)",
++  "set stem to item 3 of argv",
++  'set wasRunning to application id "APP" is running',
++  "if wasRunning then",
++  '  tell application id "APP" to set oldIds to id of every document',
++  "else",
++  "  set oldIds to {}",
++  '  do shell script "/usr/bin/open -g -j -b APP " & quoted form of src',
++  "  repeat 80 times",
++  '    if application id "APP" is running then exit repeat',
++  "    delay 0.25",
++  "  end repeat",
++  "end if",
++  'tell application id "APP"',
++  "  set d to missing value",
++  "  try",
++  "    with timeout of 60 seconds",
++  "      if wasRunning then open (POSIX file src)",
++  "      repeat 240 times",
++  "        repeat with x in (every document)",
++  "          if oldIds does not contain (id of x) and (name of x) starts with stem then set d to contents of x",
++  "        end repeat",
++  "        if d is not missing value then exit repeat",
++  "        delay 0.25",
++  "      end repeat",
++  '      if d is missing value then error "document did not open"',
++  "      export d to out as PDF",
++  "      close d saving no",
++  "    end timeout",
++  "  on error e",
++  "    if d is not missing value then",
++  "      try",
++  "        close d saving no",
++  "      end try",
++  "    end if",
++  "    if not wasRunning then quit saving no",
++  "    error e",
++  "  end try",
++  "  if not wasRunning then quit saving no",
++  "end tell",
++  "end run",
++];
++
++// 깨진 파일을 넘기면 앱이 "열 수 없습니다" 알림을 화면에 띄우고 누를 때까지 멈춥니다. 그래서 앱이 읽을 모양인지 먼저 봅니다.
++// docx · pptx 는 zip 목차와 본문 xml 을, doc · ppt 는 OLE 머리를, rtf 는 {\rtf 머리를 봅니다.
++async function iworkReadable(source) {
++  const office = /\.docx$/i.test(source) ? "word/document.xml" : /\.pptx$/i.test(source) ? "ppt/presentation.xml" : null;
++  if (office) {
++    await run("/bin/sh", ["-c", '/usr/bin/unzip -p "$1" "$2" | /usr/bin/xmllint --noout --nonet -', "sh", source, office], 30000);
++    return;
++  }
++  const head = (await run("/usr/bin/xxd", ["-l", "8", "-p", source])).trim();
++  if (!(/\.rtf$/i.test(source) ? head.startsWith("7b5c727466") : head === "d0cf11e0a1b11ae1")) throw new Error("Not a readable document");
++}
++
++// 미리보기 둘이 겹치면 먼저 끝난 쪽이 앱을 꺼 버리므로 한 번에 하나씩 돌립니다.
++let iworkTurn = Promise.resolve();
++async function iwork(dir, source) {
++  const keynote = /\.pptx?$/i.test(source);
++  if (!keynote && !/\.(docx?|rtf)$/i.test(source)) throw new Error("No Pages or Keynote import for this file");
++  await iworkReadable(source);
++  const [id, name] = keynote ? ["com.apple.Keynote", "Keynote"] : ["com.apple.Pages", "Pages"];
++  const pdf = dir + "/iwork.pdf";
++  const stem = source.split("/").pop().replace(/\.[^.]*$/, "");
++  const script = IWORK_PDF.flatMap(line => ["-e", line.replaceAll("APP", id)]);
++  const pids = async () => (await exec("/usr/bin/pgrep", ["-x", name], { timeout: 4000 })).stdout.split(/\s+/).filter(Boolean);
++  const turn = iworkTurn.then(async () => {
++    const before = await pids();
++    try {
++      await run("/usr/bin/osascript", [...script, source, pdf, stem], 90000);
++    } catch (error) {
++      // 이 미리보기가 띄운 앱이 알림에 막혀 남으면 그 프로세스만 끕니다(사용자가 켜 둔 앱은 건드리지 않음).
++      if (!before.length) for (const pid of await pids()) await exec("/bin/kill", [pid], { timeout: 4000 }).catch(() => {});
++      throw error;
++    }
++  });
++  iworkTurn = turn.catch(() => {});
++  await turn;
++  return pdf;
++}
++
++// HERDR ko: Pages · Keynote 도 LibreOffice 도 없는 맥은 Quick Look 미리보기(qlmanage)를 맥 WebKit 으로 PDF 로 인쇄해 쪽 그림으로 보입니다. 따로 설치할 것은 없습니다.
++// 슬라이드는 Quick Look 이 적은 슬라이드 크기(+ 여백 8px)를 한 쪽으로, 나머지는 A4(595 × 842pt)로 인쇄합니다.
++async function quicklook(dir, source) {
++  const out = dir + "/quicklook";
++  await mkdir(out, { recursive: true });
++  await run("/usr/bin/qlmanage", ["-p", "-o", out, source], 60000);
++  const html = `${out}/${source.split("/").pop()}.qlpreview/Preview.html`;
++  // qlmanage 가 파일을 다 쓰기 전에 끝날 때가 있어, Preview.html 이 생기고 크기가 멈출 때까지(최대 20초) 기다립니다.
++  // 미리보기 폴더조차 없으면(Quick Look 이 못 읽는 파일) 기다리지 않고 바로 넘어갑니다.
++  await run("/bin/sh", ["-c", '[ -d "${1%/*}" ] || exit 1; i=0; last=-1; while [ $i -lt 80 ]; do n=$(wc -c < "$1" 2>/dev/null || echo 0); [ "$n" -gt 0 ] && [ "$n" = "$last" ] && exit 0; last=$n; sleep 0.25; i=$((i+1)); done; exit 1', "sh", html], 30000);
++  // 슬라이드 크기 한 줄만 grep 으로 뽑습니다(Quick Look 이 만든 하위 폴더는 이 모드의 파일 읽기 권한 밖입니다).
++  const size = await run("/usr/bin/grep", ["-o", "-m", "1", "div.slide, div.loading-slide { width: [0-9]*; height: [0-9]*;", html]).catch(() => "");
++  const slide = /width: (\d+); height: (\d+);/.exec(size);
++  const [width, height] = slide ? [Number(slide[1]) + 16, Number(slide[2]) + 16] : [595, 842];
++  const pdf = dir + "/quicklook.pdf";
++  await run("/usr/bin/osascript", ["-l", "JavaScript", appHome() + "/mods/file-editor/quicklook-pdf.jxa", html, pdf, String(width), String(height)], 120000);
++  return pdf;
++}
++
+ async function office(dir, source, grid) {
+   const choices = ["soffice", "libreoffice"];
+   if (app()?.platform === "macos") choices.push("/Applications/LibreOffice.app/Contents/MacOS/soffice");
+@@ -80,8 +257,16 @@
+   return run(command, ["-env:UserInstallation=" + uri, "--headless", "--norestore", "--convert-to", format, "--outdir", dir, source], 30000);
+ }
+ 
+-async function workbook(dir, source, stamp) {
++async function workbook(dir, source, stamp, start) {
++  // HERDR ko: xlsx 는 칸 서식(배경 · 글자색 · 굵게 · 정렬 · 열 폭)까지 읽는 이 모드의 읽기를 먼저 씁니다. 다른 읽기는 값만 돌려줍니다.
++  if (/\.(xlsx|xlsm)$/i.test(source)) {
++    try { return await python("portable", source); } catch { /* try the other readers */ }
++  }
+   try { return await python("calamine", source); } catch { /* optional module */ }
++  // HERDR ko: 윈도우는 Python 이 없으면 Excel 에 PDF 내보내기를 시켜 쪽 그림으로 보입니다(오피스가 있다는 전제).
++  if (app()?.platform === "windows") {
++    try { return await paged(await officeApp(dir, source), start); } catch { /* no Office: try LibreOffice */ }
++  }
+   try {
+     const log = await office(dir, source, true);
+     const files = (await readdir(dir)).filter(f => /^file(?:-.*)?\.csv$/i.test(f));
+@@ -102,16 +287,25 @@
+   if (!source.endsWith(".xls")) {
+     try { return await python("portable", source); } catch { /* report options below */ }
+   }
+-  throw new Error("Cannot read this workbook. Install python-calamine or LibreOffice, or open it externally.");
++  throw new Error("This workbook can't be previewed here. Open it externally to see it in its own app.");
+ }
+ 
+ export async function documentPreview(kind, dir, source, start, stamp) {
+   if (kind === "pdf") return paged(source, start);
+-  if (kind === "sheet") return workbook(dir, source, stamp);
++  if (kind === "sheet") return workbook(dir, source, stamp, start);
++  if (app()?.platform === "windows") {
++    try { return await paged(await officeApp(dir, source), start); } catch { /* no Office: LibreOffice, then text */ }
++  }
++  if (app()?.platform === "macos") {
++    try { return await paged(await iwork(dir, source), start); } catch { /* no Pages or Keynote: LibreOffice, then Quick Look */ }
++  }
+   try {
+     await office(dir, source, false);
+     return await paged(dir + "/file.pdf", start);
+   } catch { /* text is still useful when conversion or page rendering is unavailable */ }
++  if (app()?.platform === "macos") {
++    try { return await paged(await quicklook(dir, source), start); } catch { /* fall back to the text below */ }
++  }
+   if (app()?.platform === "macos" && /\.(docx?|rtf|odt)$/.test(source)) {
+     try {
+       const text = await run("/usr/bin/textutil", ["-convert", "txt", "-stdout", source]);
+@@ -121,5 +315,5 @@
+   if (/\.(docx|odt|pptx|odp)$/.test(source)) {
+     try { return await python("portable", source); } catch { /* report options below */ }
+   }
+-  throw new Error("Cannot read this document. Page previews need LibreOffice and Poppler or MuPDF.");
++  throw new Error("This document can't be previewed here. Open it externally to see it in its own app.");
+ }
+--- /dev/null
++++ b/quicklook-pdf.jxa
+@@ -0,0 +1,44 @@
++// HERDR ko: Quick Look 미리보기(Preview.html)를 맥 WebKit 으로 쪽 나눈 PDF 로 인쇄합니다(documents.js 의 quicklook 이 부름).
++//   osascript -l JavaScript quicklook-pdf.jxa <html> <pdf> <쪽 폭 pt> <쪽 높이 pt>
++// 인쇄는 웹 화면을 화면 밖 창에 붙여 runOperationModalForWindow 로 돌립니다. 창 없이 runOperation 으로 돌리면 쪽 나누기가 끝나지 않습니다.
++// 끝낼 때 부를 함수 자리는 undefined(nil)로 넘깁니다. null 은 NSNull 이 되어 끝에서 예외가 납니다.
++ObjC.import("Cocoa");
++ObjC.import("WebKit");
++ObjC.import("stdlib");
++
++function run(argv) {
++  const [html, out, width, height] = argv;
++  const w = Number(width), h = Number(height);
++  $.NSApplication.sharedApplication;
++  const web = $.WKWebView.alloc.initWithFrameConfiguration($.NSMakeRect(0, 0, w, h), $.WKWebViewConfiguration.alloc.init);
++  const url = $.NSURL.fileURLWithPath(html);
++  web.loadFileURLAllowingReadAccessToURL(url, url.URLByDeletingLastPathComponent);
++  const spin = (done, seconds) => {
++    const end = Date.now() + seconds * 1000;
++    while (!done() && Date.now() < end) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.05));
++  };
++  spin(() => !web.isLoading, 30);
++  spin(() => false, 1.5); // 그림이 마저 그려질 때까지 기다립니다
++  const info = $.NSPrintInfo.alloc.initWithDictionary($.NSDictionary.dictionary);
++  info.paperSize = $.NSMakeSize(w, h);
++  info.topMargin = 0;
++  info.bottomMargin = 0;
++  info.leftMargin = 0;
++  info.rightMargin = 0;
++  info.horizontalPagination = $.NSPrintingPaginationModeFit;
++  info.verticalPagination = $.NSPrintingPaginationModeAutomatic;
++  info.jobDisposition = $.NSPrintSaveJob;
++  info.dictionary.setObjectForKey($.NSURL.fileURLWithPath(out), $.NSPrintJobSavingURL);
++  const op = web.printOperationWithPrintInfo(info);
++  op.showsPrintPanel = false;
++  op.showsProgressPanel = false;
++  op.view.frame = $.NSMakeRect(0, 0, w, h);
++  const window = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(-10000, -10000, w, h), 0, $.NSBackingStoreBuffered, false);
++  window.contentView = web;
++  op.runOperationModalForWindowDelegateDidRunSelectorContextInfo(window, undefined, undefined, undefined);
++  const files = $.NSFileManager.defaultManager;
++  const written = () => files.fileExistsAtPath(out) && Number(files.attributesOfItemAtPathError(out, null).fileSize) > 0;
++  spin(written, 60);
++  spin(() => false, 0.5);
++  $.exit(written() ? 0 : 1);
++}

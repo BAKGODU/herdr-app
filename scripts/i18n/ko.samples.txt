@@ -217,3 +217,21 @@ Every 3 hours
 Next: 12-17 09:00 · Last: 12-16 09:00
 
 # 창을 창 밖으로 끌 때의 안내(src/window/pane_drag.rs 의 drag_outside_hint)
+
+# Power Tools 편집기 확대 막대(file-editor/media-zoom.mjs 의 labels)
+1:1 preview
+Rendered 1272 × 1800
+Preview 1272 × 1800
+44% of rendered page (1272 × 1800 px) · click to fit
+150% of rendered page (1272 × 1800 px) · click to fit · magnified beyond rendered pixels
+100% of preview (1800 × 1247 px, downsampled from 3600 × 2494 px)
+63% of image (640 × 480 px) · click to fit
+<1% of fit (SVG has no declared dimensions) · click to fit
+200% of SVG (24 × 24 viewBox) · click to fit · magnified beyond rendered SVG pixels
+100% of SVG (300 × 150 px)
+
+# Power Tools 편집기 표의 칸 고르기 · 복사(file-editor/main.js 의 csvSelLabel · 복사 단추)
+12 cells selected
+Copied 12 cells
+Copy the selected cells (⌘C)
+Copy the selected cells (Ctrl+C)
