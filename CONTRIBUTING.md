@@ -1,7 +1,7 @@
 # Contributing
 
-> **한국어 판(비공식):** 이 레포는 원본(herdrdev/herdr-app)과 관계없는 비공식 한국어 판입니다.<br>
-> 한국어 판의 번역 · 기능은 이 레포에 이슈 · PR 을 올리고, 원본에 관한 것은 원본에 올립니다.<br>
+> **비공식 포크:** 이 레포는 원본(herdrdev/herdr-app)과 관계없는 비공식 포크입니다.<br>
+> 이 포크의 번역 · 기능은 이 레포에 이슈 · PR 을 올리고, 원본에 관한 것은 원본에 올립니다.<br>
 > 아래는 원본의 기여 안내입니다.
 
 Herdr is built to be changed by your agent. If what you want can be done with a mod or a layout, build it, there is no need to wait for us.

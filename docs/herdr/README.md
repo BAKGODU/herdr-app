@@ -1,10 +1,10 @@
-# 한국어 판이 원본에서 바꾼 것
+# 이 포크가 원본에서 바꾼 것
 
 | 항목 | 값 |
 |---|---|
 | 원본(upstream) | `herdrdev/herdr-app` 의 `master` |
 | 갈라진 커밋 | `3b155aa`(2026-12-12, macos-x86_64 패키지) |
-| 한국어 판 브랜치 | `ko` |
+| 포크 브랜치 | `ko` |
 | 커밋 기록 | [history.md](history.md) |
 | 참고한 다른 앱 | [Orca 비교](../orca/README.md) |
 | 구성도 | [architecture.png](architecture.png)(`gen_arch.py` 로 다시 뽑음) |

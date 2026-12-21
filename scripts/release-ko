@@ -16,7 +16,7 @@
 #   - GitHub 은 사내 정보를 뺀 공개용 이력을 올립니다. <공개용 브랜치> 는 HEAD 를 그렇게 다시 쓴 로컬 브랜치이고, 그 원격의 ko 에 올라가 있어야 합니다.
 #   - GitHub 에는 이 맥의 태그를 올리지 않고, 릴리스를 만들 때 공개용 브랜치의 끝 커밋에 태그를 만듭니다. 릴리스 설명도 그 브랜치의 커밋 제목으로 씁니다.
 #   - 다른 파일은 RELEASE_TARGETS_FILE=<파일> 로 고릅니다. 줄이 갈라진 원격(공개 · 사내)은 파일을 나눠 각 줄의 HEAD 에서 따로 돌립니다.
-# - 태그는 v<앱 버전>(예: v0.1.21-ko.0.1.7)입니다. 앱 버전은 <원본 버전>-ko.<한국어 판 버전>이고, 이미 있는 태그면 멈춥니다. 적은 원격마다 push 합니다.
+# - 태그는 v<앱 버전>(예: v0.1.21-ko.0.1.7)입니다. 앱 버전은 <원본 버전>-ko.<포크 버전>이고, 이미 있는 태그면 멈춥니다. 적은 원격마다 push 합니다.
 #   - GitLab 은 파일을 각 프로젝트의 generic 패키지(herdr-app-ko)로 올리고, 릴리스에 그 링크를 붙입니다. GitHub 은 릴리스에 파일을 바로 붙입니다.
 # - 앱의 설정 › 업데이트는 릴리스 페이지 단추를 보입니다(HERDR_KO_RELEASES). GitHub 줄이 있으면 그 페이지, 없으면 첫 GitLab 줄의 페이지입니다.
 #   - 맥 빌드는 target/ko-release 에 따로 하고, 실행 파일에 이 맥의 경로가 남지 않게 레포 상위 폴더는 /src, 홈 폴더는 ~ 로 바꿉니다(--remap-path-prefix, 뒤의 것이 먼저).
@@ -47,11 +47,11 @@ for line in "${TARGET_LINES[@]}"; do
 done
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 sha=$(git rev-parse --short=7 HEAD)
-# 버전은 <원본 버전>-ko.<한국어 판 버전>입니다(예: 0.1.21-ko.0.1.7). 릴리스마다 Cargo.toml 의 한국어 판 버전을 올리고 CHANGELOG.md 에 그 항목을 씁니다.
-[[ $version == *-ko.* ]] || { echo "Cargo.toml 의 버전($version)이 <원본 버전>-ko.<한국어 판 버전> 꼴이 아닙니다." >&2; exit 1; }
+# 버전은 <원본 버전>-ko.<포크 버전>입니다(예: 0.1.21-ko.0.1.7). 릴리스마다 Cargo.toml 의 포크 버전을 올리고 CHANGELOG.md 에 그 항목을 씁니다.
+[[ $version == *-ko.* ]] || { echo "Cargo.toml 의 버전($version)이 <원본 버전>-ko.<포크 버전> 꼴이 아닙니다." >&2; exit 1; }
 tag="v${version}"
 pkg="${version}"
-git rev-parse -q --verify "refs/tags/$tag" >/dev/null && { echo "태그 $tag 가 이미 있습니다. Cargo.toml 의 한국어 판 버전을 올립니다." >&2; exit 1; }
+git rev-parse -q --verify "refs/tags/$tag" >/dev/null && { echo "태그 $tag 가 이미 있습니다. Cargo.toml 의 포크 버전을 올립니다." >&2; exit 1; }
 out="$HOME/Downloads/herdr-releases/$tag"
 dmg="$out/herdr-app-ko-${version}-macos-arm64.dmg"
 zip="$out/herdr-app-ko-${version}-windows-x86_64.zip"
@@ -144,7 +144,7 @@ hdiutil create -quiet -volname "Herdr ${version}" -srcfolder "$stage" -size "$((
 echo "$(date +%H:%M:%S) 만듦: $dmg ($(du -h "$dmg" | cut -f1)), $zip ($(du -h "$zip" | cut -f1))"
 
 # 4. 태그를 적은 원격마다 push 합니다.
-git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git tag -a "$tag" -m "한국어 판 $version ($sha)"
+git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git tag -a "$tag" -m "비공식 포크 $version ($sha)"
 for line in "${TARGET_LINES[@]}"; do
   set -- $line
   [[ $1 == github ]] && continue # GitHub 은 릴리스를 만들 때 공개용 브랜치에 태그를 만듭니다.
@@ -159,14 +159,14 @@ api() { # api <호스트> <메서드> <경로> [curl 인자…]
   printf 'header = "PRIVATE-TOKEN: %s"\n' "$tok" | curl -sS --fail-with-body -K - -X "$method" "https://$host/api/v4$path" "$@"
 }
 about=$(printf '%s\n' \
-  '원본(herdrdev/herdr-app)과 관계없는 비공식 한국어 판입니다.' '' \
+  '원본(herdrdev/herdr-app)과 관계없는 비공식 포크입니다.' '' \
   '받는 법' '' \
   '- 맥(Apple Silicon): dmg 를 열어 Herdr 를 Applications 로 끕니다. 원본 앱과 이름 · 설정 폴더가 같아 함께 쓰지 않습니다.' \
   '- 윈도우(x64): zip 을 풀고 install.cmd 를 두 번 누릅니다.' \
   '- 게시자 서명이 없어 처음 열 때 경고가 뜹니다. 맥은 시스템 설정 › 개인정보 보호 및 보안의 그래도 열기, 윈도우는 zip 차단 해제 뒤 추가 정보 › 실행입니다.' \
   '- 터미널은 herdr-core(hc)가 실행합니다. 없으면 앱이 설치를 돕습니다.' '' \
   '들어간 커밋' '' "$notes")
-title="한국어 판 $version ($(date +%Y-%m-%d))"
+title="비공식 포크 $version ($(date +%Y-%m-%d))"
 # GitHub 은 공개 레포라 영어로 쓰고, 커밋 목록은 공개용 브랜치에서 뽑습니다. 앞 태그와 작성 시각이 같은 커밋을 그 브랜치에서 찾아 그 뒤만 씁니다.
 github_notes() {
   local ref=$1 from=

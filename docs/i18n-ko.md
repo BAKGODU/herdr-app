@@ -49,8 +49,8 @@
 - 이 판에서 지운 원본 파일이 병합으로 다시 들어오면 다시 지웁니다.
   - 대상은 `vendor/gpui-pre*/Cargo.lock` 과 `vendor/gpui-kit/crates/base/examples/wasm/` 입니다.
   - 빌드는 루트 `Cargo.lock` 만 쓰고, 이 파일들은 공개 레포의 의존성 알림만 만듭니다.
-- `README.md` 는 한국어 판 소개와 원본 사용법 번역이라 원본 README 로 덮지 않습니다.
-  - 원본 README 의 변경은 `README.upstream.md` 에 옮기고, 한국어 판 소개(`README.md` 영어 · `README.ko.md` 한국어)의 해당 절도 맞춥니다.
+- `README.md` 는 포크 소개와 원본 사용법 번역이라 원본 README 로 덮지 않습니다.
+  - 원본 README 의 변경은 `README.upstream.md` 에 옮기고, 포크 소개(`README.md` 영어 · `README.ko.md` 한국어)의 해당 절도 맞춥니다.
 
 <br>
 
@@ -238,7 +238,7 @@
 
 ## 5. 번역이 닿는 곳
 
-한국어 판이 더한 코드도 글은 영어 원문으로 쓰고, 화면 언어에 맞춰 같은 사전으로 옮깁니다.
+이 포크가 추가한 코드도 글은 영어 원문으로 쓰고, 화면 언어에 맞춰 같은 사전으로 옮깁니다.
 
 | 자리 | 옮기는 방법 | 코드 |
 |---|---|---|
