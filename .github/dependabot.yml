@@ -5,6 +5,8 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # HERDR 한국어 판: GitHub 레포는 GitLab 기록을 다시 써서 올리는 사본이라 버전 올림 PR 을 열지 않습니다. 안 넣으면 5개까지 엶
+    open-pull-requests-limit: 0
     groups:
       actions:
         patterns: ["*"]
