@@ -35,6 +35,14 @@ test("the phone page loads only its own scripts and never parses received text a
   expect([...page.matchAll(/src: "([^"]+)"/g)].map(m => m[1])).toEqual(["/jsqr.js"]);
 });
 
+test("a failed read of the saved pairing is retried and never shown as not paired", () => {
+  const at = page.indexOf("let saved = null, unread = false;");
+  const block = page.slice(at, page.indexOf("// NaCl box.before", at));
+  expect(block).toMatch(/for \(let i = 0; secure && i < 4; i\+\+\)/);
+  expect(block).toContain("catch { unread = true; }");
+  expect(page).toContain('textContent: unread\n        ? T("Could not read the pairing saved on this device.');
+});
+
 class TestNode {
   children: (TestNode | string)[] = [];
   textContent = "";
