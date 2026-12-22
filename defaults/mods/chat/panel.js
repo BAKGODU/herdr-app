@@ -765,6 +765,11 @@ export class SessionPanel {
     // 이번에 다시 읽지 못한 칸(stale)은 옛 이메일이라 견주지 않습니다.
     const emails = ids.map(id => info[id ?? "default"]).filter(a => a && !a.stale).map(a => a.email?.toLowerCase()).filter(Boolean);
     const twice = emails.length !== new Set(emails).size;
+    // HERDR 한국어 판: 열린 대화가 지금 쓰는 칸은 지우지 않습니다(chat.relays 의 account, 한도 때 다음 계정으로 옮기면 그 칸으로 바뀜).
+    // 지우면 그 대화의 설정 폴더(CLAUDE_CONFIG_DIR)가 사라져, 그 뒤 기록이 다른 파일로 갈라집니다.
+    // 지금 열린 대화 창의 기록만 봅니다(앱을 끈 사이 끝난 중계가 남긴 기록이 칸을 막지 않게).
+    const open = new Set(panes().filter(p => p.mod === "chat").map(p => p.pane));
+    const inUse = id => Object.entries(shared("chat.relays") ?? {}).some(([pane, r]) => open.has(pane) && r?.kind === kind && r.account === id);
     const item = (id, label, action, extra = null) => h_flex().id(id).h(28).px(10).gap(8).items_center().rounded(6).cursor_pointer().text_size(12.5)
       .hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(div().flex_1().min_w(0).truncate().child(label))
       .when(Boolean(extra), el => el.child(extra));
@@ -780,8 +785,15 @@ export class SessionPanel {
         cx.notify();
       }, id ? h_flex().id(`acct-x-${kind}-${id}`).px(4).rounded(4).text_color(this.confirmAccount === `${kind}:${id}` ? t.ansi1 : t.dim)
         .hover(s => s.bg(t.selected).text_color(t.foreground))
-        .tooltip(this.confirmAccount === `${kind}:${id}` ? "Click again to remove this account and its login" : "Remove account").on_click((_e, cx) => {
+        .tooltip(inUse(id) ? "An open chat uses this account" : this.confirmAccount === `${kind}:${id}` ? "Click again to remove this account and its login" : "Remove account").on_click((_e, cx) => {
           cx.stop_propagation();
+          if (inUse(id)) {
+            this.confirmAccount = null;
+            this.menu = null;
+            this.login[kind] = { error: "An open chat uses this account. Close that chat, then remove the account.", known: true };
+            cx.notify();
+            return;
+          }
           // HERDR 한국어 판: 로그인 정보까지 지우므로 대화 지우기처럼 한 번 더 눌러야 지웁니다. 실패하면 이유를 로그인 안내 줄에 보입니다.
           if (this.confirmAccount !== `${kind}:${id}`) { this.confirmAccount = `${kind}:${id}`; cx.notify(); return; }
           this.confirmAccount = null;
@@ -823,7 +835,8 @@ export class SessionPanel {
   // 계정 칸의 글입니다: 로그인 기다리는 중 · 오류 · 계정과 요금제.
   loginText(kind, account) {
     const login = this.login[kind];
-    return login?.cancel ? "Waiting for browser sign-in…" : login?.error ? raw(login.error) : whoText(account);
+    // known 은 Herdr 가 정한 안내 글이라 번역표로 옮깁니다(그 밖의 오류는 받은 글 그대로).
+    return login?.cancel ? "Waiting for browser sign-in…" : login?.error ? (login.known ? login.error : raw(login.error)) : whoText(account);
   }
 
   heading(t, kind, account, divided = false) {

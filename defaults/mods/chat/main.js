@@ -17,6 +17,7 @@ import { chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv, claudeDi
 import { refreshRoster, refreshRanking, rankingStale, coreReady, unloggedNote, TURNLOG_OFF, TURNLOG_ERROR } from "./roster.js";
 import { capture, changedSince, restore } from "./checkpoints.js";
 import { autoSwitch, nextAccount, activate } from "./accounts.js";
+import { accountBound } from "./preserved.js";
 
 // 화면에 그리는 마지막 항목 수입니다. 앞 항목은 숨긴 수만 알립니다.
 const SHOWN = 300;
@@ -112,6 +113,8 @@ export default class Chat extends View {
         // 한도에 걸려 다음 계정으로 옮길 차례면, 그 계정으로 바꾸고 같은 대화를 다시 열어 이어 보냅니다.
         if (this.switchTo && !this.busy && !this.switching) {
           const to = this.switchTo.id;
+          // HERDR 한국어 판: 한도에 걸린 턴의 실제 모델입니다(limited 가 잡아 둠). 생각이 계정에 묶이는 모델이면 옮긴 뒤 알립니다(preserved.js).
+          const before = this.switchTo.model ?? null;
           this.switchTo = null;
           this.switching = true;
           this.launch(cx, async cx => {
@@ -126,6 +129,7 @@ export default class Chat extends View {
               else await this.chat.start(cx);
               this.save();
               this.notice("Usage limit reached, so this chat moved to the next account and continues.", "dim");
+              if (accountBound(before)) this.notice("This model keeps its reasoning in the account that made it, so the reasoning from before the switch doesn't carry over. The chat history is unchanged.", "dim");
               this.submit(cx, translate(CONTINUE_TEXT));
             } finally {
               this.switching = false;
@@ -953,7 +957,9 @@ export default class Chat extends View {
     if (autoSwitch() && (this.chat.kind === "claude" || this.chat.kind === "codex")) {
       const next = nextAccount(this.chat.kind, this.chat.account ?? null);
       if (next !== undefined) {
-        this.switchTo = { id: next };
+        // 한도에 걸린 그 턴의 모델을 같이 둡니다. 옮기기 전에 모델을 바꿔도 알림은 이 모델로 정합니다.
+        const model = this.chat.kind === "claude" ? this.chat.activeModel ?? this.chat.models.find(m => m.value === this.chat.model)?.resolved ?? null : null;
+        this.switchTo = { id: next, model };
         return;
       }
     }

@@ -627,6 +627,13 @@ function evidence(roster) {
   const listed = new Set(agents.flatMap(a => (a.models ?? []).map(m => `${a.kind}:${m.value}`)));
   const unlisted = new Set(agents.filter(a => !(a.models ?? []).length).map(a => a.kind));
   const has = x => listed.has(`${x.kind}:${x.model}`) || unlisted.has(x.kind);
+  // HERDR 한국어 판: 같은 별칭에 판이 여럿인 수치 줄(opus 5.6 · 5.5)은 이 컴퓨터 CLI 가 가리키는 판(resolved)의 줄만 넣고, 판을 모르거나 표에 없으면 앞 줄(새 판)을 넣습니다.
+  const resolved = new Map(agents.flatMap(a => (a.models ?? []).map(m => [`${a.kind}:${m.value}`, cleanModel(m.resolved)])));
+  const rowOf = x => {
+    const same = BENCH.filter(b => b.kind === x.kind && b.model === x.model);
+    const want = resolved.get(`${x.kind}:${x.model}`);
+    return same.find(b => b.id === want) ?? same[0];
+  };
   const out = ["", L("## Strengths with sources")];
   if (unlisted.size) {
     out.push(L("{} could not read the model list · usage, so start it with the model names in the table below (-m <model>). Its usage is unknown, so delegate to it only when the evidence is clearly better or the other companies are at their limit.", [...unlisted].map(k => NAMES[k]).join(" · ")));
@@ -639,13 +646,20 @@ function evidence(roster) {
   } else {
     out.push(L("There are no official sources yet that match this computer's model list. Choose by the descriptions in the list above."));
   }
-  const bench = BENCH.filter(has);
+  const bench = BENCH.filter(x => has(x) && rowOf(x) === x);
   if (bench.length) {
     const v = (x, unit = "") => (x == null ? L("none") : `${x}${unit}`);
-    out.push(L("Figures measured on the same tests by an independent body (Artificial Analysis), checked 2026-12-17, at the model's highest reasoning setting."));
+    out.push(L("Figures measured on the same tests by an independent body (Artificial Analysis), checked 2026-12-17 (Claude Opus · Sonnet 5.6 on 2026-12-22), at the model's highest reasoning setting."));
     // 표를 덮는 파일에서 더한 행은 수치가 빠져 있을 수 있어(null) 모든 칸을 v 로 씁니다.
     for (const x of bench) {
-      out.push(`- ${NAMES[x.kind]} ${x.model}: ` + L("intelligence {} (highest setting) · {} (medium), ${} per task, {} tokens per second,", v(x.iq?.[0]), v(x.iq?.[1]), v(x.task), v(x.speed))
+      // 출력 속도가 아직 없는 새 판(Opus 5.6 등)은 "초당 없음토큰" 대신 "출력 속도 없음" 으로 적습니다.
+      const head = x.speed == null
+        ? L("intelligence {} (highest setting) · {} (medium), ${} per task, output speed none,", v(x.iq?.[0]), v(x.iq?.[1]), v(x.task))
+        : L("intelligence {} (highest setting) · {} (medium), ${} per task, {} tokens per second,", v(x.iq?.[0]), v(x.iq?.[1]), v(x.task), v(x.speed));
+      // CLI 가 알린 판이 표에 없어 다른 판 줄을 쓰면 그 판을 밝힙니다(Opus 5.7 에 Opus 5.6 수치).
+      const want = resolved.get(`${x.kind}:${x.model}`);
+      const other = want && want !== x.id ? ` ${L("(figures from {})", brief(x.id))}` : "";
+      out.push(`- ${NAMES[x.kind]} ${x.model}${other}: ` + head
         + " " + L("coding Terminal-Bench 4.1 {} · FrontierCode {}, images MMMU-Pro {} · VIALS {} · MKA {}", v(x.tb, "%"), v(x.fc, "%"), v(x.mmmu, "%"), v(x.vials, "%"), v(x.mka, "%")));
     }
     out.push(L("Summary of the figures:"), ...FINDINGS.map(f => `- ${L(f)}`));

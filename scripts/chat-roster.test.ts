@@ -27,7 +27,8 @@ test("evidence covers the models this computer lists, and the delegation log's t
   const text = guide({
     at: Date.now(),
     agents: [
-      { kind: "claude", plan: "Max", usage: [], models: ["default", "opus", "fable", "sonnet", "haiku"].map(model) },
+      // sonnet 은 CLI 가 5.5 를 가리킨다고 알리고(resolved), opus 는 알리지 않아 표의 앞 줄(새 판)을 씁니다.
+      { kind: "claude", plan: "Max", usage: [], models: ["default", "opus", "fable", "sonnet", "haiku"].map(v => (v === "sonnet" ? { ...model(v), resolved: "claude-sonnet-5-5" } : model(v))) },
       { kind: "codex", plan: "Team", usage: [], models: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"].map(model) },
     ],
     log: ["2026-12-17 | codex/gpt-6-luna/low | 목록 뽑기 | 받아들임 | 빠르고 맞음"],
@@ -39,7 +40,10 @@ test("evidence covers the models this computer lists, and the delegation log's t
   expect(text).toContain("우리가 같은 일을 시켜 본 실측입니다.\n- Codex gpt-6.1-terra: 번역 시험: 줄마다 2~3초");
   expect(text).not.toContain("gpt-9");
   expect(text).toContain("- Claude sonnet: 지능 55(가장 높은 설정) · 31(medium), 과제당 $10.02, 초당 146토큰, 코딩 Terminal-Bench 4.1 65.2% · FrontierCode 41.9%, 그림 MMMU-Pro 없음 · VIALS 60% · MKA 52%");
-  expect(text).toContain("터미널 에이전트 코딩(Terminal-Bench 4.1)은 Gemini 4 Carbon(66.2%), Sonnet 5.5 · Gemini 4 Neon(65.2%)이");
+  expect(text).not.toContain("- Claude sonnet: 지능 59(가장 높은 설정)");
+  expect(text).toContain("- Claude opus: 지능 65(가장 높은 설정) · 59(medium), 과제당 $11.56, 출력 속도 없음, 코딩 Terminal-Bench 4.1 73.2% · FrontierCode 50.9%, 그림 MMMU-Pro 없음 · VIALS 없음 · MKA 57%");
+  expect(text).not.toContain("- Claude opus: 지능 59(가장 높은 설정)");
+  expect(text).toContain("터미널 에이전트 코딩(Terminal-Bench 4.1)은 Opus 5.6(73.2%)이 가장 높고");
   // Gemini 를 깔지 않은 컴퓨터에는 Gemini 모델 줄이 없습니다.
   expect(text).not.toContain("Gemini gemini-4-neon");
   expect(text).toContain("모델 고르는 순서: 사용자가 정한 모델 > 순위 파일(`~/.config/herdr-core/model-ranking.md`)에서 그 축 · 등급의 \"다음\" 모델 > 할 일이 근거 있는 강점과 맞는 모델");
@@ -158,4 +162,12 @@ test("refreshRoster reads ~/.config/herdr-core/strengths.json so a new family be
     expect((broken.store.get("chat.model-priority-auto") as any).unknown.map((m: any) => m.id)).toEqual(["gpt-7-nova"]);
     expect(broken.written.get(RANKING)).toContain("`~/.config/herdr-core/strengths.json` 에 계열과 등급을 적으면");
   }
+});
+
+// HERDR 한국어 판: CLI 가 알린 판이 공개 수치 표에 없으면 같은 별칭의 새 판 수치를 쓰고, 그 판을 밝힙니다.
+test("a model version missing from the figures table says whose figures it shows", () => {
+  const text = guide({ at: Date.now(), agents: [{ kind: "claude", plan: null, usage: [], models: [{ ...model("opus"), resolved: "claude-opus-5-7" }] }], log: [] })("claude");
+  expect(text).toContain("- Claude opus (Opus 5.6 수치): 지능 65(가장 높은 설정)");
+  const known = guide({ at: Date.now(), agents: [{ kind: "claude", plan: null, usage: [], models: [{ ...model("opus"), resolved: "claude-opus-5-6" }] }], log: [] })("claude");
+  expect(known).toContain("- Claude opus: 지능 65(가장 높은 설정)");
 });

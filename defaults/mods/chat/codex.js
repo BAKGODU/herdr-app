@@ -108,6 +108,8 @@ export class Codex {
   // 돌고 있는 중계에 다시 붙습니다(앱을 다시 켰을 때). initialize 는 중계가 기억한 답을 쓰고, 지난 글을 읽어 그립니다.
   async attach(cx, relay) {
     this.relay = relay;
+    // HERDR 한국어 판: 다시 붙을 때는 띄울 때 남긴 계정 칸을 되살립니다(saved 의 account).
+    if (relay && "account" in relay) this.account = relay.account;
     this.pid = await connect(relay, cx);
     const pid = this.pid;
     const hello = await this.hello(pid, cx);
@@ -223,8 +225,9 @@ export class Codex {
   }
 
   // 대화 탭에 다시 붙을 때 쓰는 값입니다(main.js 가 창 id 와 함께 둡니다).
+  // HERDR 한국어 판: account 는 이 대화를 띄운 계정 칸입니다(claude.js 의 saved 와 같음).
   saved() {
-    return this.relay ? { ...this.relay, session: this.thread, model: this.model, mode: this.mode, effort: this.effortLevel } : null;
+    return this.relay ? { ...this.relay, session: this.thread, model: this.model, mode: this.mode, effort: this.effortLevel, ...(this.account !== undefined ? { account: this.account } : {}) } : null;
   }
 
   // 소켓만 닫습니다. 중계와 codex 는 계속 돕니다(앱을 끌 때).

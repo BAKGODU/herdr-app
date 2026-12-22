@@ -24,7 +24,8 @@ const turn = (model: string, axis: string, end = "ok", daysAgo = 1, kind = "clau
 const del = (kind: string, model: string, axis: string, outcome: number, daysAgo = 1, effort = "high") => ({ at: ago(daysAgo), kind, model, effort, axis, outcome });
 const model = (value: string, resolved: string | null = null) => ({ value, description: value, efforts: [], resolved });
 const agents = [
-  { kind: "claude", models: ["default", "fable", "opus", "sonnet", "haiku"].map(v => model(v)) },
+  // 시험은 5.5 판 기록으로 짜여 있어, CLI 가 알리는 실제 id 를 5.5 로 고정합니다(표의 opus · sonnet 앞 줄은 5.6).
+  { kind: "claude", models: ["default", "fable", "opus", "sonnet", "haiku"].map(v => model(v, ({ fable: "claude-fable-5-2", opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5" } as Record<string, string>)[v] ?? null)) },
   { kind: "codex", models: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"].map(v => model(v)) },
   { kind: "gemini", models: [] },
 ];
@@ -86,7 +87,8 @@ test("delegation lines give date, model, axis and outcome only, old lines withou
   expect(d).toEqual({ at: new Date(2026, 11, 17).toISOString(), kind: "codex", model: "gpt-6.1-terra", effort: "low", axis: "image", outcome: 1, score: 1 });
   // 맡긴 일에 | 가 들어가도 결과 칸을 찾습니다.
   expect(api.parseDelegation("2026-12-17 | codex/gpt-6-luna/low | 코드 작성 | a | b 고치기 | 버림 | 틀림")?.outcome).toBe(0);
-  expect(api.parseDelegation("2026-12-17 | claude/sonnet/medium | 추론·판단 | 요약 | 고쳐 씀 | 일부")?.model).toBe("claude-sonnet-5-5");
+  // 별칭은 판이 적힌 표(strengths.js 의 BENCH)에서 앞 줄, 곧 새 판으로 풉니다.
+  expect(api.parseDelegation("2026-12-17 | claude/sonnet/medium | 추론·판단 | 요약 | 고쳐 씀 | 일부")?.model).toBe("claude-sonnet-5-6");
   expect(api.parseDelegation("2026-12-17 | claude/opus/high | 검토 | 버림 | 틀림", { "claude:opus": "claude-opus-5-6" })).toMatchObject({ model: "claude-opus-5-6", axis: null, outcome: 0 });
   expect(api.parseDelegation("아무 글 | 무시")).toBeNull();
 });
@@ -159,7 +161,7 @@ test("a shifted model keeps its count and is judged by its recent results instea
 });
 
 test("a new version borrows its family's tier, numbers and earlier records for its rate, but still has to be explored itself", () => {
-  const cands = api.candidatesOf([{ kind: "codex", models: [model("gpt-6.4-sol")] }, { kind: "claude", models: [model("opus")] }], null);
+  const cands = api.candidatesOf([{ kind: "codex", models: [model("gpt-6.4-sol")] }, { kind: "claude", models: [model("opus", "claude-opus-5-5")] }], null);
   expect(cands[0]).toMatchObject({ id: "gpt-6.4-sol", tier: "medium", benchOther: "GPT-6.2 Sol" });
   const dels = [...Array.from({ length: 5 }, () => del("codex", "gpt-6.2-sol", "reason", 1)), ...Array.from({ length: 5 }, () => del("claude", "claude-opus-5-5", "reason", 1))];
   const medium = api.rank(cands, api.summarize([], dels, NOW), {}, NOW).axes.find((a: any) => a.id === "reason").tiers.find((t: any) => t.id === "medium");
@@ -397,7 +399,7 @@ test("the since date is this computer's local date, recent delegations are not c
 // HERDR 한국어 판: 쓰지 않은 맡김(안 씀)과 넘기기입니다.
 test("an unused delegation line counts as logged for missing results but not as a result for ranking", () => {
   const u = api.parseDelegation("2026-12-18 | claude/opus/default | 추론 · 판단 | 검토(멈추고 다시 띄움) | 안 씀 | 다시 띄운 쪽을 씀");
-  expect(u).toMatchObject({ unused: true, model: "claude-opus-5-5", axis: null });
+  expect(u).toMatchObject({ unused: true, model: "claude-opus-5-6", axis: null });
   expect(u.outcome).toBeUndefined();
   // 모델을 못 읽어도 날짜와 안 씀이면 읽습니다(못 읽은 줄로 세지 않음).
   expect(api.parseDelegation("2026-12-18 | 모름/아무개 | 찾기 | 안 씀 | 사용자가 멈춤")).toMatchObject({ unused: true, kind: null });
@@ -597,20 +599,21 @@ test("a newer version in a family is recorded, but not on the first run, for a f
 });
 
 test("recent new versions say where the public numbers come from, and the ranking file lists them", () => {
-  const cands = api.candidatesOf([{ kind: "claude", models: [model("opus", "claude-opus-5-6")] }, { kind: "codex", models: [model("gpt-6.3-astra")] }], null);
+  // 표에 수치가 없는 새 판의 예로 가상의 Opus 5.7 을 씁니다.
+  const cands = api.candidatesOf([{ kind: "claude", models: [model("opus", "claude-opus-5-7")] }, { kind: "codex", models: [model("gpt-6.3-astra")] }], null);
   const changes = [
-    { kind: "claude", from: "claude-opus-5-5", to: "claude-opus-5-6", at: NOW - DAY },
+    { kind: "claude", from: "claude-opus-5-6", to: "claude-opus-5-7", at: NOW - DAY },
     { kind: "codex", from: "gpt-6.2-astra", to: "gpt-6.3-astra", at: NOW - 2 * DAY },
     { kind: "codex", from: "gpt-6-luna", to: "gpt-6.1-luna", at: NOW - 20 * DAY },
   ];
   const shown = api.recentChanges(changes, cands, NOW);
-  // Opus 5.6 은 표에 수치가 없어 Opus 5.5 수치를 쓰고, Astra 6.3 은 자기 수치가 있습니다.
+  // Opus 5.7 은 표에 수치가 없어 Opus 5.6 수치를 쓰고, Astra 6.3 은 자기 수치가 있습니다.
   expect(shown).toEqual([
-    { ...changes[0], fromName: "Opus 5.5", toName: "Opus 5.6", numbersFrom: "Opus 5.5" },
+    { ...changes[0], fromName: "Opus 5.6", toName: "Opus 5.7", numbersFrom: "Opus 5.6" },
     { ...changes[1], fromName: "GPT-6.2 Astra", toName: "GPT-6.3 Astra", numbersFrom: null },
   ]);
   const ranked = api.rank(cands, api.summarize([], [], NOW), {}, NOW);
-  expect(api.rankingText({ ...ranked, changes: shown })).toContain("최근 14일 안에 새 판으로 바뀐 모델: Opus 5.5 → Opus 5.6(공개 수치는 Opus 5.5 기준), GPT-6.2 Astra → GPT-6.3 Astra. 새 판은 그 계열의 등급을 그대로 쓰고 기록은 새로 쌓습니다.");
+  expect(api.rankingText({ ...ranked, changes: shown })).toContain("최근 14일 안에 새 판으로 바뀐 모델: Opus 5.6 → Opus 5.7(공개 수치는 Opus 5.6 기준), GPT-6.2 Astra → GPT-6.3 Astra. 새 판은 그 계열의 등급을 그대로 쓰고 기록은 새로 쌓습니다.");
   expect(api.rankingText({ ...ranked, changes: [] })).not.toContain("새 판으로 바뀐");
 });
 

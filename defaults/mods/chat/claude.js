@@ -120,6 +120,8 @@ export class Claude {
   // 돌고 있는 중계에 붙습니다. 다시 붙을 때(again)는 중계가 기억한 initialize 답과 지난 글을 씁니다.
   async attach(cx, relay, again) {
     this.relay = relay;
+    // HERDR 한국어 판: 다시 붙을 때는 띄울 때 남긴 계정 칸을 되살립니다(saved 의 account).
+    if (again && relay && "account" in relay) this.account = relay.account;
     const pid = await connect(relay, cx);
     this.pid = pid;
     // 첫 줄은 중계의 인사(hello)입니다. 지난 글을 먼저 그린 뒤에 그다음 줄을 읽습니다.
@@ -209,8 +211,10 @@ export class Claude {
   }
 
   // 대화 탭에 다시 붙을 때 쓰는 값입니다(main.js 가 창 id 와 함께 둡니다).
+  // HERDR 한국어 판: account 는 이 대화가 실제로 쓰는 계정 칸입니다(한도 때 다음 계정으로 옮기면 바뀜). 계정 메뉴가 쓰는 칸을 지우지 않게 봅니다.
+  // 이 기록 전에 띄운 중계는 모르므로 넣지 않습니다.
   saved() {
-    return this.relay ? { ...this.relay, session: this.session, model: this.model, mode: this.mode, effort: this.effortLevel, costTotal: this.costTotal } : null;
+    return this.relay ? { ...this.relay, session: this.session, model: this.model, mode: this.mode, effort: this.effortLevel, costTotal: this.costTotal, ...(this.account !== undefined ? { account: this.account } : {}) } : null;
   }
 
   // 소켓만 닫습니다. 중계와 claude 는 계속 돕니다(앱을 끌 때).
