@@ -15,7 +15,7 @@
  import * as mediaZoom from "./media-zoom.mjs";
  import { formatShortcut } from "./shortcut.js";
  import { scanMarkdownImages } from "./markdown-images.mjs";
-@@ -95,6 +98,51 @@
+@@ -95,6 +98,75 @@
  const CSV_WIDTH = 150, CSV_MIN_WIDTH = 64, CSV_MAX_WIDTH = 800, CSV_GUTTER = 52;
  const CSV_ROW = 27, CSV_EDIT_ROW = 76;
  const csvWidth = width => Math.max(CSV_MIN_WIDTH, Math.min(CSV_MAX_WIDTH, width));
@@ -24,14 +24,22 @@
 +const CSV_AUTO_MAX = 320, CSV_PAD = 20;
 +const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/;
 +const SLIM_CHAR = /[\s.,:;'|!iIljft()\[\]·]/, BROAD_CHAR = /[A-Z0-9@#%&mwMW]/;
-+const textWidth = text => { let w = 0; for (const ch of text) w += WIDE.test(ch) ? 12.5 : SLIM_CHAR.test(ch) ? 3.6 : BROAD_CHAR.test(ch) ? 7.8 : 6.6; return Math.ceil(w); };
++// 가장 넓은 열(CSV_MAX_WIDTH)을 넘으면 더 세지 않습니다(긴 칸이 많은 표에서도 빨리 끝나게).
++const textWidth = text => { let w = 0; for (const ch of text) { w += WIDE.test(ch) ? 12.5 : SLIM_CHAR.test(ch) ? 3.6 : BROAD_CHAR.test(ch) ? 7.8 : 6.6; if (w > CSV_MAX_WIDTH) break; } return Math.ceil(w); };
 +const csvFit = fit => fit ? csvWidth(fit + CSV_PAD) : CSV_MIN_WIDTH;
 +// HERDR ko: 표 확대 단계와, 확대 · 축소 키(+ · - · 0)가 표를 키우는 문서(엑셀 표 · 미리보기로 연 CSV)입니다.
 +const CSV_ZOOMS = [0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2], CSV_TEXT = 13;
 +const csvGrid = d => Boolean(d?.csv) && (d.kind === "sheet" || (d.kind === "csv" && d.preview));
 +const copyKey = () => app()?.platform === "macos" ? "⌘C" : "Ctrl+C";
-+// HERDR ko: 칸 안 줄바꿈은 실제 줄로 그립니다(칸마다 CSV_LINES 줄까지, 넘으면 끝에 …). 줄 하나는 CSV_LINE 픽셀입니다.
-+const CSV_LINES = 12, CSV_LINE = 18;
++// HERDR ko: 칸 안 줄바꿈은 실제 줄로 그립니다. 줄 하나는 CSV_LINE 픽셀입니다.
++// 칸마다 CELL_CAPS 의 [글자, 줄] 까지 보이고 넘으면 끝에 … 를 붙입니다. 한 쪽(50행 × 24열)의 합이 PAGE_CHARS · PAGE_LINES 안에 드는 첫 단계를 써서,
++// 보통 표는 칸이 잘리지 않고 긴 칸이 아주 많은 쪽만 줄여 그립니다(화면이 멈추지 않게). 복사는 줄이지 않은 글을 씁니다.
++const CSV_LINE = 18, PAGE_CHARS = 200000, PAGE_LINES = 6000;
++const CELL_CAPS = [[32767, 300], [5000, 100], [2000, 40], [500, 12]];
++const cellCap = rows => {
++  const sizes = rows.flatMap(row => row.cells.map(({ display }) => [display.length, display.split(/\r\n|\r|\n/).length]));
++  return CELL_CAPS.find(cap => [PAGE_CHARS, PAGE_LINES].every((max, i) => sizes.reduce((sum, size) => sum + Math.min(size[i], cap[i]), 0) <= max)) ?? CELL_CAPS.at(-1);
++};
 +// HERDR ko: 앱 글꼴(Geist 가변 글꼴)은 굵기를 바꿔도 두께가 같아, 표 글자는 굵은 판이 있는 시스템 글꼴로 그립니다.
 +// 굵은 조각과 보통 조각이 같은 글꼴이라 높이가 맞습니다. 한글은 원래 이 글꼴로 대신 그려집니다.
 +const GRID_FONTS = { macos: "Apple SD Gothic Neo", windows: "Malgun Gothic" };
@@ -49,25 +57,41 @@
 +// HERDR ko: 여러 칸 복사에 같이 넣는 HTML 표입니다. 칸 안 줄바꿈은 <br>, 테두리를 그어 문서 · 메일에서도 표로 보입니다.
 +const htmlCell = v => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r?\n/g, "<br>");
 +const htmlTable = rows => `<meta charset="utf-8"><table border="1" style="border-collapse:collapse"><tbody>${rows.map(row => `<tr>${row.map(v => `<td>${htmlCell(v)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
-+// HERDR ko: 칸 글을 줄마다 [글, 굵게] 조각으로 나눕니다(엑셀의 칸 전체 굵게 · 일부만 굵은 글).
-+const cellLines = cell => {
++// HERDR ko: 칸 글을 줄마다 [글, 굵게] 조각으로 나눕니다(엑셀의 칸 전체 굵게 · 일부만 굵은 글). cap 은 보일 [글자, 줄] 입니다.
++const cellLines = (cell, [maxChars, maxLines]) => {
 +  const lines = [[]];
++  let left = maxChars;
 +  for (const [text, bold] of cell.runs ?? [[cell.display, false]]) {
-+    String(text).split(/\r\n|\r|\n/).forEach((part, i) => {
++    const part = String(text).slice(0, left);
++    left -= part.length;
++    part.split(/\r\n|\r|\n/).forEach((part, i) => {
 +      if (i) lines.push([]);
 +      if (part) lines.at(-1).push([part, Boolean(bold || cell.bold)]);
 +    });
 +  }
-+  if (lines.length <= CSV_LINES) return lines;
-+  const shown = lines.slice(0, CSV_LINES);
++  cell.cut = lines.length > maxLines || cell.display.length > maxChars;
++  if (!cell.cut) return lines;
++  const shown = lines.slice(0, maxLines);
 +  shown.at(-1).push(["…", false]);
 +  return shown;
++};
++// HERDR ko: 줄바꿈 서식이 있는 칸에 그릴 덩어리입니다. 굵기가 같은 줄은 한 덩어리로 묶어, 줄이 많은 칸도 요소 몇 개로 그립니다.
++// 줄 안 일부만 굵은 글은 줄 전체가 굵을 때만 굵게 하고, 빈 줄은 앞 덩어리에 붙입니다.
++const cellBlocks = lines => {
++  const blocks = [];
++  for (const line of lines) {
++    const last = blocks.at(-1), text = line.map(([part]) => part).join("");
++    const bold = line.length ? line.every(([, strong]) => strong) : last?.bold ?? false;
++    if (last?.bold === bold) last.text += `\n${text}`;
++    else blocks.push({ text, bold });
++  }
++  return blocks;
 +};
 +const linesWidth = lines => Math.ceil(Math.max(0, ...lines.map(line => line.reduce((w, [text, bold]) => w + textWidth(text) * (bold ? 1.06 : 1), 0))));
  const zoomable = d => d?.media && !d.mediaError && (d.kind === "image" || d.media.pages || (d.kind === "svg" && d.preview));
  const mediaViewport = d => d.side.mediaSize ?? { width: 360, height: 360 };
  const mediaLayout = d => d.media.cache
-@@ -115,7 +163,13 @@
+@@ -115,7 +187,13 @@
  }
  // At most this many of the find bar's matches are lit in the preview: each is a call in render().
  const LIT_MOST = 300;
@@ -82,7 +106,7 @@
  // The step a task begun in render() waits before it does anything: out of the draw, and
  // still this pane's. Not `await null`: that continuation waits in the one job queue every mod
  // shares, and runs in whichever view's drain comes first, under that mod's scope. What it then
-@@ -286,7 +340,7 @@
+@@ -286,7 +364,7 @@
            const cell = this.csvReplacement(d);
            const draft = cell ? d.text.slice(0, cell.range.start) + cell.insert + d.text.slice(cell.range.end) : d.text;
            return { path: d.path, on: d.on, preview: d.preview, wrap: d.wrap, pinned: d.pinned, temporary: d.temporary, ...side,
@@ -91,7 +115,7 @@
              ...(d.dirty || Boolean(cell) ? { draft, base: d.base } : {}) };
          }),
        }));
-@@ -373,10 +427,13 @@
+@@ -373,10 +451,13 @@
        base: o.base ?? null, // the file's text as last read or saved: what a save must still find there. null: no file
        text: draft ?? "", prev: draft ?? "", // preserve a restored draft even before the file is read
        dirty: draft !== null && draft !== (o.base ?? null), readonly: null, // or why, as the pane says it
@@ -107,7 +131,7 @@
        pinned: Boolean(o.pinned),
        temporary: o.temporary === true && !o.pinned && draft === null,
        place: null, picked: "", // the preview's last selection: its range in the text, and what it says
-@@ -429,8 +486,9 @@
+@@ -429,8 +510,9 @@
          if (draft !== null && text !== d.base) { if (text === null) { d.base = null; d.notice = "gone"; } else { d.notice = "changed"; d.disk = text; } }
          const t = theme(), ext = d.name.includes(".") ? d.name.split(".").pop().toLowerCase() : "txt";
          const indent = indentOf(d);
@@ -119,7 +143,7 @@
            font_family: settings().font_family, font_size: textSize(), tab_size: indent.size, hard_tabs: indent.hard,
            // Markdown's own as code's: headings and list marks as keywords, code as strings,
            // quotes as comments, links as functions; bold and italic as types and constants.
-@@ -438,13 +496,26 @@
+@@ -438,13 +520,26 @@
              keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6,
              heading: t.ansi5, list: t.ansi5, code: t.ansi2, quote: t.dim, link: t.ansi4, strong: t.ansi3, emphasis: t.ansi6,
            },
@@ -147,7 +171,7 @@
          if (this.shown(d)) this.found(d.side);
          if (show && this.want?.id === id && this.want.grab && this.shown(d) && d.side === this.cur) this.focus();
          reveal(d);
-@@ -676,6 +747,15 @@
+@@ -676,6 +771,15 @@
      if (d.kind === "html" || d.kind === "svg") d.sourceLinks = edit.sourceUrls(text);
    }
  
@@ -163,7 +187,7 @@
    selectSheet(d, index) {
      d.sheet = index;
      d.csv = null;
-@@ -687,7 +767,8 @@
+@@ -687,7 +791,8 @@
    loadCsv(d) {
      if (d.readonly || (d.csv && d.csv.text === d.text && d.csv.page === d.csvPage && d.csv.columnPage === d.csvColumnPage)) return;
      d.csvScroll ??= VirtualListScrollHandle.new();
@@ -173,11 +197,17 @@
        : previews.csv(d.text, d.csvPage, d.csvColumnPage);
      let result = read();
      const lastRowPage = Math.max(0, Math.ceil(result.rowCount / previews.CSV_ROWS) - 1);
-@@ -700,8 +781,13 @@
+@@ -697,11 +802,19 @@
+       d.csvColumnPage = Math.min(d.csvColumnPage, lastColumnPage);
+       result = read();
+     }
++    const cap = cellCap(result.rows);
      for (const row of result.rows) for (const cell of row.cells) {
        cell.link = d.kind === "csv" && Boolean(edit.firstUrl(cell.display));
        cell.label = cell.display.replace(/\r\n|\r|\n/g, " ↵ ");
-+      cell.lines = cellLines(cell);
++      cell.lines = cellLines(cell, cap);
++      if (cell.style?.wrap) cell.blocks = cellBlocks(cell.lines);
++      if (cell.cut) result.clipped = true;
      }
 -    d.csv = { ...result, text: d.text, page: d.csvPage, columnPage: d.csvColumnPage };
 +    for (const row of result.rows) row.lines = Math.max(1, ...row.cells.map(cell => cell.lines.length));
@@ -188,7 +218,7 @@
    }
  
    startCsv(d, rowIndex, column, cx) {
-@@ -1343,7 +1429,10 @@
+@@ -1343,7 +1456,10 @@
        return;
      }
      if (name === "refresh-preview" && d) return this.refreshPreview(d, cx, true);
@@ -200,7 +230,7 @@
      if (name === "page-next" || name === "page-prev") return this.previewPage(d, name === "page-next" ? 1 : -1, cx);
      if (name === "find-next") return this.step(1);
      if (name === "find-prev") return this.step(-1);
-@@ -1834,52 +1923,156 @@
+@@ -1834,52 +1950,151 @@
      const firstCol = result.columnPage * previews.CSV_COLS;
      const cols = Math.min(result.columns - firstCol, previews.CSV_COLS);
      const id = `fe-csv-${d.n}-${d.sheet ?? "csv"}-${result.page}-${result.columnPage}`, first = result.page * previews.CSV_ROWS;
@@ -215,9 +245,6 @@
 +      if (Number.isFinite(width)) return csvWidth(width);
 +      return original && result.colWidths?.[i] ? csvWidth(result.colWidths[i]) : Math.min(CSV_AUTO_MAX, csvFit(result.fit?.[i]));
      });
--    const editing = d.csvEdit;
--    const sizes = editing ? result.rows.map((_, i) => i === editing.rowIndex ? CSV_EDIT_ROW : CSV_ROW) : null;
--    const cell = width => div().w(width).h_full().flex_none().flex().items_center().px(8).border_r(1).border_color(t.border);
 +    const widths = bases.map(width => Math.round(width * z));
 +    // HERDR ko: 보이는 열의 폭을 손으로 바꾼 적이 없으면, 창이 표보다 넓을 때 남는 폭을 열마다 지금 폭에 비례해 나눠 창 폭에 맞춥니다(오른쪽에 빈 곳이 남지 않게).
 +    // 창이 좁으면 그대로 두고 가로로 스크롤합니다. 끌기 · 두 번 누르기를 시작하면 그때 보이던 폭을 저장하고(bake) 그 폭에서 이어 바꿉니다.
@@ -230,7 +257,9 @@
 +      for (let i = 0; i < widths.length; i++) { widths[i] = i === widths.length - 1 ? left : Math.floor(widths[i] * room / used); left -= widths[i]; }
 +    }
 +    const bake = () => { if (filled) widths.forEach((width, i) => { (d.csvWidths ??= {})[firstCol + i] = csvWidth(Math.round(width / z)); }); };
-+    const editing = d.csvEdit;
+     const editing = d.csvEdit;
+-    const sizes = editing ? result.rows.map((_, i) => i === editing.rowIndex ? CSV_EDIT_ROW : CSV_ROW) : null;
+-    const cell = width => div().w(width).h_full().flex_none().flex().items_center().px(8).border_r(1).border_color(t.border);
 +    // HERDR ko: 고른 칸(d.csvSel)은 시트 전체 기준 행 · 열입니다. 행 번호 · 열 번호 · # 을 누르면 행 · 열 · 전체를 고릅니다.
 +    const sel = !editing && d.csvSel?.key === (d.sheet ?? null) ? d.csvSel : null;
 +    const [selR0, selR1] = sel ? [Math.min(sel.r0, sel.r1), Math.max(sel.r0, sel.r1)] : [-1, -2];
@@ -245,13 +274,8 @@
 +        .when(drag, x => x.on_mouse_move((e, cx) => this.csvDragTo(d, r0, c0, e, cx)));
 +    // HERDR ko: 여러 줄인 칸이 있는 행은 줄 수만큼 높습니다.
 +    const lineH = Math.round(CSV_LINE * z);
-+    // 원본 모양에서 줄바꿈 서식이 있는 칸은 열 폭에 맞춰 접힌 줄 수를 어림합니다(엑셀도 높이를 적지 않고 맞춰 늘림, 글 폭은 조금 넉넉히 셈).
-+    const shownLines = (value, i) => {
-+      if (!original || !value?.style?.wrap) return value?.lines?.length ?? 1;
-+      const room = Math.max(24, bases[i] - CSV_PAD);
-+      return Math.min(40, (value.lines ?? [[]]).reduce((n, line) => n + Math.max(1, Math.ceil(linesWidth([line]) * 1.02 / room)), 0));
-+    };
-+    const rowLines = result.rows.map(record => Math.max(1, ...record.cells.slice(0, cols).map(shownLines)));
++    // 원본 모양은 행 높이를 그릴 때 재므로(아래 row) 이 값을 쓰지 않습니다.
++    const rowLines = result.rows.map(record => record.lines ?? 1);
 +    const heightOf = (record, i) => editing?.rowIndex === i ? editH : rowH + (rowLines[i] - 1) * lineH;
 +    const sizes = editing || rowLines.some(n => n > 1) ? result.rows.map(heightOf) : null;
 +    const line = original ? SHEET_LINE : t.border;
@@ -276,8 +300,8 @@
 +    // 줄바꿈 서식이 있는 칸은 줄을 열 폭에서 접어 그립니다(줄 안 일부만 굵은 글은 줄 전체가 굵을 때만 굵게).
 +    const wrapped = (value, color, align) => v_flex().w_full().min_w(0).text_color(color)
 +      .when(align === "center", el => el.text_center()).when(align === "right", el => el.text_right())
-+      .children((value?.lines ?? [[]]).map(line => div().w_full().min_w(0).min_h(lineH).line_height(`${lineH}px`).whitespace_normal()
-+        .when(line.length > 0 && line.every(([, bold]) => bold), strong).child(line.map(([text]) => text).join(""))));
++      .children((value?.blocks ?? []).map(block => div().w_full().min_w(0).min_h(lineH).line_height(`${lineH}px`).whitespace_normal()
++        .when(block.bold, strong).child(block.text)));
 +    const lines = (value, color) => v_flex().min_w(0).text_color(color).children((value?.lines ?? [[]]).map(line =>
 +      line.length === 1 ? div().h(lineH).line_height(`${lineH}px`).min_w(0).truncate().when(line[0][1], strong).child(line[0][0])
 +        : h_flex().h(lineH).items_baseline().min_w(0).overflow_hidden().whitespace_nowrap()
@@ -377,7 +401,7 @@
          index++;
        }
        if (y < 0 || index >= result.rows.length) return;
-@@ -1901,12 +2094,13 @@
+@@ -1901,12 +2116,13 @@
          const drag = this.csvDrag;
          if (drag?.doc !== d) return;
          if (e.pressed_button !== "left") { this.csvDrag = null; this.store(); cx.notify(); return; }
@@ -393,7 +417,7 @@
          if (this.csvDrag?.doc !== d) return;
          this.csvDrag = null;
          this.store();
-@@ -1921,22 +2115,179 @@
+@@ -1921,22 +2137,179 @@
          .child(this.button(t, `fe-next-col-${d.n}`, "›", "Next columns", cx => this.csvColumns(d, 1, cx), { off: firstCol + cols >= result.columns }))))
        .when(result.clipped || result.unclosed, el => el.child(div().px(8).py(4).flex_none().text_size(11).text_color(t.muted)
          .child([result.clipped ? "Long cells shortened in the grid" : "", result.unclosed ? "Fix the unclosed quote in source to edit cells" : ""].filter(Boolean).join(" · "))))
@@ -445,14 +469,14 @@
          .when(Boolean(editing), el => el
            .child(this.button(t, `fe-csv-cancel-${d.n}`, "Cancel", "Discard typing in this cell", cx => this.finishCsv(d, cx, true)))
            .child(this.button(t, `fe-csv-apply-${d.n}`, "Apply cell", "Apply to the unsaved CSV draft", cx => this.finishCsv(d, cx), { on: true }))));
-   }
++  }
 +  // HERDR ko: 행 · 열 전체를 고를 때의 범위입니다. 엑셀은 시트 전체 글이 있어 전체 행 · 열을, CSV 는 지금 쪽만 씁니다.
 +  csvSpan(d) {
 +    const r = d.csv, first = r.page * previews.CSV_ROWS, firstCol = r.columnPage * previews.CSV_COLS;
 +    if (this.sheetRows(d)) return { r0: 0, r1: r.rowCount - 1, c0: 0, c1: r.columns - 1 };
 +    return { r0: first, r1: first + r.rows.length - 1, c0: firstCol, c1: firstCol + Math.min(r.columns - firstCol, previews.CSV_COLS) - 1 };
 +  }
- 
++
 +  sheetRows(d) {
 +    const rows = d.kind === "sheet" ? d.media?.sheets?.[d.sheet]?.rows : null;
 +    return Array.isArray(rows) ? rows : null;
@@ -567,8 +591,8 @@
 +      }
 +      d.pageTextJob = null;
 +    });
-+  }
-+
+   }
+ 
 +  // HERDR ko: 표 확대를 한 단계 옮기거나(dir ±1) 100% 로 돌립니다(dir 0).
 +  csvZoom(d, dir, cx) {
 +    const z = d.csvZoom ?? 1;
@@ -583,7 +607,7 @@
    zoomCommand(d, name) {
      if (!zoomable(d)) return;
      const current = mediaLayout(d);
-@@ -1956,14 +2307,30 @@
+@@ -1956,14 +2329,30 @@
  
    previewKey(e, cx) {
      const d = this.doc(), m = e.modifiers ?? {};
@@ -617,7 +641,7 @@
      cx.stop_propagation();
      cx.notify();
    }
-@@ -1982,6 +2349,8 @@
+@@ -1982,6 +2371,8 @@
        }, { on: !d.hideThumbs }));
        const label = current.vw < 420 ? `${page} / ${pages}` : `Page ${page} of ${pages}`;
        row.children(this.pageButtons(t, d, label, !d.previewJob && page > 1, !d.previewJob && page < pages))
@@ -626,7 +650,7 @@
          .child(div().w(1).h(14).mx(3).flex_none().bg(t.border));
      }
      row.child(button("out", "−", "Zoom out (-)", "zoom-out", { off: current.scale <= current.minScale }))
-@@ -1990,6 +2359,8 @@
+@@ -1990,6 +2381,8 @@
        .child(button("fit", "Fit", "Fit to pane (0)", "zoom-fit", { on: current.mode === "fit" }));
      if (labels.actual) row.child(button("actual", labels.actual, labels.actualTip, "zoom-actual", { on: labels.actualOn }));
      if (labels.resolution) row.child(div().ml(4).flex_none().text_size(11).text_color(t.dim).child(labels.resolution));
@@ -635,7 +659,7 @@
      return h_flex().id(`fe-zoom-bar-${d.n}`).h(32).flex_none().min_w(0).overflow_x_scroll().items_center()
        .border_b(1).border_color(t.border).bg(t.surface).text_size(12).text_color(t.muted).child(row);
    }
-@@ -2157,10 +2528,16 @@
+@@ -2157,10 +2550,16 @@
      const message = d.mediaError ?? "Loading preview…";
      if (!media || d.mediaError) return v_flex().flex_1().min_h(0)
        .child(empty(message))
@@ -657,7 +681,30 @@
      if (media.sheets) return v_flex().flex_1().min_h(0)
 --- a/preview.js
 +++ b/preview.js
-@@ -471,12 +471,25 @@
+@@ -388,7 +388,8 @@
+ 
+ // Keep rendering bounded. Count the whole input and retain one page's worth of cells.
+ // Quoted newlines, escaped quotes, BOM, and empty trailing fields are all CSV data.
+-export const CSV_ROWS = 50, CSV_COLS = 24;
++// HERDR ko: CSV_CELL 은 칸 하나에서 읽는 글자 수입니다(엑셀 칸의 최대 글자 수, document-preview.py 의 CELL_LIMIT 와 같음).
++export const CSV_ROWS = 50, CSV_COLS = 24, CSV_CELL = 32767;
+ 
+ function delimiter(text) {
+   let quoted = false;
+@@ -412,9 +413,9 @@
+   const endCell = end => {
+     if (visible() && col >= firstColumn && col < firstColumn + CSV_COLS) {
+       // At most twice the display length is needed even if every quote was escaped.
+-      const sample = csvValue(text.slice(from, Math.min(end, from + 1004)));
+-      if (sample.length > 500) clipped = true;
+-      cells.push({ start: from, end, display: sample.slice(0, 500).replace(/[\uD800-\uDBFF]$/, "") });
++      const sample = csvValue(text.slice(from, Math.min(end, from + CSV_CELL * 2 + 4)));
++      if (sample.length > CSV_CELL) clipped = true;
++      cells.push({ start: from, end, display: sample.slice(0, CSV_CELL).replace(/[\uD800-\uDBFF]$/, "") });
+     }
+     col++;
+   };
+@@ -471,12 +472,25 @@
  
  // Reuse the CSV grid without ever creating an editable document. LibreOffice
  // exports comma-delimited CSV. The two Python readers return positional cells.
@@ -689,7 +736,16 @@
  }
 --- a/document-preview.py
 +++ b/document-preview.py
-@@ -14,6 +14,14 @@
+@@ -10,23 +10,35 @@
+ ROWS, COLS, SHEETS = 5000, 256, 64
+ LIMIT = 16 * 1024 * 1024
+ TEXT_LIMIT = 200000
+-CELL_LIMIT = 500
++# HERDR ko: 칸 하나는 엑셀 칸의 최대 글자 수까지 읽습니다. 통합 문서 전체는 SHEET_CHARS 의 앞 값부터 쓰고,
++# 결과가 OUTPUT_LIMIT 를 넘으면 다음 값으로 다시 읽습니다(앱은 명령 출력을 8MB 까지만 받아, 넘으면 미리보기 전체가 실패함).
++CELL_LIMIT = 32767
++SHEET_CHARS = (3000000, 2000000, 1000000, 500000)
++OUTPUT_LIMIT = 7500000
  ODF_TEXT = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
  
  
@@ -702,10 +758,12 @@
 +
 +
  class Workbook:
-     def __init__(self, chars=500000):
+-    def __init__(self, chars=500000):
++    def __init__(self):
          self.sheets = []
-@@ -21,12 +29,12 @@
-         self.chars = chars
+         self.remaining = 100000
+-        self.chars = chars
++        self.chars = SHEET_CHARS[0]
          self.clipped = False
  
 -    def add(self, name, records):
@@ -719,7 +777,7 @@
          for record in records:
              if len(rows) == ROWS or not self.remaining or not self.chars:
                  self.clipped = True
-@@ -36,11 +44,20 @@
+@@ -36,11 +48,20 @@
                  if len(cells) == COLS or not self.remaining or not self.chars:
                      self.clipped = True
                      break
@@ -740,7 +798,7 @@
                  cells.append(shown)
              rows.append(cells)
          return True
-@@ -48,7 +65,10 @@
+@@ -48,7 +69,10 @@
      def result(self):
          if not self.sheets:
              raise ValueError("No readable sheets")
@@ -752,7 +810,7 @@
  
  
  def calamine(path):
-@@ -142,7 +162,117 @@
+@@ -142,7 +166,117 @@
      return parts
  
  
@@ -871,7 +929,7 @@
      index = 0
      for row in root.findall(".//{*}sheetData/{*}row"):
          target = int(row.get("r", index + 1))
-@@ -160,13 +290,17 @@
+@@ -160,13 +294,17 @@
              cells.extend([""] * (col - 1 - len(cells)))
              fmt = cell.get("t")
              value = cell.findtext("{*}v", "")
@@ -890,7 +948,7 @@
              if len(cells) > COLS:
                  break
          yield cells
-@@ -174,18 +308,24 @@
+@@ -174,18 +312,24 @@
  
  
  def xlsx(xml, names):
@@ -917,6 +975,27 @@
                  break
      return out.result()
  
+@@ -247,7 +391,7 @@
+         if path.suffix == ".xlsx":
+             return xlsx(xml, archive.namelist())
+         if path.suffix == ".ods":
+-            out = Workbook(chars=TEXT_LIMIT)
++            out = Workbook()
+             for table in xml("content.xml").findall(".//{*}spreadsheet/{*}table"):
+                 if not out.add(attr(table, "name", "Sheet"), ods_rows(table, out)):
+                     break
+@@ -273,4 +417,10 @@
+ 
+ if __name__ == "__main__":
+     reader = calamine if sys.argv[1] == "calamine" else portable
+-    print(json.dumps(reader(Path(sys.argv[2]))))
++    while True:
++        # HERDR ko: 한글은 \uXXXX(6바이트) 대신 UTF-8(3바이트)로 내보냅니다. 윈도우의 표준출력 인코딩을 타지 않게 바이트로 씁니다.
++        data = json.dumps(reader(Path(sys.argv[2])), ensure_ascii=False).encode("utf-8", "replace")
++        if len(data) <= OUTPUT_LIMIT or len(SHEET_CHARS) == 1:
++            break
++        SHEET_CHARS = SHEET_CHARS[1:]
++    sys.stdout.buffer.write(data)
 --- a/documents.js
 +++ b/documents.js
 @@ -27,9 +27,193 @@
