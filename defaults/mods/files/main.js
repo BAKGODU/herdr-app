@@ -1,7 +1,8 @@
 // A lazy file browser for the focused pane's folder, with bounded read-only previews.
+// HERDR ko: 파일을 누르면 그 탭의 편집기 창(file-editor)에서 엽니다. 패널 안 미리보기는 편집기가 못 여는 원격 Windows 의 파일에만 씁니다.
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, run, appHome } from "herdr";
+import { v_flex, h_flex, Editor, EditorState, ScrollHandle } from "gpui-base";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props, run, appHome, shared, setShared, checking } from "herdr";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -54,7 +55,11 @@ function location() {
   return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
 }
 const key = () => JSON.stringify(location());
-const under = (root, path) => `${root.endsWith("/") ? root : root + "/"}${path}`;
+// HERDR ko: 드라이브(Z:\)나 공유 폴더(\\서버\폴더\)가 스페이스면 끝에 이미 \ 가 있어 / 를 더 붙이지 않습니다. 겹치면 Windows PDF 엔진이 경로를 거부합니다.
+const under = (root, path) => `${/\/$|^[A-Za-z]:\\$|^\\\\.*\\$/.test(root) ? root : root + "/"}${path}`;
+// HERDR ko: 편집기는 경로를 / 로 나눠 읽으므로, 이 컴퓨터가 Windows 면 \ 를 / 로 바꿔 넘깁니다.
+const slashes = (path, on) => !on && window()?.platform === "windows" && !settings()?.wsl ? path.replace(/\\/g, "/") : path;
+const EDITOR = "file-editor";
 const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", toml: "yaml", jsonc: "json", svelte: "html", vue: "html" };
 const PER_FOLDER = 500, TOTAL = 5000;
 
@@ -155,8 +160,15 @@ export default class Files extends View {
   init(_props, cx) {
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
+    this.scroll = ScrollHandle.new();
+    this.revealed = shared("file-explorer.reveal")?.at ?? 0;
     this.refresh(cx);
-    cx.timer.every(500, cx => this.refreshIfDue(cx));
+    cx.timer.every(500, cx => {
+      this.refreshIfDue(cx);
+      if (props()?.overlay) return;
+      this.publishFolder();
+      this.takeReveal(cx);
+    });
   }
 
   refreshIfDue(cx) {
@@ -299,6 +311,59 @@ export default class Files extends View {
     cx.notify();
   }
 
+  // HERDR ko: 파일을 이 탭의 편집기 창에서 엽니다. 창이 없으면 지금 창의 오른쪽에 만듭니다(대화 탭의 링크 열기와 같은 방식).
+  // 탭이 하나도 없는 스페이스면 편집기만 있는 새 탭으로 엽니다.
+  // 한 번 누르면 임시 탭(다음 파일이 그 자리를 씀), 두 번 누르면 계속 두는 탭입니다.
+  open(path, temporary, cx) {
+    const f = focused(), here = f?.tab ? panes().filter(p => p.tab === f.tab) : [];
+    const editor = here.find(p => p.mod === EDITOR), beside = here.find(p => p.pane === f.pane) ?? here[0];
+    // 편집기는 다른 컴퓨터의 파일을 sh 로 읽어, 원격 Windows 의 파일은 열지 못합니다.
+    if (this.on && /^([A-Za-z]:|\\\\)/.test(this.root)) return this.show(path, cx);
+    this.show(null);
+    const now = Date.now(), file = { path: slashes(under(this.root, path), this.on), on: this.on ?? null, temporary, at: now };
+    if (!beside) {
+      // 두 번 누른 둘째 누름이 새 탭보다 먼저 오면 탭을 하나 더 만들지 않습니다.
+      if (this.made?.path === path && now - this.made.at < 1000) return;
+      this.made = { path, at: now };
+      // 편집기는 props 로 정한 저장 파일에 열린 파일을 남깁니다. 숫자는 앱을 다시 켜면 다른 모양(1.0 → 1)으로 읽혀 저장 파일이 바뀌므로, 시각은 글자로 넘깁니다.
+      return void run("tab.new", { mod: EDITOR, group: false, props: { first: { ...file, temporary: false, at: String(now) } } });
+    }
+    setShared(`${EDITOR}.open`, { ...file, tab: f.tab });
+    if (editor) run("pane.focus", { pane: editor.pane });
+    else run("pane.split", { pane: beside.pane, direction: "right", mod: EDITOR, props: { tab: f.tab } });
+  }
+
+  // 이 탭의 편집기가 보이는 파일의, 지금 폴더 기준 경로입니다. 없거나 폴더 밖이면 null 입니다.
+  activeFile(s = shared(`${EDITOR}.shown`)?.[focused()?.tab]) {
+    if (!this.root || typeof s?.path !== "string" || (s.on ?? null) !== (this.on ?? null)) return null;
+    if (!panes().some(p => p.tab === focused()?.tab && p.mod === EDITOR)) return null;
+    const prefix = slashes(under(this.root, ""), this.on);
+    return s.path.startsWith(prefix) ? s.path.slice(prefix.length) : null;
+  }
+
+  // 편집기 탭 메뉴의 "상대 경로 복사" 가 묻는 지금 폴더를 답합니다.
+  publishFolder() {
+    const folder = shared("file-explorer.folder");
+    if (!folder?.request || folder.tab !== focused()?.tab) return;
+    const root = this.root ?? null, on = this.on ?? null;
+    if (folder.root !== root || folder.on !== on) setShared("file-explorer.folder", { ...folder, root, on });
+  }
+
+  // 편집기의 "파일 패널에서 위치 보기" 요청입니다. 담긴 폴더를 펼치고 그 줄까지 스크롤합니다.
+  takeReveal(cx) {
+    const ask = shared("file-explorer.reveal");
+    if (!ask?.at || ask.at <= this.revealed) return;
+    this.revealed = ask.at;
+    const path = ask.tab === focused()?.tab ? this.activeFile(ask) : null;
+    if (!path) return;
+    this.show(null);
+    for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) this.folders.add(path.slice(0, i));
+    this.scrollTo = path;
+    if (this.context) this.context.catchUp = true;
+    this.refresh(cx);
+    cx.notify();
+  }
+
   show(path, cx) {
     this.code?.release(); this.code = null; this.file = path; this.fileError = null; this.pdf = null;
     if (!path || !cx) return;
@@ -371,8 +436,10 @@ export default class Files extends View {
     for (const entry of this.entries.get(prefix) ?? []) {
       if (out.length >= TOTAL) break;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[under(this.root, path)];
+      this.tree.push(path);
       out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
+        .when(path === this.active, el => el.bg(t.selected))
+        .on_click((e, cx) => entry.dir ? this.toggle(path, cx) : this.open(path, e?.click_count !== 2, cx))
         .child(entry.dir ? svg(`mods/files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(svg(`mods/files/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().child(entry.name))
@@ -388,6 +455,14 @@ export default class Files extends View {
     const t = theme();
     const font = this.code ? settings() : null;
     const bare = props()?.bare === true;
+    if (!props()?.overlay && !checking()) this.publishFolder();
+    this.active = this.activeFile();
+    this.tree = [];
+    const rows = this.file ? [] : this.rows("", 0, [], t);
+    if (this.scrollTo && this.tree.includes(this.scrollTo)) {
+      this.scroll.scroll_to_item(this.tree.indexOf(this.scrollTo));
+      this.scrollTo = null;
+    }
     return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
@@ -400,7 +475,7 @@ export default class Files extends View {
         .child(h_flex().id("files-open-folder").size(24).flex_none().items_center().justify_center().rounded(6).cursor_pointer()
           .hover(st => st.bg(t.hover)).tooltip("Open folder…").on_click(() => run("space.open"))
           .child(svg("mods/workspace-chrome/folder-plus.svg").size(15).flex_none().text_color(t.muted))))
-      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
+      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).p(6).children(rows)
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         // HERDR ko: 폴더가 없으면 폴더 선택 창에서 고른 폴더로 새 스페이스를 엽니다(space.open).
         .when(!this.root && !this.loading && !this.error, el => el.child(h_flex().px(8).pt(2)

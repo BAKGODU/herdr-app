@@ -30,6 +30,62 @@ test("Files previews guest files under / without constructing a UNC path", async
   expect(reads).toEqual(["/etc/hosts"]);
 });
 
+// HERDR ko: 드라이브 · 공유 폴더 최상위를 연 스페이스에서 구분자가 겹치지 않는지 봅니다.
+test("Files joins drive and share roots without doubling the separator", () => {
+  const under = new Function(`${source.match(/^const under = .*;$/m)![0]}; return under;`)();
+  expect(under("Z:\\", "POC/a.pdf")).toBe("Z:\\POC/a.pdf");
+  expect(under("\\\\Mac\\Git\\", "a.pdf")).toBe("\\\\Mac\\Git\\a.pdf");
+  expect(under("C:\\work", "a.pdf")).toBe("C:\\work/a.pdf");
+  expect(under("C:/", "a.pdf")).toBe("C:/a.pdf");
+  // macOS · Linux 에서는 \ 도 폴더 이름의 글자입니다.
+  expect(under("/tmp/odd\\", "a.pdf")).toBe("/tmp/odd\\/a.pdf");
+});
+
+// HERDR ko: 파일을 누르면 왼쪽 패널이 아니라 편집기 창 · 탭에서 열리는지 봅니다.
+const openFile = (o: { panes: any[]; focused: any; root: string; on?: string; path?: string; temporary?: boolean; platform?: string; times?: number }) => {
+  const calls: any[] = [], shared: any = {}, shown: any[] = [];
+  const Files = new Function("View", "panes", "focused", "run", "setShared", "shared", "window", "settings", `${source.replace(/^import .*;$/gm, "").replace("export default class", "class")}; return Files;`)(
+    class {}, () => o.panes, () => o.focused, (...a: any[]) => { calls.push(a); }, (k: string, v: any) => { shared[k] = v; }, (k: string) => shared[k], () => ({ platform: o.platform ?? "macos" }), () => ({}),
+  );
+  const files = new Files();
+  files.root = o.root; files.on = o.on;
+  files.show = (path: any) => { if (path) shown.push(path); };
+  for (let i = 0; i < (o.times ?? 1); i++) files.open(o.path ?? "sub/a.md", o.temporary ?? true, {});
+  return { calls, asked: shared["file-editor.open"], shown };
+};
+const shell = { tab: "t1", pane: "p1", mod: null };
+
+test("Files opens a file beside the focused pane", () => {
+  const { calls, asked, shown } = openFile({ panes: [{ tab: "t2", pane: "p9" }, shell], focused: { tab: "t1", pane: "p1" }, root: "/w" });
+  expect(calls).toEqual([["pane.split", { pane: "p1", direction: "right", mod: "file-editor", props: { tab: "t1" } }]]);
+  expect(asked).toMatchObject({ tab: "t1", path: "/w/sub/a.md", on: null, temporary: true });
+  expect(shown).toEqual([]);
+});
+
+test("Files reuses the tab's editor, and a double click keeps the file", () => {
+  const { calls, asked } = openFile({ panes: [shell, { tab: "t1", pane: "p2", mod: "file-editor" }], focused: { tab: "t1", pane: "p1" }, root: "/w", temporary: false });
+  expect(calls).toEqual([["pane.focus", { pane: "p2" }]]);
+  expect(asked.temporary).toBe(false);
+});
+
+test("Files opens one new tab when the space has none, even on a double click", () => {
+  for (const focused of [null, { tab: null, pane: null }]) {
+    const { calls, shown } = openFile({ panes: [], focused, root: "Z:\\", platform: "windows", path: "a/b.pdf", times: 2 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toBe("tab.new");
+    expect(calls[0][1]).toMatchObject({ mod: "file-editor", props: { first: { path: "Z:/a/b.pdf", temporary: false } } });
+    // 숫자 props 는 앱을 다시 켜면 다른 모양으로 읽혀, 편집기가 남긴 열린 파일을 못 찾습니다.
+    expect(typeof calls[0][1].props.first.at).toBe("string");
+    expect(shown).toEqual([]);
+  }
+});
+
+test("Files keeps remote Windows files in its own preview", () => {
+  const { calls, shown } = openFile({ panes: [shell], focused: { tab: "t1", pane: "p1" }, root: "C:/work", on: "winvm" });
+  expect(calls).toEqual([]);
+  expect(shown).toEqual(["sub/a.md"]);
+});
+
 test("Files retries a remote Windows directory with PowerShell on that machine", async () => {
   const calls: { command: string; args: string[]; on: string }[] = [];
   const list = loadDirectory(async (command: string, args: string[], options: { on: string }) => {

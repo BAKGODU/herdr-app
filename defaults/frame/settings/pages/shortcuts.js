@@ -77,8 +77,12 @@ export async function editKeys(edit) {
   const path = `${appHome()}/keys.json`;
   const before = await readTextFile(path);
   const sections = before ? JSON.parse(before) : {};
+  // 편집기 구역이 파일에 없으면 앱이 기본값으로 채워 씁니다(src/keys.rs 의 with_editor). 한 키만 고쳐도 나머지가 남게, 고치기 전에 그 구역을 옮겨 적습니다.
+  const filled = new Set(keys().map((k) => k.section).filter((name) => name.startsWith("mod:file-editor") && !sections[name]));
+  for (const k of keys()) if (filled.has(k.section)) (sections[k.section] ??= {})[k.keys] = bindingValue(k.action);
   edit(sections);
-  for (const [name, section] of Object.entries(sections)) if (section && !Object.keys(section).length) delete sections[name];
+  // 편집기 구역은 비어도 남깁니다. 지우면 다음에 기본값으로 다시 채워집니다.
+  for (const [name, section] of Object.entries(sections)) if (section && !Object.keys(section).length && !name.startsWith("mod:file-editor")) delete sections[name];
   await writeTextFile(path, JSON.stringify(sections, null, 2) + "\n", before ?? undefined);
 }
 

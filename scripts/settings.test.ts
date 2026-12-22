@@ -104,6 +104,7 @@ mock.module("herdr", () => ({
   closeOverlay: (id: string) => overlayChanges.push(["close", id]),
   openOverlay: (spec: unknown) => overlayChanges.push(["open", spec]),
   nextCommand: () => new Promise(() => {}),
+  translate: (text: string) => text,
   window: () => ({ platform }),
   updates: () => ({ app: {}, core: { version: "0.1.22" } }),
   hc: async (args: string[]) => herdHc ? herdHc(args) : ({ code: 0, stdout: '{"machines":[]}', stderr: "" }),

@@ -102,7 +102,7 @@
   - 편집기의 줄바꿈 단추로 파일마다 바꿉니다.
 - **폴더 열기**
   - 단추는 `space.open`(Cmd-Shift-O) 을 불러 고른 폴더로 새 스페이스를 엽니다.
-  - 기본 파일 패널과 Power Tools 탐색기 모두에 있습니다.
+  - 기본 파일 패널에 있습니다.
 
 <br>
 <br>
@@ -117,7 +117,8 @@
 | `crates/herdr-shell/src/engine/quickjs/entity_api.rs` | `show_document` 이벤트 |
 | `crates/herdr-shell/src/syntax.rs` | 색을 칠할 언어 고르기 |
 | `defaults/mods/files/main.js` | 기본 파일 패널의 폴더 열기 단추 |
-| `scripts/powertools/` | Power Tools 편집기 · 탐색기 패치 |
+| `defaults/mods/file-editor/` | 편집기 · 미리보기 |
+| `scripts/powertools/` | Power Tools 탐색기 패치 |
 
 <br>
 
@@ -156,24 +157,27 @@
 <br>
 <br>
 
-## Power Tools 패치
+## 기본 편집기
 
 | 항목 | 값 |
 |---|---|
-| 원본 | [stefanoginella/herdr-powertools](https://github.com/stefanoginella/herdr-powertools) |
-| 기준 커밋 | `304c7c7`(2026-12-14) |
-| 편집기 | `packages/file-editor/mods/file-editor/main.js` |
-| 탐색기 | `packages/file-explorer/mods/file-explorer/main.js` |
+| 자리 | `defaults/mods/file-editor/` |
+| 원본 | [stefanoginella/herdr-powertools](https://github.com/stefanoginella/herdr-powertools) 의 편집기 |
+| 기준 커밋 | `9211d29`(2026-12-21) |
+| 바꾼 자리 | `HERDR ko` 주석이 붙은 줄, `pages/` · `vendor/` 폴더 |
 
 <br>
 
-- **편집기 패치(`file-editor.patch`)**
-  - 이 맥의 파일을 통째로 열 때 `EditorState.new` 에 `path` 를 넘깁니다.
+- **파일 열기**
+  - 앱에 들어 있어 따로 설치하지 않습니다.
+  - 파일 패널에서 파일을 누르면 지금 창 옆에, 탭이 없는 스페이스면 새 탭에 엽니다.
+  - 전에 따로 설치해 고친 `mods/file-editor` 폴더가 있으면 `file-editor-edited` 로 이름을 바꿔 두고 알립니다.
+- **글 편집**
+  - 이 컴퓨터의 파일을 통째로 열 때 `EditorState.new` 에 `path` 를 넘깁니다.
   - 원격 머신의 파일과 잘려 보이는 큰 파일은 넘기지 않습니다.
   - 다른 파일의 정의(`show_document`)는 같은 탭의 편집기에서 엽니다.
-  - `path` 를 모르는 원본 Herdr 에서는 옵션을 빼고 원래대로 동작합니다.
   - md 파일은 미리보기로 열고, 코드 파일은 줄바꿈 없이 엽니다.
-  - 앱의 언어 묶음이 아는 TypeScript · TOML · Vue · Svelte 는 별칭 없이 넘깁니다.
+- **표(CSV · 엑셀)**
   - CSV · 엑셀 표는 처음 열 폭을 그 쪽 칸 글의 폭에 맞추고, 320px 를 넘지 않게 둡니다.
   - 열 경계를 두 번 누르면 그 열을 글 전체 폭(800px 까지)으로 맞추고, 한 번 더 누르면 처음 폭으로 돌립니다.
   - 창이 표보다 넓으면 남는 폭을 열마다 지금 폭에 비례해 나눠 창 폭에 맞추고, 좁으면 그대로 두고 가로로 스크롤합니다.
@@ -186,11 +190,16 @@
     - 앱이 명령 출력을 8MB 까지만 받으므로, 읽은 결과가 그보다 크면 전체 글자 수를 줄여 다시 읽습니다.
     - 한 쪽(50행 × 24열)의 합이 20만 자 · 6,000줄을 넘는 표만 칸마다 5,000자 · 100줄, 2,000자 · 40줄, 500자 · 12줄 순서로 줄여 그립니다.(`main.js` 의 `CELL_CAPS`)
     - 줄여 그린 칸도 복사하면 읽은 글 전체가 나옵니다.
-  - 엑셀 표는 원본 서식으로 그립니다.(`document-preview.py` 가 `styles.xml` · 테마 색 · 열 폭을 읽음)
-    - 서식이 없는 칸은 흰 바탕 · 검은 글자이고, 칸 배경색 · 글자색 · 굵게 · 가로 · 세로 정렬 · 열 폭을 따릅니다.
-    - 줄바꿈 서식이 있는 칸은 열 폭에서 접고, 행 높이는 그릴 때 잽니다.(엑셀처럼 내용에 맞춤)
-    - 표 아래 `테마 색` 단추로 앱 테마 색 · 자동 열 폭으로 바꿉니다.
-    - xlsx 는 서식까지 읽는 이 모드의 읽기를 먼저 쓰고(`documents.js`), python-calamine · LibreOffice 는 값만 읽어 다음 순서입니다.
+- **엑셀 원본 모양**
+  - 셀 배경색 · 글자색 · 글꼴 · 크기 · 굵게 · 기울임 · 밑줄 · 취소선 · 테두리 · 정렬을 그립니다.
+  - 열 폭 · 직접 정한 행 높이 · 병합한 셀도 따릅니다.
+  - 서식은 `document-preview.py`(Python)나 `pages/office-read.js`(윈도우 Edge)가 읽습니다.
+  - 컴퓨터에 없는 글꼴은 시스템 글꼴로 그립니다.
+  - 세로로 병합한 셀은 글을 첫 행에 두고 사이 줄을 지웁니다.
+  - 옆 빈칸으로 넘쳐 보이는 글 · 차트 · 조건부 서식은 그리지 않습니다.
+  - 줄바꿈 서식이 있는 칸은 열 폭에서 접고, 행 높이는 내용에 맞춥니다.
+  - 표 아래 `테마 색` 단추로 앱 테마 색 · 자동 열 폭으로 바꿉니다.
+- **맥의 문서 미리보기**
   - 맥의 워드(docx · doc · rtf)는 Pages, 파워포인트(pptx · ppt)는 Keynote 에 PDF 내보내기를 시켜 쪽 그림을 그립니다.
     - 원본의 쪽 나눔 · 글꼴을 따르고, PDF 미리보기와 같이 보입니다.
     - 꺼져 있던 앱은 사본을 넘기며 숨긴 채(`open -g -j`) 띄우고, 내보낸 뒤 끕니다.
@@ -202,18 +211,28 @@
     - Quick Look 은 `qlmanage -p -o` 가 만든 미리보기 HTML 을 맥 WebKit 으로 PDF 로 인쇄합니다.(`quicklook-pdf.jxa`)
     - 원본의 쪽 나눔 · 글꼴은 따르지 않고, 슬라이드는 슬라이드 크기 한 장이 한 쪽, 문서는 A4 로 나눕니다.
     - PDF 쪽 그림은 Poppler(`pdftoppm`)나 MuPDF 가 그립니다.
-  - 윈도우는 오피스가 있다는 전제로, PowerShell 에서 Word · PowerPoint · Excel 에 PDF 내보내기를 시켜 쪽 그림을 그립니다.
-    - 매크로는 강제로 끄고(`AutomationSecurity = 3`) 읽기 전용으로, 창을 띄우지 않고 엽니다.
-    - 엑셀은 Python 이 있으면 서식 표로, 없으면 Excel 이 내보낸 쪽 그림으로 보입니다.
-    - PDF 쪽 그림은 Poppler · MuPDF 가 없어도 Windows.Data.Pdf 로 그립니다.
-      - PowerShell 5.1 은 그림을 다 쓰고도 끝날 때 접근 위반으로 끝날 때가 있어, 종료 코드 대신 마지막 줄(쪽 수 · `ok`)로 성공을 봅니다.
-  - 오피스 · LibreOffice 가 없는 윈도우의 워드(docx)는 같이 넣은 docx-preview 로 쪽을 그려, 윈도우 기본 Edge 로 PDF 인쇄합니다.
-    - Edge 는 창 없이(headless) 미리보기 폴더 안의 따로 둔 프로필로 뜨고, 페이지의 CSP 가 file: 밖의 요청(네트워크)을 막습니다.
-    - 렌더러와 문서는 Edge 가 파일 주소로 직접 읽습니다.(`--allow-file-access-from-files`)
-      - 모드 코드의 파일 읽기는 허락된 폴더 밖인 모드 폴더의 `vendor/` 를 못 읽기 때문입니다.
-    - 워드가 저장할 때 남긴 쪽 나눔 표시를 따라, 쪽 나눔이 원본과 조금 다를 수 있습니다.
-    - 쪽 번호 필드는 워드가 저장해 둔 값으로 그려져, 머리말 · 꼬리말의 그 값을 그린 쪽의 번호로 바꿉니다.
-    - 파워포인트는 쓸 만한 공개 렌더러의 조건이 맞지 않아 넣지 않았고, 글자만 보기와 `앱에서 열기` 로 남습니다.
+- **윈도우의 문서 미리보기**
+  | 파일 | 그리는 것 |
+  |---|---|
+  | PDF | Windows.Data.Pdf |
+  | 이미지(heic · webp · ico 등) | 윈도우 이미지 코덱(WIC) |
+  | docx | Edge + `vendor/docx-preview.min.js` |
+  | pptx | Edge + `pages/pptx-page.js` |
+  | xlsx · ods | Edge + `pages/office-read.js` |
+  | odt · odp · rtf | 글자만 |
+  | html | Edge + `pages/html-page.js` |
+  | doc · xls · ppt | 오피스가 있을 때만, 없으면 `앱에서 열기` |
+  - 오피스 · LibreOffice · Python 이 없어도 되고, 설치할 것이 없습니다.
+  - 오피스가 있으면 워드 · 파워포인트는 오피스가 내보낸 쪽을 먼저 씁니다.
+  - 오피스는 매크로를 강제로 끄고(`AutomationSecurity = 3`) 읽기 전용으로, 창을 띄우지 않고 엽니다.
+  - Edge 는 창 없이(headless) 따로 둔 프로필로 뜨고, Edge 가 없으면 Chrome 을 씁니다.
+  - 페이지의 CSP 가 네트워크 요청을 막고, html 은 스크립트를 실행하지 않고 프로젝트 폴더 안의 그림 · 스타일만 씁니다.
+  - 렌더러와 문서는 Edge 가 파일 주소로 직접 읽습니다.(`--allow-file-access-from-files`)
+  - 그리다 실패하면 페이지 제목을 `herdr-preview-failed` 로 남겨, 빈 쪽을 보이지 않고 다음 방법으로 넘어갑니다.
+  - 워드의 쪽 나눔은 원본과 조금 다를 수 있습니다.
+  - 파워포인트의 차트는 제목과 계열 이름만 적은 상자로, emf · wmf 그림은 회색 상자로 그립니다.
+  - PowerShell 5.1 은 PDF 쪽 그림을 다 쓰고도 접근 위반으로 끝날 때가 있어, 종료 코드 대신 마지막 줄로 성공을 봅니다.
+- **쪽 글 복사 및 표 조작**
   - 쪽 그림으로 보이는 문서(PDF · 워드 · 파워포인트)는 위 막대의 `글 복사` 단추와 ⌘C(윈도우 Ctrl+C)로 지금 쪽의 글을 복사합니다.
     - 처음 한 번 모든 쪽의 글을 읽어 두고, 같은 파일이면 다음부터 바로 복사합니다.
     - 글은 Poppler(`pdftotext`)가 있으면 그것으로, 없으면 맥은 PDFKit(맥 기본), 윈도우는 같이 넣은 pdf.js 를 Edge 로 돌려 읽습니다.
@@ -230,29 +249,29 @@
     - 여러 칸이면 HTML 표도 같이 넣어 Notion · 문서 · 메일에는 표로 붙습니다.(앱의 `writeClipboardHtml`, 맥 · 윈도우)
     - 엑셀은 시트 전체 글을 읽어 두어 행 · 열 전체를 고르면 보이는 50행 밖까지, CSV 는 보이는 쪽까지 복사합니다.
     - 원본 모양 표는 한 쪽(50행)을 보통 세로 줄로 그립니다.(가상 목록의 행에는 칸마다 누르기를 달 수 없음)
-- **탐색기 패치(`file-explorer.patch`)**
+- **원본을 새로 받았을 때**
+  - 원본 클론의 `9211d29` 와 새 커밋 사이 `packages/file-editor` 의 바뀐 줄을 `defaults/mods/file-editor/` 에 옮깁니다.
+  - 옮긴 뒤 위 표의 기준 커밋과 `licenses/inventory.json` 의 주소를 바꿉니다.
+  - 윈도우 미리보기는 맥에서 `bun test scripts/preview-windows.test.ts` 로 봅니다.(Chrome 이 Edge 를 대신함)
+
+<br>
+<br>
+
+## Power Tools 탐색기 패치
+
+기본 파일 패널 대신 Power Tools 탐색기를 따로 설치한 사람만 씁니다.
+
+- **`scripts/powertools/file-explorer.patch`**
   - 머리와 빈 패널에 폴더 열기 단추를 둡니다.
 - **설치한 mod 에 적용**
   ```bash
   cd <레포 폴더>
-  patch -p1 -d ~/.config/herdr-app/mods/file-editor < scripts/powertools/file-editor.patch
-  rm -rf ~/.config/herdr-app/mods/file-editor/vendor && cp -R scripts/powertools/file-editor/vendor ~/.config/herdr-app/mods/file-editor/vendor
   patch -p1 -d ~/.config/herdr-app/mods/file-explorer < scripts/powertools/file-explorer.patch
-  ~/.local/bin/herdr-app check ~/.config/herdr-app/mods/file-editor
   ~/.local/bin/herdr-app check ~/.config/herdr-app/mods/file-explorer
   ```
 - **화면 번역**
   - Power Tools 의 화면 글자도 앱의 번역 사전(`defaults/i18n/ko.json`)으로 바뀝니다.
   - 새로 받은 뒤에는 `docs/i18n-ko.md` 「따로 설치한 모드(Power Tools)」 의 점검을 돌립니다.
-- **원본을 새로 받았을 때**
-  ```bash
-  patch -p1 --dry-run -d <원본 클론>/packages/file-editor/mods/file-editor < scripts/powertools/file-editor.patch
-  patch -p1 --dry-run -d <원본 클론>/packages/file-explorer/mods/file-explorer < scripts/powertools/file-explorer.patch
-  ```
-  - 맞지 않으면 원본 파일의 같은 자리(`HERDR ko` 주석이 붙은 줄)에 패치의 덩어리를 손으로 옮깁니다.
-  - 편집기 패치는 `main.js` · `preview.js` · `document-preview.py` · `documents.js` 를 고치고 `quicklook-pdf.jxa` 를 새로 둡니다.
-  - 같이 넣은 렌더러(docx-preview · JSZip · pdf.js)는 패치가 아니라 `scripts/powertools/file-editor/vendor/` 폴더를 그대로 복사합니다.(판 · 라이선스는 그 폴더의 `README.md`)
-  - 옮긴 뒤 파일마다 `diff -u --label a/<파일> --label b/<파일> <원본> <고친 것>` 을 이어 붙여 패치를 다시 만듭니다.
 
 <br>
 <br>

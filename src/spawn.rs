@@ -12,6 +12,9 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
+        // HERDR 한국어 판: 탐색기로 연 앱에는 윈도우가 호환성 변수(DetectorsAppHealth 등)를 붙입니다. 이 변수를 물려받은 Edge 는
+        // 자기를 다시 띄우고 먼저 끝나, 창 없이 문서를 그리는 미리보기(file-editor)가 빈 출력을 받습니다.
+        cmd.env_remove("__COMPAT_LAYER");
     }
     cmd
 }

@@ -1,0 +1,44 @@
+// HERDR ko: Quick Look 미리보기(Preview.html)를 맥 WebKit 으로 쪽 나눈 PDF 로 인쇄합니다(documents.js 의 quicklook 이 부름).
+//   osascript -l JavaScript quicklook-pdf.jxa <html> <pdf> <쪽 폭 pt> <쪽 높이 pt>
+// 인쇄는 웹 화면을 화면 밖 창에 붙여 runOperationModalForWindow 로 돌립니다. 창 없이 runOperation 으로 돌리면 쪽 나누기가 끝나지 않습니다.
+// 끝낼 때 부를 함수 자리는 undefined(nil)로 넘깁니다. null 은 NSNull 이 되어 끝에서 예외가 납니다.
+ObjC.import("Cocoa");
+ObjC.import("WebKit");
+ObjC.import("stdlib");
+
+function run(argv) {
+  const [html, out, width, height] = argv;
+  const w = Number(width), h = Number(height);
+  $.NSApplication.sharedApplication;
+  const web = $.WKWebView.alloc.initWithFrameConfiguration($.NSMakeRect(0, 0, w, h), $.WKWebViewConfiguration.alloc.init);
+  const url = $.NSURL.fileURLWithPath(html);
+  web.loadFileURLAllowingReadAccessToURL(url, url.URLByDeletingLastPathComponent);
+  const spin = (done, seconds) => {
+    const end = Date.now() + seconds * 1000;
+    while (!done() && Date.now() < end) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.05));
+  };
+  spin(() => !web.isLoading, 30);
+  spin(() => false, 1.5); // 그림이 마저 그려질 때까지 기다립니다
+  const info = $.NSPrintInfo.alloc.initWithDictionary($.NSDictionary.dictionary);
+  info.paperSize = $.NSMakeSize(w, h);
+  info.topMargin = 0;
+  info.bottomMargin = 0;
+  info.leftMargin = 0;
+  info.rightMargin = 0;
+  info.horizontalPagination = $.NSPrintingPaginationModeFit;
+  info.verticalPagination = $.NSPrintingPaginationModeAutomatic;
+  info.jobDisposition = $.NSPrintSaveJob;
+  info.dictionary.setObjectForKey($.NSURL.fileURLWithPath(out), $.NSPrintJobSavingURL);
+  const op = web.printOperationWithPrintInfo(info);
+  op.showsPrintPanel = false;
+  op.showsProgressPanel = false;
+  op.view.frame = $.NSMakeRect(0, 0, w, h);
+  const window = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(-10000, -10000, w, h), 0, $.NSBackingStoreBuffered, false);
+  window.contentView = web;
+  op.runOperationModalForWindowDelegateDidRunSelectorContextInfo(window, undefined, undefined, undefined);
+  const files = $.NSFileManager.defaultManager;
+  const written = () => files.fileExistsAtPath(out) && Number(files.attributesOfItemAtPathError(out, null).fileSize) > 0;
+  spin(written, 60);
+  spin(() => false, 0.5);
+  $.exit(written() ? 0 : 1);
+}

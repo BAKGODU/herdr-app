@@ -224,6 +224,35 @@
       "files": [
         "licenses/jsqr-LICENSE.txt"
       ]
+    },
+    {
+      "name": "Herdr Power Tools file editor (modified, defaults/mods/file-editor)",
+      "source": "https://github.com/stefanoginella/herdr-powertools/tree/9211d29/packages/file-editor",
+      "files": [
+        "defaults/mods/file-editor/LICENSE",
+        "licenses/herdr-powertools-NOTICE.txt"
+      ]
+    },
+    {
+      "name": "docx-preview 0.4.1 (Word previews on Windows, file-editor/vendor)",
+      "source": "https://registry.npmjs.org/docx-preview/-/docx-preview-0.4.1.tgz",
+      "files": [
+        "defaults/mods/file-editor/vendor/LICENSE-docx-preview"
+      ]
+    },
+    {
+      "name": "JSZip 3.10.2 (Office previews on Windows, file-editor/vendor, used under MIT)",
+      "source": "https://registry.npmjs.org/jszip/-/jszip-3.10.2.tgz",
+      "files": [
+        "defaults/mods/file-editor/vendor/LICENSE-jszip.md"
+      ]
+    },
+    {
+      "name": "pdf.js 6.5.438 (page text on Windows, file-editor/vendor)",
+      "source": "https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.5.438.tgz",
+      "files": [
+        "defaults/mods/file-editor/vendor/LICENSE-pdfjs"
+      ]
     }
   ]
 }

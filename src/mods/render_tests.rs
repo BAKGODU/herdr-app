@@ -274,7 +274,9 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>, phone_mod:
                         || first == "/fixture/.ssh/config"
                         || first == "/fixture/.config/herdr-core/measured.json"
                         || first == "/fixture/.claude/settings.json"
-                        || first == "/fixture/app/data/phone/remote.json" =>
+                        || first == "/fixture/app/data/phone/remote.json"
+                        // HERDR 한국어 판: 기본 편집기는 따로 설치한 diff 모드(git-diff)가 있는지 봅니다.
+                        || first == "/fixture/app/mods/git-diff/mod.json" =>
                 {
                     Some(Value::Null)
                 }
@@ -302,6 +304,10 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>, phone_mod:
                 }
                 // HERDR 한국어 판: 대화 탭은 중계 소켓 폴더를 만들고 앱의 PATH 를 읽은 뒤 hc run 으로 중계를 띄웁니다.
                 // 여기서는 코어가 없어 hc run 이 실패하고, 탭은 그 사실을 대화에 적습니다.
+                // HERDR 한국어 판: 기본 편집기는 이틀 지난 미리보기 폴더를 지웁니다.
+                "exec" if first == "find" && a.get(1).map(from_host).and_then(|v| v.get(0).cloned()) == Some(json!("/fixture/app/data/file-editor-preview")) => {
+                    Some(json!({"code":0,"stdout":"","stderr":""}))
+                }
                 "exec" if first == "mkdir" => Some(json!({"code":0,"stdout":"","stderr":""})),
                 "exec" if first == "sh" && a.get(1).map(from_host) == Some(json!(["-c", "printf %s \"$PATH\""])) => {
                     Some(json!({"code":0,"stdout":"/usr/bin:/bin","stderr":""}))
@@ -2292,7 +2298,8 @@ fn shipped_layouts_and_keys(cx: &mut gpui::TestAppContext) {
                     action == "terminal"
                         || action.starts_with("send:")
                         || crate::commands::COMMANDS.iter().any(|c| c.name == name)
-                        || (mod_commands.contains(&name) && mods.contains(name.split('.').next().unwrap())),
+                        // HERDR 한국어 판: 기본 편집기(file-editor)의 키입니다. 명령 이름은 그 모드가 받습니다.
+                        || ((mod_commands.contains(&name) || name.starts_with("file-editor.")) && mods.contains(name.split('.').next().unwrap())),
                     "unknown shipped key action {action}"
                 );
             }

@@ -45,6 +45,8 @@ const SHIPPED_KEYS: &[&str] = &[
     include_str!("keys/shipped/v0.1.21-ko-keys.json"),
     // HERDR 한국어 판: 터미널 밖의 Ctrl+T · W · N · P · D · B(맥의 ⌘ 짝)를 더하기 전의 기본값입니다(0.1.9 까지).
     include_str!("keys/shipped/v0.1.21-ko.0.1.9-keys.json"),
+    // HERDR 한국어 판: 편집기(file-editor) 구역을 더하기 전의 기본값입니다(0.1.10 · 0.1.11).
+    include_str!("keys/shipped/v0.1.21-ko.0.1.11-keys.json"),
 ];
 #[cfg(any(target_os = "macos", test))]
 const SHIPPED_MACOS_KEYS: &[&str] = &[
@@ -53,6 +55,8 @@ const SHIPPED_MACOS_KEYS: &[&str] = &[
     include_str!("keys/shipped/v0.1.15-keys.macos.json"),
     // HERDR 한국어 판: ⌘⇧T(tab.reopen)를 더하기 전의 한국어 판 기본값입니다.
     include_str!("keys/shipped/v0.1.21-ko-keys.macos.json"),
+    // HERDR 한국어 판: 편집기(file-editor) 구역을 더하기 전의 기본값입니다(0.1.11 까지).
+    include_str!("keys/shipped/v0.1.21-ko.0.1.11-keys.macos.json"),
 ];
 
 #[derive(serde::Deserialize)]
@@ -94,11 +98,22 @@ fn defaults() -> Sections {
     serde_json::from_str(DEFAULTS).expect("defaults/keys.json is valid")
 }
 
+/// HERDR 한국어 판: 편집기는 0.1.12 부터 기본 모드라, 손본 keys.json 에는 그 구역이 없습니다.
+/// 파일은 고치지 않고, 없는 구역만 기본값으로 채워 저장(⌘S · Ctrl+S) 같은 키가 듣게 합니다.
+fn with_editor(mut sections: Sections) -> Sections {
+    for (name, keys) in defaults() {
+        if name.starts_with("mod:file-editor") {
+            sections.entry(name).or_insert(keys);
+        }
+    }
+    sections
+}
+
 /// Every binding as `(section, keys, action)`, for the keybind help.
 pub fn listing() -> Vec<(String, String, String)> {
     let text = std::fs::read_to_string(path()).unwrap_or_default();
     let sections: Sections = serde_json::from_str(&text).unwrap_or_else(|_| defaults());
-    let mut out = list_sections(sections);
+    let mut out = list_sections(with_editor(sections));
     out.push(("global".into(), ESCAPE_HATCH.into(), "app.reset".into()));
     out
 }
@@ -233,7 +248,8 @@ pub fn load(cx: &App) -> Result<Vec<KeyBinding>, String> {
     let originals = SHIPPED_KEYS;
     #[cfg(target_os = "macos")]
     let originals = SHIPPED_MACOS_KEYS;
-    parse(&load_text(&path(), DEFAULTS, originals)?, cx)
+    let sections: Sections = serde_json::from_str(&load_text(&path(), DEFAULTS, originals)?).map_err(|e| e.to_string())?;
+    bind(&with_editor(sections), cx)
 }
 
 fn load_text(path: &std::path::Path, defaults: &str, originals: &[&str]) -> Result<String, String> {
@@ -254,9 +270,13 @@ fn load_text(path: &std::path::Path, defaults: &str, originals: &[&str]) -> Resu
 
 pub fn parse(text: &str, cx: &App) -> Result<Vec<KeyBinding>, String> {
     let sections: Sections = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    bind(&sections, cx)
+}
+
+fn bind(sections: &Sections, cx: &App) -> Result<Vec<KeyBinding>, String> {
     let mut out = Vec::new();
     let mut problems = Vec::new();
-    for (section, keys) in &sections {
+    for (section, keys) in sections {
         let predicate = match tab(section) {
             Ok(c) => Some(Rc::new(c)),
             Err(e) => {
@@ -388,6 +408,16 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&path).unwrap(), defaults);
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_personal_keys_file_gets_the_editor_section_it_lacks() {
+        let own: super::Sections = serde_json::from_str(r#"{"global":{"f2":"tab.rename"},"mod:file-editor":{"f9":"file-editor.save"}}"#).unwrap();
+        let merged = super::with_editor(own);
+        assert_eq!(merged["global"].len(), 1);
+        // 자기 구역이 있으면 그대로 두고, 없는 구역만 기본값으로 채웁니다.
+        assert_eq!(merged["mod:file-editor"].keys().collect::<Vec<_>>(), ["f9"]);
+        assert_eq!(merged["mod:file-editor > Input"].len(), super::defaults()["mod:file-editor > Input"].len());
     }
 
     #[test]
