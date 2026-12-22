@@ -131,9 +131,20 @@ fn initial_pane_size(cx: &mut gpui::TestAppContext) {
             tab.root = root.clone();
             tab.focus(&target);
             this.model.add_space("space", "test", "/", tab);
+            // HERDR 한국어 판: 다른 OS 창에 떼어 낸 탭이 있어도 메인 창의 시작 크기는 같아야 합니다.
+            if label.starts_with("main") {
+                let mut away = super::Tab::new("away", "", "z", "probe-z");
+                away.detached = true;
+                this.model.add_tab("space", away);
+                this.model.select_tab("tab");
+            }
             this.sync(window, cx);
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
+        // 나누기 명령이 정하는 시작 크기입니다. 아래에서 실제로 그린 크기와 비교합니다.
+        let split = steps.last().map(|&axis| view.update_in(cx, |this, window, _| {
+            this.prepare_split(Some(target.clone()), axis, None, None, window).expect(label).size
+        }));
         if let Some(&axis) = steps.last() {
             root.split(&target, axis, crate::model::pane("new", "probe-new"), "last".into());
             target = "new".into();
@@ -147,7 +158,10 @@ fn initial_pane_size(cx: &mut gpui::TestAppContext) {
             }
             _ => {}
         }
-        let predicted = view.update_in(cx, |this, window, _| this.initial_size(&root, &target, 1, window)).expect(label);
+        let predicted = view.update_in(cx, |this, window, _| this.initial_size(&root, &target, this.model.spaces[0].main_tabs(), window)).expect(label);
+        if let Some(split) = split.filter(|_| !label.starts_with("constrained")) {
+            assert_eq!(split, Some(predicted), "{label}: a split must start at the size it is drawn at");
+        }
         view.update_in(cx, |this, window, cx| {
             let tab = &mut this.model.spaces[0].tabs[0];
             tab.root = root.clone();

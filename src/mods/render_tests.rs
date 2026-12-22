@@ -1167,6 +1167,32 @@ fn herdr_tabs_show_the_chats_panel_button_when_there_is_room(cx: &mut TestAppCon
     }
 }
 
+// HERDR 한국어 판: 다른 OS 창으로 떼어 낸 탭의 칩은 열린 탭과 + 사이에 옵니다. + 는 늘 맨 끝입니다.
+#[gpui::test]
+fn herdr_tabs_put_detached_tabs_before_the_new_tab_button(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    // 나누지 않은 탭(alone)은 탭 줄의 +, 나눈 탭의 맨 위 칸(lift)은 그 칸 구간의 + 입니다.
+    for (place, tab, plus) in [
+        (json!({"alone": true, "shown": true, "order": 0}), "gtab-p1", "tab-new"),
+        (json!({"lift": {"x": 0, "w": 500}, "shown": true, "order": 0}), "gtab-p1", "seg-new-p1"),
+    ] {
+        let mut values = fixture(true, props(), updates("current", "current"));
+        values.insert("checking".into(), json!(true));
+        let tabs = values.get_mut("spaces").unwrap()[0]["tabs"].as_array_mut().unwrap();
+        let mut away = tabs[0].clone();
+        for (key, value) in [("id", json!("tab9")), ("name", json!("Away")), ("active", json!(false)), ("detached", json!(true))] {
+            away[key] = value;
+        }
+        tabs.push(away);
+        let pane = values.get_mut("panes").unwrap()[0].as_object_mut().unwrap();
+        pane.extend(place.as_object().unwrap().clone());
+        let tree = describe_with_values(cx, &staged, "mods/sheet-tabs", values, Some("this.rowWidth = 1132;")).unwrap();
+        let at = |id: &str| tree.find(&format!("{id:?}")).unwrap_or_else(|| panic!("no {id}: {tree}"));
+        assert!(at(tab) < at("tab-away-tab9") && at("tab-away-tab9") < at(plus), "{plus}: {tree}");
+    }
+}
+
 #[gpui::test]
 fn herdr_tabs_clear_the_native_traffic_lights_on_a_rail(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);

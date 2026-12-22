@@ -286,7 +286,7 @@ pub(super) enum HiddenFit {
 }
 
 impl AppWindow {
-    /// HERDR 한국어 판: `tabs` 는 이 탭이 들어간 뒤 그 스페이스의 탭 수입니다(하나뿐이고 나누지 않았으면 머리가 없을 수 있음).
+    /// HERDR 한국어 판: `tabs` 는 이 탭이 들어간 뒤 그 스페이스의 메인 창 탭 수입니다(`Space::main_tabs`, 하나뿐이고 나누지 않았으면 머리가 없을 수 있음).
     pub(super) fn initial_size(&self, root: &Node, pane: &str, tabs: usize, window: &Window) -> Option<(u16, u16)> {
         let focused = root.path_to(pane)?.into_iter().collect();
         self.displayed_size(root, root.panes().len(), pane, &focused, (tabs == 1).then_some(root), window)

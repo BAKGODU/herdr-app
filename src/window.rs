@@ -3532,7 +3532,7 @@ impl AppWindow {
         let folder = folder.unwrap_or_else(|| self.folder_for(&space));
         let on = self.machine_of(&space);
         let (ctx, pane) = (self.model.fresh_id_on("tb", on.as_deref()), self.model.fresh_id_on("p", on.as_deref()));
-        let tabs = self.model.space(&space).map_or(0, |p| p.tabs.len()) + 1;
+        let tabs = self.model.space(&space).map_or(0, |p| p.main_tabs()) + 1;
         let size = self.initial_size(&Tab::new(&ctx, "", &pane, "").root, &pane, tabs, window);
         Ok(TerminalLaunch {
             target: LaunchTarget::Tab { name: name.trim().to_owned() },
@@ -3566,7 +3566,7 @@ impl AppWindow {
         let on = self.machine_of(&space);
         let pane = self.model.fresh_id_on("p", on.as_deref());
         // 새 창은 그룹의 보이는 창과 같은 자리라 크기도 같습니다.
-        let tabs = self.model.space(&space).map_or(1, |p| p.tabs.len());
+        let tabs = self.model.space(&space).map_or(1, |p| p.main_tabs());
         let size = self.model.tab(&ctx).and_then(|t| self.initial_size(&t.root, &target, tabs, window));
         Ok(TerminalLaunch {
             target: LaunchTarget::Group { target, name: name.trim().to_owned() },
@@ -3757,7 +3757,7 @@ impl AppWindow {
         let anchor = root.group_of(&target).map(|g| g.id.clone()).unwrap_or_else(|| target.clone());
         root.split(&anchor, axis, Node::block(new.clone(), Content::Terminal { terminal: String::new() }), "initial-size".into());
         let size = self.model.active_tab().filter(|tab| tab.id == ctx)
-            .and_then(|_| self.initial_size(&root, &new, self.model.space(&space).map_or(1, |p| p.tabs.len()), window));
+            .and_then(|_| self.initial_size(&root, &new, self.model.space(&space).map_or(1, |p| p.main_tabs()), window));
         Ok(TerminalLaunch {
             target: LaunchTarget::Split { target, axis },
             machine: on, space, tab: ctx, pane: new, focus: true, argv, cwd, follow, size,

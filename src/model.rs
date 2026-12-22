@@ -171,6 +171,11 @@ impl Space {
         self.active.as_deref().and_then(|a| self.tab(a)).or_else(|| self.tabs.iter().find(|t| !t.detached))
     }
 
+    /// HERDR 한국어 판: 메인 창의 탭 수입니다. 다른 OS 창에 떼어 낸 탭은 메인 창 탭 줄에 없으므로 세지 않습니다.
+    pub fn main_tabs(&self) -> usize {
+        self.tabs.iter().filter(|t| !t.detached).count()
+    }
+
     fn select(&mut self, ctx: &str) {
         if self.tab(ctx).is_some() {
             self.active = Some(ctx.to_owned());
@@ -273,8 +278,7 @@ impl Model {
 
     /// HERDR 한국어 판: 스페이스에 탭이 이것 하나뿐인지입니다. 그때 `lift_to` 머리는 맨 위에 닿은 칸에서 빠집니다.
     pub fn only_tab(&self, tab: &Tab) -> bool {
-        // HERDR 한국어 판: 떼어 낸 탭은 메인 창 탭 줄에 없으므로 세지 않습니다.
-        !tab.detached && self.space_of(&tab.id).is_some_and(|s| s.tabs.iter().filter(|t| !t.detached).count() == 1)
+        !tab.detached && self.space_of(&tab.id).is_some_and(|s| s.main_tabs() == 1)
     }
 
     /// The tab holding a node (pane, container).
