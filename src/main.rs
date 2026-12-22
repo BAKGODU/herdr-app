@@ -215,6 +215,10 @@ fn main() {
     update::leave_install_folder();
     // A first start sizes the app to the screen and the system's text size.
     let fresh = !settings::path().exists();
+    // HERDR 한국어 판: 처음 켤 때만 운영체제 언어로 시작합니다. 그 뒤는 설정 › 화면에서 고른 언어를 따릅니다.
+    if fresh && let Err(e) = settings::start_language(sys_locale::get_locale().as_deref()) {
+        tracing::warn!("cannot save the first language: {e}");
+    }
     let person = settings::load_person();
     update::set_mode(settings::updates_setting(&person).unwrap_or_default());
     if update::apply_on_startup() {
@@ -305,7 +309,8 @@ fn main() {
                 let width = cx.primary_display().map(|d| f32::from(d.bounds().size.width));
                 let zoom = settings::first_zoom(width);
                 if zoom != 1.0 {
-                    let _ = settings::write_person(&settings::Person { zoom, ..Default::default() });
+                    // HERDR 한국어 판: 위에서 정한 언어를 지우지 않게 배율만 바꿉니다.
+                    let _ = settings::write_person(&settings::Person { zoom, ..settings::load_person().unwrap_or_default() });
                 }
             }
             let requests = mods::install_policy();

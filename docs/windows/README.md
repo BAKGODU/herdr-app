@@ -24,7 +24,7 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
 | 대화 탭 질문 · 승인 · 대기열 · 중지 | 됨 | 12-20 VM 실제 Claude · Codex |
 | 대화 탭 `/` 메뉴 · 대화만 되돌리기 | 됨 | 12-20 VM 화면 |
 | 로그인 안 된 대화 탭의 로그인 안내 | 됨 | 12-20 VM 빈 계정 |
-| 파일 패널 PDF 미리보기 | 됨(Windows.Data.Pdf) | 12-16 VM 화면 |
+| 편집기 문서 미리보기 | 됨(오피스 · Python 없이) | 12-22 VM, 형식 16가지 |
 | 대화 탭 바로 띄우기 | 됨(npm .cmd 포함) | 12-18 VM 가짜 껍데기 |
 | 대화 탭 중계(코어 터미널) | 됨(실패 땐 바로 띄움) | 12-18 VM 가짜 에이전트 |
 | hc 로 다른 모델에 맡기기 | 명령을 바로 띄우면 됨 | 12-20 VM 실제 에이전트 |
@@ -151,6 +151,8 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
   - herdr-core 에는 ARM64 판이 없어, ARM64 윈도우에서는 설치하는 동안만 PROCESSOR_ARCHITECTURE 를 AMD64 로 넘겨 x64 판을 깝니다.
   - 앱 안의 herdr-core 설치 단추(`src/core_bin.rs`)도 같은 방식입니다.
   - 원본 설치 스크립트(`distribution/install.ps1`)는 원본 서버의 영어판을 내려받아, 이 포크의 묶음에는 쓰지 않습니다.
+  - 압축을 푼 폴더의 `herdr-app.exe` 를 바로 실행해도 됩니다.
+    - 이때는 시작 메뉴 · PATH 에 추가하지 않고, herdr-core 가 없으면 설치 안내 창(한국어 · 영어)이 먼저 뜹니다.
   - `HERDR_APP_DIR` 을 주면 그 폴더에만 넣고 시작 메뉴 · PATH · 설치된 앱 목록 · herdr-core 는 건드리지 않습니다.(시험용)
 
 <br>
@@ -213,5 +215,5 @@ macOS 에서 고친 기능이 윈도우에서도 되는지는 아래 1절 표로
 | 중계 프로그램 | 앱의 chat-host | herdr-chat-host.exe | `src/bin` |
 | 계정 env 앞머리 | env 프로그램 | 중계가 환경 변수로 | `chat_host.rs` |
 | herdr-core 설치 | 그대로 | ARM64 면 x64 판 | `src/core_bin.rs` |
-| PDF 미리보기 | PDFKit | Windows.Data.Pdf | `defaults/mods/files` |
+| PDF 미리보기 | PDFKit | Windows.Data.Pdf | `defaults/mods/file-editor` |
 | 잠자기 막기 | caffeinate | SetThreadExecutionState | `src/awake.rs` |

@@ -129,6 +129,14 @@ export default class Welcome extends View {
     if (spaces().length === 0) run("space.new");
   }
 
+  // HERDR ko: 처음 뜬 환영 화면은 닫아도(X · Esc) 홈 폴더로 첫 스페이스를 엽니다. 스페이스가 없으면 파일 탭이 "폴더 없음" 으로 비어 보입니다.
+  // 메뉴에서 다시 연 환영 화면을 닫을 때는 만들지 않습니다.
+  skip() {
+    const first = shared("frame.welcomed") == null;
+    this.done("skipped");
+    if (first && spaces().length === 0) run("space.new");
+  }
+
   setAppearance(value, cx) {
     this.appearance = value;
     cx.spawn(async (cx) => {
@@ -527,7 +535,7 @@ export default class Welcome extends View {
       .on_key_down((e, cx) => {
         const k = e.key;
         const m = e.modifiers;
-        if (k === "escape") return this.done("skipped");
+        if (k === "escape") return this.skip();
         if (m.control || m.alt || m.platform) return;
         if (k === "enter" || k === "right") {
           if (this.page === PAGES) return k === "enter" ? this.start() : undefined;
@@ -566,7 +574,7 @@ export default class Welcome extends View {
               .cursor_pointer()
               .hover((s) => s.bg(t.hover).text_color(t.foreground))
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-              .on_click(() => this.done("skipped"))
+              .on_click(() => this.skip())
               .child(svg(W("x")).size(14)),
           ),
       )

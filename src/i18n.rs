@@ -151,12 +151,21 @@ pub fn language() -> String {
 /// HERDR 한국어 판: Rust 가 만드는 글(브라우저로 보기 · 대화 중계의 안내 · 오류)을 지금 화면 언어로 옮깁니다. 사전에 없으면 원문(영어)입니다.
 /// 점검 스크립트(scripts/i18n/extract.py)가 `tr("…")` · `trf("…", …)` 의 글을 뽑아 사전과 대조합니다.
 pub fn tr(text: &str) -> String {
-    translate(text).unwrap_or_else(|| text.to_owned())
+    tr_in(&language(), text)
+}
+
+/// HERDR 한국어 판: 고른 언어로 옮깁니다(설치 안내 창은 두 언어를 같이 보임). 사전에 없으면 원문(영어)입니다.
+pub fn tr_in(code: &str, text: &str) -> String {
+    translate_in(code, text).unwrap_or_else(|| text.to_owned())
 }
 
 /// HERDR 한국어 판: 틀(`"… {} …"`)을 옮긴 뒤 `{}` 자리를 앞에서부터 args 로 채웁니다. 번역문에서도 `{}` 순서는 원문과 같습니다.
 pub fn trf(template: &str, args: &[&dyn std::fmt::Display]) -> String {
-    let mut out = tr(template);
+    trf_in(&language(), template, args)
+}
+
+pub fn trf_in(code: &str, template: &str, args: &[&dyn std::fmt::Display]) -> String {
+    let mut out = tr_in(code, template);
     for a in args {
         if let Some(at) = out.find("{}") {
             out.replace_range(at..at + 2, &a.to_string());
@@ -238,8 +247,11 @@ fn dump(text: &str) {
 
 /// What to draw for `text` in the chosen language: `None` keeps it as written.
 pub fn translate(text: &str) -> Option<String> {
-    let code = language();
-    let Some(table) = table_for(&code) else {
+    translate_in(&language(), text)
+}
+
+fn translate_in(code: &str, text: &str) -> Option<String> {
+    let Some(table) = table_for(code) else {
         return None;
     };
     // Keep the padding a mod put around a phrase.

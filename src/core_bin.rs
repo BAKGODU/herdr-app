@@ -241,7 +241,8 @@ pub fn install() -> Result<PathBuf, String> {
     }
     let mut cmd = if cfg!(windows) {
         let mut c = crate::spawn::command("powershell");
-        c.args(["-NoProfile", "-Command", &format!("irm {releases}/core/install.ps1 | iex")]);
+        // HERDR 한국어 판: PowerShell 5.1 은 오류를 콘솔 코드 페이지(한국어 윈도우는 CP949)로 적어 설치 창에서 깨져 보입니다. UTF-8 로 적게 합니다.
+        c.args(["-NoProfile", "-Command", &format!("[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); irm {releases}/core/install.ps1 | iex")]);
         // HERDR 한국어 판: ARM64 윈도우는 herdr-core 의 ARM64 판이 없어 x64 판을 에뮬레이션으로 씁니다(앱도 x64 판).
         // 설치 프로그램은 PROCESSOR_ARCHITECTURE(· W6432)로 판을 고르므로 이 설치에만 AMD64 로 넘깁니다.
         let arm = ["PROCESSOR_ARCHITEW6432", "PROCESSOR_ARCHITECTURE"].iter().any(|k| std::env::var(k).is_ok_and(|v| v.eq_ignore_ascii_case("ARM64")));
@@ -254,10 +255,10 @@ pub fn install() -> Result<PathBuf, String> {
         c.args(["-c", &format!("curl -fsSL {releases}/core/install.sh | sh")]);
         c
     };
-    let out = cmd.stdin(Stdio::null()).output().map_err(|e| format!("cannot run the installer: {e}"))?;
+    let out = cmd.stdin(Stdio::null()).output().map_err(|e| crate::i18n::trf("cannot run the installer: {}", &[&e]))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-        return Err(if err.is_empty() { "the installer failed".into() } else { err });
+        return Err(if err.is_empty() { crate::i18n::tr("the installer failed") } else { err });
     }
     let home = crate::mods::home();
     let dir = std::env::var_os("HC_INSTALL_DIR").map(PathBuf::from).unwrap_or_else(|| {
@@ -268,7 +269,7 @@ pub fn install() -> Result<PathBuf, String> {
         }
     });
     let bin = dir.join(format!("herdr-core{}", std::env::consts::EXE_SUFFIX));
-    version(&bin).map(|_| bin).ok_or_else(|| "installed, but herdr-core doesn't run".into())
+    version(&bin).map(|_| bin).ok_or_else(|| crate::i18n::tr("installed, but herdr-core doesn't run"))
 }
 
 /// Updates the core to its latest release (`hc update`: same generation only,

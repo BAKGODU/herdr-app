@@ -24,6 +24,7 @@
 | `scripts/icons/` | 맥 · 윈도우 아이콘 색 반전 도구 |
 
 - 번역은 `settings.json` 의 `"language": "ko"` 일 때만 켜집니다.
+  - 처음 켤 때(`settings.json` 이 없을 때)는 운영체제 언어에 맞는 언어 파일이 있으면 그 언어를 적고 시작합니다.(`src/settings.rs` 의 `start_language`)
   - 설정 › 화면 › 모양 › 언어에서도 고를 수 있습니다.
 - 소스 빌드는 업데이트를 받지 않으므로, 원본의 새 버전은 아래 절차로 직접 가져옵니다.
 
@@ -229,6 +230,8 @@
   - 그 밖에 Rust 가 `.child(…)` 로 그리는 글자는 `herdr_shell::translate_text` 로 감쌉니다.
     - 감싸지 않은 곳은 `check.py` 가 잡습니다.
   - Rust 가 띄우는 알림 · 확인 창은 토스트 모드를 거쳐 그려지므로 사전만 있으면 됩니다.
+- herdr-core 설치 안내 창(`src/setup.rs`)은 언어를 고르기 전에 뜨므로 두 언어를 같이 보입니다.
+  - 화면 언어가 앞, 영어가 뒤이고, 화면 언어가 영어면 한국어가 뒤입니다.
 - 승인 카드의 이유 글은 `defaults/mods/chat/reasons.js` 가 아는 문장만 한국어로 바꿉니다.
   - 한 문장이라도 모르면 반만 번역하지 않고 원문을 그대로 보입니다.
   - Claude Code 가 문구를 바꾸면 `SENTENCES` 에 새 꼴을 추가하고 `scripts/chat-reasons.test.ts` 에 예시를 둡니다.

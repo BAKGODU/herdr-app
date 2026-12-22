@@ -1006,6 +1006,20 @@ pub fn set(s: Settings) -> bool {
     })
 }
 
+/// HERDR 한국어 판: 운영체제 언어(`ko-KR` · `ko_KR.UTF-8`)에 맞는 화면 언어입니다. 언어 파일이 없으면 None 이라 영어로 시작합니다.
+fn first_language(locale: Option<&str>) -> Option<&'static str> {
+    let code = locale?.split(['-', '_', '.']).next()?;
+    Some(crate::i18n::normalize(code)).filter(|code| *code != "en")
+}
+
+/// HERDR 한국어 판: 처음 켤 때(settings.json 이 없을 때) 운영체제 언어를 화면 언어로 적습니다.
+pub fn start_language(locale: Option<&str>) -> std::io::Result<()> {
+    match first_language(locale) {
+        Some(code) => write_person(&Person { language: Some(code.to_owned()), ..Default::default() }),
+        None => Ok(()),
+    }
+}
+
 /// The zoom a first start picks: the system's text size (GNOME's large text,
 /// Windows' "make text bigger"), a little more on a big screen at 100%
 /// (logical px: a scaled screen already draws bigger), in tenths.
@@ -1133,6 +1147,19 @@ pub const DEFAULT_FONT: &str = "JetBrains Mono";
 
 #[cfg(test)]
 mod tests {
+    /// HERDR 한국어 판: 처음 켤 때 운영체제 언어를 따르고, 언어 파일이 없는 언어는 영어로 시작합니다.
+    #[test]
+    fn a_first_start_follows_the_system_language() {
+        use super::first_language;
+        for korean in ["ko-KR", "ko", "ko_KR.UTF-8", "KO-kr"] {
+            assert_eq!(first_language(Some(korean)), Some("ko"), "{korean}");
+        }
+        for other in ["en-US", "fr-FR", "C", ""] {
+            assert_eq!(first_language(Some(other)), None, "{other}");
+        }
+        assert_eq!(first_language(None), None);
+    }
+
     #[test]
     fn terminal_ligatures_default_off_and_can_be_enabled() {
         use super::*;

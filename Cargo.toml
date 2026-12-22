@@ -52,6 +52,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 reqwest = { version = "=0.12.15", default-features = false, features = ["blocking", "rustls-tls-native-roots", "http2"] }
 ring = "0.17"
 time = "0.3"
+# HERDR 한국어 판: 처음 켤 때 화면 언어를 운영체제 언어로 정합니다(src/main.rs). gpui 가 이미 쓰는 판이라 새로 받지 않습니다.
+sys-locale = "0.3"
 
 [[test]]
 name = "shot_pixels"

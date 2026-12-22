@@ -90,12 +90,18 @@ def plausible(s):
     if re.fullmatch(r"(ctrl|cmd|alt|shift|super|secondary)[-+].*", s, re.I): return False
     if re.fullmatch(r"[A-Z0-9_]+", s) and "_" in s: return False
     return True
+# 모듈의 끝은 줄 맨 앞의 } 가운데 뒤에 다른 Rust 항목이나 파일 끝이 오는 것입니다(시험 안 예시 코드에도 줄 맨 앞의 } 가 있음).
+TESTS = re.compile(r"^#\[cfg\((?:all\()?test\b[^\n]*\]\s*\nmod \w+ \{.*?^\}(?=\s*(?:\Z|^(?:#\[|//|(?:pub(?:\(\w+\))? )?(?:fn|impl|struct|enum|mod|use|trait|type|unsafe) )))", re.M | re.S)
+
+def without_tests(src):
+    """시험 모듈(#[cfg(test)] mod …)만 줄 번호를 지키며 비웁니다. 시험 모듈이 파일 가운데 있으면(src/setup.rs) 그 뒤의 글도 봅니다."""
+    return TESTS.sub(lambda m: "\n" * m.group(0).count("\n"), src)
+
 RUST_STR = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 
 def rust_strings(src):
     """Rust 소스의 문자열(주석 · 시험 모듈 제외). format! 의 {..} 는 {} 로."""
-    cut = re.search(r"^#\[cfg\(test\)\]\s*\nmod tests", src, re.M)
-    if cut: src = src[:cut.start()]
+    src = without_tests(src)
     out = []
     for m in RUST_STR.finditer(src):
         line = src[src.rfind("\n", 0, m.start()) + 1: m.start()]
@@ -132,8 +138,10 @@ def extract(root, win98=False, raw=None):
     for base in ("defaults/mods", "defaults/frame"):
         for dp, dn, fn in os.walk(os.path.join(root, base)):
             if not win98 and "/win98" in dp: continue
+            # vendor: 같이 넣은 공개 라이브러리, file-editor/pages: 윈도우의 Edge 안에서 문서를 그리는 스크립트(앱 화면의 글자가 아님)
+            dn[:] = [d for d in dn if d != "vendor" and not (d == "pages" and os.path.basename(dp) == "file-editor")]
             for f in sorted(fn):
-                if not f.endswith(".js"): continue
+                if not f.endswith((".js", ".mjs")): continue
                 path = os.path.join(dp, f)
                 # chat/reasons.js 는 Claude Code 의 영어 원문 꼴과 그 한국어 문장을 담은 파일이라 사전을 지나지 않습니다
                 if os.path.relpath(path, root) == os.path.join("defaults", "mods", "chat", "reasons.js"): continue
@@ -167,8 +175,7 @@ def extract(root, win98=False, raw=None):
     for f in rust_files(root):
         rel = os.path.relpath(f, root)
         src = open(f, encoding="utf-8").read()
-        cut = re.search(r"^#\[cfg\(test\)\]\s*\nmod tests", src, re.M)
-        if cut: src = src[:cut.start()]
+        src = without_tests(src)
         toasts = ui.finditer(src) if rel in ("src/window.rs", "src/terminal.rs", "src/terminal/drag_paths.rs") else ()
         for m in [*toasts, *drawn.finditer(src)]:
             s = re.sub(r"\{[a-zA-Z0-9_:.?#]*\}", "{}", m.group(1)).replace("\\u{2014}", "—").replace("\\n", "\n").strip()
@@ -176,14 +183,13 @@ def extract(root, win98=False, raw=None):
             if m.re is drawn and re.search(r"[A-Za-z]{2,}", s) and s != "[{}]" or \
                s and (s[0].isupper() or s.startswith(("{} ", "herdr-core "))) and re.search(r"[a-z]{3,} [a-z]|^\{\} [a-z]+$", s) or s in ("Close space?", "An agent"):
                 out.setdefault(s, []).append(f"{rel}:{src.count(chr(10), 0, m.start()) + 1}")
-    # HERDR 한국어 판: Rust 가 crate::i18n::tr · trf 로 옮기는 글(브라우저로 보기 서버 · 대화 중계의 안내 · 오류)입니다.
-    called = re.compile(r'\btrf?\(\s*"((?:[^"\\]|\\.)*)"')
+    # HERDR 한국어 판: Rust 가 crate::i18n::tr · trf 와 설치 안내 창의 both(두 언어 같이)로 옮기는 글(브라우저로 보기 서버 · 대화 중계의 안내 · 오류)입니다.
+    called = re.compile(r'\b(?:trf?|both)\(\s*"((?:[^"\\]|\\.)*)"')
     for f in rust_files(root):
         rel = os.path.relpath(f, root)
         if rel == "src/macos.rs": continue
         src = open(f, encoding="utf-8").read()
-        cut = re.search(r"^#\[cfg\(test\)\]\s*\nmod tests", src, re.M)
-        if cut: src = src[:cut.start()]
+        src = without_tests(src)
         src = re.sub(r"(?m)^\s*//.*$", "", src)  # 주석 줄의 예시는 빼되 줄 번호는 지킵니다
         for m in called.finditer(src):
             s = m.group(1).replace('\\"', '"').replace("\\n", "\n").replace("\\\\", "\\")
@@ -194,8 +200,7 @@ def extract(root, win98=False, raw=None):
     path = os.path.join(root, "src/macos.rs")
     if os.path.exists(path):
         src = open(path, encoding="utf-8").read()
-        cut = re.search(r"^#\[cfg\(test\)\]\s*\nmod tests", src, re.M)
-        if cut: src = src[:cut.start()]
+        src = without_tests(src)
         for m in re.finditer(r'\b(?:command|tr)\(\s*"([^"]+)"', src):
             out.setdefault(m.group(1), []).append(f"src/macos.rs:{src.count(chr(10), 0, m.start()) + 1}")
     # 단축키 도움말(defaults/mods/help 의 label)은 keys.json 의 동작 이름으로 글자를 만듭니다.
@@ -261,8 +266,7 @@ def rust_bypass(root):
     rx = re.compile(r'\.child\(\s*(?:format!\(\s*)?"((?:[^"\\]|\\.)*)"')
     for path in rust_files(root):
         src = open(path, encoding="utf-8").read()
-        cut = re.search(r"^#\[cfg\(test\)\]\s*\nmod tests", src, re.M)
-        if cut: src = src[:cut.start()]
+        src = without_tests(src)
         for m in rx.finditer(src):
             line = src[src.rfind("\n", 0, m.start()) + 1: m.start()]
             if "//" in line: continue

@@ -3744,6 +3744,7 @@ dependencies = [
  "skrifa 0.44.0",
  "smallvec",
  "swash",
+ "sys-locale",
  "time",
  "tiny-skia",
  "tracing",
