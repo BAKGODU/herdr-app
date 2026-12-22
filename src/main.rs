@@ -115,11 +115,33 @@ fn prepare_wsl_check() -> Result<(), String> {
     Ok(())
 }
 
+/// HERDR 한국어 판: Herdr 터미널 · 대화 탭 안에서 Herdr 를 켜면(`open -a Herdr`, scripts/restart-macos) 그 터미널의 변수가 앱에 넘어옵니다.
+/// 남으면 앱이 띄우는 hc 가 그 터미널의 범위(HC_SCOPE)로 돌고, claude · codex 가 그 탭의 계정 폴더를 써 기본 계정이 추가한 계정으로 보입니다.
+/// 지울 것: 터미널 변수 셋, Herdr 계정 폴더(<앱 폴더>/accounts) 안을 가리키는 CLAUDE_CONFIG_DIR · CODEX_HOME. 사용자가 정한 다른 폴더는 둡니다.
+fn inherited_vars(vars: impl IntoIterator<Item = (String, std::ffi::OsString)>, accounts: &std::path::Path) -> Vec<String> {
+    vars.into_iter()
+        .filter(|(k, v)| match k.as_str() {
+            "HC_TERMINAL_ID" | "HC_SCOPE" | "HC_TERMINAL_SOCKET" => true,
+            "CLAUDE_CONFIG_DIR" | "CODEX_HOME" => std::path::Path::new(v).starts_with(accounts),
+            _ => false,
+        })
+        .map(|(k, _)| k)
+        .collect()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     // HERDR 한국어 판: `herdr-app chat-host …` 는 창 없이 대화 중계만 돌립니다(src/chat_host.rs).
     if args.get(1).map(String::as_str) == Some("chat-host") {
         std::process::exit(chat_host::main(&args[2..]));
+    }
+    // HERDR 한국어 판: 화면 앱으로 켤 때(인자 없음)만, 다른 스레드가 뜨기 전에 터미널에서 넘어온 변수를 지웁니다(inherited_vars).
+    if args.len() == 1 {
+        let accounts = mods::app_dir().join("accounts");
+        for key in inherited_vars(std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v))), &accounts) {
+            // SAFETY: main 의 첫머리라 다른 스레드가 아직 없습니다.
+            unsafe { std::env::remove_var(&key) };
+        }
     }
     i18n::install();
     herdr_shell::set_server_resolver(lsp_servers::resolve);
@@ -322,4 +344,26 @@ pub fn open_main(core: std::sync::Arc<hc::Core>, requests: async_channel::Receiv
             cx.open_window(options, |window, cx| cx.new(|cx| window::AppWindow::new(core, requests, window, cx)))
                 .expect("cannot open the Herdr window");
             cx.activate(true);
+}
+
+#[cfg(test)]
+mod inherited_env_tests {
+    use super::inherited_vars;
+
+    // HERDR 한국어 판: Herdr 터미널 안에서 켠 앱은 그 터미널 변수와 Herdr 계정 폴더 변수만 지우고, 사용자가 정한 값은 둡니다.
+    #[test]
+    fn a_launch_from_a_herdr_terminal_drops_only_its_variables() {
+        let accounts = std::path::Path::new("/h/.config/herdr-app/accounts");
+        let vars = [
+            ("HC_TERMINAL_ID", "t3n"),
+            ("HC_SCOPE", "x"),
+            ("HC_TERMINAL_SOCKET", "/s.sock"),
+            ("CLAUDE_CONFIG_DIR", "/h/.config/herdr-app/accounts/claude/abc"),
+            ("CODEX_HOME", "/h/.config/herdr-app/accounts-old/codex"),
+            ("PATH", "/usr/bin"),
+            ("HC_SESSION", "shots"),
+        ]
+        .map(|(k, v)| (k.to_owned(), std::ffi::OsString::from(v)));
+        assert_eq!(inherited_vars(vars, accounts), ["HC_TERMINAL_ID", "HC_SCOPE", "HC_TERMINAL_SOCKET", "CLAUDE_CONFIG_DIR"]);
+    }
 }

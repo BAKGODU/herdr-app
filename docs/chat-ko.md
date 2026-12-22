@@ -189,6 +189,10 @@
   - 대화 탭은 이 컴퓨터에 설치된 `claude` · `codex` 를 띄우므로, 그 CLI 에 로그인한 계정을 그대로 씁니다.
 - **계정 메뉴의 `✓ 계정에 다시 로그인` 은 ✓ 칸의 로그인을 브라우저 로그인으로 덮어씁니다.**
   - 두 칸이 같은 이메일로 로그인돼 있으면 메뉴에 그렇다고 알립니다.(다른 계정으로 다시 로그인할 칸을 고르게 함)
+- **Herdr 터미널 · 대화 탭 안에서 Herdr 를 켜도 그 탭의 계정이 앱에 남지 않습니다.**
+  - `open` 은 부른 쪽의 환경을 앱에 넘기므로, 지우지 않으면 앱이 기본 계정도 그 탭의 계정 폴더로 읽습니다.
+  - 화면 앱은 시작할 때 터미널 변수(`HC_TERMINAL_ID` · `HC_SCOPE` · `HC_TERMINAL_SOCKET`)를 지웁니다.(`src/main.rs` 의 `inherited_vars`)
+  - Herdr 계정 폴더(`<앱 폴더>/accounts`) 안을 가리키는 `CLAUDE_CONFIG_DIR` · `CODEX_HOME` 도 지우고, 사용자가 정한 다른 폴더는 둡니다.
   - 로그인하지 않았으면 머리줄 단추 이름이 `로그인` 입니다.
   - Claude 는 `claude auth login` 을 띄우고, 그 명령이 브라우저를 엽니다.(`claudeLogin`)
   - Codex 는 `codex app-server` 에 `account/login/start` 를 보내 받은 주소를 브라우저로 엽니다.(`codexLogin`)

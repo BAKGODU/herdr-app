@@ -13,6 +13,10 @@ APP=${1:-/Applications/Herdr.app}
 EXE="$APP/Contents/MacOS/Herdr"
 [[ -x $EXE ]] || { echo "$EXE 가 없습니다." >&2; exit 1; }
 
+# HERDR 한국어 판: Herdr 터미널 · 대화 탭에서 돌려도 그 터미널의 변수(HC_TERMINAL_ID · HC_SCOPE · HC_TERMINAL_SOCKET, 대화 탭의 계정 폴더)를
+# 앱에 넘기지 않고 Dock 에서 켠 것처럼 켭니다. open 은 부른 쪽의 환경을 앱에 넘깁니다.
+launch() { env -u HC_TERMINAL_ID -u HC_SCOPE -u HC_TERMINAL_SOCKET -u CLAUDE_CONFIG_DIR -u CODEX_HOME open "$APP"; }
+
 # 화면 앱 프로세스입니다. 대화 중계(같은 실행 파일 + chat-host 인자)는 명령 줄이 달라 빠집니다.
 app_pid() { pgrep -fx "$EXE" | head -1; }
 
@@ -35,14 +39,14 @@ if [[ -n $pid ]]; then
   echo "껐습니다(PID $pid)."
 fi
 
-open "$APP"
+launch
 for _ in $(seq 1 20); do pid=$(app_pid); [[ -n $pid ]] && break; sleep 1; done
 [[ -n $pid ]] || { echo "Herdr 가 켜지지 않았습니다." >&2; exit 1; }
 
 # 창이 화면에 뜨기를 기다리고, 안 뜨면 다시 열기를 보냅니다(두 번까지).
 for try in 1 2 3; do
   for _ in $(seq 1 10); do window_on_screen "$pid" && { echo "켰습니다(PID $pid), 창이 화면에 있습니다."; exit 0; }; sleep 1; done
-  [[ $try -lt 3 ]] && open "$APP"
+  [[ $try -lt 3 ]] && launch
 done
 echo "Herdr 는 켜졌지만(PID $pid) 창이 화면에 나오지 않았습니다. Dock 의 Herdr 를 눌러 주세요." >&2
 exit 2
