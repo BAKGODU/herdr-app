@@ -40,7 +40,7 @@ The linked docs under `docs/` are in Korean.
 - On Windows, when herdr-core isn't available, the agent starts directly instead.
 - Past chats reopen from the sidebar's Chats tab with the model, permission mode and effort last chosen in them.
 - An approval request shows Allow and Deny buttons, and typing below it then pressing Enter denies with your instruction.
-- A chat can be handed to another agent in a new tab, which reads the earlier transcript.
+- Hand a chat you started in Claude over to Codex or Gemini, or the other way around.
 
   ![Right-clicking a Codex chat in the chat list shows Continue in Claude and Continue in Gemini](docs/images/continue-en.png)
 - An agent that isn't logged in shows a login prompt above the input.
