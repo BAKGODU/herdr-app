@@ -2,6 +2,40 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.12] - 2026-12-22
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### New
+- **Clicking a file opens it in an editor pane or tab.**
+  - The editor (based on Herdr Power Tools) now ships with the app, so there is nothing to install.
+  - It opens beside the current pane, or in a new tab when the space has none.
+- **Windows previews documents without Office.**
+  - The app draws docx, pptx, xlsx, PDF and HTML files, and images such as heic, webp and ico, with the Edge that comes with Windows.
+  - Images inside Markdown files show on Windows too.
+- Excel previews also draw fonts, font sizes, italic, underline, strikethrough, borders, row heights and merged cells.
+- On Windows, dragging a tab out of the window now shows a see-through preview where its new window will open.
+
+### Changed
+- The first start follows your system language.
+- The herdr-core setup window shows English and Korean together.
+- The Windows installer waits up to 60 seconds when another program is holding the app's files.
+- The README has step-by-step installation, and pairing a phone with pictures.
+
+### Fixed
+- **Closing the welcome screen on a new PC no longer leaves the folder list empty.**
+- **On Windows, files open in a tab instead of inside the Files panel.**
+- **A failed read of the pairing saved on a phone no longer asks for the QR code again.**
+  - The page retries, then offers Open again.
+  - If you open a different address from the one you paired at, a button takes you to the paired address.
+- **The red "This view could not be re-rendered" bar no longer flickers in chat tabs.**
+  - Chats with many long tool outputs ran out of drawing time, because closed cards were read again on every redraw.
+- On Windows, dropping a tab from a separate window onto an empty area moves that window there, as on macOS. It used to go back to the main window.
+- Dragging a tab to reorder it in the tab row of a split pane works. It used to snap back, on macOS and Windows.
+- herdr-core setup errors are readable on Korean Windows.
+- SVG previews no longer open the outside files an SVG names. Only images inside the SVG are drawn.
+- File paths are joined correctly in a space opened at the root of a drive or share (`Z:\`).
+
 ## [0.1.21-ko.0.1.11] - 2026-12-22
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
