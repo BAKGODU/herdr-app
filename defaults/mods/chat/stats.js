@@ -1,7 +1,7 @@
 // HERDR 한국어 판: 대화 탭의 사용량 통계입니다.
 // 턴이 끝날 때마다(main.js 의 done) 날짜 · 에이전트 · 모델별로 턴 수 · 토큰 · 금액을 공유 값 chat.usage-days 에 더하고, 90일까지 둡니다.
 // 화면(props {panel: "stats"})은 오늘 · 7일 · 30일 합계, 14일 토큰 막대, 30일 모델별 표를 보입니다.
-// 금액은 claude 가 알린 API 가격 기준 값(total_cost_usd)이라 Codex · Gemini 는 비어 있고, 요금제 사용량과는 다릅니다.
+// 금액은 claude 가 알린 API 가격 기준 값(total_cost_usd)이라 Codex · Antigravity 는 비어 있고, 요금제 사용량과는 다릅니다.
 
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";

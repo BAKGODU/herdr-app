@@ -15,7 +15,7 @@ import { run, setShared, shared } from "herdr";
 const AUTO = "chat.model-priority-auto";
 const ERROR = "chat.turnlog-error";
 const OFF = "chat.turnlog-off";
-const COMPANY = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
+const COMPANY = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
 // 등급 이름과 그 등급에 맡기는 일입니다(설정 › 모델과 같은 글자).
 const TIER = { heavy: "Top tier", medium: "Standard tier", light: "Light tier", lightest: "Mini tier" };
 const TIER_JOB = { heavy: "Hard calls", medium: "Everyday work", light: "Repetitive work", lightest: "Quick lookups" };

@@ -1,15 +1,15 @@
-// HERDR 한국어 판: Claude Code · Codex · Gemini CLI 를 터미널 화면 대신 VS Code 확장 같은 대화 화면으로 씁니다.
-// 탭 하나가 대화 하나입니다. tab.new {mod: "chat", props: {agent: "claude" | "codex" | "gemini", folder}} 로 엽니다.
-// 에이전트는 코어 터미널의 중계(relay.js)에서 돌고, 한 줄씩 JSON 을 주고받는 것은 claude.js · codex.js · gemini.js 가 맡습니다.
+// HERDR 한국어 판: Claude Code · Codex · Antigravity CLI 를 터미널 화면 대신 VS Code 확장 같은 대화 화면으로 씁니다.
+// 탭 하나가 대화 하나입니다. tab.new {mod: "chat", props: {agent: "claude" | "codex" | "antigravity", folder}} 로 엽니다.
+// 에이전트는 코어 터미널의 중계(relay.js)에서 돌고, 한 줄씩 JSON 을 주고받는 것은 claude.js · codex.js · antigravity.js 가 맡습니다.
 // 이 파일은 항목을 그립니다. 탭을 닫으면 중계를 끝내고, 앱을 끄면 중계를 두었다가 다시 켤 때 다시 붙습니다.
-import { View, div, image, svg } from "gpui-kit";
+import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle, InputState, Input, NumberInput } from "gpui-base";
 import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, clipboardText, droppedFiles, commands, translate, listDir, readTextFile, appHome } from "herdr";
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
-import { Gemini } from "./gemini.js";
+import { Antigravity } from "./antigravity.js";
 import { fence, tail, raw, diffLines, tint, codeBlocks, plainText, FULL_OUTPUT_LINES } from "./common.js";
-import { saved, remember, alive, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft, rememberPrefs, sessionPrefs } from "./relay.js";
+import { saved, remember, alive, end as endRelay, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft, rememberPrefs, sessionPrefs } from "./relay.js";
 import { SessionPanel } from "./panel.js";
 import { recordTurn, statsView } from "./stats.js";
 import { END, appendRecord, axisOf, cleanModel, delegationTally, launchesIn, signalsOf } from "./turnlog.js";
@@ -146,7 +146,7 @@ export default class Chat extends View {
           this.submit(cx, this.queue.shift());
           continue;
         }
-        // HERDR 한국어 판: 훅이 없는 대화 탭(Codex · Gemini)이 결과를 받은 맡김을 적지 않고 턴을 끝냈으면 한 번 적으라고 보냅니다(Claude 의 턴 끝 훅과 같음).
+        // HERDR 한국어 판: 훅이 없는 대화 탭(Codex · Antigravity)이 결과를 받은 맡김을 적지 않고 턴을 끝냈으면 한 번 적으라고 보냅니다(Claude 의 턴 끝 훅과 같음).
         if (this.unloggedText && !this.busy && this.started && !this.waiting() && !this.loginNeeded) {
           const text = this.unloggedText;
           this.unloggedText = null;
@@ -166,7 +166,8 @@ export default class Chat extends View {
     // 폴더를 안 받았으면(팔레트) 이 탭이 든 스페이스의 폴더를 씁니다.
     const space = spaces().find(s => s.tabs?.some(tb => tb.id === this.tab)) ?? spaces().find(s => s.active);
     this.folder = p.folder || space?.folder || home();
-    const Agent = { codex: Codex, gemini: Gemini }[p.agent] ?? Claude;
+    // gemini 는 예전 판이 저장한 탭입니다. 구글이 개인 계정의 Gemini CLI 를 닫아(2026-06-18) Antigravity 로 엽니다.
+    const Agent = { codex: Codex, antigravity: Antigravity, gemini: Antigravity }[p.agent] ?? Claude;
     this.chat = new Agent(this.folder, this);
     this.entries = [];
     this.keys = 0;
@@ -198,7 +199,7 @@ export default class Chat extends View {
     this.tasks = [];
     // HERDR 한국어 판: 작업 목록은 작업이 있으면 펼쳐 보이고, 입력 아래 칩으로 접습니다. 작업이 모두 끝나면 다시 펼침으로 돌아갑니다.
     this.tasksFolded = false;
-    // HERDR 한국어 판: 최신 계획(Claude TodoWrite · Codex turn/plan/updated · Gemini plan)입니다: [{ text, status }]. 끝나지 않은 단계가 있으면 입력 칸 위에 고정합니다.
+    // HERDR 한국어 판: 최신 계획(Claude TodoWrite · Codex turn/plan/updated · Antigravity plan)입니다: [{ text, status }]. 끝나지 않은 단계가 있으면 입력 칸 위에 고정합니다.
     this.planSteps = [];
     this.planFolded = false;
     // HERDR 한국어 판: 한도에 걸려 멈춘 턴을 이어 할 시각(ms)입니다. 입력 아래 칩을 누르면 취소합니다.
@@ -272,9 +273,9 @@ export default class Chat extends View {
     // 고른 모델 · 권한 모드 · 추론 수준과 제목은 중계가 살아 있든 없든 되살립니다(재부팅하면 중계가 사라집니다).
     const mine = info?.kind === this.chat.kind ? info : null;
     // HERDR 한국어 판: 이어 여는 대화가 아니면, 이 에이전트에 정해 둔 기본 권한 모드로 시작합니다.
-    // Gemini 는 시작한 뒤에야 모드 목록을 받으므로, 그때 목록에 있을 때만 씁니다(gemini.js).
+    // Antigravity 는 시작한 뒤에야 모드 목록을 받으므로, 그때 목록에 있을 때만 씁니다(antigravity.js).
     const preferred = (shared(DEFAULT_MODES) ?? {})[this.chat.kind];
-    if (!mine && preferred !== undefined && (this.chat.kind === "gemini" || this.chat.modes.some(m => m.value === preferred))) this.chat.mode = preferred;
+    if (!mine && preferred !== undefined && (this.chat.kind === "antigravity" || this.chat.modes.some(m => m.value === preferred))) this.chat.mode = preferred;
     // HERDR 한국어 판: 대화 목록에서 연 대화(props.resume)는 그 대화에서 마지막으로 고른 모델 · 모드 · 추론 수준으로 엽니다.
     const last = mine ?? sessionPrefs(this.chat.kind, p.resume ?? null);
     if (last) {
@@ -297,6 +298,8 @@ export default class Chat extends View {
       }
     }
     if (info) remember(this.pane, null);
+    // 예전 판의 Gemini 대화(gemini --acp) 중계는 더 쓰지 않아 끝냅니다. 이 탭은 Antigravity 로 새로 시작합니다.
+    if (info?.kind === "gemini" && info.name) endRelay(info.name);
     // 중계가 사라졌으면 저장해 둔 세션을 이어서 띄웁니다. 대화 목록에서 연 탭(props.resume)보다 저장값이 최근입니다.
     const resume = mine?.session ?? p.resume ?? null;
     // HERDR 한국어 판: 대화 목록의 복제(props.fork)는 처음 열 때만 새 대화로 갈라 냅니다. 그 뒤에는 저장된 새 세션을 잇습니다.
@@ -422,29 +425,14 @@ export default class Chat extends View {
     if (this.turn && id) this.turn.actual = id;
   }
 
-  // HERDR 한국어 판: 턴 중에 보낸 글을 에이전트가 다음 턴으로 미뤘습니다(Gemini 대기열). 그 글은 그 글이 시작하는 턴(working)에 붙입니다.
-  // 시작한 글(starters)은 꺼내지 않습니다(시작 글 없이 연 턴에 보탠 글도 꺼냄).
-  deferred() {
-    const u = this.turn && this.turn.users.length > (this.turn.starters ?? 1) ? this.turn.users.pop() : null;
-    if (u) {
-      (this.deferredUsers ??= []).push(u);
-      this.deferredAt = Date.now();
-    }
-  }
-
   // HERDR 한국어 판: 이 턴에 승인 · 질문 카드가 떠 있던 시간(ms, 겹친 구간은 한 번)입니다.
   turnWait(turn) {
     return waitedMs(turn);
   }
 
-  // HERDR 한국어 판: 일하는 중에 보탠 글을 에이전트가 보내지 않았습니다(그림을 받지 않는 Gemini 세션에 그림만). 그 글은 이 턴의 글에서 뺍니다.
+  // HERDR 한국어 판: 일하는 중에 보탠 글을 에이전트가 보내지 않았습니다(그림을 받지 않는 Antigravity 세션에 그림만). 그 글은 이 턴의 글에서 뺍니다.
   unsent() {
     if (this.turn && this.turn.users.length > (this.turn.starters ?? 1)) this.turn.users.pop();
-  }
-
-  // HERDR 한국어 판: 에이전트가 미뤄 둔 글을 버렸습니다(Gemini 멈춤).
-  dropDeferred() {
-    this.deferredUsers = [];
   }
 
   // HERDR 한국어 판: 승인 · 질문 카드가 떠 있던 구간을 이 턴의 기다린 시간으로 모읍니다(걸린 시간에서 뺌).
@@ -467,6 +455,11 @@ export default class Chat extends View {
 
   ready() {
     this.started = true;
+  }
+
+  // 세션을 여는 중입니다(Antigravity). ready 가 올 때까지 입력을 받지 않습니다.
+  loading() {
+    this.started = false;
   }
 
   // 중계가 바뀌었습니다(새로 띄움 · 모델 · 모드 · 끝남).
@@ -503,7 +496,7 @@ export default class Chat extends View {
   // 일하는 중에 보낸 글이 다음 턴으로 넘어가 새 턴이 시작됐습니다.
   working() {
     // HERDR 한국어 판: 턴 기록용으로, 열린 턴이 없으면 새 턴을 엽니다(보낸 글로 이미 연 턴은 그대로).
-    // 미뤄 둔 글(앞 턴이 끝난 뒤 받은 글 · Gemini 대기열)의 첫 글이 이 턴을 시작한 글입니다.
+    // 미뤄 둔 글(앞 턴이 끝난 뒤 받은 글)의 첫 글이 이 턴을 시작한 글입니다.
     if (!this.turn) this.beginTurn((this.deferredUsers ?? []).splice(0, 1));
     this.busy = true;
     this.follow = true;
@@ -572,7 +565,7 @@ export default class Chat extends View {
     // HERDR 한국어 판: 끝난 턴의 토큰 · 금액을 날짜 · 모델별 사용량 통계에 더합니다(stats.js). 요청이 시작도 못 한 턴({ end } 만 있음)은 빼고 셉니다.
     const ran = stats && typeof stats === "object" && ["ms", "input", "output"].some(k => typeof stats[k] === "number");
     if (ran) recordTurn(this.chat.kind, this.chat.modelLabel ?? this.chat.model, stats);
-    // HERDR 한국어 판: 턴 기록(turnlog.js)에 한 줄을 남깁니다. Claude · Codex · Gemini 모두 같은 모양입니다.
+    // HERDR 한국어 판: 턴 기록(turnlog.js)에 한 줄을 남깁니다. Claude · Codex · Antigravity 모두 같은 모양입니다.
     // HERDR 한국어 판: 이 턴의 마지막 항목 뒤에 보낸 글은 이 턴이 처리하지 못한 것이라 다음 턴(working)으로 넘깁니다(Claude · Codex 가 다음 턴으로 보냄).
     const turn = this.turn;
     if (turn) {
@@ -863,7 +856,7 @@ export default class Chat extends View {
     cx.notify();
   }
 
-  // HERDR 한국어 판: reason 은 거부하며 쓴 말입니다. 어댑터가 거부 응답에 넣지 못하면(Codex · Gemini) 거부한 뒤 지금 턴에 보탭니다.
+  // HERDR 한국어 판: reason 은 거부하며 쓴 말입니다. 어댑터가 거부 응답에 넣지 못하면(Codex · Antigravity) 거부한 뒤 지금 턴에 보탭니다.
   answer(tool, choice, cx, reason = "") {
     if (!tool.ask || tool.ask.picked) return;
     tool.ask.picked = choice;
@@ -1141,7 +1134,7 @@ export default class Chat extends View {
     const asked = this.entries.filter(e => e.kind === "user");
     add("Context", "Mention file", "Pick a file or folder with @", cx => this.startMention(cx), "@ file");
     if (!this.busy && this.started && this.canRewind() && asked.length) add("Context", "Rewind", "Go back to your last message", cx => this.askRewind(asked.at(-1), cx), "undo checkpoint");
-    if (id && asked.length) add("Context", "Continue in another agent", "Hand this chat to Claude, Codex or Gemini", cx => this.openMenu("handoff", cx), "handoff");
+    if (id && asked.length) add("Context", "Continue in another agent", "Hand this chat to Claude, Codex or Antigravity", cx => this.openMenu("handoff", cx), "handoff");
     const argv = terminalArgv(this.chat.kind, id);
     if (argv) add("Context", "Open in terminal", "A copy of this chat in the CLI, for screens like /mcp, /hooks and /permissions", () => run("tab.new", { name: this.title, folder: this.folder, argv }), "terminal cli mcp hooks permissions config plugin");
     add("Context", "New chat", `A new ${this.chat.name} chat in this folder`, () => run("tab.new", { mod: "chat", name: this.chat.name, props: { agent: this.chat.kind, folder: this.folder } }), "clear session");
@@ -1150,9 +1143,10 @@ export default class Chat extends View {
     if (this.effortLabel) add("Model", "Effort", this.effortLabel, cx => this.openMenu("effort", cx), "thinking reasoning");
     add("Model", "Permission mode", String(this.chat.modes.find(m => m.value === this.chat.mode)?.label ?? this.chat.mode ?? ""), cx => this.openMenu("mode", cx), "plan auto");
     // 지침 · 메모리는 파일이 있으면 열고, 없으면 대화에 알립니다(Claude 지침은 폴더의 CLAUDE.md, 없으면 .claude/CLAUDE.md).
-    const notes = { claude: "CLAUDE.md", codex: "AGENTS.md", gemini: "GEMINI.md" }[this.chat.kind];
+    // Antigravity 는 AGENTS.md 와 GEMINI.md 를 둘 다 읽어, 있는 것을 엽니다.
+    const notes = { claude: "CLAUDE.md", codex: "AGENTS.md", antigravity: "AGENTS.md" }[this.chat.kind];
     const folder = String(this.folder ?? "").replace(/[\\/]+$/, "");
-    const paths = notes ? [`${folder}/${notes}`, ...(this.chat.kind === "claude" ? [`${folder}/.claude/${notes}`] : [])] : [];
+    const paths = notes ? [`${folder}/${notes}`, ...(this.chat.kind === "claude" ? [`${folder}/.claude/${notes}`] : this.chat.kind === "antigravity" ? [`${folder}/GEMINI.md`] : [])] : [];
     if (notes && folder) add("Customize", "Instructions", notes, cx => this.openFirst(paths, `${notes} isn't in this folder yet.`, cx), "claude.md agents.md gemini.md");
     if (this.chat.kind === "claude" && folder) add("Customize", "Memory", "MEMORY.md", cx => cx.spawn(async cx => {
       this.openFirst([`${await claudeDir(this.folder)}/memory/MEMORY.md`], "No memory is saved for this folder yet.", cx);
@@ -1183,7 +1177,7 @@ export default class Chat extends View {
     this.updateSuggest(cx);
   }
 
-  // 그 에이전트가 알려 준 명령 · 스킬(Claude · Gemini 는 /, Codex 스킬은 $). / 를 치면 둘 다 보입니다.
+  // 그 에이전트가 알려 준 명령 · 스킬(Claude · Antigravity 는 /, Codex 스킬은 $). / 를 치면 둘 다 보입니다.
   commandItems(lead, query) {
     const starts = c => (c.name.toLowerCase().startsWith(query) ? 0 : 1);
     return (this.chat.commands ?? []).filter(c => (lead === "/" || c.prefix === lead) && c.name.toLowerCase().includes(query))
@@ -1358,7 +1352,7 @@ export default class Chat extends View {
       const changed = item.value !== this.chat.mode;
       this.chat.setMode(item.value);
       // HERDR 한국어 판: 일하는 도중에 바꾸면 언제부터 적용되는지 알립니다. Codex 는 다음 메시지(turn/start)에 실어 보내고,
-      // Claude · Gemini 는 지금 세션에 바로 바꿔 다음 도구 사용부터 따릅니다.
+      // Claude · Antigravity 는 지금 세션에 바로 바꿔 다음 도구 사용부터 따릅니다.
       if (changed && this.busy) {
         this.notice(this.chat.kind === "codex"
           ? `${item.label} applies from your next message. This turn keeps the access it started with.`
@@ -1898,10 +1892,16 @@ export default class Chat extends View {
 
   handOff(target, cx) {
     this.menu = null;
+    // Antigravity 는 화면의 항목을 넘기므로, 일하는 중에 다시 붙어 지난 글이 아직 없으면 넘기지 않습니다.
+    if (this.chat.missed) {
+      this.notice("The earlier messages of this chat load when this turn ends. Continue in another agent after that.", "dim");
+      cx.notify();
+      return;
+    }
     cx.notify();
     cx.spawn(async cx => {
       try {
-        await handOff(this.chat.kind, this.folder, this.chat.session ?? this.chat.thread, target, this.pane);
+        await handOff(this.chat.kind, this.folder, this.chat.session ?? this.chat.thread, target, this.pane, this.chat.kind === "antigravity" ? this.entries : null);
       } catch (e) {
         this.notice(String(e?.message ?? e), "error");
         cx.notify();
@@ -1924,8 +1924,7 @@ export default class Chat extends View {
   empty(t) {
     const text = this.started ? `Ask ${this.chat.name} about this folder` : `Starting ${this.chat.name}…`;
     return v_flex().pt(40).items_center().gap(6).text_color(t.dim)
-      // Gemini 아이콘은 한 색 svg 라 그 색으로 칠합니다.
-      .child(this.chat.tint ? svg(this.chat.icon).size(28).text_color(this.chat.tint) : image(this.chat.icon).size(28))
+      .child(image(this.chat.icon).size(28))
       .child(div().text_size(13).child(text))
       .child(div().text_size(11.5).child(raw(this.folder.replace(home(), "~"))));
   }
@@ -2257,8 +2256,9 @@ export default class Chat extends View {
     });
   }
 
-  // HERDR 한국어 판: 이 에이전트(Claude · Codex)에 로그인이 안 돼 있으면 입력 칸 위에 로그인 안내를 띄우고, 로그인할 때까지 보내지 않습니다.
+  // HERDR 한국어 판: 이 에이전트에 로그인이 안 돼 있으면 입력 칸 위에 로그인 안내를 띄우고, 로그인할 때까지 보내지 않습니다.
   // 로그인 상태는 대화 목록의 "로그인 안 됨" 과 같은 함수(sessions.js 의 claudeAccount · codexAccount)로 봅니다. 확인하지 못하면 막지 않습니다.
+  // Antigravity 는 로그인 상태를 묻는 명령이 없어, 세션을 열다 로그인하라는 답을 받으면 loginRequired 로 알립니다.
   async checkLogin(cx) {
     if (this.panel || !["claude", "codex"].includes(this.chat.kind)) return;
     const a = await (this.chat.kind === "claude" ? claudeAccount(this.chat.account) : codexAccount(this.chat.account)).catch(() => null);
@@ -2266,19 +2266,31 @@ export default class Chat extends View {
     cx.notify();
   }
 
+  loginRequired() {
+    this.loginNeeded = true;
+  }
+
+  // 로그인을 마쳐 세션이 열렸습니다. 로그인 안내에서 취소를 누른 뒤 브라우저에서 마친 것도 여기로 옵니다.
+  loginDone() {
+    this.loginNeeded = false;
+  }
+
   // 대화 목록의 로그인 단추와 같은 흐름(브라우저 로그인)입니다. 로그인하면 이미 뜬 에이전트는 새 로그인을 읽지 않아, 같은 대화로 다시 띄웁니다.
   startLogin(cx) {
     if (this.loggingIn?.cancel) return;
     cx.spawn(async cx => {
-      const flow = this.chat.kind === "claude" ? claudeLogin(this.chat.account) : codexLogin(url => cx.open_url(url), this.chat.account);
+      const flow = this.chat.login ? this.chat.login(cx) : this.chat.kind === "claude" ? claudeLogin(this.chat.account) : codexLogin(url => cx.open_url(url), this.chat.account);
       const mine = { cancel: flow.cancel };
       this.loggingIn = mine;
       cx.notify();
       const r = await flow.done.catch(e => ({ ok: false, error: e?.message ?? String(e) }));
       if (this.loggingIn !== mine) return;
       this.loggingIn = r.error ? { error: r.error } : null;
-      await this.checkLogin(cx);
-      if (r.ok && !this.loginNeeded) {
+      // Antigravity 는 도는 agy 에서 로그인하고 세션까지 열어(login), 다시 띄우지 않습니다.
+      if (this.chat.login) this.loginNeeded = !r.ok;
+      else await this.checkLogin(cx);
+      if (r.ok && this.chat.login) this.notice("Logged in. This chat is ready.", "dim");
+      else if (r.ok && !this.loginNeeded) {
         const id = this.chat.session ?? this.chat.thread;
         this.chat.end();
         if (id) await this.chat.resume(String(id), cx);
@@ -2396,7 +2408,7 @@ export default class Chat extends View {
     const picks = [chip("chat-model", model, "model")];
     if (this.effortLabel) picks.push(chip("chat-effort", `Effort ${this.effortLabel}`, "effort"));
     picks.push(chip("chat-mode", mode, "mode"));
-    // 질문이 한 번 오간 세션만 다른 에이전트로 넘길 기록이 있습니다(Gemini 는 질문 전에도 세션 id 가 있습니다).
+    // 질문이 한 번 오간 세션만 다른 에이전트로 넘길 기록이 있습니다(Antigravity 는 질문 전에도 세션 id 가 있습니다).
     if ((this.chat.session ?? this.chat.thread) && this.entries.some(e => e.kind === "user")) picks.push(chip("chat-handoff", "Continue in…", "handoff"));
     const out = [];
     const c = this.ctx;

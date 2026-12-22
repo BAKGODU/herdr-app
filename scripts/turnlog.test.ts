@@ -27,7 +27,7 @@ const agents = [
   // 시험은 5.5 판 기록으로 짜여 있어, CLI 가 알리는 실제 id 를 5.5 로 고정합니다(표의 opus · sonnet 앞 줄은 5.6).
   { kind: "claude", models: ["default", "fable", "opus", "sonnet", "haiku"].map(v => model(v, ({ fable: "claude-fable-5-2", opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5", haiku: "claude-haiku-5-5" } as Record<string, string>)[v] ?? null)) },
   { kind: "codex", models: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"].map(v => model(v)) },
-  { kind: "gemini", models: [] },
+  { kind: "antigravity", models: [] },
 ];
 
 test("only successful edits count, shell commands are read or edit by what they do, and pictures count only without edits", () => {
@@ -38,7 +38,7 @@ test("only successful edits count, shell commands are read or edit by what they 
   expect(api.axisOf(api.signalsOf([], [edit]))).toBe("code");
   // 실패 · 거부한 편집은 편집이 아닙니다.
   expect(api.axisOf(api.signalsOf([], [{ ...edit, status: "error" }, { ...edit, status: "denied" }, { ...edit, status: "stopped" }]))).toBe("reason");
-  // Gemini 셸 도구는 detail 이 JSON 이라 어댑터가 준 command 로 봅니다.
+  // Antigravity 셸 도구는 detail 이 JSON 이라 어댑터가 준 command 로 봅니다.
   expect(api.axisOf(api.signalsOf([], [edit, { kind: "tool", verb: "Run", detail: "```json\n{\"command\":\"cat a\"}\n```", command: "cat a" }]))).toBe("code");
   // 읽기만 하는 셸 명령(Codex 의 sed -n · rg)은 읽기, 파일을 바꾸는 셸 명령은 편집입니다.
   expect(api.shellKind("sed -n 1,20p a.js && rg foo | head")).toBe("read");
@@ -60,7 +60,7 @@ test("model ids split into family and version, tiers follow the family, display 
   expect(api.cleanModel("claude-opus-5-5[1m]")).toBe("claude-opus-5-5");
   expect(api.tierOf("codex", "gpt-6.4-sol")).toBe("medium");
   expect(api.tierOf("claude", "claude-haiku-5-5")).toBe("lightest");
-  expect(api.tierOf("gemini", "gemini-3.5-flash-lite")).toBe("lightest");
+  expect(api.tierOf("antigravity", "gemini-3.5-flash-lite")).toBe("lightest");
   expect(api.displayName("gpt-6.1-terra")).toBe("GPT-6.1 Terra");
   expect(api.displayName("gemini-3.5-flash-lite")).toBe("Gemini 3.5 Flash Lite");
 });
@@ -110,8 +110,8 @@ test("rewound turns count as failures for reliability, stopped turns are left ou
 
 test("each axis and tier explores every candidate until each has enough delegated results", () => {
   const cands = api.candidatesOf(agents, null);
-  // Gemini 는 세션을 연 적이 없어(모델 목록 없음) 후보가 아니고, Claude 의 default 는 고정 모델이 아니라 뺍니다.
-  expect(cands.some((c: any) => c.kind === "gemini")).toBe(false);
+  // Antigravity 는 세션을 연 적이 없어(모델 목록 없음) 후보가 아니고, Claude 의 default 는 고정 모델이 아니라 뺍니다.
+  expect(cands.some((c: any) => c.kind === "antigravity")).toBe(false);
   expect(cands.some((c: any) => c.launch === "default")).toBe(false);
   const dels = [
     ...Array.from({ length: 5 }, () => del("claude", "claude-sonnet-5-5", "agent", 1)),
@@ -207,7 +207,7 @@ test("the ranking file names the next model for each axis and tier with its reas
   const text = api.rankingText(api.rank(cands, api.summarize([], [], NOW), {}, NOW));
   expect(text).toContain("## 에이전트 코딩(내 턴의 0%)");
   expect(text).toMatch(/- 경량: 다음 (Claude sonnet|Codex gpt-6\.1-terra) \[탐색 중 0\/10\]/);
-  expect(text).toContain("Gemini gemini-4-neon");
+  expect(text).toContain("Antigravity gemini-4-neon");
   expect(text).toContain("맡긴 결과 없음");
 });
 
@@ -323,7 +323,9 @@ test("only a command that really launches an agent with hc run counts as a deleg
   expect(api.launchesAgent("python3 -I - <<'EOF'\ns = \"`hc run --bg` 로 띄웁니다\"\nEOF")).toBe(false);
   expect(api.launchesAgent("git commit -m \"hc run 으로 codex 띄우기 설명\"")).toBe(false);
   // 파일 내용 뒤에 이어지는 진짜 명령은 셉니다.
-  expect(api.launchesAgent("cat > a <<'EOF'\nx\nEOF\nhc run --bg --name r4 gemini -p hi")).toBe(true);
+  expect(api.launchesAgent("cat > a <<'EOF'\nx\nEOF\nhc run --bg --name r4 agy --mode plan -p hi")).toBe(true);
+  // 예전에 띄우던 gemini 도 기록에서는 그대로 셉니다.
+  expect(api.launchesAgent("hc run --bg --name r5 gemini -p hi")).toBe(true);
 });
 
 // HERDR 한국어 판: 12-18 모델 고르기 검토에서 나온 경우들입니다.
@@ -331,6 +333,10 @@ test("delegation lines are read leniently in the result column only, and lines i
   const p = (l: string) => api.parseDelegation(l);
   expect(p("2026-12-17 | Codex/gpt-6.2-sol/medium | 추론 | 검토 | 고쳐씀 | 버림 대신 고쳐 씀")).toMatchObject({ kind: "codex", model: "gpt-6.2-sol", axis: "reason", outcome: 0.5 });
   expect(p("2026-12-17 | OpenAI/gpt-6.2-sol | Reasoning | a | b | 받아들임 | 이유")).toMatchObject({ kind: "codex", axis: "reason", outcome: 1 });
+  // 회사 칸에 gemini · agy · google 로 적은 줄은 모두 Antigravity 입니다.
+  for (const company of ["gemini", "agy", "Google", "antigravity"]) {
+    expect(p(`2026-12-17 | ${company}/gemini-4-neon | 추론 | a | 받아들임 | 이유`)).toMatchObject({ kind: "antigravity", model: "gemini-4-neon" });
+  }
   // 맡긴 일 · 이유에 결과 낱말이 들어 있어도 결과 칸만 봅니다.
   expect(p("2026-12-17 | claude/opus | 버림 처리 고치기 | 받아들임 | 맞음")).toMatchObject({ axis: null, outcome: 1 });
   expect(p("2026-12-17 | foo/bar | 추론 | x | 받아들임 | y")).toMatchObject({ bad: true });

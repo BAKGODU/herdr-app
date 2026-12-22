@@ -5,6 +5,7 @@ import { spawn, execFile } from "node:child_process";
 import os from "node:os";
 import fs from "node:fs";
 import net from "node:net";
+import path from "node:path";
 import { readFile } from "node:fs/promises";
 
 // 앱이 넘기는 것과 비슷하게 사용자 환경의 기본 변수만 넘깁니다(이 셸의 CLAUDE_* 등은 빼고).
@@ -41,9 +42,9 @@ export function startProcess(command, args = [], options = {}) {
 }
 
 // 앱은 소켓이 없으면 바로 던집니다. 여기서는 소켓 파일이 있는지로 봅니다.
-export function connectProcess(path) {
-  if (!fs.existsSync(path)) throw new Error(`nothing listens at ${path}`);
-  const sock = net.createConnection(path);
+export function connectProcess(at) {
+  if (!fs.existsSync(at)) throw new Error(`nothing listens at ${at}`);
+  const sock = net.createConnection(at);
   const p = { sock, buf: "", lines: [], waiters: [], ended: false, err: "" };
   const end = () => { p.ended = true; for (const w of p.waiters.splice(0)) w(null); };
   lines(p, sock);
@@ -80,7 +81,7 @@ export function panes() { return globalThis.PANES ?? []; }
 export function machines() { return [{ name: null, layout: "ready" }]; }
 // 앱처럼 PATH 에서 찾은 에이전트를 돌려줍니다. roster.js 가 안내에 넣을 에이전트를 고를 때 씁니다.
 export async function knownAgents() {
-  return Promise.all(["claude", "codex", "gemini"].map(key => exec("sh", ["-c", `command -v ${key}`])
+  return Promise.all([["claude", "claude"], ["codex", "codex"], ["antigravity", "agy"]].map(([key, bin]) => exec("sh", ["-c", `command -v ${bin}`])
     .then(r => ({ key, installed: r.code === 0 && r.stdout.trim() !== "" }), () => ({ key, installed: false }))));
 }
 // 앱 명령(tab.new 등)은 화면이 없어 기록만 합니다.
@@ -132,12 +133,61 @@ export function exec(command, args = [], options = {}) {
 }
 
 // 앱처럼 없는 파일은 null 입니다.
-export function readTextFile(path) {
-  return readFile(path, "utf8").catch(e => (e.code === "ENOENT" ? null : Promise.reject(e)));
+export function readTextFile(file) {
+  return readFile(file, "utf8").catch(e => (e.code === "ENOENT" ? null : Promise.reject(e)));
 }
 
 export function home() {
   return os.homedir();
+}
+
+export function programPath() { return process.env.PATH ?? ""; }
+export function settings() { return { language: "ko" }; }
+export function translate(text) { return text; }
+export function coreConfigDir() { return `${os.homedir()}/.config/herdr-core`; }
+export function aliveProcesses(pids) { return pids.filter(p => { try { process.kill(p, 0); return true; } catch (e) { return e.code === "EPERM"; } }); }
+export async function readSqlite() { return null; }
+
+export async function listDir(dir) {
+  const names = await fs.promises.readdir(dir).catch(e => (e.code === "ENOENT" ? null : Promise.reject(e)));
+  if (!names) return null;
+  return (await Promise.all(names.map(async name => {
+    const file = path.join(dir, name);
+    const [st, l] = await Promise.all([fs.promises.stat(file).catch(() => null), fs.promises.lstat(file).catch(() => null)]);
+    return st && l ? { name, dir: st.isDirectory(), link: l.isSymbolicLink(), size: st.size, modified: st.mtimeMs } : null;
+  }))).filter(Boolean);
+}
+
+export async function readLines(file, { from = "start", count = Infinity, prefix, contains = [], maxLine = Infinity, cut } = {}) {
+  const text = await readTextFile(file);
+  if (text == null) return null;
+  const all = text.split("\n").map(l => l.replace(/\r$/, "")).filter((l, i, a) => i < a.length - 1 || l !== "");
+  const hit = all.filter(l => (!prefix || l.startsWith(prefix)) && contains.every(c => l.includes(c)) && l.length <= maxLine);
+  const some = from === "end" ? hit.slice(-count) : hit.slice(0, count);
+  return cut ? some.map(l => l.slice(0, cut)) : some;
+}
+
+// 쓰고 지우는 함수는 임시 폴더 안에서만 합니다. 시험이 사용자의 실제 기록 · 템플릿을 바꾸지 않게 하려는 것입니다.
+const TEMP = [os.tmpdir(), fs.realpathSync(os.tmpdir()), "/tmp", "/private/tmp"].map(d => `${path.resolve(d)}/`);
+const inTemp = (what, file) => {
+  const ok = TEMP.some(d => path.resolve(file).startsWith(d));
+  if (!ok) globalThis.LOG?.(`SKIP ${what} ${file}`);
+  return ok;
+};
+async function put(what, file, write) {
+  if (!inTemp(what, file)) return null;
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
+  await write();
+  return null;
+}
+export function writeTextFile(file, text) { return put("write", file, () => fs.promises.writeFile(file, text)); }
+export function appendTextFile(file, text) { return put("append", file, () => fs.promises.appendFile(file, text)); }
+export function copyFile(from, to) { return put("copy", to, () => fs.promises.copyFile(from, to)); }
+export function linkPath(target, link) { return put("link", link, () => fs.promises.symlink(target, link)); }
+export async function removeFile(file, { folder = false } = {}) {
+  if (!inTemp("remove", file) || !fs.existsSync(file)) return false;
+  await fs.promises.rm(file, { recursive: folder });
+  return true;
 }
 
 // 시험 끝에 남은 프로세스 수를 봅니다.

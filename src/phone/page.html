@@ -451,9 +451,9 @@
   const wide = () => matchMedia("(min-width: 720px), (horizontal-viewport-segments: 2)").matches;
   const STATUS = { working: T("Working"), blocked: T("Needs input"), done: T("Done"), idle: T("Idle") };
   // 에이전트 표시(이름 · 글자 · 색)입니다. 대화 탭이 아닌 터미널은 회색 T 입니다.
-  const KINDS = { claude: ["Claude", "C", "#d97757"], codex: ["Codex", "X", "#0f9d74"], gemini: ["Gemini", "G", "#4f7cf7"] };
-  const kindOf = it => it.chat || ({ "claude-code": "claude", codex: "codex", gemini: "gemini" })[it.agent] || null;
-  const titleOf = it => (it.title || it.name || it.t || "").replace(/^(Claude|Codex|Gemini):\s*/, "");
+  const KINDS = { claude: ["Claude", "C", "#d97757"], codex: ["Codex", "X", "#0f9d74"], antigravity: ["Antigravity", "A", "#4f7cf7"] };
+  const kindOf = it => it.chat || ({ "claude-code": "claude", codex: "codex", antigravity: "antigravity", agy: "antigravity" })[it.agent] || null;
+  const titleOf = it => (it.title || it.name || it.t || "").replace(/^(Claude|Codex|Antigravity):\s*/, "");
   const ago = ms => {
     if (!ms) return "";
     const s = (Date.now() - ms) / 1000;
@@ -1683,7 +1683,7 @@
     for (const raw of text.split("\n")) {
       const line = raw.replace(/\s+$/, "");
       let m;
-      if (/^(Claude|Codex|Gemini) \ub300\ud654 · /.test(line)) { flush(); continue; }
+      if (/^(Claude|Codex|Antigravity) \ub300\ud654 · /.test(line)) { flush(); continue; }
       if ((m = line.match(/^  ▸ (.*)$/))) { flush(); out.push({ k: "tool", t: m[1] }); continue; }
       if ((m = line.match(/^  ⏸ \uc2b9\uc778 \ub300\uae30: (.*)$/))) { flush(); out.push({ k: "wait", t: m[1] }); continue; }
       if ((m = line.match(/^  ! (.*)$/))) { flush(); out.push({ k: "error", t: m[1] }); continue; }

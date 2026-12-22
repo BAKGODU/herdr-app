@@ -44,8 +44,8 @@ test("evidence covers the models this computer lists, and the delegation log's t
   expect(text).toContain("- Claude opus: 지능 65(가장 높은 설정) · 59(medium), 과제당 $11.56, 출력 속도 없음, 코딩 Terminal-Bench 4.1 73.2% · FrontierCode 50.9%, 그림 MMMU-Pro 없음 · VIALS 없음 · MKA 57%");
   expect(text).not.toContain("- Claude opus: 지능 59(가장 높은 설정)");
   expect(text).toContain("터미널 에이전트 코딩(Terminal-Bench 4.1)은 Opus 5.6(73.2%)이 가장 높고");
-  // Gemini 를 깔지 않은 컴퓨터에는 Gemini 모델 줄이 없습니다.
-  expect(text).not.toContain("Gemini gemini-4-neon");
+  // Antigravity 를 깔지 않은 컴퓨터에는 구글 모델 줄이 없습니다.
+  expect(text).not.toContain("Antigravity gemini-4-neon");
   expect(text).toContain("모델 고르는 순서: 사용자가 정한 모델 > 순위 파일(`~/.config/herdr-core/model-ranking.md`)에서 그 축 · 등급의 \"다음\" 모델 > 할 일이 근거 있는 강점과 맞는 모델");
   expect(text).not.toContain("빠르고 맞음");
   expect(text).toContain("`날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 받아들임 · 고쳐 씀 · 버림 · 안 씀 | 한 줄 이유`");
@@ -62,20 +62,23 @@ test("models this computer doesn't list are left out", () => {
   expect(text).not.toContain("Codex gpt-6-luna: 지능");
 });
 
-test("Gemini, whose model list can't be read, gets every Gemini model in the table once installed", () => {
+test("Antigravity, whose model list hasn't been read yet, gets every Google model in the table once installed", () => {
   const text = guide({
     at: Date.now(),
     agents: [
       { kind: "claude", plan: null, usage: [], models: ["opus"].map(model) },
-      { kind: "gemini", plan: null, usage: [], models: [] },
+      { kind: "antigravity", plan: null, usage: [], models: [] },
     ],
     log: [],
   })("claude");
-  expect(text).toContain("Gemini 는 모델 목록 · 사용량을 읽지 못해, 아래 표의 모델 이름으로 띄웁니다(-m <모델>).");
-  expect(text).toContain("Gemini gemini-4-neon · 표준 · 복잡한 코딩");
-  expect(text).toContain("Gemini gemini-3.5-flash-lite · 초경량");
-  expect(text).toContain("- Gemini gemini-4-carbon: 지능 60(가장 높은 설정) · 58(medium)");
+  expect(text).toContain("Antigravity 는 모델 목록 · 사용량을 읽지 못해, 아래 표의 모델 이름으로 띄웁니다(-m <모델>).");
+  expect(text).toContain("Antigravity gemini-4-neon · 표준 · 복잡한 코딩");
+  expect(text).toContain("Antigravity gemini-3.5-flash-lite · 초경량");
+  expect(text).toContain("- Antigravity gemini-4-carbon: 지능 60(가장 높은 설정) · 58(medium)");
   expect(text).not.toContain("gpt-6.1-terra");
+  // 한 번 실행은 -p 바로 뒤가 할 일입니다.
+  expect(text).toContain("`agy --mode plan --model <모델> -p \"<할 일>\"`");
+  expect(text).toContain("`antigravity-review`(읽기 전용) · `antigravity-work`(작업)");
 });
 
 // HERDR 한국어 판: refreshRoster 를 앱 기능 흉내로 돌립니다. 공유 값은 앱처럼 JSON 으로 복사해 두고, 파일은 files(읽기) · written(쓴 것)에 둡니다.

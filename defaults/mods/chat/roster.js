@@ -1,5 +1,5 @@
 // HERDR 한국어 판: 대화 탭 에이전트에게 붙이는 안내(hc 쓰는 법 + 다른 모델에 맡기기)를 만듭니다.
-// 이 컴퓨터에 설치 · 로그인된 Claude · Codex · Gemini 와, 각 CLI 가 알려 준 모델 목록(이름 · 설명 · 기본 표시), 남은 사용량을 넣습니다.
+// 이 컴퓨터에 설치 · 로그인된 Claude · Codex · Antigravity(구글 Gemini 모델) 와, 각 CLI 가 알려 준 모델 목록(이름 · 설명 · 기본 표시), 남은 사용량을 넣습니다.
 // 모으는 데 몇 초 걸려 shared("chat.roster")에 두고 10분마다 다시 모읍니다(모두 모델을 부르지 않는 요청). 안내는 띄울 때 그 값으로 바로 만듭니다.
 // 다른 회사 모델은 등급으로 짝짓지 않고, 그 회사의 설명과 기본 표시로 고르게 합니다.
 // 축 · 등급마다 다음에 맡길 모델은 턴 기록 · 맡긴 결과(turnlog.js)로 고르고, 턴이 끝날 때마다 순위 파일(RANKING_FILE)에 다시 씁니다.
@@ -7,7 +7,7 @@
 // 부를 때 쓰는 역할 템플릿(~/.config/herdr-core/templates/<에이전트>-review · -work)도 설치된 에이전트마다 씁니다.
 import { coreConfigDir, knownAgents, listDir, machines, readTextFile, removeFile, shared, setShared, translate, writeTextFile, window } from "herdr";
 import { claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
-import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES, STRENGTHS_FILE, overrideTables } from "./strengths.js";
+import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES, STRENGTHS_FILE, companyKind, overrideTables } from "./strengths.js";
 import { measureDelegations } from "./measure.js";
 import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_DELEGATIONS, EXPLORE_EVERY, PAIR_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, rebuildTiers, resolveModel, summarize, tierOf } from "./turnlog.js";
 
@@ -16,8 +16,8 @@ const KEY = "chat.roster";
 // 사람이 설정에서 축마다 고른 회사({ agent: "codex" })입니다.
 export const PRIORITY_AUTO = "chat.model-priority-auto";
 export const PRIORITY_MANUAL = "chat.model-priority";
-// HERDR 한국어 판: Gemini 대화 탭이 세션을 열 때 받은 모델 목록입니다(gemini.js). 받은 적이 있어야 Gemini 모델을 후보로 둡니다.
-export const GEMINI_MODELS = "chat.gemini-models";
+// HERDR 한국어 판: Antigravity 대화 탭이 세션을 열 때 받은 모델 목록입니다(antigravity.js). 받은 적이 있어야 구글 모델을 후보로 둡니다.
+export const ANTIGRAVITY_MODELS = "chat.antigravity-models";
 // HERDR 한국어 판: 턴 기록을 끄는 설정(설정 › 모델)과 마지막 저장 실패입니다.
 export const TURNLOG_OFF = "chat.turnlog-off";
 export const TURNLOG_ERROR = "chat.turnlog-error";
@@ -46,18 +46,18 @@ export const RANKING_FILE = "~/.config/herdr-core/model-ranking.md";
 export const NEXT_FILE = "~/.config/herdr-core/model-next.json";
 // 다시 모으는 간격(밀리초)입니다.
 const FRESH = 10 * 60 * 1000;
-const NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
+const NAMES = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
 // HERDR 한국어 판: 에이전트 안내의 글은 영어 원문이고, 화면 언어가 한국어면 사전(defaults/i18n/ko.json)의 번역으로 바뀝니다.
 // 첫 인자는 큰따옴표 글자 하나(점검 스크립트가 뽑아 사전과 맞춰 봄), 값이 들어갈 자리는 "{}" 입니다. 값은 한 번에 앞에서부터 채웁니다.
 const L = (s, ...a) => { let i = 0; return translate(s).replace(/\{\}/g, () => String(a[i++])); };
 
 // 역할 템플릿의 명령입니다: 프로그램 · 모델 옵션 · 추론 수준 옵션 · 검토(읽기 전용) 옵션 · 작업 옵션.
-// Codex 는 --no-daemon 이 있어야 명령이 hc 안에서 돕니다(hc --skill). Gemini 의 승인 방식 값은 실제 CLI 로 확인하지 못했습니다.
+// Codex 는 --no-daemon 이 있어야 명령이 hc 안에서 돕니다(hc --skill). ask 는 할 일 바로 앞에 두는 옵션입니다(agy 는 -p 뒤가 할 일).
 const COMMANDS = {
   // HERDR 한국어 판: once 는 한 번 돌고 답을 내고 끝나는 읽기 전용 실행입니다(터미널을 띄우지 않음, 찾기 · 요약 · 짧은 검토).
   claude: { bin: "claude", model: "--model", effort: "--effort <level>", review: "--permission-mode plan", work: "--permission-mode acceptEdits", once: "claude -p --permission-mode plan --model" },
   codex: { bin: "codex --no-daemon", model: "-m", effort: "-c model_reasoning_effort=<level>", review: "-s read-only -a never", work: "-s workspace-write -a never", once: "codex exec -c approval_policy=never -s read-only -o <answer file> -m" },
-  gemini: { bin: "gemini", model: "-m", review: "--approval-mode plan", work: "--approval-mode auto_edit" },
+  antigravity: { bin: "agy", model: "--model", effort: "--effort <level>", review: "--mode plan", work: "--mode accept-edits", once: "agy --mode plan --model", ask: "-p" },
 };
 const REVIEW = [
   "You are a reviewer started by another agent.",
@@ -99,7 +99,7 @@ async function loadMeasured() {
   measuredAt = Date.now();
   localMeasured = await readTextFile(homePath(MEASURED_FILE))
     .then(text => JSON.parse(text))
-    .then(v => (Array.isArray(v) ? v.filter(x => ["kind", "model", "text"].every(k => typeof x?.[k] === "string")) : []))
+    .then(v => (Array.isArray(v) ? v.filter(x => ["kind", "model", "text"].every(k => typeof x?.[k] === "string")).map(x => ({ ...x, kind: companyKind(x.kind) })) : []))
     .catch(() => []);
 }
 
@@ -157,12 +157,12 @@ export async function refreshRoster(force = false) {
       ? keep("codex", xAccount && xAccount.models?.length ? { kind: "codex", plan: xAccount.plan ?? null, usage: xAccount.usage ?? [], models: xAccount.models } : null) : null;
     if (claude) agents.push(claude);
     if (codex) agents.push(codex);
-    // Gemini 는 로그인 · 모델 목록을 묻는 길이 없어(ACP 세션을 열어야 함) 설치 여부만 봅니다.
-    if (has("gemini")) agents.push({ kind: "gemini", plan: null, usage: [], models: [] });
+    // Antigravity 는 여기서 설치 여부만 봅니다. 모델 목록은 대화 탭이 세션을 열 때 받습니다(ANTIGRAVITY_MODELS).
+    if (has("antigravity")) agents.push({ kind: "antigravity", plan: null, usage: [], models: [] });
     // 실패가 있었으면 모은 시각을 9분 앞당겨 1분 뒤 다시 모읍니다.
     setShared(KEY, { at: Date.now() - (failed ? FRESH - 60000 : 0), agents });
     // HERDR 한국어 판: 같은 계열이 새 판으로 바뀌었는지 봅니다. 아래 순위 매기기가 그 기록을 모델 탭 · 설정 › 모델 · 순위 파일에 넣습니다.
-    const noted = versionChanges(candidatesOf(agents, shared(GEMINI_MODELS)?.models), shared(MODEL_VERSIONS), shared(MODEL_CHANGES), Date.now());
+    const noted = versionChanges(candidatesOf(agents, shared(ANTIGRAVITY_MODELS)?.models), shared(MODEL_VERSIONS), shared(MODEL_CHANGES), Date.now());
     setShared(MODEL_VERSIONS, noted.versions);
     setShared(MODEL_CHANGES, noted.changes.length ? noted.changes : null);
     await writeTemplates(agents.map(a => a.kind));
@@ -207,14 +207,14 @@ export async function refreshRanking() {
         setShared(UNLOGGED_ACK, ack);
       }
       const manual = shared(PRIORITY_MANUAL) ?? {};
-      // Gemini 는 대화 탭에서 세션을 열었거나(받은 모델 목록) 받아들이거나 고쳐 쓴 맡긴 결과가 있으면 로그인 · 실행을 확인한 것으로 봅니다.
-      const geminiRan = delegations.some(d => d.kind === "gemini" && d.outcome > 0);
-      const cands = candidatesOf(agents, shared(GEMINI_MODELS)?.models, geminiRan);
+      // Antigravity 는 대화 탭에서 세션을 열었거나(받은 모델 목록) 받아들이거나 고쳐 쓴 맡긴 결과가 있으면 로그인 · 실행을 확인한 것으로 봅니다.
+      const googleRan = delegations.some(d => d.kind === "antigravity" && d.outcome > 0);
+      const cands = candidatesOf(agents, shared(ANTIGRAVITY_MODELS)?.models, googleRan);
       // HERDR 한국어 판: 맡겨서 돈 일의 걸린 시간 · 금액을 세션 기록에서 잽니다(measure.js, 10분에 한 번 훑음).
       const measured = await measureDelegations(records).catch(() => []);
       const auto = {
         ...rank(cands, summarize(records, delegations, Date.now(), resets, ack, measured), manual, Date.now(), resets),
-        unknown: unknownModels(agents, shared(GEMINI_MODELS)?.models, geminiRan),
+        unknown: unknownModels(agents, shared(ANTIGRAVITY_MODELS)?.models, googleRan),
         changes: recentChanges(shared(MODEL_CHANGES), cands, Date.now()),
       };
       // 순위 값은 먼저 넣고, 순위 파일을 못 쓰면 이 표시를 남기지 않아 30초 뒤 다시 매깁니다.
@@ -231,11 +231,11 @@ export async function refreshRanking() {
 }
 
 // HERDR 한국어 판: 순위에 들어가는 것 가운데 턴 기록 밖에서 바뀌는 것들의 표시입니다.
-// 설정에서 고른 회사 · Gemini 모델 목록 · 에이전트 목록 · 맡긴 결과 파일의 크기 · 고친 시각(에이전트가 덧붙임) · 표를 덮는 파일을 다시 읽은 횟수입니다.
+// 설정에서 고른 회사 · Antigravity 모델 목록 · 에이전트 목록 · 맡긴 결과 파일의 크기 · 고친 시각(에이전트가 덧붙임) · 표를 덮는 파일을 다시 읽은 횟수입니다.
 async function signature() {
   const path = homePath(DELEGATION_LOG), parent = path.replace(/\/[^/]*$/, "");
   const log = (await listDir(parent).catch(() => null))?.find(e => e.name === path.slice(parent.length + 1));
-  return JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, shared(GEMINI_MODELS)?.at ?? null, shared(KEY)?.at ?? null, log ? [log.size, log.modified] : null, shared(MODEL_RESET) ?? {}, shared(UNLOGGED_ACK) ?? null, tablesSeq]);
+  return JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, shared(ANTIGRAVITY_MODELS)?.at ?? null, shared(KEY)?.at ?? null, log ? [log.size, log.modified] : null, shared(MODEL_RESET) ?? {}, shared(UNLOGGED_ACK) ?? null, tablesSeq]);
 }
 
 // HERDR 한국어 판: 이 창에서 아직 순위를 매기지 않았거나, 위 표시가 바뀌었거나, 한 시간이 지났는지입니다(대화 탭이 30초마다 봄).
@@ -256,13 +256,13 @@ function aliasesOf(agents) {
 
 // HERDR 한국어 판: 이 컴퓨터에서 쓸 수 있는 모델입니다: { kind, launch(띄울 때 -m 값), id(정확한 id), name, tier, bench(공개 수치 행), benchOther(공개 수치가 다른 판의 것) }.
 // 같은 계열(Sol · Astra 등)은 가장 새 판만 넣습니다. Codex 는 옛 판(gpt-6-sol · gpt-6.1-sol)도 목록에 알려 주는데, 옛 판에 맡기면 안 되기 때문입니다.
-// Claude · Codex 는 그 CLI 가 알려 준 모델 목록, Gemini 는 대화 탭에서 세션을 열 때 받은 목록(geminiModels)을 씁니다(로그인 · 권한을 확인한 것).
-// Gemini 목록이 없어도 받아들이거나 고쳐 쓴 맡긴 결과가 있으면(geminiRan) 실행을 확인한 것으로 보고 표의 Gemini 모델을 넣습니다.
+// Claude · Codex 는 그 CLI 가 알려 준 모델 목록, Antigravity 는 대화 탭에서 세션을 열 때 받은 목록(googleModels)을 씁니다(로그인 · 권한을 확인한 것).
+// 그 목록이 없어도 받아들이거나 고쳐 쓴 맡긴 결과가 있으면(googleRan) 실행을 확인한 것으로 보고 표의 Gemini 모델을 넣습니다.
 // 표에 없는 판은 같은 계열의 가장 새 판 수치를 쓰고 benchOther 로 표시합니다. 계열을 몰라 등급을 정할 수 없는 모델은 넣지 않습니다.
 // default · auto 처럼 고정된 모델이 아닌 값은 넣지 않습니다.
-export function candidatesOf(agents, geminiModels, geminiRan = false) {
+export function candidatesOf(agents, googleModels, googleRan = false) {
   const out = [];
-  for (const x of listedModels(agents, geminiModels, geminiRan)) {
+  for (const x of listedModels(agents, googleModels, googleRan)) {
     if (!x.tier) continue;
     const exact = BENCH.find(b => b.kind === x.kind && b.id === x.id);
     const same = exact ?? BENCH.filter(b => b.kind === x.kind && familyOf(b.id).family === familyOf(x.id).family)
@@ -274,16 +274,16 @@ export function candidatesOf(agents, geminiModels, geminiRan = false) {
 
 // HERDR 한국어 판: CLI 목록에 있지만 계열을 strengths.js 표(덮는 파일 포함)에서 찾지 못해 등급을 정할 수 없는 모델입니다({ kind, launch, id, name }).
 // 순위에서는 빠지고, 모델 탭 · 설정 › 모델 · 순위 파일에 "등급 모름" 으로 알려 ~/.config/herdr-core/strengths.json 에 적게 합니다(적으면 loadStrengths 가 다시 읽은 뒤 후보).
-export function unknownModels(agents, geminiModels, geminiRan = false) {
-  return listedModels(agents, geminiModels, geminiRan).filter(x => !x.tier).map(({ kind, launch, id, name }) => ({ kind, launch, id, name }));
+export function unknownModels(agents, googleModels, googleRan = false) {
+  return listedModels(agents, googleModels, googleRan).filter(x => !x.tier).map(({ kind, launch, id, name }) => ({ kind, launch, id, name }));
 }
 
 // 이 컴퓨터에서 쓸 수 있는 고정 모델(판이 있는 id)입니다. 같은 회사 · 같은 계열은 가장 새 판 하나만 남깁니다.
-function listedModels(agents, geminiModels, geminiRan) {
+function listedModels(agents, googleModels, googleRan) {
   const out = [];
   for (const a of agents ?? []) {
-    const ranList = geminiRan ? STRENGTHS.filter(b => b.kind === "gemini").map(b => ({ value: b.model })) : [];
-    const list = a.kind === "gemini" ? (geminiModels?.length ? geminiModels : ranList) : a.models ?? [];
+    const ranList = googleRan ? STRENGTHS.filter(b => b.kind === "antigravity").map(b => ({ value: b.model })) : [];
+    const list = a.kind === "antigravity" ? (googleModels?.length ? googleModels : ranList) : a.models ?? [];
     for (const m of list) {
       if (!m?.value || m.value === "default" || /^auto/.test(m.value)) continue;
       const id = cleanModel(m.resolved) ?? resolveModel(a.kind, m.value) ?? m.value;
@@ -451,7 +451,7 @@ export function nextModels(auto, agents, manual, now) {
     const c = row && COMMANDS[row.kind];
     const cmd = role => (c ? [c.bin, c.model, row.launch, c[role]].filter(Boolean).join(" ") : null);
     tiers[t.id] = { ko: TIER_KO[t.id], exploring: Boolean(t.exploring), pair: Boolean(t.pair),
-      next: row ? { kind: row.kind, launch: row.launch, name: row.name, review: cmd("review"), work: cmd("work"), exec: c?.once ? `${c.once} ${row.launch}` : null } : null };
+      next: row ? { kind: row.kind, launch: row.launch, name: row.name, review: cmd("review"), work: cmd("work"), exec: c?.once ? [c.once, row.launch, c.ask].filter(Boolean).join(" ") : null } : null };
   }
   const limited = (agents ?? []).filter(a => (a.usage ?? []).some(u => (u.percent ?? 0) >= 100)).map(a => a.kind);
   return { at: now, limited, pinned: [...new Set(Object.values(manual ?? {}).filter(Boolean))], tiers };
@@ -505,6 +505,11 @@ async function writeTemplates(kinds) {
   }
   // 코어가 템플릿을 읽는 폴더입니다(윈도우 %APPDATA%\herdr-core, 그 밖은 $XDG_CONFIG_HOME 이나 ~/.config 아래 herdr-core).
   const dir = `${coreConfigDir() ?? homePath("~/.config/herdr-core")}/templates`;
+  // 예전 판이 쓴 Gemini CLI 템플릿은 지웁니다(사람이 고친 것은 그대로 둠).
+  for (const role of ["review", "work", "work-wt"]) {
+    const path = `${dir}/gemini-${role}.md`, old = await readTextFile(path).catch(() => null);
+    if (old?.split("\n").some(l => l.trimEnd() === "managed: herdr")) await removeFile(path).catch(() => false);
+  }
   for (let i = 0; i + 1 < files.length; i += 2) {
     const path = `${dir}/${files[i]}.md`, text = files[i + 1];
     // 못 읽으면(1 MiB 넘음 · UTF-8 아님) 사람이 둔 파일로 보고 건드리지 않습니다.
@@ -526,7 +531,7 @@ const when = t => { const d = new Date(t); return `${two(d.getMonth() + 1)}-${tw
 const limitLabel = label => (label === "Weekly" ? L("Weekly") : label === "5-hour" ? L("5-hour") : /^Weekly /.test(label) ? L("Weekly {}", label.slice(7)) : label);
 const limits = usage => usage.map(u => L("{} {} used", limitLabel(u.label), pct(u.percent))).join(" · ");
 
-// 대화 탭 에이전트에게 붙이는 안내입니다. me: 지금 대화의 에이전트(claude · codex · gemini).
+// 대화 탭 에이전트에게 붙이는 안내입니다. me: 지금 대화의 에이전트(claude · codex · antigravity).
 export function hcGuide(me) {
   const roster = shared(KEY);
   // 창 정보를 못 읽는 곳(시험의 가짜 herdr 모듈)에서는 윈도우가 아닌 것으로 봅니다.
@@ -544,7 +549,7 @@ export function hcGuide(me) {
   ];
   if (me === "codex") lines.push(L("- hc cannot reach the core from inside the sandbox. Ask to run hc commands outside the sandbox, and run hc alone, not chained with other commands. If the user chooses \"allow hc for this chat\", the next hc commands are not asked about again."));
   lines.push("", L("## Delegating to other models"));
-  const agents = withGemini(roster?.agents ?? []);
+  const agents = withGoogle(roster?.agents ?? []);
   if (agents.length) {
     lines.push(L("Agents you can call on this computer (installed and logged in, checked {}).", when(roster.at)));
     for (const a of agents) {
@@ -555,8 +560,8 @@ export function hcGuide(me) {
         // 모델마다 받는 추론 수준을 붙입니다(Codex 는 그 모델의 기본 수준도). 수준이 없는 모델은 고를 수 없는 것입니다.
         const levels = m => (m.efforts?.length ? ` [${L("level {}", m.efforts.join("/"))}${m.defaultEffort ? `, ${L("default {}", m.defaultEffort)}` : ""}]` : "");
         lines.push("  - " + L("Models (as described by {}): {}", NAMES[a.kind], a.models.map(m => `${m.value}${m.isDefault ? L("(default)") : ""} "${m.description || m.label}"${levels(m)}`).join(", ")));
-      } else if (a.kind === "gemini") {
-        lines.push("  - " + L("The model list and the approval-mode values below could not be checked. Look at `gemini --help` before starting it."));
+      } else if (a.kind === "antigravity") {
+        lines.push("  - " + L("Its model list has not been read yet, because no Antigravity chat has been opened. `agy models` lists the models once you are logged in."));
       }
       if (c) {
         const start = mode => `${c.bin} ${c.model} ${L("<model>")}${c.effort ? ` ${L(c.effort)}` : ""} ${mode}`;
@@ -564,7 +569,7 @@ export function hcGuide(me) {
         if (windows) lines.push("  - " + L("On Windows, hc can't start role templates, so start the command itself: review `{}`, work `{}`. To choose a model: review `{}`, work `{}`", `${c.bin} ${c.review}`, `${c.bin} ${c.work}`, start(c.review), start(c.work)));
         else lines.push("  - " + L("Role templates: `{}-review` (read-only) · `{}-work` (work). They start with that CLI's default model. To choose a model, start it yourself: review `{}`, work `{}`", a.kind, a.kind, start(c.review), start(c.work)));
         // HERDR 한국어 판: 찾기 · 요약 · 짧은 검토처럼 한 번 답하고 끝나는 읽기 전용 일은 터미널 없이 돌립니다.
-        if (c.once) lines.push("  - " + L("One-shot (read-only, answers once and ends, no terminal): `{}`. Use it for searching · summaries · short reviews; run it in the background when it may take long.", `${c.once} ${L("<model>")} "${L("<task>")}"`));
+        if (c.once) lines.push("  - " + L("One-shot (read-only, answers once and ends, no terminal): `{}`. Use it for searching · summaries · short reviews; run it in the background when it may take long.", `${[c.once, L("<model>"), c.ask].filter(Boolean).join(" ")} "${L("<task>")}"`));
       }
     }
     lines.push(L("- When you start one yourself, put its role (read-only or not, the scope it may edit, results in the final answer) before the task."));
@@ -585,7 +590,7 @@ export function hcGuide(me) {
     L("Order for choosing a model: the model the user chose > the \"next\" model for that axis and tier in the ranking file (`{}`) > the model that fits the task in the strengths with sources > the company with more weekly usage left in the same tier.", RANKING_FILE),
     L("- Herdr rewrites the ranking file from my records (delegated results · turns) every time a turn ends. Read it right before delegating, and do not choose from what you remember of this guide."),
     L("- At first, delegate to the models of each tier in turn (exploring) to build records. For a cell that is exploring, delegate to the \"next\" model even if its public figures are lower."),
-    L("- Call the same company through its own sub-agent feature (Claude: the Agent tool's model, Codex: spawn_agent's model), and other companies with hc. For an agent whose sub-agent feature is missing or unconfirmed (Gemini), start even the same company's models with hc."),
+    L("- Call the same company through its own sub-agent feature (Claude: the Agent tool's model, Codex: spawn_agent's model), and other companies with hc. For an agent whose sub-agent feature is missing or unconfirmed (Antigravity), start even the same company's models with hc."),
     L("- Never leave a sub-agent's model empty. If empty, it inherits this chat's model (Opus · Sol, etc.) and the tier is ignored. Name it even when the current model fits (fork is the exception)."),
     "  " + L("- Claude in a Herdr chat tab gets an Agent call with an empty model sent back, so call it again with a model that fits the tier (fable · opus · sonnet · haiku)."),
     L("- Give a tier that is exploring to the \"next\" model in the ranking file so records build evenly. Do not switch to another model because the same company is easier to call."),
@@ -604,7 +609,7 @@ export function hcGuide(me) {
     "  " + L("- Log the result after you check what you received. accepted is checked and used as is, revised is used after fixing or adding some, rejected is wrong or unusable so I redid it."),
     "  " + L("- Log work you did not check or that ended unused (the user stopped it · it was stopped and started again, etc.) as unused. It is not counted in the ranking and is used only to count unlogged delegations."),
     "  " + L("- The axis is one of four (Agent coding · Code writing · Image understanding · Reasoning), the one you chose when you delegated. Reasoning is a single axis."),
-    "  " + L("- Write the company as claude · codex · gemini. Example: `{}`", L("2026-12-18 | codex/gpt-6.2-sol/medium | Reasoning | diff review | accepted | the problems found were right")),
+    "  " + L("- Write the company as claude · codex · antigravity. Example: `{}`", L("2026-12-18 | codex/gpt-6.2-sol/medium | Reasoning | diff review | accepted | the problems found were right")),
     "  " + L("- Write the model as the actual id shown in the result (like claude-sonnet-5-5); if you do not know it, write the value you used to start it. The date is YYYY-MM-DD."),
     "  " + L("- The ranking reads only the date · model · axis · result. Do not write secrets · personal information · customer names in the task · reason."),
     "  " + L("- For a review or diagnosis, add a cell `{}` after the reason: of the problems it pointed out, how many were right out of all. Unless rejected, this ratio is used as the score.", L("findings <right>/<total>")),
@@ -614,14 +619,14 @@ export function hcGuide(me) {
   return lines.join("\n");
 }
 
-// HERDR 한국어 판: Gemini 대화 탭이 세션을 열 때 받은 모델 목록이 있으면 Gemini 줄에 넣습니다(roster 는 Gemini 모델 목록을 묻지 못함).
-function withGemini(agents) {
-  const models = shared(GEMINI_MODELS)?.models;
-  return Array.isArray(models) && models.length ? agents.map(a => (a.kind === "gemini" && !a.models?.length ? { ...a, models } : a)) : agents;
+// HERDR 한국어 판: Antigravity 대화 탭이 세션을 열 때 받은 모델 목록이 있으면 Antigravity 줄에 넣습니다.
+function withGoogle(agents) {
+  const models = shared(ANTIGRAVITY_MODELS)?.models;
+  return Array.isArray(models) && models.length ? agents.map(a => (a.kind === "antigravity" && !a.models?.length ? { ...a, models } : a)) : agents;
 }
 
 // HERDR 한국어 판: 근거 있는 강점(strengths.js)을 안내 끝에 붙입니다. 이 컴퓨터의 목록에 있는 모델만 넣습니다.
-// 모델 목록을 읽을 수 없는 에이전트(Gemini: 로그인 · 모델을 묻는 길이 없음)는 설치돼 있으면 표에 적은 그 회사 모델을 모두 넣습니다.
+// 모델 목록을 아직 읽지 못한 에이전트(대화 탭을 연 적 없는 Antigravity)는 설치돼 있으면 표에 적은 그 회사 모델을 모두 넣습니다.
 function evidence(roster) {
   const agents = roster?.agents ?? [];
   const listed = new Set(agents.flatMap(a => (a.models ?? []).map(m => `${a.kind}:${m.value}`)));

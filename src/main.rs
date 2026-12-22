@@ -67,7 +67,7 @@ Usage:
   herdr-app status                 what the window shows, and any errors
   herdr-app shot [file.png [tab]]  save the current window frame (default: herdr-shot.png); tab: that tab's own window
   herdr-app check <mod folder>     load a mod once and report what's wrong
-  herdr-app chat-host --kind claude|codex --sock <path> -- <agent...>
+  herdr-app chat-host --kind claude|codex|antigravity --sock <path> -- <agent...>
                                    the chat tab relay; chat tabs start it in an hc terminal
   herdr-app --skill                Agent Skill: driving the window, and where hc fits
   herdr-app --version

@@ -96,8 +96,8 @@ export function shellKind(command, actions = []) {
 
 // hc run 에서 값을 받는 옵션입니다(`hc run --help`).
 const HC_RUN_VALUE = new Set(["--name", "--cwd", "--on", "--label", "--parent", "--timeout"]);
-// 띄우는 것이 에이전트인지입니다: claude · codex · gemini 프로그램, 역할 템플릿 <에이전트>-review · -work · -work-wt · reviewer · worker.
-const AGENT_PROGRAM = /^(?:claude|codex|gemini)(?:\.exe|\.cmd)?$|^(?:claude|codex|gemini)-(?:review|work|work-wt)$|^(?:reviewer|worker)$/;
+// 띄우는 것이 에이전트인지입니다: claude · codex · agy(Antigravity) · gemini 프로그램, 역할 템플릿 <에이전트>-review · -work · -work-wt · reviewer · worker.
+const AGENT_PROGRAM = /^(?:claude|codex|agy|gemini)(?:\.exe|\.cmd)?$|^(?:claude|codex|antigravity|gemini)-(?:review|work|work-wt)$|^(?:reviewer|worker)$/;
 
 // 명령 조각을 낱말로 나눕니다(따옴표 안의 빈칸은 나누지 않고 따옴표는 벗김).
 function words(part) {
@@ -156,9 +156,9 @@ function launchArgs(rest) {
   }
   return { model, effort };
 }
-const kindOfProgram = w => String(w ?? "").split(/[\\/]/).pop().match(/^(claude|codex|gemini)/)?.[1] ?? null;
+const kindOfProgram = w => COMPANY_ALIAS[String(w ?? "").split(/[\\/]/).pop().match(/^(claude|codex|agy|antigravity|gemini)/)?.[1]] ?? null;
 
-// HERDR 한국어 판: 셸 명령이 실제로 다른 에이전트를 띄우는 것을 모읍니다(맡김). `hc run` 과, 한 번 돌고 끝나는 `codex exec` · `claude -p` 입니다.
+// HERDR 한국어 판: 셸 명령이 실제로 다른 에이전트를 띄우는 것을 모읍니다(맡김). `hc run` 과, 한 번 돌고 끝나는 `codex exec` · `claude -p` · `agy -p` 입니다.
 // 파일 내용(heredoc)은 빼고, 따옴표 밖 구분자로 나눈 조각마다 앞의 변수 지정(HC_X=1) · $( 를 떼고 봅니다.
 // hc run 은 옵션을 건너뛴 첫 인자(띄우는 프로그램 · 템플릿)가 에이전트일 때만입니다. 그 뒤가 --help · --version 뿐이면 띄우기 확인이라 뺍니다.
 // 글 안에 "hc run" 이 들어 있을 뿐인 명령, 이름 · 폴더에 claude 가 든 명령(--name codex-build -- make)은 세지 않습니다.
@@ -177,10 +177,11 @@ export function launchesOf(command) {
       out.push({ kind: "codex", via: "exec", cwd: cd >= 0 ? rest[cd + 1] ?? null : null, ...launchArgs(rest) });
       continue;
     }
-    // Claude 의 한 번 실행(claude -p · --print)도 같은 맡김입니다.
-    if (/^(?:\S*[\\/])?claude(?:\.exe|\.cmd)?$/.test(w[0] ?? "") && w.slice(1).some(a => a === "-p" || a === "--print")) {
+    // Claude · Antigravity 의 한 번 실행(claude -p · agy -p)도 같은 맡김입니다.
+    const once = a => a === "-p" || a === "--print" || a === "--prompt";
+    if (/^(?:\S*[\\/])?(?:claude|agy)(?:\.exe|\.cmd)?$/.test(w[0] ?? "") && w.slice(1).some(once)) {
       const rest = w.slice(1);
-      if (!info(rest.filter(a => a !== "-p" && a !== "--print"))) out.push({ kind: "claude", via: "exec", cwd: null, ...launchArgs(rest) });
+      if (!info(rest.filter(a => !once(a)))) out.push({ kind: kindOfProgram(w[0]), via: "exec", cwd: null, ...launchArgs(rest) });
       continue;
     }
     if (!/^(?:\S*[\\/])?hc(?:\.exe)?$/.test(w[0] ?? "") || w[1] !== "run") continue;
@@ -210,7 +211,7 @@ function bookkeeping(command) {
   return parts.length > 0 && parts.every(p => HC_BOOK.test(p) || /delegations\.log/.test(p));
 }
 
-// 도구 항목의 셸 명령 전문입니다. 어댑터가 command 를 주면 그 값(Gemini 는 detail 이 JSON), 없으면 ```bash 로 감싼 detail, 그것도 없으면 첫 줄입니다.
+// 도구 항목의 셸 명령 전문입니다. 어댑터가 command 를 주면 그 값(Antigravity 는 detail 이 JSON), 없으면 ```bash 로 감싼 detail, 그것도 없으면 첫 줄입니다.
 const commandOf = e => String(e.command || e.detail || e.target || "").replace(/^```\w*\n?/, "").replace(/\n?```\s*$/, "");
 
 // 한 턴의 신호를 셉니다. users: 그 턴에 실제로 보낸 사용자 글(시작한 글과 턴 중에 보탠 글), items: 그 턴에 생긴 항목.
@@ -261,8 +262,8 @@ export function launchesIn(items) {
 }
 
 // HERDR 한국어 판: 대화 하나의 항목에서 (결과를 받은 맡김 수, 맡긴 결과 기록에 적은 줄 수)를 셉니다. Claude 는 턴 끝 훅이 같은 일을 하고(chat_host.rs),
-// 훅이 없는 Codex · Gemini 대화 탭은 이 값으로 턴이 끝날 때 한 번 적으라고 알립니다(main.js).
-// 받은 맡김: 끝난 하위 에이전트, 끝난 한 번 실행(codex exec · claude -p), hc run 으로 띄운 뒤 그 이름을 hc read 로 읽은 에이전트입니다.
+// 훅이 없는 Codex · Antigravity 대화 탭은 이 값으로 턴이 끝날 때 한 번 적으라고 알립니다(main.js).
+// 받은 맡김: 끝난 하위 에이전트, 끝난 한 번 실행(codex exec · claude -p · agy -p), hc run 으로 띄운 뒤 그 이름을 hc read 로 읽은 에이전트입니다.
 // 적은 줄: 맡긴 결과 기록을 고친 셸 명령 · 파일 변경에 든 "날짜 |" 로 시작하는 줄입니다.
 const LOG_LINE = /(?:^|["'\s+])(?:20\d\d-\d\d-\d\d|\$\(date[^)]*\)) \|/gm;
 export function delegationTally(entries) {
@@ -384,7 +385,7 @@ export function parseLines(text, now = Date.now()) {
 
 // 맡긴 결과 줄의 표기를 너그럽게 읽습니다(대소문자 · 띄어쓰기 · 가운뎃점 · 별칭). 에이전트마다 조금씩 다르게 적기 때문입니다.
 const squash = x => String(x ?? "").toLowerCase().replace(/[\s·・_\-/]/g, "");
-const COMPANY_ALIAS = { claude: "claude", anthropic: "claude", codex: "codex", openai: "codex", gpt: "codex", gemini: "gemini", google: "gemini" };
+const COMPANY_ALIAS = { claude: "claude", anthropic: "claude", codex: "codex", openai: "codex", gpt: "codex", antigravity: "antigravity", agy: "antigravity", gemini: "antigravity", google: "antigravity" };
 const AXIS_ALIAS = {
   agent: "agent", 에이전트: "agent", 에이전트코딩: "agent", agentcoding: "agent", agentic: "agent",
   code: "code", 코드: "code", 코드작성: "code", 코딩: "code", codewriting: "code", coding: "code",

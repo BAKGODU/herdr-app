@@ -1,9 +1,12 @@
-// HERDR 한국어 판: 대화 mod 의 어댑터(defaults/mods/chat/claude.js · codex.js · gemini.js)를 실제 claude · codex · gemini 로 돌려 봅니다.
+// HERDR 한국어 판: 대화 mod 의 어댑터(defaults/mods/chat/claude.js · codex.js · antigravity.js)를 실제 claude · codex · agy 로 돌려 봅니다.
 // 화면 없이 대화 항목만 찍습니다. 짧은 대화마다 사용량이 들고, 로그인한 계정으로 돌아갑니다.
 //   HC_SESSION=hct node scripts/chat/try.mjs claude basic,approve,deny,session,interrupt,switch,resume,rewrite
 //   HC_SESSION=hct node scripts/chat/try.mjs codex basic,approve,deny,session,interrupt,switch,resume
-//   HC_SESSION=hct node scripts/chat/try.mjs gemini basic,approve,deny,session,interrupt,switch,relay,queue,stop,reattach,resumeattach,picture,attach
-//   (gemini 는 계정 없이 scripts/chat/fake-gemini.mjs 를 PATH 의 gemini 로 걸어 돌릴 수 있습니다. 그 파일 머리에 거는 법이 있습니다)
+//   HC_SESSION=hct node scripts/chat/try.mjs antigravity basic,approve,deny,session,interrupt,switch,relay,queue,stop,reattach,resumeattach,picture,attach,midturn,midattach
+//   FAKE_ANTIGRAVITY=1 HC_SESSION=hct node scripts/chat/try.mjs antigravity basic   (계정 없이 scripts/chat/fake-antigravity.mjs 로 돌림)
+//   FAKE_ANTIGRAVITY_LOGIN=needed HC_SESSION=hct node scripts/chat/try.mjs antigravity login,loginattach   (로그인하라는 답 → 로그인 → 대화, 가짜 agy 로만)
+//   FAKE_ANTIGRAVITY=1 HC_SESSION=hct node scripts/chat/try.mjs antigravity logout,crash   (대화 중에 로그인이 풀림 · agy 가 턴 중에 죽음, 가짜 agy 로만)
+//   FAKE_ANTIGRAVITY_STEER=now|after HC_SESSION=hct node scripts/chat/try.mjs antigravity midturn   (보탠 글의 답이 바로 · 원래 글의 답 뒤에 옴)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude relay,queue,stop,reattach,resumeattach,move   (hc send · hc interrupt · 다시 붙기 · 옆으로 옮기기)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude midturn,picture,question   (일하는 중에 보내기 · 그림 보내기 · 질문 도구)
 //   HC_SESSION=hct node scripts/chat/try.mjs codex subagent   (하위 에이전트의 모델 표시 · 메인 턴 끝, claude 도 됨)
@@ -20,12 +23,22 @@ import { execFileSync, execFile } from "node:child_process";
 import { createRequire } from "node:module";
 const require_ = createRequire(import.meta.url);
 
+// FAKE_ANTIGRAVITY 로 시작하는 변수가 있으면 가짜 agy 를 PATH 맨 앞에 겁니다. 중계는 PATH 만 물려받으므로 나머지 변수는 그 스크립트에 적습니다.
+if (Object.keys(process.env).some(k => k.startsWith("FAKE_ANTIGRAVITY"))) {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "fake-agy-"));
+  process.env.FAKE_ANTIGRAVITY_DIR ??= path.join(bin, "sessions");
+  const FAKE = Object.entries(process.env).filter(([k]) => k.startsWith("FAKE_ANTIGRAVITY"));
+  const quote = v => `'${v.replaceAll("'", `'\\''`)}'`;
+  fs.writeFileSync(path.join(bin, "agy"), `#!/bin/sh\n${FAKE.map(([k, v]) => `export ${k}=${quote(v)}\n`).join("")}exec ${quote(process.execPath)} ${quote(new URL("./fake-antigravity.mjs", import.meta.url).pathname)} "$@"\n`, { mode: 0o755 });
+  process.env.PATH = `${bin}:${process.env.PATH}`;
+}
+
 const MOCK = new URL("./herdr-mock.mjs", import.meta.url).href;
 registerHooks({ resolve: (spec, ctx, next) => (spec === "herdr" ? { url: MOCK, shortCircuit: true } : next(spec, ctx)) });
 const { running } = await import(MOCK);
 const { Claude } = await import("../../defaults/mods/chat/claude.js");
 const { Codex } = await import("../../defaults/mods/chat/codex.js");
-const { Gemini } = await import("../../defaults/mods/chat/gemini.js");
+const { Antigravity } = await import("../../defaults/mods/chat/antigravity.js");
 const { markMoving, moved } = await import("../../defaults/mods/chat/relay.js");
 
 const [agent = "claude", which = "basic"] = process.argv.slice(2);
@@ -46,6 +59,8 @@ class UI {
   add(e) { e.key = ++this.keys; this.entries.push(e); return e; }
   notice(text, tone = "dim") { say(`NOTICE[${tone}] ${text}`); return this.add({ kind: "notice", text, tone }); }
   ready() { this.isReady = true; }
+  loading() { this.isReady = false; }
+  loginDone() { out("  LOGIN 끝남"); }
   settle() { for (const e of this.entries) if (e.ask && !e.ask.picked) e.ask.picked = "expired"; }
   ask(tool, choices, reason, label, answer) {
     this.asks++;
@@ -54,8 +69,17 @@ class UI {
     out(`  ASK ${tool.verb} ${tool.target} [${choices}] session="${label}" -> ${c}`);
     setTimeout(() => { tool.ask.picked = c; if (c === "deny") tool.status = "denied"; answer(c); }, 300);
   }
-  done(summary) { say(`DONE ${typeof summary === "string" ? summary : JSON.stringify(summary)}`); this.dones = (this.dones ?? 0) + 1; this.turnDone?.(); }
+  done(summary) {
+    say(`DONE ${typeof summary === "string" ? summary : JSON.stringify(summary)}`);
+    this.dones = (this.dones ?? 0) + 1;
+    this.turnDone?.();
+    const next = this.waitingTexts?.splice(0).join("\n\n");
+    if (next) { this.add({ kind: "user", text: next }); this.chat.send(next, cx); }
+  }
+  // 일하는 중에 hc send 로 온 글은 중계가 탭의 대기열로 넘기고, 탭이 턴 끝에 보냅니다(main.js 의 queuedElsewhere).
+  queuedElsewhere(text) { out(`  QUEUED ${JSON.stringify(text.slice(0, 120))}`); (this.waitingTexts ??= []).push(text); }
   relayed() {}
+  loginRequired() { out("  LOGIN 로그인이 필요함"); this.logins = (this.logins ?? 0) + 1; }
   attached(working) { say(`ATTACHED working=${working}`); }
   received(text) { out(`  RECEIVED ${JSON.stringify(text.slice(0, 120))}`); this.add({ kind: "user", text }); }
   working() { this.workings = (this.workings ?? 0) + 1; out("  WORKING 새 턴이 시작됨"); }
@@ -66,7 +90,7 @@ class UI {
     out(`  QUESTION ${JSON.stringify(questions.map(q => [q.question, (q.options ?? []).map(o => o.label)]))} -> ${JSON.stringify(answers)}`);
     setTimeout(() => answer(answers), 300);
   }
-  exited(errors) { say(`EXITED ${errors.slice(-800)}`); this.turnDone?.(); }
+  exited(errors) { say(`EXITED ${errors.slice(-800)}`); this.exits = (this.exits ?? 0) + 1; this.isReady = true; this.turnDone?.(); }
   changed() {}
   // 입력 칸 아래 상태 줄의 값입니다.
   effort(label) { say(`EFFORT ${label}`); this.effortLabel = label; }
@@ -79,7 +103,8 @@ const cx = { spawn(fn) { Promise.resolve().then(() => fn(cx)); }, sleep: ms => n
 
 function make(scenario) {
   const ui = new UI();
-  const chat = new ({ codex: Codex, gemini: Gemini }[agent] ?? Claude)(WORK, ui);
+  const chat = new ({ codex: Codex, antigravity: Antigravity }[agent] ?? Claude)(WORK, ui);
+  ui.chat = chat;
   // 비용을 줄이려고 Claude 는 haiku 로 돌립니다. codex 의 작업 폴더 편집(Default) 모드는 작업 폴더 쓰기를 묻지 않으므로 승인 시험은 읽기 전용입니다.
   if (agent === "claude" && scenario !== "switch") chat.model = "haiku";
   if (agent === "codex" && ["approve", "deny", "session"].includes(scenario)) chat.mode = "read-only";
@@ -126,6 +151,7 @@ const relayState = name => JSON.parse(hc("ls", "--json")).terminals?.find(t => t
 
 const SCENARIOS = {
   // 글만 쓰는 턴 중에 둘째 글을 보내면 턴이 끝난 뒤 새 턴으로 처리되고, 화면 · 중계가 다시 작업 중이 돼야 합니다.
+  // Antigravity 는 그 턴에 바로 넣어(steering) 턴이 한 번만 끝나야 합니다.
   async midturn() {
     const c = await open("midturn");
     const first = done(c.ui);
@@ -133,18 +159,19 @@ const SCENARIOS = {
     c.chat.send("1부터 150까지 숫자를 쉼표로 이어서 적어 주세요. 도구는 쓰지 마세요.", cx);
     await until(() => c.ui.entries.some(e => e.kind === "assistant" && e.text.length > 10));
     out("  -> 일하는 중에 둘째 글을 보냄");
+    const before = c.ui.workings ?? 0;
     c.ui.add({ kind: "user", text: "second" });
     c.chat.send("방금 적은 마지막 숫자만 답하세요.", cx);
     await first;
     out(`  first turn done | dones ${c.ui.dones}`);
     const second = done(c.ui);
-    await until(() => c.ui.workings > 0 || c.ui.dones > 1, 20000).catch(() => {});
-    if (c.ui.workings) {
+    await until(() => (c.ui.workings ?? 0) > before || c.ui.dones > 1, agent === "antigravity" ? 3000 : 20000).catch(() => {});
+    if ((c.ui.workings ?? 0) > before) {
       await sleep(300);
       out(`  relay state during 2nd turn: ${relayState(c.chat.relay.name)}`);
       await second;
     }
-    out(`  workings ${c.ui.workings ?? 0} | dones ${c.ui.dones} | relay after: ${relayState(c.chat.relay.name)}`);
+    out(`  new turns ${(c.ui.workings ?? 0) - before} | dones ${c.ui.dones} | relay after: ${relayState(c.chat.relay.name)}`);
     dump(c, 2);
     c.chat.end();
   },
@@ -207,10 +234,91 @@ const SCENARIOS = {
   },
   async basic() {
     const c = await open("basic");
-    out(`models: ${c.chat.models.map(m => m.value).join(", ")} | model: ${c.chat.model} | mode: ${c.chat.mode}`);
+    if (agent === "antigravity") await until(() => c.chat.session);
+    out(`models: ${c.chat.models.map(m => m.value).join(", ")} | model: ${c.chat.model} | mode: ${c.chat.mode} | effort: ${c.ui.effortLabel} (${(c.chat.efforts ?? []).map(e => e.value).join(", ")})`);
+    await turn(c, "2 더하기 3 은? 숫자만 답하세요.");
+    dump(c);
+    out(`context ${JSON.stringify(c.ui.ctx)}`);
+    c.chat.end();
+  },
+  // 로그인하지 않은 agy 는 세션을 열지 못하고 로그인하라고 답합니다. 로그인하면 같은 agy 에서 바로 대화합니다.
+  async login() {
+    const c = await open("login");
+    await until(() => c.ui.logins);
+    const pid = c.chat.pid;
+    out(`  login: ${JSON.stringify(await c.chat.login(cx).done)} | session ${Boolean(c.chat.session)} | same process ${pid === c.chat.pid}`);
     await turn(c, "2 더하기 3 은? 숫자만 답하세요.");
     dump(c);
     c.chat.end();
+  },
+  // 로그인하지 않은 채 앱을 껐다 켭니다. 이어 열려던 세션을 잊지 않고, 로그인을 두 번 눌러도 세션은 하나만 열어야 합니다.
+  async loginattach() {
+    const file = path.join(process.env.FAKE_ANTIGRAVITY_DIR, "fake-kept.json");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ cwd: WORK, mode: "default", model: "gemini-4-neon", effort: "medium", history: [{ role: "user", text: "지난 질문" }, { role: "agent", text: "지난 답" }] }));
+    const c = make("loginattach");
+    await c.chat.resume("fake-kept", cx);
+    await until(() => c.ui.logins);
+    const relay = c.chat.saved();
+    c.chat.detach();
+    const d = make("loginattach");
+    await d.chat.attach(cx, relay, true);
+    out(`  saved ${relay.session} | reattached logged out ${d.chat.loggedOut} | wanted ${d.chat.wanted}`);
+    const first = d.chat.login(cx);
+    await sleep(100);
+    first.cancel();
+    out(`  canceled ${JSON.stringify(await first.done)}`);
+    out(`  again ${JSON.stringify(await d.chat.login(cx).done)} | session ${d.chat.session} | user entries ${d.ui.entries.filter(e => e.kind === "user").length}`);
+    await sleep(500);
+    dump(d);
+    d.chat.end();
+  },
+  // 대화 중에 로그인이 풀립니다. 로그인하면 같은 세션에서 이어 가고, 지난 글이 두 번 보이지 않아야 합니다.
+  async logout() {
+    const c = await open("logout");
+    await turn(c, "하나");
+    const id = c.chat.session;
+    await turn(c, "logout");
+    out(`  logged out ${c.chat.loggedOut} | logins ${c.ui.logins} | session kept ${c.chat.session === id}`);
+    out(`  login: ${JSON.stringify(await c.chat.login(cx).done)}`);
+    await turn(c, "둘");
+    out(`  same session ${c.chat.session === id} | user entries ${c.ui.entries.filter(e => e.kind === "user").length} | dones ${c.ui.dones}`);
+    dump(c);
+    c.chat.end();
+  },
+  // agy 가 턴 중에 죽습니다. 다시 보내면 새 agy 에서 같은 세션을 이어 열고, 지난 글이 두 번 보이지 않으며 그 턴이 제대로 끝나야 합니다.
+  async crash() {
+    const c = await open("crash");
+    await turn(c, "하나");
+    const id = c.chat.session;
+    await turn(c, "crash");
+    out(`  exits ${c.ui.exits} | dones ${c.ui.dones} | turning ${c.chat.turning} | prompts ${c.chat.prompts}`);
+    await turn(c, "둘");
+    await sleep(300);
+    out(`  same session ${c.chat.session === id} | user entries ${c.ui.entries.filter(e => e.kind === "user").length} | dones ${c.ui.dones} | turning ${c.chat.turning}`);
+    dump(c);
+    c.chat.end();
+  },
+  // 일하는 중에 앱을 껐다 켠 것처럼 다시 붙습니다. 그 턴의 끝을 알고, 지난 글을 처음부터 다시 그려야 합니다.
+  async midattach() {
+    const c = await open("midattach");
+    c.ui.add({ kind: "user", text: "first" });
+    c.chat.send("1부터 150까지 숫자를 쉼표로 이어서 적어 주세요. 도구는 쓰지 마세요.", cx);
+    await until(() => c.ui.entries.some(e => e.kind === "assistant" && e.text.length > 10));
+    const relay = c.chat.saved();
+    c.chat.detach();
+    const d = make("midattach");
+    const ended = done(d.ui);
+    await d.chat.attach(cx, relay, true);
+    out(`  reattached while working: ${relayState(relay.name)} | effort ${d.ui.effortLabel} | entries ${d.ui.entries.length}`);
+    await ended;
+    await d.chat.ready;
+    await sleep(500);
+    out(`  relay after: ${relayState(relay.name)} | dones ${d.ui.dones}`);
+    dump(d);
+    await turn(d, "방금 적은 마지막 숫자만 답하세요.");
+    dump(d, d.ui.entries.length - 2);
+    d.chat.end();
   },
   async approve() {
     const c = await open("approve");
@@ -254,7 +362,7 @@ const SCENARIOS = {
   async switch() {
     const c = await open("switch");
     c.chat.setModel(agent === "claude" ? "haiku" : c.chat.models.at(-1).value);
-    c.chat.setMode({ codex: "full", gemini: "autoEdit" }[agent] ?? "acceptEdits");
+    c.chat.setMode({ codex: "full", antigravity: "accept-edits" }[agent] ?? "acceptEdits");
     await sleep(1500);
     await turn(c, write("e.txt"));
     dump(c);
@@ -308,6 +416,7 @@ const SCENARIOS = {
     });
     out(`  first turn done`);
     await until(() => c.ui.dones >= 2, 120000);
+    out(`  dones ${c.ui.dones} | relay ${relayState(c.chat.relay.name)}`);
     dump(c);
     c.chat.end();
   },
@@ -351,12 +460,17 @@ const SCENARIOS = {
     await until(() => c.chat.pid !== null);
     const relay = c.chat.relay;
     c.chat.detach();
-    // 중계 이름 · 소켓만 남기고(저장된 세션 id 없음), 중계가 아는 세션 id 로 다시 붙는지 봅니다.
+    // 중계 이름 · 소켓 · 확인 값만 남기고(저장된 세션 id 없음), 중계가 아는 세션 id 로 다시 붙는지 봅니다.
     const d = make("resumeattach");
-    await d.chat.attach(cx, { name: relay.name, sock: relay.sock, kind: relay.kind }, true);
+    await d.chat.attach(cx, { name: relay.name, sock: relay.sock, kind: relay.kind, token: relay.token }, true);
     await until(() => d.ui.isReady);
     out(`resumed ${id} | reattached session ${d.chat.session} | restored ${d.ui.entries.length} entries`);
     dump(d);
+    // 브라우저로 보기가 읽는 중계 기록에도 이어 연 지난 글이 한 번만 있어야 합니다(Claude · Codex 는 기록 파일을 읽어 해당 없음).
+    if (agent === "antigravity") {
+      const events = fs.readFileSync(relay.sock.replace(/\.sock$/, ".events.jsonl"), "utf8").trim().split("\n").map(l => JSON.parse(l));
+      out(`relay events: user ${events.filter(e => e.k === "user").length} | answer ${events.filter(e => e.k === "answer").length} | ${JSON.stringify(events.map(e => [e.k, e.t.slice(0, 40)]))}`);
+    }
     d.chat.end();
   },
   // 다른 회사 모델에 맡기기입니다. 안내(roster.js)를 모은 뒤, 대화의 에이전트가 hc 로 다른 회사의 검토 템플릿을 띄워 답을 받아 오는지 봅니다.

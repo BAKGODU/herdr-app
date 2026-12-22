@@ -17,11 +17,11 @@ export const STRENGTHS = [
   { kind: "codex", model: "gpt-6.2-sol", tier: "Standard tier", good: "Writing and testing code, document drafts, multi-step work", note: "Says to start most work at sol medium, $2 · $10", source: OPENAI },
   { kind: "codex", model: "gpt-6.1-terra", tier: "Light tier", good: "Reading charts · screenshots, operating desktop apps, short summaries, narrowly scoped bugs", note: "$1 · $5", source: OPENAI },
   { kind: "codex", model: "gpt-6-luna", tier: "Mini tier", good: "Small repetitive work, small file edits, extracting fields, classifying", note: "$0.10 · $0.50", source: OPENAI },
-  { kind: "gemini", model: "gemini-4-carbon", tier: "Top tier", good: "The hardest long-term engineering · finance · law · science research, when depth matters more than speed", note: "Default thinking level medium (low · high also work)", source: GOOGLE },
-  { kind: "gemini", model: "gemini-4-neon", tier: "Standard tier", good: "Complex coding · analytical reasoning · agent work, when responses must be fast. Start complex work here", note: "Default thinking level high (up to xhigh), $3 · $15 per input · output", source: GOOGLE },
-  { kind: "gemini", model: "gemini-4-argon", tier: "Standard tier", good: "Deep reasoning under region · version pinning conditions", note: "", source: GOOGLE },
-  { kind: "gemini", model: "gemini-4-hydrogen", tier: "Light tier", good: "Fast everyday coding · tool use · sub-task workers", note: "$1.50 · $7.50 (as listed by Artificial Analysis)", source: GOOGLE },
-  { kind: "gemini", model: "gemini-3.5-flash-lite", tier: "Mini tier", good: "High-volume classifying · routing · extracting, light sub-task workers", note: "", source: GOOGLE },
+  { kind: "antigravity", model: "gemini-4-carbon", tier: "Top tier", good: "The hardest long-term engineering · finance · law · science research, when depth matters more than speed", note: "Default thinking level medium (low · high also work)", source: GOOGLE },
+  { kind: "antigravity", model: "gemini-4-neon", tier: "Standard tier", good: "Complex coding · analytical reasoning · agent work, when responses must be fast. Start complex work here", note: "Default thinking level high (up to xhigh), $3 · $15 per input · output", source: GOOGLE },
+  { kind: "antigravity", model: "gemini-4-argon", tier: "Standard tier", good: "Deep reasoning under region · version pinning conditions", note: "", source: GOOGLE },
+  { kind: "antigravity", model: "gemini-4-hydrogen", tier: "Light tier", good: "Fast everyday coding · tool use · sub-task workers", note: "$1.50 · $7.50 (as listed by Artificial Analysis)", source: GOOGLE },
+  { kind: "antigravity", model: "gemini-3.5-flash-lite", tier: "Mini tier", good: "High-volume classifying · routing · extracting, light sub-task workers", note: "", source: GOOGLE },
 ];
 
 // 독립 기관이 같은 시험으로 잰 수치입니다(Artificial Analysis, artificialanalysis.ai/models/<모델>, 2026-12-17 확인, Claude Opus · Sonnet 5.6 은 2026-12-22 확인).
@@ -43,10 +43,10 @@ export const BENCH = [
   { kind: "codex", model: "gpt-6.2-sol", id: "gpt-6.2-sol", iq: [57, 52], task: 1.01, speed: 67, tb: 60.1, fc: 44.4, mmmu: null, vials: 63, mka: null },
   { kind: "codex", model: "gpt-6.1-terra", id: "gpt-6.1-terra", iq: [51, 38], task: 0.96, speed: 59, tb: 56.6, fc: 42.1, mmmu: 85, vials: 60, mka: 44 },
   { kind: "codex", model: "gpt-6-luna", id: "gpt-6-luna", iq: [28, 18], task: 0.20, speed: 148, tb: 12.6, fc: 25.2, mmmu: 80, vials: 27, mka: 37 },
-  { kind: "gemini", model: "gemini-4-neon", id: "gemini-4-neon", iq: [62, 55], task: 6.44, speed: 119, tb: 65.2, fc: 44.4, mmmu: null, vials: null, mka: 56 },
-  { kind: "gemini", model: "gemini-4-carbon", id: "gemini-4-carbon", iq: [60, 58], task: 7.76, speed: 84, tb: 66.2, fc: 40.6, mmmu: 89, vials: 64, mka: 54 },
-  { kind: "gemini", model: "gemini-4-hydrogen", id: "gemini-4-hydrogen", iq: [54, 41], task: 3.16, speed: 195, tb: 55.1, fc: 39.0, mmmu: null, vials: null, mka: null },
-  { kind: "gemini", model: "gemini-4-argon", id: "gemini-4-argon", iq: [51, 48], task: 7.06, speed: 79, tb: 58.1, fc: 25.7, mmmu: 88, vials: 60, mka: 51 },
+  { kind: "antigravity", model: "gemini-4-neon", id: "gemini-4-neon", iq: [62, 55], task: 6.44, speed: 119, tb: 65.2, fc: 44.4, mmmu: null, vials: null, mka: 56 },
+  { kind: "antigravity", model: "gemini-4-carbon", id: "gemini-4-carbon", iq: [60, 58], task: 7.76, speed: 84, tb: 66.2, fc: 40.6, mmmu: 89, vials: 64, mka: 54 },
+  { kind: "antigravity", model: "gemini-4-hydrogen", id: "gemini-4-hydrogen", iq: [54, 41], task: 3.16, speed: 195, tb: 55.1, fc: 39.0, mmmu: null, vials: null, mka: null },
+  { kind: "antigravity", model: "gemini-4-argon", id: "gemini-4-argon", iq: [51, 48], task: 7.06, speed: 79, tb: 58.1, fc: 25.7, mmmu: 88, vials: 60, mka: 51 },
 ];
 
 // 위 독립 수치와 회사 발표를 읽은 요약입니다. 수치가 바뀌면 같이 고칩니다.
@@ -104,7 +104,9 @@ export const DELEGATION_LOG = "~/.config/herdr-core/delegations.log";
 // 같은 키(strengths 는 kind + model, bench 는 kind + id, prices 는 id)는 적은 칸만 바꾸고, 새 키는 추가합니다. 꼴이 틀린 항목은 건너뜁니다.
 // roster.js 의 loadStrengths 가 1분마다 읽어 overrideTables 에 넘깁니다. 파일이 없거나 깨졌으면 내장 표 그대로입니다.
 export const STRENGTHS_FILE = "~/.config/herdr-core/strengths.json";
-const KINDS = ["claude", "codex", "gemini"];
+const KINDS = ["claude", "codex", "antigravity"];
+// 예전 판의 파일에는 구글 모델의 회사가 gemini 로 적혀 있어 antigravity 로 읽습니다.
+export const companyKind = kind => (kind === "gemini" ? "antigravity" : kind);
 // turnlog.js 의 TIERS name 과 같은 글자입니다.
 const TIER_NAMES = ["Top tier", "Standard tier", "Light tier", "Mini tier"];
 const BENCH_NUMBERS = ["task", "speed", "tb", "fc", "mmmu", "vials", "mka"];
@@ -126,7 +128,8 @@ export function overrideTables(v) {
   const prices = Object.fromEntries(Object.entries(BUILTIN.prices).map(([k, p]) => [k, { ...p }]));
   let taken = 0;
   const file = isObject(v) ? v : {};
-  for (const x of Array.isArray(file.strengths) ? file.strengths : []) {
+  const rows = list => (Array.isArray(list) ? list : []).map(x => (isObject(x) ? { ...x, kind: companyKind(x.kind) } : x));
+  for (const x of rows(file.strengths)) {
     if (!isObject(x) || !KINDS.includes(x.kind) || typeof x.model !== "string" || !x.model) continue;
     const i = strengths.findIndex(s => s.kind === x.kind && s.model === x.model);
     const row = { ...(i >= 0 ? strengths[i] : { good: "", note: "", source: STRENGTHS_FILE }) };
@@ -137,7 +140,7 @@ export function overrideTables(v) {
     else strengths.push(row);
     taken++;
   }
-  for (const x of Array.isArray(file.bench) ? file.bench : []) {
+  for (const x of rows(file.bench)) {
     if (!isObject(x) || !KINDS.includes(x.kind) || typeof x.id !== "string" || !x.id) continue;
     const i = bench.findIndex(b => b.kind === x.kind && b.id === x.id);
     // 새 행의 model(CLI 목록의 값)은 적지 않으면 id 입니다. 수치는 숫자나 null(모름)만 받습니다.

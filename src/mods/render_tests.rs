@@ -935,7 +935,7 @@ fn the_account_menu_shows_auto_switch_as_a_switch(cx: &mut TestAppContext) {
 }
 
 /// HERDR 한국어 판: 턴 기록의 세부입니다. 겹쳐 뜬 승인 카드의 기다린 시간은 한 번만 세고, 끝나며 붙은 알림 뒤에도 늦게 보탠 글을 다음 턴으로 넘기고,
-/// 시작 글 없이 연 턴에 보탠 글도 미룰 수 있고, 보내지 못한 보탠 글은 그 턴에서 뺍니다.
+/// 보내지 못한 보탠 글은 그 턴에서 뺍니다.
 #[gpui::test]
 fn turn_records_count_waits_once_and_keep_late_messages_apart(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
@@ -950,12 +950,6 @@ fn turn_records_count_waits_once_and_keep_late_messages_apart(cx: &mut TestAppCo
       this.add({ kind: "notice", text: "Stopped", tone: "dim" });
       this.done({ end: "stopped", ms: 10 });
       if (!(this.deferredUsers ?? []).includes(late)) throw new Error("a late message after a stop notice was not moved to the next turn");
-      this.deferredUsers = [];
-      this.beginTurn([]);
-      const steer = this.add({ kind: "user", text: "보탬 둘" });
-      this.turn.users.push(steer);
-      this.deferred();
-      if (!this.deferredUsers.includes(steer)) throw new Error("a turn opened without a first message could not defer");
       this.beginTurn([this.add({ kind: "user", text: "첫 글" })], true);
       const unsent = this.add({ kind: "user", text: "그림만" });
       this.turn.users.push(unsent);

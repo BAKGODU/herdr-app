@@ -24,7 +24,7 @@
 | `defaults/mods/sheet-side/phone.js` | 사이드바 브라우저(Browser) 팝업 |
 | `defaults/mods/chat/main.js` | 대화 탭 상태 내보내기 · 기기 요청 적용 |
 | `defaults/mods/chat/panel.js` | PC 대화 목록 내보내기(`chat.index`) |
-| `src/chat_host.rs` 의 `record` | 중계 대화 기록(Gemini · 첫 질문 전용) |
+| `src/chat_host.rs` 의 `record` | 중계 대화 기록(Antigravity · 첫 질문 전용) |
 | `src/awake.rs` | 윈도우 잠자기 막기(`keepAwake`) |
 | `src/phone/tls.rs` | 인증 기관 · 서버 인증서 발급 · TLS 설정 |
 | `src/phone/push.rs` | 웹 푸시 암호화 · VAPID 서명 · 보내기 |

@@ -99,14 +99,6 @@ In 3.1만 · Out 820 tokens
 3 tasks
 Effort Extra high
 
-# Gemini CLI 가 session/new 로 보내는 모드 이름 · 설명(defaults/mods/chat/gemini.js 가 그대로 보입니다)
-Auto Edit
-YOLO
-Prompts for approval
-Auto-approves edit tools
-Auto-approves all tools
-Read-only mode
-
 # Power Tools 모드가 조각을 이어 만드는 글자
 Show 5 of 20 unchanged lines
 Hide 20 unchanged lines

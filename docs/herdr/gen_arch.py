@@ -2,7 +2,7 @@
 """Herdr 한국어 판 구성도. 앱(창 · mods) ↔ 코어(hc · 대화 중계) ↔ 에이전트 CLI, 아래는 기기 브라우저 · 턴 기록 · 모델 순위입니다.
    실행: cd herdr-app && python3 -I docs/herdr/gen_arch.py   → docs/herdr/architecture.drawio
    내보내기: drawio -x -f png --scale 2 --border 20 -o docs/herdr/architecture.png docs/herdr/architecture.drawio
-   근거: src/chat_host.rs · src/mods/line_process.rs 첫 설명, defaults/mods/chat/gemini.js, docs/chat-ko.md, docs/phone-ko.md, docs/herdr/README.md"""
+   근거: src/chat_host.rs · src/mods/line_process.rs 첫 설명, defaults/mods/chat/antigravity.js, docs/chat-ko.md, docs/phone-ko.md, docs/herdr/README.md"""
 import html, os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -54,7 +54,7 @@ txt('bn', '대화를 코어에서 실행해<br>앱 종료 · 재부팅 뒤에도
 grp('gC', '코딩 에이전트 CLI', CX, TOP, CW, GH, '#FFF8F3', AG)
 node('c0', 'Claude Code\nclaude -p (stream-json)', CX + 15, row(0), CW - 30, RH, AG, 12)
 node('c1', 'Codex\ncodex app-server', CX + 15, row(1), CW - 30, RH, AG, 12)
-node('c2', 'Gemini CLI\ngemini --acp', CX + 15, row(2), CW - 30, RH, AG, 12)
+node('c2', 'Antigravity CLI (Gemini 모델)\nagy acp', CX + 15, row(2), CW - 30, RH, AG, 12)
 txt('cn', '설치 · 로그인된 다른 회사 모델을 하위 에이전트로 부릅니다.', CX + 15, row(3) + 4, CW - 30, 50, '#8A4B2E', 12)
 
 # ── 아랫줄: 기기 브라우저(앱 아래) · 기록 및 모델 고르기(코어 · 에이전트 아래) ──

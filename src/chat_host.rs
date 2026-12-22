@@ -1,6 +1,6 @@
 //! HERDR 한국어 판: 대화 탭(defaults/mods/chat)의 에이전트를 코어 터미널 안에서 돌리는 중계 프로그램.
 //!
-//! `herdr-app chat-host --kind claude|codex --sock <경로> -- <에이전트 명령…>`
+//! `herdr-app chat-host --kind claude|codex|antigravity --sock <경로> -- <에이전트 명령…>`
 //!
 //! 대화 탭이 `hc run --bg` 로 띄웁니다. 그래서 대화마다 터미널 주소(`t7`)가 생기고,
 //! 다른 에이전트가 `hc send` · `hc read` · `hc wait` · `hc interrupt` 로 주고받을 수 있습니다.
@@ -40,8 +40,8 @@ const SHOW_MAX: usize = 4000;
 enum Kind {
     Claude,
     Codex,
-    /// Gemini CLI 의 ACP(Agent Client Protocol, `gemini --acp`): 한 줄에 JSON-RPC 2.0 한 건입니다.
-    Gemini,
+    /// Antigravity CLI 의 ACP(Agent Client Protocol, `agy acp`): 한 줄에 JSON-RPC 2.0 한 건입니다.
+    Antigravity,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -72,15 +72,22 @@ struct Client {
     writer: std::thread::JoinHandle<()>,
 }
 
+/// 대화 탭이 다시 붙기 전에 보낸 session/prompt 입니다(watch 의 메서드 칸). 그 답은 새 대화 탭에 prompt_done 으로 알립니다.
+const PROMPT_LEFT: &str = "session/prompt (left)";
+
 struct Host {
     kind: Kind,
     agent: ChildStdin,
     client: Option<Client>,
     state: State,
-    /// Claude 세션 id, Codex 스레드 id 또는 Gemini(ACP) 세션 id.
+    /// Claude 세션 id, Codex 스레드 id 또는 Antigravity(ACP) 세션 id.
     session: Option<String>,
-    /// Gemini: 지금 턴에 흘러온 답 글. 턴이 끝나면 터미널 화면에 한 번에 씁니다.
+    /// Antigravity: 지금 턴에 흘러온 답 글. 턴이 끝나면 터미널 화면에 한 번에 씁니다.
     said: String,
+    /// Antigravity: 이어 열 때 다시 온 사용자 글. 글이 끝나면 기록에 씁니다.
+    heard: String,
+    /// Antigravity: 이 중계가 아직 아무 대화도 기록하지 않았는지. 처음 이어 열 때만 다시 온 지난 글을 기록해, 브라우저로 보기에 지난 대화가 한 번만 보입니다.
+    fresh: bool,
     /// Codex 의 지금 턴 id(중지에 씁니다).
     turn: Option<String>,
     /// Codex: 이번 턴에 하위 에이전트(multi_agent)를 띄웠는지. 띄운 턴은 메인 턴 끝(turn/completed)이 오지 않아 쉬는 상태로 끝을 압니다.
@@ -200,7 +207,7 @@ impl Host {
         match self.kind {
             Kind::Claude => "claude-code",
             Kind::Codex => "codex",
-            Kind::Gemini => "gemini",
+            Kind::Antigravity => "antigravity",
         }
     }
 
@@ -238,6 +245,12 @@ impl Host {
         if let Some(old) = self.client.take() {
             let _ = old.stream.shutdown(std::net::Shutdown::Both);
         }
+        // 앞 창이 보낸 session/prompt 의 답은 새 창이 모르는 번호라, 중계가 넣은 것처럼 prompt_done 으로 알립니다.
+        for (_, method) in &mut self.watch {
+            if method == "session/prompt" {
+                *method = PROMPT_LEFT.to_owned();
+            }
+        }
         let Ok(mut out) = stream.try_clone() else { return };
         let (lines, queued) = std::sync::mpsc::channel::<String>();
         let writer = std::thread::spawn(move || {
@@ -250,10 +263,14 @@ impl Host {
         self.client = Some(Client { lines, stream, writer });
         let hello = json!({
             "type": "hello",
-            "kind": match self.kind { Kind::Claude => "claude", Kind::Codex => "codex", Kind::Gemini => "gemini" },
+            "kind": match self.kind { Kind::Claude => "claude", Kind::Codex => "codex", Kind::Antigravity => "antigravity" },
             "state": self.state.word(),
             "session": self.session,
             "turn": self.turn,
+            // Antigravity: 답을 기다리는 session/prompt 수입니다. 다시 붙은 대화 탭은 이 수만큼 prompt_done 을 받으면 턴이 끝난 것으로 봅니다.
+            "prompts": self.prompts(),
+            // Antigravity: 턴이 끝나면 넣을 글을 쥐고 있는지입니다. 대화 탭은 그 글의 턴까지 끝난 뒤에 지난 글을 다시 불러옵니다.
+            "queued": !self.queue.is_empty(),
             "init": self.init,
             "defaults": self.defaults,
             "terminal": std::env::var("HC_TERMINAL_ID").ok(),
@@ -266,6 +283,36 @@ impl Host {
         }
     }
 
+    /// Antigravity: 답을 기다리는 session/prompt 수입니다. 일하는 중에 보탠 글도 따로 답이 와서, 하나도 남지 않아야 턴이 끝난 것입니다.
+    fn prompts(&self) -> usize {
+        self.watch.iter().filter(|(_, method)| method == "session/prompt" || method == PROMPT_LEFT).count()
+    }
+
+    /// Antigravity: 세션을 이어 여는 중인지입니다(session/load 의 답을 기다림). 그동안 지난 글이 다시 옵니다.
+    fn loading(&self) -> bool {
+        self.watch.iter().any(|(_, method)| method == "session/load")
+    }
+
+    /// Antigravity: 지금까지 흘러온 답 글을 터미널 화면에 씁니다. 이어 열며 다시 온 글은 기록에만 씁니다.
+    fn say(&mut self) {
+        let text = std::mem::take(&mut self.said);
+        if !text.trim().is_empty() {
+            record("answer", &text);
+            if !self.loading() {
+                show(&format!("\n{}\n", clip(text.trim(), SHOW_MAX)));
+            }
+        }
+    }
+
+    /// Antigravity: 이어 열며 다시 온 사용자 글을 기록에 씁니다. 붙인 파일 · hc 안내의 내용은 뺍니다(antigravity.js 의 REFERENCED 와 같음).
+    fn hear(&mut self) {
+        let text = std::mem::take(&mut self.heard);
+        let text = text.split("\n--- Content from referenced ").next().unwrap_or("").replace("@herdr://hc-guide", "");
+        if !text.trim().is_empty() {
+            record("user", &text);
+        }
+    }
+
     /// 에이전트가 쓴 한 줄: 상태 · 화면을 고치고 대화 탭에 넘깁니다.
     fn on_agent(&mut self, line: &str) {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
@@ -275,7 +322,7 @@ impl Host {
         let forward = match self.kind {
             Kind::Claude => self.claude_out(&v),
             Kind::Codex => self.codex_out(&v),
-            Kind::Gemini => self.gemini_out(&v),
+            Kind::Antigravity => self.acp_out(&v),
         };
         if forward {
             self.send_client(line);
@@ -455,9 +502,9 @@ impl Host {
         true
     }
 
-    /// Gemini(ACP): 턴의 끝은 알림이 아니라 session/prompt 요청의 답입니다.
+    /// Antigravity(ACP): 턴의 끝은 알림이 아니라 session/prompt 요청의 답입니다.
     /// 대화 탭이 보낸 것도, 중계가 넣은 것(hc send)도 답을 지켜보다 끝을 알립니다.
-    fn gemini_out(&mut self, v: &Value) -> bool {
+    fn acp_out(&mut self, v: &Value) -> bool {
         let method = v["method"].as_str().unwrap_or("");
         if let Some(id) = v.get("id") {
             let id = key(id);
@@ -479,29 +526,38 @@ impl Host {
                     if let Some(session) = v["result"]["sessionId"].as_str() {
                         self.session = Some(session.to_owned());
                     }
-                    // 이어 열 때 되살린 지난 글은 터미널에 다시 쓰지 않습니다.
-                    self.said.clear();
+                    // 이어 열며 다시 온 지난 글은 터미널에 쓰지 않습니다.
+                    self.hear();
+                    let text = std::mem::take(&mut self.said);
+                    if !text.trim().is_empty() {
+                        record("answer", &text);
+                    }
+                    if v.get("error").is_none() {
+                        self.fresh = false;
+                    }
                     if !matches!(self.state, State::Working | State::Blocked) {
                         self.drain_next = true;
                     }
                 }
-                Some("session/prompt") => {
+                Some("session/prompt" | PROMPT_LEFT) => {
                     let failed = v.get("error").is_some() || v["result"]["stopReason"] == "refusal";
-                    let text = std::mem::take(&mut self.said);
-                    if !text.trim().is_empty() {
-                        record("answer", &text);
-                        show(&format!("\n{}\n", clip(text.trim(), SHOW_MAX)));
-                    }
+                    self.say();
                     if let Some(message) = v["error"]["message"].as_str() {
                         record("error", message);
                         show(&format!("  ! {}\n", first_line(message)));
                     }
-                    show(&format!("  ─ {}\n\n", if failed { tr("Turn failed") } else { tr("Turn done") }));
-                    self.report(if failed { State::Error } else { State::Done });
-                    self.drain_next = true;
-                    if id.starts_with("relay-") {
+                    // 같은 턴에 보탠 글의 답이 남아 있으면 아직 일하는 중입니다.
+                    if self.prompts() == 0 {
+                        show(&format!("  ─ {}\n\n", if failed { tr("Turn failed") } else { tr("Turn done") }));
+                        // 턴이 끝나면(멈춤 포함) agy 는 답을 받지 못한 승인 요청을 버립니다.
+                        self.pending.clear();
+                        self.report(if failed { State::Error } else { State::Done });
+                        self.drain_next = true;
+                    }
+                    if id.starts_with("relay-") || asked.as_deref() == Some(PROMPT_LEFT) {
                         // 중계가 넣은 턴의 끝은 대화 탭이 기다리는 답이 아니므로 따로 알립니다.
                         self.host_line(json!({ "type": "prompt_done", "result": v["result"], "error": v["error"] }));
+                        return false;
                     }
                 }
                 _ => {}
@@ -510,20 +566,28 @@ impl Host {
         }
         if method == "session/update" {
             let u = &v["params"]["update"];
+            // 다시 붙은 대화 탭이 이어 열어 지난 글이 또 오는 것입니다. 이미 기록했으므로 대화 탭에만 넘깁니다.
+            let replay = self.loading();
+            if replay && !self.fresh {
+                return true;
+            }
+            let text = u["content"]["text"].as_str().unwrap_or("");
             match u["sessionUpdate"].as_str().unwrap_or("") {
+                "user_message_chunk" if replay => {
+                    self.say();
+                    self.heard.push_str(text);
+                }
                 "agent_message_chunk" => {
-                    if let Some(text) = u["content"]["text"].as_str() {
-                        self.said.push_str(text);
-                    }
+                    self.hear();
+                    self.said.push_str(text);
                 }
                 "tool_call" => {
-                    let text = std::mem::take(&mut self.said);
-                    if !text.trim().is_empty() {
-                        record("answer", &text);
-                        show(&format!("\n{}\n", clip(text.trim(), SHOW_MAX)));
-                    }
+                    self.hear();
+                    self.say();
                     record("tool", u["title"].as_str().unwrap_or(""));
-                    show(&format!("  ▸ {}\n", first_line(u["title"].as_str().unwrap_or(""))));
+                    if !replay {
+                        show(&format!("  ▸ {}\n", first_line(u["title"].as_str().unwrap_or(""))));
+                    }
                 }
                 _ => {}
             }
@@ -585,19 +649,27 @@ impl Host {
                     _ => {}
                 }
             }
-            Kind::Gemini => {
+            Kind::Antigravity => {
                 let method = v["method"].as_str().unwrap_or("");
                 match (v.get("id"), method.is_empty()) {
                     (Some(id), true) => self.answered(&key(id)),
                     (Some(id), false) => {
+                        let steering = self.prompts() > 0;
                         self.watch.push((key(id), method.to_owned()));
                         match method {
                             "session/prompt" => {
+                                // 일하는 중에 보탠 글이면 그 앞의 답부터 씁니다. 승인을 기다리는 중이면 그 상태를 그대로 둡니다.
+                                if steering {
+                                    self.say();
+                                }
                                 let text = v["params"]["prompt"].as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n");
                                 record("user", &text);
                                 show(&format!("\n> {}\n", clip(text.trim(), SHOW_MAX)));
                                 self.said.clear();
-                                self.report(State::Working);
+                                self.fresh = false;
+                                if !steering {
+                                    self.report(State::Working);
+                                }
                             }
                             // 이어 열기는 답에 세션 id 가 없어, 보낸 값을 씁니다.
                             "session/load" => self.session = v["params"]["sessionId"].as_str().map(str::to_owned).or(self.session.take()),
@@ -652,7 +724,10 @@ impl Host {
         let before = self.pending.len();
         self.pending.retain(|(p, _)| p != id);
         if self.pending.len() != before && self.state == State::Blocked {
-            self.report(State::Working);
+            // Antigravity 가 턴 밖에서 물은 것에 답했으면 이어질 턴이 없어, 작업 중이 아니라 쉬는 상태로 돌아갑니다.
+            let idle = self.kind == Kind::Antigravity && self.prompts() == 0;
+            self.report(if idle { State::Done } else { State::Working });
+            self.drain_next |= idle;
         }
     }
 
@@ -674,7 +749,8 @@ impl Host {
             }
             return;
         }
-        let busy = matches!(self.state, State::Working | State::Blocked);
+        // 세션을 이어 여는 중에 보낸 글은 다시 오는 지난 글과 섞이므로, 다 열릴 때까지 기다립니다.
+        let busy = matches!(self.state, State::Working | State::Blocked) || self.loading();
         if busy || (self.kind != Kind::Claude && self.session.is_none()) {
             if from_terminal {
                 // HERDR 한국어 판: 대화 탭이 붙어 있으면 이 글을 탭의 대기열로 넘깁니다. 탭에서 지금 턴에 보내기 · 고치기 · 빼기를 할 수 있고(폰에서도), 턴이 끝나면 탭이 보냅니다.
@@ -710,10 +786,11 @@ impl Host {
                 let id = self.id();
                 self.send_agent(&json!({ "id": id, "method": "turn/start", "params": params }));
             }
-            Kind::Gemini => {
+            Kind::Antigravity => {
                 let id = self.id();
                 self.watch.push((id.clone(), "session/prompt".into()));
                 self.said.clear();
+                self.fresh = false;
                 self.send_agent(&json!({ "jsonrpc": "2.0", "id": id, "method": "session/prompt",
                     "params": { "sessionId": self.session, "prompt": [{ "type": "text", "text": text }] } }));
             }
@@ -743,7 +820,7 @@ impl Host {
                 }
             }
             // ACP 의 중지는 답이 없는 알림이고, 그 턴의 session/prompt 가 stopReason "cancelled" 로 끝납니다.
-            Kind::Gemini => {
+            Kind::Antigravity => {
                 if let Some(session) = self.session.clone() {
                     self.send_agent(&json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": session } }));
                 }
@@ -1115,7 +1192,7 @@ fn question_reply(kind: Kind, v: &Value, answers: Option<&Value>) -> Option<(Val
 /// 승인 요청 한 줄(에이전트가 보낸 원래 줄)에 보낼 답과, 대화 탭이 그 요청을 알아볼 원래 id 입니다. 승인이 아닌 요청이면 None 입니다.
 /// - Claude: can_use_tool(질문 도구 AskUserQuestion 은 뺌) → control_response 의 allow(받은 입력 그대로) · deny
 /// - Codex: item/*/requestApproval → decision accept · decline(없으면 cancel)
-/// - Gemini: session/request_permission → allow_once · reject_once(없으면 reject_always, 그것도 없으면 cancelled)
+/// - Antigravity: session/request_permission → allow_once · reject_once(없으면 reject_always, 그것도 없으면 cancelled)
 fn approval_reply(kind: Kind, v: &Value, allow: bool) -> Option<(Value, Value)> {
     match kind {
         Kind::Claude => {
@@ -1140,7 +1217,7 @@ fn approval_reply(kind: Kind, v: &Value, allow: bool) -> Option<(Value, Value)> 
             let id = v["id"].clone();
             Some((json!({ "id": id, "result": { "decision": decision } }), id))
         }
-        Kind::Gemini => {
+        Kind::Antigravity => {
             if v["method"] != "session/request_permission" {
                 return None;
             }
@@ -1325,7 +1402,7 @@ fn unlogged_reason(input: &str, since: &str) -> Option<String> {
 struct Received {
     /// 결과를 받은 줄의 시각(UTC ISO)입니다.
     at: String,
-    /// 회사(claude · codex · gemini)입니다.
+    /// 회사(claude · codex · antigravity)입니다.
     kind: String,
     model: Option<String>,
     effort: Option<String>,
@@ -1391,13 +1468,11 @@ fn local_offset(_secs: i64) -> i64 {
     0
 }
 
-/// HERDR 한국어 판: 셸 명령 속 맡김 띄우기 한 건(hc run 이나 한 번 실행 codex exec · claude -p)입니다. defaults/mods/chat/turnlog.js 의 launchesOf 와 같은 방식으로 읽습니다.
+/// HERDR 한국어 판: 셸 명령 속 맡김 띄우기 한 건(hc run 이나 한 번 실행 codex exec · claude -p · agy -p)입니다. defaults/mods/chat/turnlog.js 의 launchesOf 와 같은 방식으로 읽습니다.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Launch {
-    /// hc run 이면 true, 한 번 실행이면 false 입니다.
-    hc: bool,
-    /// 한 번 실행의 회사입니다(claude -p 면 true, codex exec 면 false).
-    claude: bool,
+    /// 한 번 실행(codex exec · claude -p · agy -p)의 회사입니다. hc run 이면 None 입니다.
+    exec: Option<&'static str>,
     /// hc run 의 --name 입니다.
     name: Option<String>,
     /// 뒤 인자가 --version · -V · --help · -h 뿐이라 정보만 봅니다(맡김 아님).
@@ -1422,7 +1497,8 @@ fn launches(command: &str) -> Vec<Launch> {
         let mut w = shell_words(&part.replace("$(", " ").replace('`', " "));
         let vars = w.iter().take_while(|x| assignment(x)).count();
         w.drain(..vars);
-        let (hc, name, rest) = if program(w.first(), "hc") && w.get(1).is_some_and(|x| x == "run") {
+        let print = |w: &[String]| w.iter().skip(1).any(|x| matches!(x.as_str(), "-p" | "--print" | "--prompt"));
+        let (exec, name, rest) = if program(w.first(), "hc") && w.get(1).is_some_and(|x| x == "run") {
             // 옵션을 건너뛴 첫 인자(또는 -- 뒤)가 띄우는 프로그램입니다.
             let (mut name, mut at, mut i) = (None, None, 2);
             while i < w.len() {
@@ -1448,19 +1524,21 @@ fn launches(command: &str) -> Vec<Launch> {
                 i += 1;
             }
             let Some(at) = at.filter(|&at| at < w.len()) else { continue };
-            (true, name, at + 1)
+            (None, name, at + 1)
         } else if program(w.first(), "codex") && w.get(1).is_some_and(|x| x == "exec") {
-            (false, None, 2)
-        } else if program(w.first(), "claude") && w.iter().skip(1).any(|x| x == "-p" || x == "--print") {
-            (false, None, 1)
+            (Some("codex"), None, 2)
+        } else if program(w.first(), "claude") && print(&w) {
+            (Some("claude"), None, 1)
+        } else if program(w.first(), "agy") && print(&w) {
+            (Some("antigravity"), None, 1)
         } else {
             continue;
         };
-        let claude = !hc && program(w.first(), "claude");
-        let args: Vec<&str> = w[rest..].iter().map(String::as_str).filter(|a| !redirect(a) && !(claude && (*a == "-p" || *a == "--print"))).collect();
+        let once = matches!(exec, Some("claude" | "antigravity"));
+        let args: Vec<&str> = w[rest..].iter().map(String::as_str).filter(|a| !redirect(a) && !(once && matches!(*a, "-p" | "--print" | "--prompt"))).collect();
         let info = !args.is_empty() && args.iter().all(|a| matches!(*a, "--version" | "-V" | "--help" | "-h"));
         let (model, effort) = model_effort(&args);
-        out.push(Launch { hc, claude, name, info, model, effort });
+        out.push(Launch { exec, name, info, model, effort });
     }
     out
 }
@@ -1605,7 +1683,7 @@ fn shell_words(part: &str) -> Vec<String> {
 
 /// 대화 기록(jsonl)에서 since(ISO 시각) 뒤의 줄만 보고 (결과를 받은 맡김(받은 차례대로), delegations.log 에 적은 줄 수) 를 돌려줍니다.
 /// 맡김: 결과가 온 Agent 호출(바로 온 결과, 또는 백그라운드로 띄운 것의 끝남 알림)과, hc run 으로 띄운 뒤 hc read 로 읽은 에이전트입니다.
-/// HERDR 한국어 판: hc run 은 명령 글자가 아니라 그 답({"agent", "name", "parent"})으로 셉니다. 에이전트가 claude · codex · gemini 이고
+/// HERDR 한국어 판: hc run 은 명령 글자가 아니라 그 답({"agent", "name", "parent"})으로 셉니다. 에이전트가 claude · codex · antigravity 이고
 /// 부모가 이 대화의 터미널(me, HC_TERMINAL_ID)인 것만 맡김입니다. 다른 컴퓨터 · VM 에 보낸 스크립트 속 hc run, 띄우기에 실패한 것, 가짜 claude 시험은 빠집니다.
 /// me 를 모르면(코어 없이 바로 띄운 대화) 부모가 적힌 답만 셉니다. 읽기는 hc read 의 대상으로 그 이름을 적었을 때만입니다.
 /// HERDR 한국어 판: 정보만 보는 hc run(에이전트 뒤가 --version · --help 뿐)은 빼고, 셸 명령의 codex exec 는 결과가 오면(백그라운드면 끝남 알림) 그 수만큼 셉니다.
@@ -1657,17 +1735,18 @@ fn delegation_scan(reader: impl BufRead, since: &str, me: Option<&str>) -> (Vec<
                             let found = launches(command);
                             let exec: Vec<Received> = found
                                 .iter()
-                                .filter(|l| !l.hc && !l.info)
-                                .map(|l| {
-                                    let (kind, task) = if l.claude { ("claude", "claude -p") } else { ("codex", "codex exec") };
-                                    Received { kind: kind.into(), model: l.model.clone(), effort: l.effort.clone(), task: task.into(), ..Received::default() }
+                                .filter(|l| !l.info)
+                                .filter_map(|l| {
+                                    let kind = l.exec?;
+                                    let task = match kind { "claude" => "claude -p", "antigravity" => "agy -p", _ => "codex exec" };
+                                    Some(Received { kind: kind.into(), model: l.model.clone(), effort: l.effort.clone(), task: task.into(), ..Received::default() })
                                 })
                                 .collect();
                             if !exec.is_empty() {
                                 execs.insert(id.clone(), exec);
                             }
                             if command.contains("hc run") {
-                                runs.insert(id, found.into_iter().filter(|l| l.hc).collect());
+                                runs.insert(id, found.into_iter().filter(|l| l.exec.is_none()).collect());
                             }
                             // hc read 뒤의 인자(따옴표를 벗긴 낱말)가 띄운 에이전트 이름과 같을 때만 읽은 것으로 봅니다.
                             for c in read_args.captures_iter(command) {
@@ -1723,10 +1802,11 @@ fn delegation_scan(reader: impl BufRead, since: &str, me: Option<&str>) -> (Vec<
                         if let Some(list) = runs.get(id) {
                             for m in run_reply.find_iter(&text) {
                                 let Ok(r) = serde_json::from_str::<Value>(m.as_str()) else { continue };
-                                let agent = r["agent"].as_str().unwrap_or("");
+                                // 코어는 Antigravity 를 프로그램 이름(agy)으로 알립니다. 맡긴 결과 기록에는 회사 이름으로 적습니다.
+                                let agent = match r["agent"].as_str().unwrap_or("") { "agy" | "gemini" => "antigravity", other => other };
                                 let parent = r["parent"].as_str().unwrap_or("");
                                 let mine = match me { Some(me) => parent == me, None => !parent.is_empty() };
-                                if mine && ["claude", "codex", "gemini"].contains(&agent) && let Some(name) = r["name"].as_str() {
+                                if mine && ["claude", "codex", "antigravity"].contains(&agent) && let Some(name) = r["name"].as_str() {
                                     // HERDR 한국어 판: 그 이름으로 띄운 hc run(없으면 이름 없이 띄운 것이 하나뿐일 때 그것)에서 모델 · 수준을 읽고, 정보만 본 띄우기는 뺍니다.
                                     let unnamed: Vec<&Launch> = list.iter().filter(|l| l.name.is_none()).collect();
                                     let launch = list.iter().find(|l| l.name.as_deref() == Some(name)).or_else(|| (unnamed.len() == 1).then(|| unnamed[0]));
@@ -1792,13 +1872,13 @@ pub fn main(args: &[String]) -> i32 {
     }
     let argv: Vec<String> = rest.cloned().collect();
     let (Some(kind), Some(sock), Some(program)) = (kind, sock, argv.first()) else {
-        eprintln!("usage: herdr-app chat-host --kind claude|codex|gemini --sock <path> -- <agent command...>");
+        eprintln!("usage: herdr-app chat-host --kind claude|codex|antigravity --sock <path> -- <agent command...>");
         return 2;
     };
     let kind = match kind.as_str() {
         "claude" => Kind::Claude,
         "codex" => Kind::Codex,
-        "gemini" => Kind::Gemini,
+        "antigravity" => Kind::Antigravity,
         other => {
             eprintln!("herdr-app chat-host: unknown kind {other:?}");
             return 2;
@@ -1887,8 +1967,10 @@ pub fn main(args: &[String]) -> i32 {
         agent: stdin,
         client: None,
         state: State::Idle,
-        session: match kind { Kind::Claude => resumed(&argv), Kind::Codex | Kind::Gemini => None },
+        session: match kind { Kind::Claude => resumed(&argv), Kind::Codex | Kind::Antigravity => None },
         said: String::new(),
+        heard: String::new(),
+        fresh: true,
         turn: None,
         spawned: false,
         closed: None,
@@ -1903,7 +1985,7 @@ pub fn main(args: &[String]) -> i32 {
     }));
     {
         let mut h = lock(&host);
-        show(&format!("{}\n\n", trf("{} chat · text sent to this terminal with hc send arrives as a user message.", &[&match kind { Kind::Claude => "Claude", Kind::Codex => "Codex", Kind::Gemini => "Gemini" }])));
+        show(&format!("{}\n\n", trf("{} chat · text sent to this terminal with hc send arrives as a user message.", &[&match kind { Kind::Claude => "Claude", Kind::Codex => "Codex", Kind::Antigravity => "Antigravity" }])));
         h.report(State::Idle);
     }
 
@@ -2183,22 +2265,28 @@ mod tests {
     /// HERDR 한국어 판: 셸 명령 속 hc run · codex exec 를 읽습니다. 따옴표 · heredoc 안 글자는 빼고, 변수 지정 · 경로 · 줄 이음은 받아들입니다.
     #[test]
     fn launches_are_read_from_the_shell_command() {
-        let exec = |model: Option<&str>, effort: Option<&str>| Launch { model: model.map(String::from), effort: effort.map(String::from), ..Launch::default() };
+        let exec = |model: Option<&str>, effort: Option<&str>| Launch { exec: Some("codex"), model: model.map(String::from), effort: effort.map(String::from), ..Launch::default() };
         assert_eq!(launches("X=1 /opt/homebrew/bin/codex exec -m gpt-6-luna -c model_reasoning_effort=medium -s read-only -o /tmp/a.md \"요약\""), [exec(Some("gpt-6-luna"), Some("medium"))]);
         assert_eq!(launches("C:\\bin\\codex.exe exec --model=gpt-6-sol 'q' 2>&1 | tail -3"), [exec(Some("gpt-6-sol"), None)]);
         assert_eq!(launches("codex exec \\\n  -m gpt-6-luna \\\n  -c 'model_reasoning_effort=\"high\"' \"q\"; codex exec \"r\""), [exec(Some("gpt-6-luna"), Some("high")), exec(None, None)]);
         assert_eq!(launches("out=$(codex exec -m m1 q)"), [exec(Some("m1"), None)]);
         assert_eq!(launches("echo \"codex exec q\"; git commit -m 'codex exec 추가'"), []);
         assert_eq!(launches("cat > a.sh <<'EOF'\ncodex exec q\nEOF\nbash a.sh"), []);
-        assert_eq!(launches("codex exec --help"), [Launch { info: true, ..Launch::default() }]);
-        let hc = |name: &str, info: bool, model: Option<&str>, effort: Option<&str>| Launch { hc: true, claude: false, name: Some(name.into()), info, model: model.map(String::from), effort: effort.map(String::from) };
+        assert_eq!(launches("codex exec --help"), [Launch { exec: Some("codex"), info: true, ..Launch::default() }]);
+        let hc = |name: &str, info: bool, model: Option<&str>, effort: Option<&str>| Launch { exec: None, name: Some(name.into()), info, model: model.map(String::from), effort: effort.map(String::from) };
         assert_eq!(
             launches("hc run --bg --name ver --cwd /w codex --version 2>&1 && hc run --bg --name=rev --cwd /w -- claude --model sonnet --effort high \"검토\""),
             [hc("ver", true, None, None), hc("rev", false, Some("sonnet"), Some("high"))]
         );
         assert_eq!(launches("hc run --help"), []);
         // claude -p 도 한 번 실행입니다. -p 를 빼고 --version 뿐이면 정보만 봅니다.
-        assert_eq!(launches("claude -p --permission-mode plan --model haiku \"요약\""), [Launch { claude: true, model: Some("haiku".into()), ..Launch::default() }]);
+        assert_eq!(launches("claude -p --permission-mode plan --model haiku \"요약\""), [Launch { exec: Some("claude"), model: Some("haiku".into()), ..Launch::default() }]);
+        // Antigravity 의 한 번 실행은 -p 바로 뒤가 할 일입니다.
+        assert_eq!(
+            launches("agy --mode plan --model gemini-4-neon --effort low -p \"요약\""),
+            [Launch { exec: Some("antigravity"), model: Some("gemini-4-neon".into()), effort: Some("low".into()), ..Launch::default() }]
+        );
+        assert_eq!(launches("agy models; agy --help"), []);
         assert_eq!(launches("claude --version"), []);
     }
 
@@ -2387,9 +2475,9 @@ mod tests {
         assert_eq!(approval_reply(Kind::Codex, &codex, true).unwrap().0, json!({ "id": 7, "result": { "decision": "accept" } }));
         assert_eq!(approval_reply(Kind::Codex, &codex, false).unwrap().0["result"]["decision"], "cancel");
         assert!(approval_reply(Kind::Codex, &json!({ "id": 8, "method": "item/tool/call" }), true).is_none());
-        let gemini = json!({ "id": 3, "method": "session/request_permission", "params": { "options": [{ "kind": "allow_once", "optionId": "a" }, { "kind": "reject_always", "optionId": "r" }] } });
-        assert_eq!(approval_reply(Kind::Gemini, &gemini, true).unwrap().0["result"]["outcome"], json!({ "outcome": "selected", "optionId": "a" }));
-        assert_eq!(approval_reply(Kind::Gemini, &gemini, false).unwrap().0["result"]["outcome"]["optionId"], "r");
+        let agy = json!({ "id": 3, "method": "session/request_permission", "params": { "options": [{ "kind": "allow_once", "optionId": "a" }, { "kind": "reject_always", "optionId": "r" }] } });
+        assert_eq!(approval_reply(Kind::Antigravity, &agy, true).unwrap().0["result"]["outcome"], json!({ "outcome": "selected", "optionId": "a" }));
+        assert_eq!(approval_reply(Kind::Antigravity, &agy, false).unwrap().0["result"]["outcome"]["optionId"], "r");
     }
 
     /// 대화 탭은 붙을 때 첫 줄로 확인 값을 보내야 합니다. 값이 다르거나 다른 줄이면 붙이지 않습니다.

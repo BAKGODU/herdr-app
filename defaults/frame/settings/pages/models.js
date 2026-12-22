@@ -1,6 +1,6 @@
 // HERDR 한국어 판: 설정 › 모델입니다. 등급별 탐색 진행을 보이고, 성능 축마다 먼저 쓸 회사를 고르며 탐색을 마친 등급의 축별 판정(누가 다음인지, 그 근거)을 보이고, 턴 기록을 켜고 끕니다.
 // 축 · 등급별 다음 모델은 대화 탭이 턴이 끝날 때마다 턴 기록 · 맡긴 결과(mods/chat/turnlog.js)로 골라 공유 값 chat.model-priority-auto 에 둡니다.
-// 여기서 고른 회사는 공유 값 chat.model-priority 에 { 축: "claude" | "codex" | "gemini" } 로 두고, 그 축의 모든 등급에서 그 회사 모델을 먼저 씁니다.
+// 여기서 고른 회사는 공유 값 chat.model-priority 에 { 축: "claude" | "codex" | "antigravity" } 로 두고, 그 축의 모든 등급에서 그 회사 모델을 먼저 씁니다.
 // 대화 탭이 30초 안에 순위 파일(~/.config/herdr-core/model-ranking.md)에 반영합니다.
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -9,7 +9,7 @@ import { setShared, shared } from "herdr";
 const AUTO = "chat.model-priority-auto";
 const MANUAL = "chat.model-priority";
 const OFF = "chat.turnlog-off";
-const COMPANY = [["claude", "Claude"], ["codex", "Codex"], ["gemini", "Gemini"]];
+const COMPANY = [["claude", "Claude"], ["codex", "Codex"], ["antigravity", "Antigravity"]];
 const AXIS = { agent: "Agent coding", code: "Code writing", image: "Image understanding", reason: "Reasoning" };
 // 등급 이름과 그 등급에 맡기는 일입니다(왼쪽 메뉴 모델 탭과 같은 글자).
 const TIER = { heavy: "Top tier", medium: "Standard tier", light: "Light tier", lightest: "Mini tier" };

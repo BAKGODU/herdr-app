@@ -352,9 +352,9 @@ export async function codexAccount(id) {
 // 40000자씩 나눠 쓰고(1.md 가 가장 최근), 받는 에이전트의 첫 질문에 그 폴더를 적어 보냅니다.
 // 받는 쪽에 Python 같은 도구가 없어도 되고 OS 와 상관없이 같습니다. 보내는 쪽은 모델을 부르지 않습니다.
 
-export const AGENT_NAMES = { claude: "Claude", codex: "Codex", gemini: "Gemini" };
+export const AGENT_NAMES = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
 // 메뉴 글자입니다. 번역표가 글자 그대로 찾도록 이름을 끼워 만들지 않습니다.
-export const CONTINUE_IN = { claude: "Continue in Claude", codex: "Continue in Codex", gemini: "Continue in Gemini" };
+export const CONTINUE_IN = { claude: "Continue in Claude", codex: "Continue in Codex", antigravity: "Continue in Antigravity" };
 // 새 메뉴(new-menu)가 knownAgents() 결과를 남기는 공유 값입니다. 이 컴퓨터는 "" 칸입니다.
 const KNOWN = "new-menu.agents";
 
@@ -373,7 +373,7 @@ export async function checkTargets() {
 // 세션의 기록 파일 경로입니다. 못 찾으면 null 입니다.
 // - Claude: ~/.claude/projects/<폴더>/<id>.jsonl
 // - Codex: 상태 DB 의 threads.rollout_path, 없으면 ~/.codex 아래 *-<id>.jsonl
-// - Gemini: ~/.gemini/tmp/<프로젝트>/chats 아래 그 세션 id 가 적힌 파일(파일 이름의 짧은 id 로 먼저 찾음)
+// - Antigravity: 기록 파일을 읽지 않습니다. 대화 탭이 agy 에서 받은 항목을 바로 씁니다(handOff 의 entries).
 // 앱의 파일 기능과 codex app-server 로 찾습니다(sh · sqlite3 없이 macOS · 윈도우가 같음).
 export async function historyFile(kind, folder, id) {
   const sid = String(id ?? "");
@@ -389,17 +389,6 @@ export async function historyFile(kind, folder, id) {
     const path = found.flatMap(r => r?.data ?? []).find(t => t.id === sid)?.path;
     if (path && (await readLines(path, { count: 0 }).catch(() => null))) return path;
     return codexRollout(sid);
-  } else if (kind === "gemini") {
-    // 파일 이름에 짧은 id(첫 - 앞)가 든 것부터 보고, 세션 id 가 든 파일을 고릅니다(줄 앞 64 KiB 에서 찾음).
-    const tmp = `${home()}/.gemini/tmp`, short = sid.split("-")[0];
-    const chats = [];
-    for (const p of ((await listDir(tmp).catch(() => null)) ?? []).filter(e => e.dir)) {
-      for (const f of (await listDir(`${tmp}/${p.name}/chats`).catch(() => null)) ?? []) if (!f.dir) chats.push({ path: `${tmp}/${p.name}/chats/${f.name}`, named: f.name.includes(short) });
-    }
-    for (const c of [...chats.filter(c => c.named), ...chats.filter(c => !c.named)]) {
-      if ((await readLines(c.path, { contains: [sid], count: 1, cut: 1 }).catch(() => null))?.length) return c.path;
-    }
-    return null;
   }
   return null;
 }
@@ -433,7 +422,7 @@ function textOf(content) {
   return "";
 }
 
-// 기록 한 건에서 [누가, 글] 을 뽑습니다. Claude · Codex · Gemini CLI 기록을 줄마다 알아봅니다.
+// 기록 한 건에서 [누가, 글] 을 뽑습니다. Claude · Codex 기록을 줄마다 알아봅니다.
 function* talkOf(m) {
   if (!m || typeof m !== "object") return;
   if (m.type === "response_item") {
@@ -452,23 +441,25 @@ function* talkOf(m) {
       if (b?.type === "text" && b.text) yield [who, b.text];
       else if (b?.type === "tool_use") yield [L("Tool"), `${b.name} ${oneLine(b.input)}`];
     }
-  } else if (m.type === "user" || m.type === "gemini" || m.type === "model") {
-    yield [m.type === "user" ? L("User") : "Gemini", textOf(m.content ?? m.text ?? m.parts)];
-    for (const call of m.toolCalls ?? []) yield [L("Tool"), `${call.name} ${oneLine(call.args)}`];
   }
 }
 
-// 기록들을 "### 누가\n글" 꼴로 이은 질문 · 답 전체입니다(안내 블록을 빼고 빈 글은 버림).
-export function talkText(records) {
+// [누가, 글] 들을 "### 누가\n글" 꼴로 이은 질문 · 답 전체입니다(안내 블록을 빼고 빈 글은 버림).
+function joinTalk(talk) {
   const out = [];
-  for (const m of records) {
-    for (const [who, text] of talkOf(m)) {
-      const clean = String(text ?? "").replace(INJECTED, "").trim();
-      if (clean) out.push(`### ${who}\n${clean}`);
-    }
+  for (const [who, text] of talk) {
+    const clean = String(text ?? "").replace(INJECTED, "").trim();
+    if (clean) out.push(`### ${who}\n${clean}`);
   }
   return out.join("\n\n");
 }
+
+// 기록 파일의 줄들에서 뽑은 질문 · 답 전체입니다.
+export const talkText = records => joinTalk(records.flatMap(m => [...talkOf(m)]));
+
+// HERDR 한국어 판: 대화 탭의 항목에서 뽑은 질문 · 답 전체입니다. 기록 파일의 모양이 정해져 있지 않은 에이전트(Antigravity)에 씁니다.
+export const entriesTalk = (entries, name) => joinTalk((entries ?? []).flatMap(e =>
+  e.kind === "user" ? [[L("User"), e.text]] : e.kind === "assistant" ? [[name, e.text]] : e.kind === "tool" ? [[L("Tool"), `${e.verb ?? ""} ${oneLine(e.target ?? "")}`]] : []));
 
 // 질문 · 답 전체를 끝에서부터 HANDOFF_PART 자씩 나눕니다. [0] 이 가장 최근입니다.
 export function handoffParts(whole) {
@@ -482,7 +473,7 @@ export function handoffParts(whole) {
   return parts;
 }
 
-// 받는 에이전트에게 보내는 첫 질문입니다. dir 은 나눈 파일이 든 폴더, count 는 파일 수입니다.
+// 받는 에이전트에게 보내는 첫 질문입니다. dir 은 나눈 파일이 든 폴더, count 는 파일 수입니다. 원래 기록 파일(file)이 없으면 그 줄을 뺍니다.
 export function handoffTask(from, file, dir, count) {
   return [
     L("Please continue the earlier {} chat.", AGENT_NAMES[from] ?? from),
@@ -490,21 +481,16 @@ export function handoffTask(from, file, dir, count) {
     // HERDR 한국어 판: 경로는 코드로 감쌉니다. 화면의 마크다운이 윈도우 경로의 \. 를 이스케이프로 읽어 역슬래시를 지우지 않게 합니다.
     L("Folder: {}", `\`${dir}\``),
     L("1.md is the most recent part. Read 1.md first, and if you need earlier text, read 2.md onward in order ({} files in all).", count),
-    L("Original history file: {}", `\`${file}\``),
+    ...(file ? [L("Original history file: {}", `\`${file}\``)] : []),
     L("After reading, briefly sum up what has been done and what is left, and wait for my instructions."),
   ].join("\n");
 }
 
-// 기록 파일을 읽어 질문 · 답을 나눠 쓰고 { dir, count } 를 돌려줍니다. 7일 지난 넘기기 폴더는 지웁니다.
-export async function writeHandoff(from, id, file, now = Date.now()) {
-  let records;
-  if (file.endsWith(".json")) {
-    // 예전 Gemini CLI 는 {"messages": [...]} 파일 하나에 씁니다.
-    const whole = JSON.parse((await readTextFile(file)) ?? "null");
-    records = Array.isArray(whole?.messages) ? whole.messages : [];
-  } else {
+// 기록 파일(또는 이미 뽑은 질문 · 답 talk)을 나눠 쓰고 { dir, count } 를 돌려줍니다. 7일 지난 넘기기 폴더는 지웁니다.
+export async function writeHandoff(from, id, file, now = Date.now(), talk = null) {
+  if (talk === null) {
     const lines = (await readLines(file, { maxLine: HANDOFF_LINE })) ?? [];
-    records = lines.map(line => { try { return JSON.parse(line); } catch { return null; } });
+    talk = talkText(lines.map(line => { try { return JSON.parse(line); } catch { return null; } }));
   }
   const windows = window()?.platform === "windows";
   const sep = windows ? "\\" : "/";
@@ -514,7 +500,7 @@ export async function writeHandoff(from, id, file, now = Date.now()) {
   }
   const stamp = new Date(now).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
   const dir = `${root}${sep}${stamp}-${from}-${String(id).replace(/[^0-9A-Za-z-]/g, "").slice(0, 8)}`;
-  const parts = handoffParts(talkText(records));
+  const parts = handoffParts(talk);
   if (!parts.length) parts.push(`(${L("There are no questions · answers to extract from the earlier chat.")})\n`);
   for (const [i, text] of parts.entries()) await writeTextFile(`${dir}${sep}${i + 1}.md`, text, null);
   return { dir, count: parts.length };
@@ -522,10 +508,11 @@ export async function writeHandoff(from, id, file, now = Date.now()) {
 
 // from 에이전트의 세션을 target 에이전트의 새 대화 탭으로 넘깁니다.
 // near(그 세션이 열린 창)가 있으면 그 창의 묶음에, 없으면 지금 초점 창의 묶음에 탭으로 넣습니다.
-export async function handOff(from, folder, id, target, near = null) {
-  const file = await historyFile(from, folder, id);
-  if (!file) throw new Error("Could not find the history file");
-  const { dir, count } = await writeHandoff(from, id, file);
+// entries(그 대화 탭의 항목)가 있으면 기록 파일 대신 그것을 넘깁니다.
+export async function handOff(from, folder, id, target, near = null, entries = null) {
+  const file = entries ? null : await historyFile(from, folder, id);
+  if (!file && !entries) throw new Error("Could not find the history file");
+  const { dir, count } = await writeHandoff(from, id, file, Date.now(), entries && entriesTalk(entries, AGENT_NAMES[from] ?? from));
   if (near) run("pane.focus", { pane: near });
   run("tab.new", { mod: "chat", name: AGENT_NAMES[target] ?? target, group: true, props: { agent: target, folder, task: handoffTask(from, file, dir, count) } });
 }
@@ -668,7 +655,7 @@ function codexLimits(rl) {
 }
 
 // HERDR 한국어 판: 대화를 터미널에서 이어 갑니다. 같은 기록의 사본을 대화형 CLI 로 새 터미널 탭에 엽니다(원래 대화는 그대로).
-// Claude 는 claude --resume <id> --fork-session, Codex 는 codex fork <id> 입니다. Gemini 는 사본을 여는 명령이 없어 null 입니다.
+// Claude 는 claude --resume <id> --fork-session, Codex 는 codex fork <id> 입니다. Antigravity 는 사본을 여는 명령이 없어 null 입니다.
 export function terminalArgv(kind, id) {
   if (!id) return null;
   if (kind === "claude") return ["claude", "--resume", id, "--fork-session"];

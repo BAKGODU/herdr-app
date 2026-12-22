@@ -634,7 +634,7 @@ export class SessionPanel {
     return v_flex().id("chat-sessions").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(12.5)
       .child(h_flex().h(36).px(10).gap(4).items_center().flex_none().border_b_1().border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(raw((this.folder ?? "").replace(home(), "~"))))
-        // HERDR 한국어 판: 새 대화는 탭 줄의 + 메뉴(Claude · Codex · Gemini 대화 · 새 worktree)로 엽니다. 여기에는 다시 읽기만 둡니다.
+        // HERDR 한국어 판: 새 대화는 탭 줄의 + 메뉴(Claude · Codex · Antigravity 대화 · 새 worktree)로 엽니다. 여기에는 다시 읽기만 둡니다.
         .child(button("reload", "↻", cx => this.refresh(cx, true))))
 
       .when(Boolean(this.notice), el => el.child(div().px(12).py(6).flex_none().text_size(11.5).text_color(t.ansi1).child(this.notice)))

@@ -11,7 +11,7 @@ This fork adds the following.
 
 | Area | Adds |
 |---|---|
-| [Chat tabs](#chat-tabs) | Claude, Codex and Gemini, one chat per tab |
+| [Chat tabs](#chat-tabs) | Claude, Codex and Antigravity (Gemini models), one chat per tab |
 | [Chat features](#chat-features) | Accounts, rewind, fork, queue, `/` menu, turn costs |
 | [Multi-agent](#multi-agent) | Hand reviews and work to other agents and models |
 | [Browser access](#browser-access) | Chats on phones, tablets and other PCs |
@@ -34,15 +34,15 @@ The linked docs under `docs/` are in Korean.
 
 ![A Codex chat tab finding a bug, fixing it and running it again](docs/images/chat-tab-en.png)
 
-- Open Claude, Codex or Gemini as a chat in a tab, like the Claude extension for VS Code.
+- Open Claude, Codex or Antigravity (Google's CLI for Gemini models) as a chat in a tab, like the Claude extension for VS Code.
 - Chats open from the New menu (+) or the command palette, and the New menu lists only the agents you have installed.
 - Each chat runs in a herdr-core terminal, so it keeps going when you quit the app and reconnects when you open it again.
 - On Windows, when herdr-core isn't available, the agent starts directly instead.
 - Past chats reopen from the sidebar's Chats tab with the model, permission mode and effort last chosen in them.
 - An approval request shows Allow and Deny buttons, and typing below it then pressing Enter denies with your instruction.
-- Hand a chat you started in Claude over to Codex or Gemini, or the other way around.
+- Hand a chat you started in Claude over to Codex or Antigravity, or the other way around.
 
-  ![Right-clicking a Codex chat in the chat list shows Continue in Claude and Continue in Gemini](docs/images/continue-en.png)
+  ![Right-clicking a Codex chat in the chat list shows Continue in Claude and Continue in Antigravity](docs/images/continue-en.png)
 - An agent that isn't logged in shows a login prompt above the input.
 - More in [docs/chat-ko.md](docs/chat-ko.md) (Korean).
 
@@ -246,7 +246,7 @@ Get the file from the top of this repo's [Releases](../../releases) page.
 
 **After the first start**
 
-1. Click `+` in the tab row to open a terminal or a Claude, Codex or Gemini chat.
+1. Click `+` in the tab row to open a terminal or a Claude, Codex or Antigravity chat.
 2. A chat tab needs that agent's CLI installed and signed in.
 3. Click a file in the Files panel to open it in the editor, beside the current pane or in a new tab.
 

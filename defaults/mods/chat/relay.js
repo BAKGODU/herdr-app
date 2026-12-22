@@ -118,7 +118,7 @@ export async function alive(name) {
 }
 
 // HERDR 한국어 판: 중계를 쓸 수 없다는 오류입니다(소켓을 못 엶 · 인사가 없음 · 소켓 경로가 너무 김).
-// 새로 띄울 때 이 오류면 부르는 쪽(claude.js · codex.js · gemini.js)이 중계를 끝내고 에이전트를 바로 띄웁니다.
+// 새로 띄울 때 이 오류면 부르는 쪽(claude.js · codex.js · antigravity.js)이 중계를 끝내고 에이전트를 바로 띄웁니다.
 export function relayError(message) {
   return Object.assign(new Error(message), { relay: true });
 }

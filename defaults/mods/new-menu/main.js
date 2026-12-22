@@ -87,11 +87,11 @@ export default class NewMenu extends View {
     const startAgent = agent => run("tab.new", { space: space?.id, argv: agent.run, group: true });
     // HERDR 한국어 판: 대화 탭(defaults/mods/chat)은 이 컴퓨터의 스페이스에서만 엽니다.
     const folder = panes().find(p => p.focused)?.cwd ?? space?.folder;
-    const openChat = agent => run("tab.new", { space: space?.id, mod: "chat", name: { codex: "Codex", gemini: "Gemini" }[agent] ?? "Claude", props: { agent, ...(folder ? { folder } : {}) }, group: true });
+    const openChat = agent => run("tab.new", { space: space?.id, mod: "chat", name: { codex: "Codex", antigravity: "Antigravity" }[agent] ?? "Claude", props: { agent, ...(folder ? { folder } : {}) }, group: true });
     // HERDR 한국어 판: 설치되지 않은 에이전트는 시작 목록 · 대화 줄 모두 두지 않습니다. 확인하는 동안에는 대화 줄을 모두 두고, 확인에 실패해 아는 것이 없으면 두지 않습니다.
     const chatShown = key => (this.agents.length === 0 && !this.failed) || this.agents.some(a => a.key === key && a.installed);
     const chats = [["claude", image("icons/claude.svg").size(14), "Claude chat"], ["codex", image("icons/codex.svg").size(14), "Codex chat"],
-      ["gemini", svg("icons/gemini.svg").size(14).text_color(t.foreground), "Gemini chat"]].filter(([key]) => chatShown(key));
+      ["antigravity", image("icons/antigravity.svg").size(14), "Antigravity chat"]].filter(([key]) => chatShown(key));
     const installed = this.agents.filter(a => a.installed);
     // 높이는 위아래 여백 10 · 터미널 31 · 목록 머리 30 · 구분선 둘 22 · 아래 네 줄 124 를 더한 217 에 줄마다 31 입니다.
     return v_flex().min_h(0).w_full().h(Math.min(560, 217 + (chats.length + Math.max(1, installed.length + (this.failed ? 1 : 0))) * 31)).bg(t.popover).p(5).text_size(12.8)

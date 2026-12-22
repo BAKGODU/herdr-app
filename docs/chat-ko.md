@@ -1,4 +1,4 @@
-# 대화 탭(Claude · Codex · Gemini)
+# 대화 탭(Claude · Codex · Antigravity)
 
 | 기능 | 동작 |
 |---|---|
@@ -19,7 +19,7 @@
 | 주소 | 터미널 주소 · 이름(`t7 · claude-1a2b3c`), 올리면 폴더 |
 | 다시 붙기 | 앱을 다시 켜면 돌던 대화에 다시 붙음 |
 | 목록 | 왼쪽 메뉴 `대화` 탭에서 열기 · 옆에 열기 · 복제, 계정 바꾸기 |
-| 이어 하기 | Claude 에서 하던 대화를 Codex · Gemini 로 넘김(반대도 됨) |
+| 이어 하기 | Claude 에서 하던 대화를 Codex · Antigravity 로 넘김(반대도 됨) |
 
 <br>
 
@@ -34,8 +34,8 @@
 
 | 자리 | 항목 | 폴더 |
 |---|---|---|
-| 새 메뉴(+) | Claude · Codex · Gemini 대화 | 지금 창의 폴더 |
-| 명령 팔레트 | Claude · Codex · Gemini 대화 | 탭이 든 스페이스의 폴더 |
+| 새 메뉴(+) | Claude · Codex · Antigravity 대화 | 지금 창의 폴더 |
+| 명령 팔레트 | Claude · Codex · Antigravity 대화 | 탭이 든 스페이스의 폴더 |
 
 <br>
 
@@ -44,15 +44,19 @@
 - **설치하지 않은 프로그램은 새 메뉴에 두지 않습니다.**
   - 에이전트 시작 목록과 대화 줄 모두 설치된 것만 보입니다.
   - 설치 여부는 `knownAgents` 로 확인하고, 확인하는 동안에는 대화 줄을 모두 둡니다.
-  - gemini 를 설치하지 않은 컴퓨터에는 Gemini 대화 줄이 없고, 팔레트로 열면 Gemini CLI 를 설치하라고 알립니다.
+  - Antigravity CLI(`agy`)를 설치하지 않은 컴퓨터에는 Antigravity 대화 줄이 없고, 팔레트로 열면 설치하라고 알립니다.
+- **구글 Gemini 모델은 Antigravity 대화로 씁니다.**
+  - 2026-06-18 부터 Gemini CLI 는 무료 · Google AI Pro · Ultra 계정의 요청을 받지 않습니다.([구글 개발자 블로그](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/))
+  - macOS 는 `brew install --cask antigravity-cli` 로 설치합니다.
+  - 예전 Gemini 대화 탭은 앱을 켤 때 Antigravity 새 대화로 열립니다.
 - **명령으로 열기**
   ```bash
   herdr-app do tab.new '{"mod":"chat","name":"Claude","props":{"agent":"claude","folder":"<폴더>","task":"<첫 질문>"}}'
   ```
-  - `agent` 는 `claude` · `codex` · `gemini` 이고, 빼면 `claude` 입니다.
+  - `agent` 는 `claude` · `codex` · `antigravity` 이고, 빼면 `claude` 입니다.
   - `folder` 를 빼면 탭이 든 스페이스의 폴더입니다.
   - `task` 는 준비되는 대로 보낼 첫 질문입니다.
-  - `resume` 은 이어 열 Claude 세션 id · Codex 스레드 id · Gemini 세션 id 입니다.
+  - `resume` 은 이어 열 Claude 세션 id · Codex 스레드 id · Antigravity 세션 id 입니다.
   - `title` 은 `resume` 으로 열 때 붙일 대화 제목입니다.
   - 앱을 다시 켜서 되살아난 탭은 `task` 를 다시 보내지 않습니다.
 - **탭 이름**
@@ -104,7 +108,7 @@
 
 - **누르면 그 대화의 탭으로 갑니다.**
   - Herdr 탭에서 열려 있으면 그 창으로 가고, 아니면 새 탭에서 이어 엽니다.
-  - 새 대화는 탭 줄의 `+` 메뉴(Claude · Codex · Gemini 대화, 새 worktree)로 엽니다.
+  - 새 대화는 탭 줄의 `+` 메뉴(Claude · Codex · Antigravity 대화, 새 worktree)로 엽니다.
 - **묶음은 Herdr 에서도 만들고 바꿉니다.**
   - VS Code(Claude) · Codex 앱의 묶음은 읽기만 하고, Herdr 에서 만든 묶음과 옮긴 소속을 합쳐 보입니다.
   - 줄 오른쪽 클릭의 `묶음으로 옮기기…` 에서 있는 묶음 · 새 묶음 · 묶음에서 빼기를 고릅니다.
@@ -123,8 +127,10 @@
   - `한도에 닿으면 다음 계정으로` 가 켜져 있으면, 한도에 걸린 대화를 다음 계정으로 바꿔 같은 대화로 다시 열고 이어 보냅니다.
   - 옮기기 전 모델이 계정에 묶인 생각을 쓰면(Fable 5.2 · Opus 5.6 · Sonnet 5.6 · Sonnet 5.5 · Haiku 5.5) 앞 계정의 생각은 이어지지 않는다고 대화에 알립니다.(`defaults/mods/chat/preserved.js`)
   - 이미 떠 있는 다른 Codex(터미널 · hc)는 다시 띄울 때까지 예전 계정 로그인을 씁니다.(`defaults/mods/chat/accounts.js`)
-- **Gemini 대화는 목록에 나오지 않습니다.**
-  - 새 Gemini 대화는 새 메뉴 · 명령 팔레트로 엽니다.
+- **Antigravity 대화는 목록에 나오지 않습니다.**
+  - 새 Antigravity 대화는 새 메뉴 · 명령 팔레트로 엽니다.
+  - 계정 바꾸기도 두지 않습니다.
+  - 약관이 `agy` 의 로그인 정보(OAuth 토큰)를 다른 프로그램이 쓰는 것을 막습니다.([Antigravity 약관](https://antigravity.google/terms/) 6절)
 - **줄을 오른쪽 클릭하면 이름 바꾸기 · 대화 열기 · 복제 · 터미널에서 이어 하기 · 묶음으로 옮기기 · 다른 에이전트로 이어 하기 · 보관 · 삭제 메뉴가 열립니다.**
   - 터미널에서 이어 하기는 같은 기록의 사본을 터미널 CLI 로 엽니다.(Claude `--resume <id> --fork-session`, Codex `codex fork <id>`)
   - 대화 열기는 줄을 누를 때와 같이, 열려 있으면 그 탭으로 가고 아니면 새 탭으로 엽니다.
@@ -227,6 +233,11 @@
   - 로그인할 때까지 보내지 않고, 쓴 글은 입력 칸에 남고 대기열은 멈춥니다.
   - 로그인을 마치면 같은 대화로 에이전트를 다시 띄워 새 로그인을 읽게 합니다.(`defaults/mods/chat/main.js` 의 `checkLogin` · `startLogin`)
   - 로그인 상태를 묻지 못하면 막지 않습니다.
+- **Antigravity 는 로그인하라는 답을 받았을 때 같은 안내를 띄웁니다.**
+  - `agy` 에 로그인 상태를 묻는 명령이 없어, 세션을 열거나 보내다 받은 `Authentication required` 로 압니다.
+  - `로그인` 단추는 도는 `agy` 에 브라우저 로그인을 시키고, `agy` 를 다시 띄우지 않습니다.(`defaults/mods/chat/antigravity.js` 의 `login`)
+  - 대화 중에 로그인이 풀렸으면 로그인한 뒤 같은 세션에서 이어 갑니다.
+  - 터미널에서 `agy acp --login` 으로 먼저 로그인했으면 브라우저를 열지 않고 대화를 엽니다.
 - **머리줄 바로 아래에 Claude · Codex 의 사용량 한도를 막대로 보입니다.**
   - Claude 는 `claude -p` 를 잠깐 띄워 `get_usage` 제어 요청으로 묻습니다.(주간 · 모델별 주간, `claudeUsage`)
   - Codex 는 계정을 묻는 앱 서버에 `account/rateLimits/read` 도 묻습니다.(5시간 · 주간)
@@ -261,7 +272,7 @@
 <br>
 
 - **이름 · 주소는 입력 아래 줄 오른쪽에 있습니다.**
-  - 이름은 `claude-<6자>` · `codex-<6자>` · `gemini-<6자>` 이고, `hc ls` 에도 나옵니다.
+  - 이름은 `claude-<6자>` · `codex-<6자>` · `antigravity-<6자>` 이고, `hc ls` 에도 나옵니다.
   - 스페이스 · 탭에는 따로 보이지 않는 터미널입니다.
 - **다른 에이전트가 보낸 글은 보낸 쪽을 위에 적습니다.**
   - `hc send` 가 감싼 `<hc from="t3 lead">…</hc>` 는 "t3 lead에서 보냄" 으로 보입니다.
@@ -284,10 +295,10 @@
   - 안내 글은 `defaults/mods/chat/roster.js` 의 `hcGuide()` 가 띄울 때마다 만듭니다.
   - 이 컴퓨터에 설치 · 로그인된 에이전트의 요금제 · 남은 사용량 · 모델 목록(그 CLI 의 설명 · 기본 표시)을 넣습니다.
   - 이 값은 앱이 켜질 때 모델을 부르지 않는 요청으로 모아 `shared("chat.roster")` 에 두고, 10분이 지나면 다시 모읍니다.
-  - Gemini 는 로그인 · 모델 목록을 묻는 길이 없어 설치 여부만 넣습니다.
+  - Antigravity 는 설치 여부와, 대화 탭이 세션을 열 때 받은 모델 목록을 넣습니다.
   - Claude 는 `--append-system-prompt`, Codex 는 `thread/start` · `thread/resume` 의 `developerInstructions` 로 넘깁니다.
-  - Gemini 는 새 세션의 첫 질문에 내장 자료(`resource`, 주소 `herdr://hc-guide`)로 붙입니다.
-  - 첫 질문이 `hc send` 로 들어오면 안내 없이 가고, 대화 탭에서 보내는 다음 질문에 붙습니다.
+  - Antigravity 는 세션을 열 때 시스템 프롬프트 끝에 붙입니다.(`_meta.antigravity.systemPrompt.append`)
+  - 이것을 받지 않는 `agy` 판이면 새 세션의 첫 질문에 내장 자료(`resource`, 주소 `herdr://hc-guide`)로 붙입니다.
   - 중계 없이 바로 띄운 대화는 다른 에이전트가 `hc` 로 보낼 수 없어 붙이지 않습니다.
   - Codex 는 샌드박스 안에서 `hc` 가 코어에 붙지 못해, `hc` 명령마다 샌드박스 밖 실행 승인을 받습니다.
     - Codex 는 이 승인에 "이번 대화 동안" 을 주지 않아, `hc` 만으로 된 명령에는 Herdr 가 "이번 대화 동안 hc 허용" 단추를 붙입니다.
@@ -316,8 +327,8 @@
   - 직접 시켜 본 실측은 컴퓨터마다 `~/.config/herdr-core/measured.json` 에 `[{ "kind": "codex", "model": "gpt-6.2-sol", "text": "…" }]` 꼴로 적고, 안내에는 그 컴퓨터의 모델 목록에 있는 것만 붙습니다.
   - 같은 파일에 독립 기관(Artificial Analysis)이 같은 시험으로 잰 수치(지능 · 과제당 비용 · 속도 · 코딩 · 그림 이해)와 그 요약을 둡니다.
   - 회사 발표 벤치마크는 조건이 같지 않아 요약에 따로 적습니다.
-  - Gemini 는 모델 목록 · 사용량을 읽을 길이 없어, 설치돼 있으면 표의 Gemini 모델(Carbon · Neon · Argon · Hydrogen · Flash-Lite)을 그대로 안내에 넣습니다.
-  - 사용량을 모르므로 Gemini 에는 근거가 분명히 나을 때나 다른 회사가 한도일 때 맡깁니다.
+  - Antigravity 는 대화 탭을 연 적이 없으면 모델 목록을 몰라, 표의 Gemini 모델(Carbon · Neon · Argon · Hydrogen · Flash-Lite)을 그대로 안내에 넣습니다.
+  - 사용량을 모르므로 Antigravity 에는 근거가 분명히 나을 때나 다른 회사가 한도일 때 맡깁니다.
   - 그 표에 없는 모델만 각 CLI 가 알려 준 설명 · 기본 표시로 고릅니다.
   - 맡긴 결과는 에이전트가 `~/.config/herdr-core/delegations.log` 에 한 줄씩 남기고, Herdr 가 그것으로 순위 파일을 다시 씁니다.(안내에는 형식과 예시 한 줄만 넣음)
   - 무거운 모델은 첫 짐작이 틀렸거나 원인이 확실하지 않을 때만 쓰고, 증상만 주고 짐작은 주지 않습니다.
@@ -343,7 +354,7 @@
 - **결과를 받은 맡김은 적고 끝내게 합니다.**
   - Stop 훅(`hook delegations <띄운 시각>`)이 대화 기록에서 그 claude 를 띄운 뒤의 줄만 봅니다.
   - 결과가 온 Agent 호출(바로 온 결과 · 백그라운드 끝남 알림)과 `hc run` 으로 띄운 뒤 `hc read` 로 읽은 에이전트를 받은 맡김으로 셉니다.
-  - `hc run` 은 명령 글자가 아니라 그 답의 `agent` · `parent` 로 셉니다.(claude · codex · gemini 이고 부모가 이 대화의 터미널인 것만)
+  - `hc run` 은 명령 글자가 아니라 그 답의 `agent` · `parent` 로 셉니다.(claude · codex · antigravity 이고 부모가 이 대화의 터미널인 것만)
   - 그래서 VM 에 보낸 스크립트 속 `hc run`, 띄우기에 실패한 것, 가짜 `claude` 시험은 맡김이 아닙니다.
   - 읽기는 `hc read` 의 대상으로 그 이름을 적었을 때만 셉니다.
   - `delegations.log` 를 고친 셸 명령 · 편집에 든 "날짜 |" 줄을 적은 줄로 셉니다.
@@ -351,9 +362,9 @@
   - 되돌릴 때 적지 않은 마지막 건마다 날짜 · 회사/모델/수준 · 맡긴 일을 채운 초안 줄을 같이 줍니다.(축 · 결과 · 이유는 `<…>` 로 비움)
     - Agent 는 결과 줄의 실제 모델(`toolUseResult.resolvedModel`), `hc run` · 한 번 실행은 띄운 명령의 `-m` · `--model` · 추론 수준을 씁니다.
     - 날짜는 결과를 받은 시각을 이 컴퓨터 시간대로 바꾼 것입니다.(윈도우는 UTC)
-  - 한 번 실행(`codex exec` · `claude -p`)은 그 명령이 끝나면(백그라운드면 끝남 알림이 오면) 받은 맡김입니다.
+  - 한 번 실행(`codex exec` · `claude -p` · `agy -p`)은 그 명령이 끝나면(백그라운드면 끝남 알림이 오면) 받은 맡김입니다.
   - `--version` · `--help` 만 붙여 띄운 것은 띄우기 확인이라 맡김으로 세지 않습니다.
-  - Codex · Gemini 대화 탭은 훅이 없어, 턴이 끝날 때 대화 탭이 같은 수를 세고(`turnlog.js` 의 `delegationTally`) 모자라면 적으라는 글을 한 번 보냅니다.
+  - Codex · Antigravity 대화 탭은 훅이 없어, 턴이 끝날 때 대화 탭이 같은 수를 세고(`turnlog.js` 의 `delegationTally`) 모자라면 적으라는 글을 한 번 보냅니다.
     - 그 창에서 처음 남기는 턴 앞의 항목(다시 연 지난 대화)은 기준으로 빼고, 받은 수가 늘었을 때만 다시 보냅니다.
   - 위험한 변경은 vendor 패치 · 저장된 상태를 바꾸는 코드 · 창 · 스레드를 넘나드는 처리 · 보안입니다.
   - 같은 등급이면 주간 사용량이 더 남은 회사에 맡깁니다.
@@ -371,8 +382,8 @@
   | claude-work | `claude --permission-mode acceptEdits` | 범위 안 수정 |
   | codex-review | `codex --no-daemon -s read-only -a never` | 읽기 전용 검토 |
   | codex-work | `codex --no-daemon -s workspace-write -a never` | 범위 안 수정 |
-  | gemini-review | `gemini --approval-mode plan` | 읽기 전용 검토 |
-  | gemini-work | `gemini --approval-mode auto_edit` | 범위 안 수정 |
+  | antigravity-review | `agy --mode plan` | 읽기 전용 검토 |
+  | antigravity-work | `agy --mode accept-edits` | 범위 안 수정 |
   | `<에이전트>-work-wt` | worktree 를 만든 뒤 work 명령 | 나눠 맡긴 수정 |
   - macOS · 리눅스는 `~/.config/herdr-core/templates/`(`XDG_CONFIG_HOME` 이 있으면 그 아래), 윈도우는 `%APPDATA%\herdr-core\templates\` 입니다.(앱의 `coreConfigDir`)
   - 윈도우는 역할 템플릿을 쓰지 않고, 예전에 쓴 것은 지웁니다.(herdr-core 가 템플릿 명령을 sh 로 띄움)
@@ -382,9 +393,9 @@
   - 안내 글은 여럿에게 나눠 맡기거나 지금 고치는 파일과 겹칠 때 work-wt 를 쓰고, 끝나면 그 브랜치를 확인해 합친 뒤 `git worktree remove` 로 정리하게 합니다.
   - 템플릿은 그 CLI 의 기본 모델로 뜹니다.
   - 다른 모델은 `hc run --bg --name <이름> --cwd <폴더> codex --no-daemon -m <모델> -s read-only -a never "<할 일>"` 처럼 명령을 바로 적습니다.
-  - 추론 수준은 Claude `--effort <수준>`, Codex `-c model_reasoning_effort=<수준>` 으로 넘기고, 안내 글의 모델 줄에 모델마다 고를 수 있는 수준 · 기본 수준을 적습니다.
+  - 추론 수준은 Claude · Antigravity `--effort <수준>`, Codex `-c model_reasoning_effort=<수준>` 으로 넘기고, 안내 글의 모델 줄에 모델마다 고를 수 있는 수준 · 기본 수준을 적습니다.
   - `managed: herdr` 줄이 있는 파일만 덮어쓰므로, 그 줄을 지우면 고친 내용이 남습니다.
-  - Gemini 의 승인 방식 값은 실제 CLI 로 확인하지 못했습니다.
+  - 예전에 만든 `gemini-*` 템플릿은 `managed: herdr` 줄이 있으면 지웁니다.
   - 검토 역할은 `hc send` 로 보고하지 못해, 띄운 쪽이 `hc wait` 뒤 `hc read` 로 읽습니다.
   - 다 쓴 에이전트는 `hc kill <이름>` 으로 끝냅니다.
 
@@ -393,14 +404,14 @@
 
 ## 다른 에이전트로 이어 하기
 
-Claude 에서 진행하던 대화를 Codex 나 Gemini 로 넘겨줄 수 있습니다.(반대 방향도 됩니다)<br>
+Claude 에서 진행하던 대화를 Codex 나 Antigravity 로 넘겨줄 수 있습니다.(반대 방향도 됩니다)<br>
 한 에이전트의 사용량이 모자랄 때 씁니다.<br>
-기록을 새 파일로 내보내지 않고, 받는 에이전트가 이전 기록 파일을 직접 읽습니다.
+질문 · 답을 뽑은 파일을 만들어, 받는 에이전트가 그 파일을 읽고 이어 갑니다.
 
 | 여는 곳 | 넘기는 대화 | 새 탭 자리 |
 |---|---|---|
 | 대화 목록 줄 오른쪽 클릭 | Claude · Codex | 열린 창의 묶음, 없으면 새 탭 |
-| 입력 아래 `다른 에이전트로 이어 하기` | Claude · Codex · Gemini | 그 창의 묶음 |
+| 입력 아래 `다른 에이전트로 이어 하기` | 세 에이전트 모두 | 그 창의 묶음 |
 
 <br>
 
@@ -417,20 +428,20 @@ Claude 에서 진행하던 대화를 Codex 나 Gemini 로 넘겨줄 수 있습�
 - **뽑은 글은 질문 · 답과 도구 호출 한 줄만입니다.**
   - 도구 출력 · 생각 · `<system-reminder>` 같은 주입 글은 뺍니다.
   - 하위 에이전트 기록(`isSidechain`) · Codex 규약 안내(`# AGENTS.md instructions`)도 뺍니다.
-  - 형식은 줄마다 알아봐, 한 함수(`talkText`)로 세 에이전트의 기록을 읽습니다.
+  - 형식은 줄마다 알아봐, 한 함수(`talkText`)로 Claude · Codex 의 기록을 읽습니다.
+  - Antigravity 는 기록 파일 대신 대화 탭에 보이는 글을 넘깁니다.(`entriesTalk`)
+  - 일하는 중에 다시 붙은 Antigravity 대화는 지난 글을 불러온 뒤(그 턴이 끝난 뒤)에 넘길 수 있습니다.
   - 4 MiB 넘는 기록 줄(도구 출력 · 그림)은 읽지 않습니다.
 - **기록 파일 찾는 곳**
   | 에이전트 | 기록 파일 |
   |---|---|
   | Claude | `~/.claude/projects/<폴더>/<세션 id>.jsonl` |
   | Codex | 상태 DB 의 `threads.rollout_path` |
-  | Gemini | `~/.gemini/tmp/*/chats` 아래 세션 id 가 든 파일 |
   - Codex 는 경로가 비어 있으면 `~/.codex` 아래 `*-<스레드 id>.jsonl` 을 찾습니다.
-  - Gemini 기록 위치는 gemini CLI 패키지 코드로 정했고, 실제 gemini 로는 확인하지 않았습니다.
 - **메뉴에는 설치된 에이전트만 나옵니다.**
   - 새 메뉴와 같은 `knownAgents()` 결과(`shared.json` 의 `new-menu.agents`)를 씁니다.
 - **입력 아래 `다른 에이전트로 이어 하기` 는 질문이 한 번 오간 대화에만 나옵니다.**
-  - Gemini 는 질문 전에도 세션 id 가 있어, 빈 대화를 넘기지 않게 합니다.
+  - Antigravity 는 질문 전에도 세션 id 가 있어, 빈 대화를 넘기지 않게 합니다.
 - **주의사항**
   - 윈도우는 뽑기 명령을 `python` 으로 적습니다.
   - 기록 파일은 앱의 파일 기능과 `codex app-server` 로 찾아, `sh` · `sqlite3` 없이 macOS · 윈도우가 같습니다.
@@ -494,10 +505,13 @@ Claude 에서 진행하던 대화를 Codex 나 Gemini 로 넘겨줄 수 있습�
   - 대화 목록에서 다시 연 대화는 새 창이라 `chat.relays` 값이 없어, 이 값으로 그 대화의 설정을 되살립니다.
   - 이 값이 없는 대화는 열린 탭(`chat.relays`) · 닫은 탭(`chat.closed`)에 남은 값을 씁니다.
 - **다시 붙으면 지난 글을 다시 그립니다.**
-  - Claude 는 세션 기록 파일을, Codex 는 `thread/read` 의 턴을, Gemini 는 `session/load` 가 다시 보내는 글을 읽습니다.
+  - Claude 는 세션 기록 파일을, Codex 는 `thread/read` 의 턴을, Antigravity 는 `session/load` 가 다시 보내는 글을 읽습니다.
   - Claude 기록에서 일하는 중에 보낸 글(`queued_command` 첨부)도 사용자 글로 그립니다.
-  - Gemini 가 다시 보내는 사용자 글에서 붙인 파일 · hc 안내의 내용(`--- Content from referenced` 뒤)은 뺍니다.
-  - Gemini 에 일하는 중에 다시 붙으면 지난 글을 읽지 않아, 저장해 둔 모드 · 모델 목록으로 단추를 채웁니다.
+  - Antigravity 가 다시 보내는 사용자 글에서 붙인 파일 · hc 안내의 내용(`--- Content from referenced` 뒤)은 뺍니다.
+  - 일하는 중인 Antigravity 에 다시 붙으면 저장해 둔 모드 · 모델 목록으로 단추를 채우고, 그 턴이 끝나면 지난 글을 다시 그립니다.
+  - Antigravity 는 세션을 여는 동안 보내기를 받지 않고, 그사이 `hc send` 로 온 글은 다 열린 뒤에 보냅니다.
+  - Antigravity 세션이 없어졌으면 알리고 새 대화를 엽니다.
+  - `agy` 가 죽은 대화에 다시 보내면 `agy` 를 새로 띄워 같은 세션을 잇고, 화면에 있는 지난 글은 또 그리지 않습니다.
   - 이어 연 claude 는 첫 질문 전까지 세션 id 를 알리지 않아, 중계가 띄울 때 받은 `--resume` 값을 먼저 둡니다.
   - 중계가 id 를 모르면 `chat.relays` 에 저장해 둔 id 를 씁니다.
   - 답을 기다리던 승인 요청은 중계가 다시 보내 카드로 보입니다.
@@ -525,7 +539,7 @@ Claude 에서 진행하던 대화를 Codex 나 Gemini 로 넘겨줄 수 있습�
 ## 권한 모드
 
 입력 아래의 모드 단추에서 고릅니다.<br>
-Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
+Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적용됩니다.
 
 <br>
 
@@ -550,14 +564,14 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
 
 <br>
 
-**Gemini**
+**Antigravity**
 
 | 이름 | 값 | 동작 |
 |---|---|---|
-| 기본(Default) | `default` | 도구를 쓰기 전에 물음 |
-| 편집 자동 허용(Auto Edit) | `autoEdit` | 파일 편집 도구는 묻지 않음 |
-| 모두 자동 허용(YOLO) | `yolo` | 모든 도구를 묻지 않음 |
-| 계획만(Plan) | `plan` | 읽기만 함 |
+| 기본(Default) | `default` | 편집 · 명령 대부분을 승인 |
+| 편집 자동 허용(Accept edits) | `accept-edits` | 파일 편집은 묻지 않음 |
+| 자동(Auto) | `auto` | 되돌릴 수 없는 것만 물음 |
+| 계획만(Plan) | `plan` | 살펴보고 계획을 냄 |
 
 <br>
 
@@ -567,13 +581,12 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
   - 이어 여는 대화(다시 켬 · ⌘⇧T · 대화 목록)는 그 대화에서 마지막으로 고른 모드를 씁니다.
 - **일하는 도중에 모드를 바꾸면 언제부터 적용되는지 알립니다.**
   - Codex 는 다음 메시지부터이고 지금 턴은 시작할 때의 권한을 씁니다.
-  - Claude · Gemini 는 다음 도구 사용부터입니다.
+  - Claude · Antigravity 는 다음 도구 사용부터입니다.
 - **괄호 안은 원래 이름입니다.**
   - Claude 는 VS Code 확장의 모드 메뉴, Codex 는 codex 의 권한 메뉴 이름을 씁니다.
-  - Gemini 는 `session/new` 가 알려 주는 이름을 쓰고, 계획 모드만 Claude 와 같은 이름으로 둡니다.
-- **Gemini 의 모드 · 모델 목록은 세션을 열 때 gemini 가 알려 줍니다.**
-  - 계획만(Plan)은 gemini 설정에서 계획 기능을 켰을 때만 옵니다.
-  - 새 대화는 gemini 의 지금 값(설정의 기본 모드 등)을 그대로 쓰고, 저장해 둔 값이 있을 때만 다시 맞춥니다.
+  - Antigravity 는 네 모드의 이름 · 설명을 앱에 두고, 그 밖의 모드가 오면 `agy` 가 준 이름을 씁니다.
+- **Antigravity 의 모드 · 모델 · 추론 수준 목록은 세션을 열 때 `agy` 가 알려 줍니다.**
+  - 새 대화는 `agy` 의 지금 값(설정의 기본 모드 등)을 그대로 쓰고, 저장해 둔 값이 있을 때만 다시 맞춥니다.
   - 메뉴에서는 이름 아래에 그 모드의 설명이 나옵니다.
 - **Claude 의 묻지 않기(bypassPermissions)는 넣지 않습니다.**
   - `--dangerously-skip-permissions` 로 띄운 세션에서만 이 모드로 바꿀 수 있습니다.
@@ -632,8 +645,9 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
   - 대화 탭 전체가 놓기(`on_drop`)를 받고, 붙는 모양은 ⌘V 와 같습니다.
   - mod API `droppedFiles(paths)`(`src/terminal.rs` 의 `dropped_attachments`)가 그림과 그 밖의 파일로 나눕니다.
   - 화면 귀퉁이의 스크린샷 미리보기는 곧 사라지는 임시 파일이라 사본을 붙입니다.
-- **Gemini 는 턴 중간에 글을 넣지 못합니다.**
-  - 일하는 중에 보낸 글은 그 턴이 끝난 뒤 차례로 새 턴으로 보냅니다.
+- **Antigravity 도 일하는 도중에 보낸 글을 지금 턴에서 읽습니다.**
+  - 턴 도중에 `session/prompt` 를 하나 더 보내면 `agy` 가 하던 일의 방향을 바꿉니다.([Antigravity ACP 문서](https://antigravity.google/docs/cli/acp/))
+  - 보낸 글마다 답이 따로 와서, 마지막 답이 오면 턴이 끝난 것으로 봅니다.
   - 그림은 `image` 블록(base64), 파일 · 폴더는 `resource_link`(`file://경로`)로 보냅니다.
 - **일하는 중에 Enter 로 보낸 글은 대기열에 쌓입니다.**
   - ⌘Enter(윈도우 Ctrl+Enter)와 대기열 카드의 지금 보내기는 기다리지 않고 바로 보내, 에이전트가 하던 일 도중에 읽습니다.
@@ -642,7 +656,7 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
   - 턴이 끝나면 맨 앞 것부터 하나씩 보내고, 턴이 오류로 끝나면 멈춰 `이어 보내기` 를 기다립니다.
 - **입력 칸에서 `@` 는 파일 · 폴더, 맨 앞 `/` 는 동작 · 명령 메뉴를 엽니다.**
   - 파일은 git 이 추적하는 파일과 무시되지 않은 새 파일이고, git 이 아니면 `find` 로 찾습니다.
-  - 명령은 Claude 의 `initialize` 답의 `commands`, Codex 의 `skills/list`(`$스킬` 꼴), Gemini 의 `available_commands_update` 입니다.
+  - 명령은 Claude 의 `initialize` 답의 `commands`, Codex 의 `skills/list`(`$스킬` 꼴), Antigravity 의 `available_commands_update` 입니다.
   - Codex 의 `$` 는 스킬만 보입니다.
   - ↑↓ 로 고르고 Enter · Tab 으로 넣고 Esc 로 닫습니다.
 - **`/` 메뉴 갈래**
@@ -703,13 +717,13 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
   - `total_cost_usd` 는 claude 프로세스가 시작된 뒤의 누계라, 지난 누계를 창마다 기억해 차이를 씁니다.
   - 앱을 꺼 둔 사이 다른 에이전트가 보낸 턴은 다시 붙은 뒤 첫 턴의 금액에 더해집니다.
   - 실제 한도는 왼쪽 메뉴 `대화` 탭의 에이전트 머리줄 아래에서 봅니다.
-- **Gemini 는 `session/prompt` 답의 `usage` 를 씁니다.**
+- **Antigravity 는 `session/prompt` 답의 `usage` 를 씁니다.**
   - 출력 토큰에는 생각에 쓴 토큰(`thoughtTokens`)을 더합니다.
   - 걸린 시간은 대화 탭이 잰 값이고, 금액은 없습니다.
 - **끝난 턴은 사용량 통계에 모입니다.**
   - 날짜 · 에이전트 · 모델별로 턴 수 · 입력 · 출력 토큰 · 금액을 `shared.json` 의 `chat.usage-days` 에 더하고 90일까지 둡니다.(`defaults/mods/chat/stats.js`)
   - 왼쪽 사용량 칸 머리의 `통계` 나 명령 팔레트의 `대화 사용량 통계` 로 오늘 · 7일 · 30일 합계, 14일 막대, 30일 모델별 표를 봅니다.
-  - Codex · Gemini 는 금액을 알리지 않아 `-` 로 둡니다.
+  - Codex · Antigravity 는 금액을 알리지 않아 `-` 로 둡니다.
 - **끝난 턴은 턴 기록에도 한 줄씩 남습니다.(`defaults/mods/chat/turnlog.js`)**
   - 앱 폴더의 `data/chat/turns/<UTC 날짜>.jsonl` 에 앱의 `appendTextFile` 로 한 번에 덧붙여, 여러 대화 탭이 동시에 써도 줄이 사라지지 않습니다.
   - 질문 · 답 글은 남기지 않고, 180일이 지난 파일은 지웁니다.
@@ -788,7 +802,7 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
   - 계열이 `strengths.js` 표와 `~/.config/herdr-core/strengths.json` 에 없어 등급을 모르는 모델은 순위에서 빠지고, 모델 탭 · 설정 › 모델 · 순위 파일에 "등급을 몰라 빠진 모델" 로 알립니다.
     - `strengths.json` 의 `strengths` 에 계열과 등급을 적으면 대화 탭이 그 파일을 다시 읽은 뒤(1분 간격) 후보가 됩니다.
     - 순위 파일에는 그 모델로 만든 예시 한 줄을 같이 적습니다.
-  - Gemini 는 대화 탭에서 세션을 열었거나(`chat.gemini-models`) 받아들이거나 고쳐 쓴 맡긴 결과가 있어야 들어갑니다.
+  - Antigravity 는 대화 탭에서 세션을 열었거나(`chat.antigravity-models`) 받아들이거나 고쳐 쓴 맡긴 결과가 있어야 들어갑니다.
   - 그림 축은 MMMU-Pro · VIALS · MKA 를 같은 척도로 맞춰 합쳐, 한 지표가 없는 모델도 공개 점수를 받습니다.
   - 환산 금액은 `strengths.js` 의 모델별 단가(캐시 읽기 · 쓰기 따로)로 볼 때 계산하고, 토큰을 모르는 턴은 금액도 모름으로 둡니다.
   - 턴이 끝날 때마다 `shared.json` 의 `chat.model-priority-auto` 와 순위 파일 `~/.config/herdr-core/model-ranking.md` 에 씁니다.
@@ -798,7 +812,7 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
 - **설정 › 모델과 왼쪽 메뉴 모델 탭에서 탐색 진행과 판정 상태를 봅니다.**
   - 맨 위는 전체 탐색 진행 막대 · 백분율(채운 맡긴 결과 / 필요한 수), 탐색을 마친 등급 수, 내 기록 건수입니다.
   - 턴 기록에 맡김(hc run · Agent 도구)은 있는데 맡긴 결과가 덜 적혔으면 그 수를 보이고, 순위 파일로 에이전트에게도 알립니다.
-    - 맡김은 실제로 에이전트(claude · codex · gemini · 역할 템플릿)를 띄운 `hc run` 과 Agent 도구만 세고, 실패 · 멈춘 것은 뺍니다.
+    - 맡김은 실제로 에이전트(claude · codex · antigravity · 역할 템플릿)를 띄운 `hc run` 과 Agent 도구만 세고, 실패 · 멈춘 것은 뺍니다.
     - `hc run` 은 옵션(`--name` · `--cwd` 등)을 건너뛴 첫 인자로 봐서, 이름 · 폴더에 claude 가 든 명령은 세지 않습니다.
   - model 없이 띄워 대화의 모델로 돈 하위 에이전트 수(최근 90일)도 보이고, 순위 파일로 에이전트에게 알립니다.
     - 턴 기록의 `signals.inherited` 로 세고, 훅이 되돌린 호출 · 실패한 호출은 세지 않습니다.
@@ -854,7 +868,7 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
 <br>
 
 - **에이전트가 세운 계획은 입력 칸 위에 고정해 둡니다.**
-  - Claude 의 TodoWrite, Codex 의 `turn/plan/updated`, Gemini 의 `plan` 을 받아 단계마다 ☐ · ◐ · ☑ 로 그립니다.
+  - Claude 의 TodoWrite, Codex 의 `turn/plan/updated`, Antigravity 의 `plan` 을 받아 단계마다 ☐ · ◐ · ☑ 로 그립니다.
   - 머리를 누르면 접고, 모든 단계가 끝나면 숨깁니다.
 - **작업이 있으면 입력 칸 위에 작업 목록이 펼쳐집니다.**
   - 작업 수 칩을 누르면 접고, 다시 누르면 폅니다.
@@ -885,9 +899,12 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
 - **Claude 의 지금 추론 수준은 `get_settings` 로 읽습니다.**
   - 읽지 못하면 `~/.claude/settings.json`, `<폴더>/.claude/settings.json`, `settings.local.json` 순서로 뒤의 값을 씁니다.
 - **컨텍스트는 75% 부터 노랑, 90% 부터 빨강으로 그립니다.**
-- **Gemini 는 모델 · 모드 단추만 둡니다.**
-  - 추론 수준 · 컨텍스트 · 작업은 ACP 에 없습니다.
-  - 모델은 `session/set_model`, 모드는 `session/set_mode` 로 바로 바꿉니다.
+- **Antigravity 는 모델 · 추론 수준 · 모드 단추와 컨텍스트를 둡니다.**
+  - 모델과 추론 수준은 `session/set_config_option`, 모드는 `session/set_mode` 로 바로 바꿉니다.
+  - 추론 수준 단추는 수준을 고를 수 있는 모델에서만 나옵니다.
+  - 모델을 바꿔도 고른 추론 수준을 새 모델이 받으면 그대로 이어 갑니다.
+  - 컨텍스트는 `usage_update` 알림의 `used` · `size` 로 셉니다.
+  - 백그라운드 작업은 ACP 에 없어 보이지 않습니다.
 
 <br>
 <br>
@@ -912,7 +929,7 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
   - 명령 승인은 `acceptForSession` · `decline` 을 주지 않아, 허용 · 거부 둘만 보입니다.
   - 거부가 `cancel` 이면 그 턴이 끝나고 "중지했습니다" 가 보입니다.
   - 규칙을 더하는 결정(`acceptWithExecpolicyAmendment`)은 단추로 두지 않습니다.
-- **Gemini 는 `session/request_permission` 의 선택지 종류로 단추를 고릅니다.**
+- **Antigravity 는 `session/request_permission` 의 선택지 종류로 단추를 고릅니다.**
   - `allow_once` 는 허용, `allow_always` 는 이번 대화 동안 허용, `reject_once`(없으면 `reject_always`)는 거부입니다.
   - 고른 단추의 `optionId` 로 답합니다.
 - **답하지 않은 승인 요청은 턴이 끝나면 "답하지 않음" 으로 닫힙니다.**
@@ -944,7 +961,7 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
   - 30만 자가 넘는 줄(큰 도구 결과)은 되살리지 않습니다.
   - 어댑터의 `history()`(폴더의 최근 30개)는 시험 도구의 `resume` 시나리오가 씁니다.
 - **프로그램이 끝난 뒤 보내면 같은 대화를 이어서 띄웁니다.**
-  - 새 중계를 띄우고, Claude 는 세션 id 로 `--resume`, Codex 는 스레드 id 로 `thread/resume`, Gemini 는 세션 id 로 `session/load` 합니다.
+  - 새 중계를 띄우고, Claude 는 세션 id 로 `--resume`, Codex 는 스레드 id 로 `thread/resume`, Antigravity 는 세션 id 로 `session/load` 합니다.
 
 <br>
 <br>
@@ -963,7 +980,7 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
     --sock ~/.config/herdr-app/data/chat/claude-1a2b3c.sock --token <확인 값> --lang <화면 언어> -- claude -p …
   ```
   - `defaults/mods/chat/relay.js` 가 띄우고, 소켓은 `connectProcess` 로 붙습니다.
-  - 앱의 PATH(`programPath`, macOS 는 켜질 때 로그인 셸에서 받은 값)를 넘겨 코어가 아닌 앱이 찾는 `claude` · `codex` · `gemini` 를 씁니다.
+  - 앱의 PATH(`programPath`, macOS 는 켜질 때 로그인 셸에서 받은 값)를 넘겨 코어가 아닌 앱이 찾는 `claude` · `codex` · `agy` 를 씁니다.
   - 소켓 경로는 UTF-8 바이트로 잽니다.(한글은 글자마다 3바이트)
   - 100바이트를 넘으면 macOS 는 `/tmp/herdr-chat-<이름>.sock`, 윈도우는 `%USERPROFILE%\.herdr-chat\<이름>.sock` 을 쓰고, 그래도 길면 중계 없이 띄웁니다.
   - 소켓 폴더는 중계가 만들고, 새로 만들 때 나만 열 수 있게 둡니다.(macOS 0700, 윈도우는 사용자 폴더 아래)
@@ -981,7 +998,7 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
   - 중계 글 · 훅 메시지는 `--lang` 으로 받은 화면 언어로 씁니다.(사전 `defaults/i18n`)
     - 에이전트에게 `HERDR_LANG` 으로 넘겨, 에이전트가 띄우는 훅(`hook agent-model` · `hook delegations`)도 같은 언어입니다.
   - 터미널 명령 `/allow` · `/deny` 는 기다리는 승인에, `/answer <JSON>` 은 기다리는 질문(AskUserQuestion)에 답합니다.(한국어 `/허용` · `/거부` · `/답` 도 받음)
-  - 브라우저로 보기는 세션 파일이 없을 때(Gemini · 첫 질문 전) 이 기록으로 채팅 모양을 그립니다.([브라우저로 보기](phone-ko.md))
+  - 브라우저로 보기는 세션 파일이 없을 때(Antigravity · 첫 질문 전) 이 기록으로 채팅 모양을 그립니다.([브라우저로 보기](phone-ko.md))
   - 기록은 4MB 를 넘으면 뒤 절반만 남기고, 14일 지난 기록은 중계가 뜰 때 지웁니다.
   - 일하는 중에 터미널(`hc send`)로 온 글은 붙어 있는 대화 탭의 대기열로 넘기고, 탭이 없으면 중계가 쥐고 있다가 턴이 끝나면 넣습니다.
 - **브라우저로 보기와 주고받는 값**
@@ -1000,7 +1017,7 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
   | 중계 → 탭 | `{"herdr_host":{"type":"input",…}}` | 터미널로 들어온 글 |
   | 중계 → 탭 | `{"herdr_host":{"type":"interrupt"}}` | 터미널에서 멈춤 |
   | 중계 → 탭 | `{"herdr_host":{"type":"exited",…}}` | 에이전트가 끝남 |
-  | 중계 → 탭 | `{"herdr_host":{"type":"prompt_done",…}}` | 넣은 Gemini 턴의 끝 |
+  | 중계 → 탭 | `{"herdr_host":{"type":"prompt_done",…}}` | Antigravity 답의 끝 |
   | 탭 → 중계 | `{"herdr":"defaults","turn":{…}}` | Codex 턴 설정 |
   - `hello` 에는 첫 `initialize` 의 답이 들어 있어, 다시 붙을 때 `initialize` 를 다시 보내지 않습니다.
   - 중계가 에이전트에 보내는 요청 id 는 `relay-<번호>` 이고, 그 답은 탭에 넘기지 않습니다.
@@ -1023,17 +1040,20 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
   - `initialize` 다음 `initialized` 알림을 보내고, `thread/start` · `turn/start` 로 묻습니다.
   - 승인은 서버 요청 `item/commandExecution/requestApproval` · `item/fileChange/requestApproval` 입니다.
   - 그 밖의 서버 요청에는 지원하지 않는다는 오류로 답합니다.
-- **Gemini 실행**
+- **Antigravity 실행**
   ```bash
-  gemini --acp
+  agy acp
   ```
   - ACP(Agent Client Protocol, 에디터와 에이전트가 주고받는 규약)로, 한 줄에 JSON-RPC 2.0 한 건이고 `jsonrpc` 필드가 있습니다.
   - `initialize` 다음 `session/new`(이어 열 때 `session/load`)로 세션을 열고 `session/prompt` 로 묻습니다.
-  - 진행은 `session/update` 알림이고, 턴의 끝은 `session/prompt` 의 답(`stopReason` · `usage`)입니다.
+  - 진행은 `session/update` 알림이고, 턴의 끝은 마지막 `session/prompt` 의 답(`stopReason` · `usage`)입니다.
   - 승인은 에이전트 요청 `session/request_permission` 이고, 파일 · 터미널 요청에는 지원하지 않는다는 오류로 답합니다.
   - 중지는 `session/cancel` 알림입니다.
-  - 로그인하지 않은 gemini 는 세션을 만들지 못해, 터미널에서 gemini 를 한 번 실행해 로그인하라고 알립니다.
+  - 로그인하지 않은 `agy` 는 세션을 열지 못해(`-32000`), 입력 칸 위에 로그인 단추를 둡니다.
+  - 로그인 단추는 `authenticate`(`oauth-personal`)를 보내 브라우저를 열고, 로그인하면 같은 `agy` 에서 바로 대화를 시작합니다.
   - `hc send` 로 넣은 질문의 답(`relay-<번호>`)은 중계가 `prompt_done` 으로 바꿔 탭에 넘깁니다.
+  - 앱을 다시 켜기 전에 보낸 질문의 답도 `prompt_done` 으로 넘기고, 남은 수는 `hello` 의 `prompts` 로 알립니다.
+  - `agy` 의 기록은 `~/.gemini/antigravity-cli/log/acp-*.log` 에 남습니다.
 - **프로세스 API(`startProcess`, 중계를 못 띄울 때)**
   - 프로그램은 자기 프로세스 그룹에서 돕니다.
   - 탭을 닫으면 입력을 닫고, 2초 뒤에도 살아 있으면 하위 프로세스까지 끝냅니다.
@@ -1059,7 +1079,7 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
 | `defaults/mods/chat/main.js` | 대화 화면 |
 | `defaults/mods/chat/claude.js` | Claude 어댑터 |
 | `defaults/mods/chat/codex.js` | Codex 어댑터 |
-| `defaults/mods/chat/gemini.js` | Gemini 어댑터(ACP) |
+| `defaults/mods/chat/antigravity.js` | Antigravity 어댑터(ACP) |
 | `defaults/mods/chat/relay.js` | 중계 띄우기 · 붙기 · 끝내기 · 옮기는 창 표시 |
 | `defaults/mods/chat/panel.js` | 대화 목록 · 사용량 · 계정 메뉴 · 묶음 |
 | `defaults/mods/chat/accounts.js` | 계정 여러 개 · 바꾸기 |
@@ -1074,7 +1094,7 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
 | `defaults/mods/chat/mod.json` | 명령 팔레트 항목 |
 | `defaults/mods/new-menu/main.js` | 새 메뉴 항목 |
 | `scripts/chat/` | 화면 없이 어댑터를 돌리는 시험 도구 |
-| `scripts/chat/fake-gemini.mjs` | 계정 없이 시험하는 가짜 `gemini --acp` |
+| `scripts/chat/fake-antigravity.mjs` | 계정 없이 시험하는 가짜 `agy acp` |
 
 <br>
 
@@ -1087,7 +1107,7 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
   - 건너뛴 자리는 `@@ ⋯` 한 줄로 둡니다.
   - Claude 가 있는 파일을 통째로 쓰면(Write) 쓰기 전 파일을 읽어 견줍니다.
   - Codex 는 받은 diff 를 그대로 그립니다.
-  - Gemini 는 받은 `oldText` · `newText` 를 견줘 그립니다.
+  - Antigravity 는 받은 `oldText` · `newText` 를 견줘 그립니다.
   - 400줄이 넘으면 나머지는 줄 수만 보입니다.
 - **자기 탭 찾기**
   - `paneId()` 로 받은 창 id 로 `panes()` 에서 자기 탭을 찾습니다.
@@ -1148,17 +1168,21 @@ Claude · Gemini 는 바로 적용되고, Codex 는 다음 질문부터 적용�
   - Codex 의 승인 시험은 읽기 전용 모드로 돌립니다.
   - `rewrite` 는 있는 파일을 Write 로 다시 쓰게 해, 바뀐 줄만 diff 에 남는지 봅니다.(Claude 만)
   - 오간 줄은 마지막 줄에 나오는 `talk.log` 에 남습니다.
-- **Gemini 어댑터(계정 없이)**
+- **Antigravity 어댑터(계정 없이)**
   ```bash
-  mkdir -p /tmp/fake-bin
-  printf '#!/bin/sh\nexec node %s/scripts/chat/fake-gemini.mjs "$@"\n' "$PWD" > /tmp/fake-bin/gemini && chmod +x /tmp/fake-bin/gemini
-  HC_SESSION=hct PATH=/tmp/fake-bin:$PATH node scripts/chat/try.mjs gemini basic,approve,deny,session,interrupt,switch,relay,queue,stop,reattach,resumeattach,picture,attach
+  cd <레포 폴더>
+  export HC_SESSION=hct
+  FAKE_ANTIGRAVITY=1 node scripts/chat/try.mjs antigravity basic,approve,deny,session,interrupt,switch,relay,queue
+  FAKE_ANTIGRAVITY=1 node scripts/chat/try.mjs antigravity stop,reattach,resumeattach,picture,attach,midturn,midattach
+  FAKE_ANTIGRAVITY_LOGIN=needed node scripts/chat/try.mjs antigravity login
   ```
-  - `scripts/chat/fake-gemini.mjs` 는 ACP 로 답하는 가짜 gemini 라 계정 · 네트워크 · 사용량이 들지 않습니다.
+  - `FAKE_ANTIGRAVITY` 로 시작하는 변수가 있으면 ACP 로 답하는 가짜 `agy`(`scripts/chat/fake-antigravity.mjs`)로 돌아, 계정 · 네트워크 · 사용량이 들지 않습니다.
+  - `login` 은 로그인하라는 답을 받은 뒤 로그인하고 같은 `agy` 에서 대화하는지 봅니다.
+  - `midattach` 는 일하는 중에 앱을 껐다 켜도 그 턴의 끝을 알고 지난 글을 다시 그리는지 봅니다.
   - 턴마다 생각 → `ls -1` 실행(승인 요청) → `notes.md` 편집 diff → 계획 → 답 순서로 보내고, 파일은 쓰지 않습니다.
   - 글에 세 자리 이상 숫자나 `slow` 가 있으면 숫자를 0.1초마다 하나씩 흘려 중지 · 대기열을 시험합니다.
-  - 승인 없이 돌려 보려면 `FAKE_GEMINI_MODE=yolo` 를 넣습니다.
-  - 실제 gemini 로 돌리려면 가짜 대신 로그인한 `gemini` 를 PATH 에 둡니다.
+  - 승인 없이 돌려 보려면 `FAKE_ANTIGRAVITY_MODE=auto` 를 넣습니다.
+  - 변수를 모두 빼면 로그인한 실제 `agy` 로 돌고, 그 계정의 사용량이 듭니다.
 - **화면 점검**
   ```bash
   ~/.local/bin/herdr-app check defaults/mods/chat

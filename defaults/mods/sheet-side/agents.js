@@ -13,7 +13,7 @@ const raw = text => `\u2060${text ?? ""}`;
 // 이름은 대화 mod 가 모은 계정 정보(chat.roster, 각 CLI 가 알려 준 모델 목록)의 이름을 씁니다.
 function launchedModel(k) {
   const words = [k.foreground?.argv, k.argv].flatMap(a => (Array.isArray(a) ? a : [])).join(" ");
-  const kind = /\bcodex\b/.test(words) || k.agent === "codex" ? "codex" : /\bclaude\b/.test(words) || k.agent === "claude-code" ? "claude" : /\bgemini\b/.test(words) ? "gemini" : null;
+  const kind = /\bcodex\b/.test(words) || k.agent === "codex" ? "codex" : /\bclaude\b/.test(words) || k.agent === "claude-code" ? "claude" : /\b(?:agy|antigravity)\b/.test(words) || k.agent === "antigravity" ? "antigravity" : null;
   if (!kind) return null;
   const roster = (shared("chat.roster")?.agents ?? []).find(a => a.kind === kind);
   const value = /(?:^|\s)(?:-m|--model)(?:\s+|=)["']?([\w.:\/\[\]-]+)/.exec(words)?.[1] ?? null;

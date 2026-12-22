@@ -21,7 +21,7 @@
 
 | 영역 | 하는 일 | 문서 |
 |---|---|---|
-| 대화 탭 | Claude · Codex · Gemini 대화를 탭마다 하나씩 엶 | [chat-ko.md](docs/chat-ko.md) |
+| 대화 탭 | Claude · Codex · Antigravity 대화를 탭마다 하나씩 엶 | [chat-ko.md](docs/chat-ko.md) |
 | 대화 기능 | 계정 · 대화 되돌리기 · 대기열 · `/` 메뉴 · 턴 기록 | [chat-ko.md](docs/chat-ko.md) |
 | 멀티 에이전트 | 다른 에이전트에게 검토 · 작업을 맡김 | [chat-ko.md](docs/chat-ko.md) |
 | 브라우저로 보기 | 폰 · 태블릿 · 다른 PC 브라우저에서 대화 | [phone-ko.md](docs/phone-ko.md) |
@@ -38,11 +38,11 @@
 
   ![Codex 대화 탭에서 버그를 찾아 고치고 다시 실행해 확인한 대화](docs/images/chat-tab.png)
 
-  - VS Code 의 Claude 확장처럼 Claude · Codex · Gemini 대화를 탭마다 하나씩 엽니다.
+  - VS Code 의 Claude 확장처럼 Claude · Codex · Antigravity(구글 Gemini 모델을 쓰는 CLI) 대화를 탭마다 하나씩 엽니다.
   - 대화는 herdr-core 터미널에서 실행되는 중계 프로세스가 맡아, 앱을 종료했다가 다시 열어도 이어집니다.
-  - Claude 에서 진행하던 대화를 Codex 나 Gemini 로 넘겨줄 수 있습니다.(반대 방향도 됩니다)
+  - Claude 에서 진행하던 대화를 Codex 나 Antigravity 로 넘겨줄 수 있습니다.(반대 방향도 됩니다)
 
-    ![대화 목록의 Codex 대화를 오른쪽 클릭해 Claude로 이어 하기 · Gemini로 이어 하기가 보이는 메뉴](docs/images/continue.png)
+    ![대화 목록의 Codex 대화를 오른쪽 클릭해 Claude로 이어 하기 · Antigravity로 이어 하기가 보이는 메뉴](docs/images/continue.png)
   - 로그인하지 않은 에이전트는 입력 칸 위에 로그인 안내를 표시합니다.
 - **대화 기능**
   - 계정을 여러 개 두고, 사용량 한도에 도달하면 다음 계정으로 옮겨 이어 갑니다.
@@ -145,7 +145,7 @@
 
 **처음 연 뒤**
 
-1. 탭 줄의 `+` 를 눌러 터미널이나 Claude · Codex · Gemini 대화를 엽니다.
+1. 탭 줄의 `+` 를 눌러 터미널이나 Claude · Codex · Antigravity 대화를 엽니다.
 2. 대화 탭은 그 에이전트의 CLI 를 설치하고 로그인해야 열립니다.
 3. 파일 패널에서 파일을 누르면 옆 창이나 새 탭의 편집기로 열립니다.
 
@@ -346,7 +346,7 @@
   - ⌘⌥A(다른 OS 는 Ctrl+Alt+A)는 윈도우 위에 떠 있는 셸을 표시하거나 숨깁니다.(`terminal.quick`)
   - 숨겨도 셸은 계속 실행되므로, 다시 열면 같은 셸이 나옵니다.
 - **대화 탭 열기(추가 기능)**
-  - 새 메뉴(+) · 명령 팔레트의 Claude · Codex · Gemini 대화로 엽니다.
+  - 새 메뉴(+) · 명령 팔레트의 Claude · Codex · Antigravity 대화로 엽니다.
   - 새 메뉴에는 설치된 에이전트만 보입니다.
   - 지난 대화는 왼쪽 메뉴 `대화` 탭의 대화 목록에서 다시 엽니다.
   - 다시 연 대화는 그 대화에서 마지막으로 고른 모델 · 권한 모드 · 추론 수준으로 열립니다.
@@ -551,7 +551,7 @@
   - 앞의 두 명령은 열린 앱 윈도우의 상태를 읽고, `commands` 는 윈도우가 없어도 동작합니다.
   - 인자는 [명령 목록](docs/commands.md)에 있습니다.
 - **대화 탭의 에이전트(추가 기능)**
-  - 대화 탭의 Claude · Codex · Gemini 는 시작할 때 hc 명령어 사용법과 다른 모델에 맡기는 기준(`defaults/mods/chat/roster.js` 의 `hcGuide()`)을 안내로 받습니다.
+  - 대화 탭의 Claude · Codex · Antigravity 는 시작할 때 hc 명령어 사용법과 다른 모델에 맡기는 기준(`defaults/mods/chat/roster.js` 의 `hcGuide()`)을 안내로 받습니다.
   - 주 작업은 그 대화의 에이전트가 직접 하고, 막힌 원인 진단 · 나눠 고칠 일 · 위험한 변경 검토 · 찾기 같은 일부 작업만 최상위 · 표준 · 경량 · 초경량 등급의 모델에 맡깁니다.
   - 같은 등급이면 주간 사용량이 더 남은 회사에 맡기고, 한도에 도달한 회사는 한도가 풀릴 때까지 제외합니다.
   - 모델의 강점은 공식 자료와 직접 측정한 결과로 판단하고(`defaults/mods/chat/strengths.js`), 맡긴 결과를 기록해 다음 모델 선택에 반영합니다.

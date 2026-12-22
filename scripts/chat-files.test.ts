@@ -1,4 +1,4 @@
-// HERDR 한국어 판: 대화 탭이 Claude · Gemini 기록을 sh 없이 앱의 파일 기능(listDir · readLines · appendTextFile)으로만 읽고 쓰는지 봅니다.
+// HERDR 한국어 판: 대화 탭이 Claude 기록을 sh 없이 앱의 파일 기능(listDir · readLines · appendTextFile)으로만 읽고 쓰는지 봅니다.
 // 대상은 defaults/mods/chat/sessions.js 의 대화 목록(claudeSessions) · 이름 바꾸기(renameClaude) · 기록 파일 찾기(historyFile)입니다.
 import { test, expect } from "bun:test";
 import { readFile } from "node:fs/promises";
@@ -63,7 +63,7 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
   Object.assign(herdr, { translate }, extra);
   const names = ["exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "withAccount", "splitEnv", "translate"];
   const values = names.map(n => herdr[n] ?? (() => { throw new Error(`${n} is not in this test`); }));
-  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, handoffParts, handoffTask, writeHandoff, codexAccount };`)(...values);
+  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, entriesTalk, handoffParts, handoffTask, writeHandoff, codexAccount };`)(...values);
   return { api, calls };
 }
 
@@ -114,18 +114,13 @@ test("renaming a Claude session appends a title line and writes custom-title.jso
   expect(calls.every(c => c === "pwd")).toBe(true);
 });
 
-test("history files of Claude and Gemini sessions are found with the app's file functions, without sh", async () => {
+test("history files of Claude sessions are found with the app's file functions, without sh", async () => {
   const files = sessionFiles();
-  const gemini = "C:/Users/me/.gemini/tmp";
-  files.set(`${gemini}/p1/chats/session-2026-12-18-zzzz9999.json`, { text: '{"sessionId":"zzzz9999-0000"}\n', modified: 1 });
-  files.set(`${gemini}/p2/chats/session-2026-12-18-other.json`, { text: '{"sessionId":"abcd1234-5678-9abc"}\n', modified: 1 });
-  files.set(`${gemini}/p2/chats/session-2026-12-18-abcd1234.json`, { text: '{"sessionId":"abcd1234-5678-9abc","messages":[]}\n', modified: 1 });
   const { api, calls } = machine(files);
   expect(await api.historyFile("claude", "C:/work/app", "bbbbbbbb-2222")).toBe(`${DIR}/bbbbbbbb-2222.jsonl`);
   expect(await api.historyFile("claude", "C:/work/app", "dddddddd-4444")).toBe(null);
-  // 파일 이름에 짧은 id 가 든 것을 먼저 봅니다.
-  expect(await api.historyFile("gemini", "C:/work/app", "abcd1234-5678-9abc")).toBe(`${gemini}/p2/chats/session-2026-12-18-abcd1234.json`);
-  expect(await api.historyFile("gemini", "C:/work/app", "eeee5555-0000")).toBe(null);
+  // Antigravity 는 기록 파일을 읽지 않고 대화 탭의 항목을 넘깁니다(handOff 의 entries).
+  expect(await api.historyFile("antigravity", "C:/work/app", "abcd1234-5678-9abc")).toBe(null);
   expect(calls.every(c => c === "pwd")).toBe(true);
 });
 
@@ -332,11 +327,12 @@ test("handing off writes the talk in 40000-character parts, newest first, withou
     { type: "response_item", payload: { type: "function_call", name: "shell", arguments: "{\"cmd\":\"pwd\"}" } },
     { type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "코덱스 답" }] } },
   ];
-  const gemini = [{ type: "user", content: [{ text: "제미나이 질문" }] }, { type: "gemini", content: "제미나이 답", toolCalls: [{ name: "read_file", args: { path: "a" } }] }];
+  // 대화 탭의 항목입니다(Antigravity). 생각 · 알림은 빼고 질문 · 답 · 도구 한 줄만 넘깁니다.
+  const entries = [{ kind: "user", text: "구글 질문" }, { kind: "thinking", text: "생각" }, { kind: "tool", verb: "Read", target: "a.txt" }, { kind: "assistant", text: "구글 답" }, { kind: "notice", text: "멈춤" }];
   const { api } = machine(new Map());
   expect(api.talkText(claude)).toBe("### 사용자\n첫 질문\n\n### Claude\n첫 답\n\n### 도구\nBash {\"command\":\"ls -la\\n/tmp\"}");
   expect(api.talkText(codex)).toBe("### 사용자\n코덱스 질문\n\n### 도구\nshell {\"cmd\":\"pwd\"}\n\n### Codex\n코덱스 답");
-  expect(api.talkText(gemini)).toBe("### 사용자\n제미나이 질문\n\n### Gemini\n제미나이 답\n\n### 도구\nread_file {\"path\":\"a\"}");
+  expect(api.entriesTalk(entries, "Antigravity")).toBe("### 사용자\n구글 질문\n\n### 도구\nRead a.txt\n\n### Antigravity\n구글 답");
   // 끝에서부터 나눠 1 이 가장 최근, 마지막이 가장 앞입니다.
   const parts = api.handoffParts("가".repeat(90000));
   expect(parts.length).toBe(3);

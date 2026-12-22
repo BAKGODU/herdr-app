@@ -811,7 +811,7 @@ fn handle(stream: TcpStream, shared: Arc<Shared>) {
         // HERDR 한국어 판: 에이전트 아이콘입니다(PC 대화 목록과 같은 defaults/icons 의 그림). 폰 목록 · 대화 머리에 씁니다.
         ("GET", "/icons/claude.svg") => ("200 OK", "image/svg+xml", include_bytes!("../defaults/icons/claude.svg").as_slice()),
         ("GET", "/icons/codex.svg") => ("200 OK", "image/svg+xml", include_bytes!("../defaults/icons/codex.svg").as_slice()),
-        ("GET", "/icons/gemini.svg") => ("200 OK", "image/svg+xml", include_bytes!("../defaults/icons/gemini.svg").as_slice()),
+        ("GET", "/icons/antigravity.svg") => ("200 OK", "image/svg+xml", include_bytes!("../defaults/icons/antigravity.svg").as_slice()),
         ("GET", "/manifest.webmanifest") => ("200 OK", "application/manifest+json", MANIFEST.as_bytes()),
         // https 를 켰는지와 인증 기관 지문입니다. http 페이지가 https 로 옮길지 정합니다.
         ("GET", "/info") => ("200 OK", "application/json", info.as_bytes()),
@@ -1193,7 +1193,7 @@ struct Upload {
 }
 
 /// 대화를 그리는 자료입니다. 에이전트가 직접 쓰는 세션 파일(Claude `~/.claude/projects/…/<id>.jsonl`, Codex `~/.codex/sessions/…/rollout-…-<id>.jsonl`)이
-/// 있으면 그것을 읽어 처음부터 전체를 보이고, 없으면(Gemini · 첫 질문 전) 중계의 대화 기록(src/chat_host.rs 의 record)을 읽습니다.
+/// 있으면 그것을 읽어 처음부터 전체를 보이고, 없으면(Antigravity · 첫 질문 전) 중계의 대화 기록(src/chat_host.rs 의 record)을 읽습니다.
 #[derive(Clone, PartialEq, Debug)]
 enum Source {
     Claude(PathBuf),
@@ -2058,10 +2058,10 @@ fn folders(shared: &Shared) -> Value {
         .unwrap_or_default()
         .iter()
         .filter_map(|a| a["kind"].as_str().map(str::to_owned))
-        .filter(|k| matches!(k.as_str(), "claude" | "codex" | "gemini"))
+        .filter(|k| matches!(k.as_str(), "claude" | "codex" | "antigravity"))
         .collect();
     if agents.is_empty() {
-        agents = vec!["claude".into(), "codex".into(), "gemini".into()];
+        agents = vec!["claude".into(), "codex".into(), "antigravity".into()];
     }
     json!({ "op": "folders", "folders": list, "agents": agents })
 }
@@ -2073,7 +2073,7 @@ fn new_chat(shared: &Shared, request: &Value) -> Value {
     let name = match agent {
         "claude" => "Claude",
         "codex" => "Codex",
-        "gemini" => "Gemini",
+        "antigravity" => "Antigravity",
         _ => return fail(&crate::i18n::tr("Choose an agent.")),
     };
     let folder = request["folder"].as_str().unwrap_or("").trim().to_owned();
@@ -2298,7 +2298,7 @@ fn launched_model(terminal: &Value, values: &Value) -> Option<String> {
     let words: Vec<&str> = [&terminal["foreground"]["argv"], &terminal["argv"]].iter().flat_map(|a| a.as_array().into_iter().flatten()).filter_map(Value::as_str).collect();
     let words = words.join(" ");
     let has = |w: &str| words.split(|c: char| !c.is_alphanumeric() && c != '-').any(|x| x == w);
-    let kind = if has("codex") { "codex" } else if has("claude") { "claude" } else if has("gemini") { "gemini" } else { return None };
+    let kind = if has("codex") { "codex" } else if has("claude") { "claude" } else if has("agy") || has("antigravity") { "antigravity" } else { return None };
     let value = model_rx.captures(&words).map(|c| c[1].to_owned());
     let roster = values["chat.roster"]["agents"].as_array().into_iter().flatten().find(|a| a["kind"] == kind);
     let known = roster.and_then(|r| r["models"].as_array()?.iter().find(|m| match &value { Some(v) => m["value"] == v.as_str(), None => m["isDefault"] == true }).cloned());
@@ -2410,7 +2410,7 @@ fn resume_chat(shared: &Shared, request: &Value) -> Value {
     let name = match agent {
         "claude" => "Claude",
         "codex" => "Codex",
-        "gemini" => "Gemini",
+        "antigravity" => "Antigravity",
         _ => return fail(&crate::i18n::tr("Unknown agent.")),
     };
     if id.len() < 8 || id.len() > 100 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -3446,7 +3446,7 @@ mod tests {
         }
         assert!(get("/sw.js", true).contains("showNotification"));
         // HERDR 한국어 판: 에이전트 아이콘(PC 와 같은 그림)을 같은 출처에서 줍니다.
-        for kind in ["claude", "codex", "gemini"] {
+        for kind in ["claude", "codex", "antigravity"] {
             let reply = get(&format!("/icons/{kind}.svg"), false);
             assert!(reply.starts_with("HTTP/1.1 200") && reply.contains("image/svg+xml") && reply.contains("<svg"), "{kind}");
         }
