@@ -403,8 +403,13 @@ fn track_mouse_button(buttons: &mut Vec<MouseButton>, action: GhosttyMouseAction
 }
 
 impl TerminalView {
+    #[cfg(test)]
+    fn attach(core: Arc<Core>, address: String, size_hint: (u16, u16), cx: &mut Context<Self>) -> Self {
+        Self::attach_with_mode(core, address, size_hint, true, cx)
+    }
+
     /// Waits for pane layout before replay, bounded so an unpainted view still attaches.
-    pub fn attach(core: Arc<Core>, address: String, size_hint: (u16, u16), cx: &mut Context<Self>) -> Self {
+    pub fn attach_with_mode(core: Arc<Core>, address: String, size_hint: (u16, u16), resumed: bool, cx: &mut Context<Self>) -> Self {
         let attach_deadline = cx.background_executor().now() + Duration::from_millis(100);
         let mut view = TerminalView {
             address: address.clone(),
@@ -473,7 +478,7 @@ impl TerminalView {
             _render_hold: None,
             _reader: None,
         };
-        view.connect(core, cx);
+        view.connect(core, resumed, cx);
         view
     }
 
@@ -485,7 +490,7 @@ impl TerminalView {
         self.resting = false;
         self.ended = None;
         self.lost = false;
-        self.connect(core, cx);
+        self.connect(core, true, cx);
         cx.notify();
     }
 
@@ -496,7 +501,7 @@ impl TerminalView {
 
     /// Attaches off the UI thread: a terminal on a machine still dialing can
     /// take seconds, and the window must keep drawing meanwhile.
-    fn connect(&mut self, core: Arc<Core>, cx: &mut Context<Self>) {
+    fn connect(&mut self, core: Arc<Core>, resumed: bool, cx: &mut Context<Self>) {
         self._render_hold = None;
         let fit_ready = {
             let mut g = self.grid.borrow_mut();
@@ -545,7 +550,7 @@ impl TerminalView {
                 let facts = display_update(&mut g.told_display, &vt::theme(), cell).unwrap();
                 (g.fitted.0, g.fitted.1, facts)
             }) else { return };
-            let attached = cx.background_executor().spawn(async move { core.attach(&address, cols, rows, facts, true) }).await;
+            let attached = cx.background_executor().spawn(async move { core.attach(&address, cols, rows, facts, resumed) }).await;
             let Ok(Some(rx)) = this.update(cx, |this, cx| this.attached(attached, (cols, rows), cx)) else {
                 return;
             };
@@ -589,7 +594,7 @@ impl TerminalView {
                     g.core.detach(attached.channel);
                     let core = g.core.clone();
                     drop(g);
-                    self.connect(core, cx);
+                    self.connect(core, true, cx);
                     return None;
                 }
                 g.channel = Some(attached.channel);
@@ -861,7 +866,7 @@ impl TerminalView {
             return;
         }
         let core = self.grid.borrow().core.clone();
-        self.connect(core, cx);
+        self.connect(core, true, cx);
     }
 
     /// A hidden pane cannot render its focus loss.
@@ -3700,7 +3705,7 @@ impl Render for TerminalView {
                                 .text_color(color("foreground"))
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .child(div().flex_none().size(px(6.0)).rounded_full().bg(color("accent")))
-                                .child(div().min_w_0().truncate().child(herdr_shell::translate_text("Another client is controlling this pane")))
+                                .child(div().min_w_0().truncate().child(herdr_shell::translate_text("Terminal size differs from this pane")))
                                 .child(
                                     div()
                                         .id("fit-terminal")

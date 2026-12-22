@@ -643,7 +643,7 @@
     "here": "여기",
     "No space open": "열린 스페이스 없음",
     "A space keeps a folder, its terminals, and its agents together.": "스페이스는 폴더 하나와 그 터미널 · 에이전트를 함께 담습니다.",
-    "Another client is controlling this pane": "다른 클라이언트가 이 창을 제어하고 있습니다",
+    "Terminal size differs from this pane": "터미널 크기가 이 창과 다릅니다",
     "Click to fit": "클릭해 크기 맞추기",
     "Layout unavailable": "레이아웃을 쓸 수 없음",
     "This machine": "이 머신",
