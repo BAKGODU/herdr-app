@@ -209,6 +209,11 @@ impl SvgRenderer {
             },
         );
         let options = usvg::Options {
+            // HERDR: G15 draws only images embedded in the SVG (data URLs), never the files it names.
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+                resolve_string: Box::new(|_, _| None),
+            },
             font_resolver: usvg::FontResolver {
                 select_font: font_resolver,
                 select_fallback: fallback_selection,

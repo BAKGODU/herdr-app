@@ -393,3 +393,25 @@ fn document_svg_images_cannot_read_local_files(cx: &mut TestAppContext) {
     let decoded = cx.update(|cx| decode_image(svg.as_bytes().to_vec(), cx.svg_renderer()));
     assert!(decoded.is_ok());
 }
+
+// HERDR 한국어 판: G15 (vendor/PATCHES.md). `img()` · `svg()` 는 위의 거절 검사를 거치지 않습니다.
+#[test]
+fn svg_images_never_open_files() {
+    let shape = r##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#f00"/></svg>"##;
+    let path = std::env::temp_dir().join(format!("herdr-svg-image-{}.svg", std::process::id()));
+    std::fs::write(&path, shape).unwrap();
+    let renderer = gpui::SvgRenderer::new(std::sync::Arc::new(()));
+    let draws = |href: &str| {
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><image href="{href}" width="8" height="8"/></svg>"#
+        );
+        let image = renderer.render_single_frame(svg.as_bytes(), 1.).unwrap();
+        image.as_bytes(0).unwrap().iter().any(|byte| *byte != 0)
+    };
+    let file = draws(&path.to_string_lossy());
+    std::fs::remove_file(&path).unwrap();
+
+    assert!(!file);
+    let embedded = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiNmMDAiLz48L3N2Zz4=";
+    assert!(draws(embedded));
+}
