@@ -34,6 +34,19 @@ $installed = $false
 # HERDR 한국어 판: ARM64 윈도우는 에뮬레이션으로 도는 exe(x64 판 앱 · 대화 중계)가 든 폴더의 이름을 바꾸지 못합니다.
 # 그때는 파일마다 바꿔 넣습니다. 도는 exe 도 파일 이름은 바꿀 수 있어, 지금 파일을 <이름>.old-<id> 로 옮기고 새 파일을 넣습니다.
 # 하나라도 실패하면 넣은 파일을 빼고 옮긴 파일을 되돌립니다. 옮긴 파일 가운데 도는 것은 다음 설치 때 지웁니다.
+# 다른 프로그램이 파일을 잡고 있으면 60초까지 다시 시도합니다. 게임의 보안 프로그램은 도는 앱의 exe 를 잡고 있다가 앱이 닫힌 뒤 약 15초 지나 놓습니다.
+function Rename-WhenFree($path, $name) {
+    $until = (Get-Date).AddSeconds(60)
+    $told = $false
+    while ($true) {
+        try { Rename-Item -LiteralPath $path -NewName $name; return }
+        catch {
+            if ((Get-Date) -ge $until) { throw }
+            if (-not $told) { Write-Host "Another program is using $(Split-Path $path -Leaf). Close Herdr if it is open; waiting up to 60 seconds..."; $told = $true }
+            Start-Sleep -Seconds 2
+        }
+    }
+}
 function Swap-Files($from, $to) {
     $done = New-Object System.Collections.ArrayList
     try {
@@ -43,7 +56,7 @@ function Swap-Files($from, $to) {
             $step = @{ Target = $target; Old = $null; Copied = $false }
             if (Test-Path -LiteralPath $target) {
                 $step.Old = "$target.old-$id"
-                Rename-Item -LiteralPath $target -NewName (Split-Path $step.Old -Leaf)
+                Rename-WhenFree $target (Split-Path $step.Old -Leaf)
             }
             [void]$done.Add($step)
             Copy-Item -LiteralPath $file.FullName -Destination $target
