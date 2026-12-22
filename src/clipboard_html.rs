@@ -28,7 +28,8 @@ pub fn write(text: &str, html: &str) -> Result<(), String> {
 #[cfg(windows)]
 pub fn write(text: &str, html: &str) -> Result<(), String> {
     use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
-    use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock};
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
     const CF_UNICODETEXT: u32 = 13;
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     // 바이트를 옮길 수 있는 전역 메모리에 담아 넘깁니다. 넘긴 뒤에는 시스템이 가지므로 실패할 때만 풉니다.
