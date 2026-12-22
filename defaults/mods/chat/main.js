@@ -18,6 +18,7 @@ import { refreshRoster, refreshRanking, rankingStale, coreReady, unloggedNote, T
 import { capture, changedSince, restore } from "./checkpoints.js";
 import { autoSwitch, nextAccount, activate } from "./accounts.js";
 import { accountBound } from "./preserved.js";
+import { tsvTables } from "./tsvtable.js";
 
 // 화면에 그리는 마지막 항목 수입니다. 앞 항목은 숨긴 수만 알립니다.
 const SHOWN = 300;
@@ -689,7 +690,8 @@ export default class Chat extends View {
     this.recallAt = null;
     // given 은 입력 칸 대신 보낼 글(한도 풀린 뒤 이어 하기) 또는 대기열 항목입니다. 그때는 쓰던 글 · 첨부를 건드리지 않습니다.
     const item = given && typeof given === "object" ? given : null;
-    const text = item ? item.text : given ?? this.input.value().trim();
+    // HERDR 한국어 판: 탭으로 나눈 표(엑셀 · 표 미리보기에서 복사한 칸)는 마크다운 표로 보내, 말풍선에도 표로 보입니다(tsvtable.js).
+    const text = tsvTables(item ? item.text : given ?? this.input.value().trim());
     const images = item ? item.images ?? [] : given ? [] : this.images;
     const files = item ? item.files ?? [] : given ? [] : this.files;
     if ((!text && !images.length && !files.length) || !this.started || this.remote) return;
@@ -836,8 +838,9 @@ export default class Chat extends View {
     const info = this.chat.saved?.();
     const live = {
       name: info?.name ?? null, kind: this.chat.kind, title: this.title,
-      model: this.chat.model ?? null, modelLabel: this.chat.modelLabel ?? this.chat.models.find(m => m.value === this.chat.model)?.label ?? this.chat.model ?? null,
-      models: this.chat.models.map(m => ({ value: m.value, label: m.label })),
+      // HERDR 한국어 판: 모델 이름도 PC 처럼 화면 언어로 옮겨 보냅니다(「Default model · Opus 5.6」 은 " · " 조각마다 옮김).
+      model: this.chat.model ?? null, modelLabel: shownModel(this.chat.modelLabel ?? this.chat.models.find(m => m.value === this.chat.model)?.label ?? this.chat.model ?? null),
+      models: this.chat.models.map(m => ({ value: m.value, label: shownModel(m.label) })),
       // HERDR 한국어 판: 추론 수준 · 권한 모드 이름은 PC 화면처럼 화면 언어로 옮겨 보냅니다(폰 사전에는 이 글이 없음).
       effort: this.chat.shownEffort ?? this.chat.effortLevel ?? null, efforts: (this.chat.efforts ?? []).map(e => ({ value: e.value, label: translate(e.label) })),
       mode: this.chat.mode ?? null, modes: this.chat.modes.map(m => ({ value: m.value, label: translate(m.label) })),
@@ -2474,4 +2477,9 @@ function waitedMs(turn) {
     end = to;
   }
   return total;
+}
+
+// HERDR 한국어 판: 폰에 보낼 모델 이름을 화면 언어로 옮깁니다(「Default model · Opus 5.6」 → 「기본 모델(Default) · Opus 5.6」).
+function shownModel(label) {
+  return typeof label === "string" ? label.split(" · ").map(part => translate(part)).join(" · ") : label;
 }

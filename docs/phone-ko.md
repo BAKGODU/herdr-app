@@ -191,7 +191,10 @@
   - `http://<IP>:<포트>/#p=<base64url JSON>` 이고, JSON 은 `{ v, k: 서버 공개키, t: 일회용 토큰 }` 입니다.
   - `#` 뒤는 브라우저가 서버로 보내지 않고, 화면이 짝을 맺은 뒤 주소창에서 지웁니다.
 - **암호(NaCl box: X25519 + XSalsa20-Poly1305)**
-  - 기기는 QR 의 서버 공개키를 고정하고, 자기 X25519 키쌍을 WebCrypto 로 내보낼 수 없게 만들어 IndexedDB 에 둡니다.
+  - 기기는 QR 의 서버 공개키를 고정하고, 자기 X25519 키쌍을 그 https 주소의 IndexedDB 에 둡니다.
+  - 비밀키는 pkcs8 바이트를 내보낼 수 없는 AES-GCM 키로 암호화해 두고, 열 때 풀어 내보낼 수 없는 키로 다시 들입니다.(`src/phone/page.html` 의 `sealKeys` · `openKeys`)
+  - WebKit(Safari · 아이폰 홈 화면 앱)은 X25519 CryptoKey 를 IndexedDB 에 넣으면 오류 없이 null 로 돌려줘서, 키를 그대로 저장하지 않습니다.
+  - 저장한 뒤 다시 읽어 키가 되살아나지 않으면, 다음에 QR 을 다시 찍어야 할 수 있다고 알립니다.
   - 상자 키는 WebCrypto `deriveBits` 의 X25519 값에 HSalsa20(tweetnacl `crypto_core_hsalsa20`)을 거쳐 `nacl.box.before` 와 같게 만들어, 컴퓨터 쪽 암호는 그대로입니다.
   - 화면의 스크립트도 비밀키 값을 꺼낼 수 없습니다.(WebCrypto 는 https 화면에서만 되어, 짝은 https 에서만 맺음)
   - 인증 뒤 모든 메시지를 상자에 담고, 차례 번호(`q`) · 연결의 도전 값(`s`) · 방향(`d`)으로 다시 보낸 · 되돌려 보낸 메시지를 버립니다.

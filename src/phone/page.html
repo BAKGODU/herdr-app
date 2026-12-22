@@ -494,8 +494,41 @@
       tx.onerror = () => { req.result.close(); reject(tx.error); };
     };
   });
+  // HERDR 한국어 판: WebKit(Safari · 아이폰 홈 화면 앱)은 X25519 CryptoKey 를 IndexedDB 에 넣으면 오류 없이 null 로 돌려줍니다.
+  // 그대로 두면 다시 열 때마다(앱 업데이트 뒤 새로 고침 포함) 키가 없어 QR 을 다시 찍어야 했습니다.
+  // 그래서 기기 키의 pkcs8 을 AES-GCM 키(내보낼 수 없음, WebKit 도 저장됨)로 암호화해 두고, 열 때 풀어 내보낼 수 없는 키로 다시 들입니다.
+  // 저장 모양은 { server, iv, sealed, pub }(감싼 키) 또는 { server, keys }(CryptoKey 를 그대로 둔 예전 기록, Chrome 등에서는 그대로 씀)입니다.
+  const WRAP = "wrap:" + location.host;
+  async function sealKeys(keys) {
+    let aes = await pairStore("readonly", st => st.get(WRAP)).catch(() => null);
+    if (!aes?.algorithm) {
+      aes = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+      await pairStore("readwrite", st => st.put(aes, WRAP));
+    }
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aes, await crypto.subtle.exportKey("pkcs8", keys.privateKey));
+    return { iv, sealed, pub: await crypto.subtle.exportKey("raw", keys.publicKey) };
+  }
+  async function openKeys(rec) {
+    if (rec?.keys?.privateKey && rec.keys.publicKey) return rec.keys;
+    if (!rec?.sealed || !rec.iv || !rec.pub) return null;
+    const aes = await pairStore("readonly", st => st.get(WRAP));
+    if (!aes?.algorithm) return null;
+    const p8 = await crypto.subtle.decrypt({ name: "AES-GCM", iv: rec.iv }, aes, rec.sealed);
+    return {
+      privateKey: await crypto.subtle.importKey("pkcs8", p8, { name: "X25519" }, false, ["deriveBits"]),
+      publicKey: await crypto.subtle.importKey("raw", rec.pub, { name: "X25519" }, true, []),
+    };
+  }
   let saved = null;
-  if (secure) { try { saved = (await pairStore("readonly", st => st.get(location.host))) || null; } catch {} }
+  if (secure) {
+    try {
+      const rec = (await pairStore("readonly", st => st.get(location.host))) || null;
+      const keys = rec ? await openKeys(rec) : null;
+      // 키를 되살리지 못한 기록(예전 판이 WebKit 에 남긴 빈 키)은 없는 것으로 봅니다(QR 로 한 번 다시 맺음).
+      saved = keys ? { server: rec.server, keys } : null;
+    } catch {}
+  }
   // NaCl box.before 와 같은 상자 키: X25519 공유 값(WebCrypto) → HSalsa20(0 16바이트, "expand 32-byte k").
   const SIGMA = new TextEncoder().encode("expand 32-byte k");
   async function boxKey(keys, server) {
@@ -527,8 +560,10 @@
   let unsupported = false;
   if (secure && offer && offer.t && unb64(offer.k).length === 32) {
     let keys = saved && saved.server === offer.k ? saved.keys : null;
-    if (!keys) { try { keys = await crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"]); } catch { unsupported = true; } }
-    if (keys) pending = { server: offer.k, keys, token: offer.t };
+    // 새 키는 감싸 저장할 수 있게 내보낼 수 있는 키로 만듭니다(다음에 열 때부터는 내보낼 수 없는 키로 들임, sealKeys · openKeys).
+    const fresh = !keys;
+    if (!keys) { try { keys = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]); } catch { unsupported = true; } }
+    if (keys) pending = { server: offer.k, keys, token: offer.t, fresh };
   }
   const dropHash = () => { if (location.hash) history.replaceState(history.state, "", location.pathname); };
   const note = (where, text) => $(where).replaceChildren(el("p", { className: "note-box", textContent: text }));
@@ -762,10 +797,19 @@
         }
       }
       ready = true; everReady = true; retry = 0; setLive(true);
-      // 새 짝은 이제 저장하고(키는 내보낼 수 없는 CryptoKey 그대로), 토큰은 다시 쓰지 않습니다.
+      // 새 짝은 이제 저장하고, 토큰은 다시 쓰지 않습니다. 앞의 짝 키를 다시 쓴 것(fresh 아님)은 저장된 기록을 그대로 둡니다.
+      // HERDR 한국어 판: 저장한 뒤 다시 읽어 키가 되살아나는지 보고, 안 되면 알립니다(조용히 넘기면 다음에 열 때 QR 을 다시 찍게 됨).
       if (cred.token) {
         delete cred.token;
-        pairStore("readwrite", st => st.put({ server: cred.server, keys: cred.keys }, location.host)).catch(() => {});
+        if (cred.fresh) {
+          delete cred.fresh;
+          const { server, keys } = cred;
+          (async () => {
+            const rec = { server, ...(await sealKeys(keys)) };
+            await pairStore("readwrite", st => st.put(rec, location.host));
+            if (!(await openKeys(await pairStore("readonly", st => st.get(location.host))))) throw new Error("not kept");
+          })().catch(() => toast(T("Could not save the pairing on this device, so you may need to scan the QR code again next time.")));
+        }
         dropHash();
       }
       ask({ op: "list" });

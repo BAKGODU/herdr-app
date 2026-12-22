@@ -388,6 +388,42 @@ pub fn status() -> serde_json::Value {
 /// 있으면 내려받은 릴리스 판이라, 빌드한 컴퓨터의 소스 폴더 대신 이 주소를 설정 › 업데이트에 보입니다.
 const KO_RELEASES: Option<&str> = option_env!("HERDR_KO_RELEASES");
 
+/// HERDR 한국어 판: 릴리스 판이 GitHub 의 최신 릴리스를 읽어 둔 값입니다. 지금 판보다 새 판일 때만 { version, url } 이고, 설정 › 업데이트 · 설정 단추의 점이 씁니다.
+static KO_LATEST: Mutex<Option<serde_json::Value>> = Mutex::new(None);
+
+/// HERDR 한국어 판: 릴리스 페이지 주소(https://github.com/<소유자>/<레포>/releases)에서 최신 릴리스 API 주소를 만듭니다.
+/// GitHub 이 아니면 None 입니다(GitLab 프로젝트는 비공개일 수 있어 묻지 않음).
+fn ko_latest_api(releases: &str) -> Option<String> {
+    let rest = releases.strip_prefix("https://github.com/")?.strip_suffix("/releases")?;
+    let (owner, repo) = rest.split_once('/')?;
+    let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    (ok(owner) && ok(repo)).then(|| format!("https://api.github.com/repos/{owner}/{repo}/releases/latest"))
+}
+
+/// HERDR 한국어 판: GitHub 최신 릴리스의 태그(v<판>)를 지금 판과 견줘 KO_LATEST 에 둡니다. 받고 깔기는 사용자가 합니다(서명 없는 앱).
+fn check_ko_release(api: &str) -> Result<(), String> {
+    let text = curl_text(api)?;
+    let latest: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{api}: {e}"))?;
+    let version = latest["tag_name"].as_str().ok_or(format!("{api}: no tag_name"))?.trim_start_matches('v').to_owned();
+    let url = latest["html_url"].as_str().unwrap_or_default().to_owned();
+    *KO_LATEST.lock().unwrap() = newer(&version, env!("CARGO_PKG_VERSION")).then(|| serde_json::json!({ "version": version, "url": url }));
+    Ok(())
+}
+
+/// HERDR 한국어 판: 켜진 지 10초 뒤와 하루에 한 번 봅니다. 업데이트를 끈 동안(설정 · HERDR_APP_NO_UPDATE)은 묻지 않습니다.
+fn start_ko_check() {
+    let Some(api) = KO_RELEASES.and_then(ko_latest_api) else { return };
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(10));
+        loop {
+            if !disabled_by_env() && UPDATER.state.lock().unwrap().mode != UpdateMode::Off && let Err(error) = check_ko_release(&api) {
+                tracing::warn!("release check: {error}");
+            }
+            std::thread::sleep(Duration::from_secs(24 * 60 * 60));
+        }
+    });
+}
+
 /// HERDR 한국어 판: 소스에서 빌드한 판이면 그 소스 폴더와 빌드한 커밋입니다(공식 릴리스 판은 null, 이 판의 릴리스 판은 릴리스 페이지).
 /// scripts/install-macos 가 앱 번들의 Contents/Resources/source.json 에 남긴 값을 읽고,
 /// 없으면(cargo 로 바로 띄운 판) 컴파일한 폴더를 쓰고 커밋은 모릅니다.
@@ -396,7 +432,7 @@ fn source_build() -> serde_json::Value {
         return serde_json::Value::Null;
     }
     if let Some(url) = KO_RELEASES {
-        return serde_json::json!({ "releases": url });
+        return serde_json::json!({ "releases": url, "latest": KO_LATEST.lock().unwrap().clone() });
     }
     let recorded = std::env::current_exe().ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join("../Resources/source.json")))
@@ -419,6 +455,7 @@ pub fn start() {
     if disabled_by_env() {
         return;
     }
+    start_ko_check();
     let app = checks_app();
     let core = checks_core();
     if app.is_none() && !core {
@@ -987,6 +1024,15 @@ fn after_update_managed(status: Result<serde_json::Value, String>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    // HERDR 한국어 판: 릴리스 페이지 주소가 GitHub 일 때만 최신 릴리스 API 주소를 만듭니다.
+    #[test]
+    fn the_release_check_asks_github_only() {
+        assert_eq!(super::ko_latest_api("https://github.com/BAKGODU/herdr-app/releases").as_deref(), Some("https://api.github.com/repos/BAKGODU/herdr-app/releases/latest"));
+        for url in ["https://gitlab.com/me/herdr-app/-/releases", "https://github.com/me/releases", "https://github.com/me/a b/releases", "https://github.com/a/b/c/releases"] {
+            assert_eq!(super::ko_latest_api(url), None, "{url}");
+        }
+    }
+
     #[test]
     fn korean_edition_versions_compare_by_number() {
         assert!(newer("0.1.21-ko.0.1.10", "0.1.21-ko.0.1.9"));

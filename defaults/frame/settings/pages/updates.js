@@ -67,9 +67,16 @@ export const updatesPage = {
     return [v_flex().gap(2).children(lines.map((l) => div().child(l))), buttons];
   },
 
-  // HERDR 한국어 판: 내려받은 릴리스 판은 업데이트를 확인하지 않고, 새 판을 받을 릴리스 페이지를 엽니다.
-  releaseUpdate(t, url) {
-    return [div().child("This build doesn't check for updates. New releases are on the releases page."),
+  // HERDR 한국어 판: 내려받은 릴리스 판입니다. 릴리스 페이지가 GitHub 이면 앱이 켜질 때와 하루에 한 번 최신 릴리스를 보고(src/update.rs 의 start_ko_check),
+  // 새 판이 있으면(source.latest) 그 릴리스를 엽니다. 받고 깔기는 직접 합니다(서명 없는 앱).
+  releaseUpdate(t, source) {
+    const url = source.releases, latest = source.latest;
+    if (latest) {
+      return [v_flex().gap(2).child(div().child(`New version ${latest.version} is out.`)).child(div().child("Download it from the release page and install it over this one.")),
+        this.button(t, "st-release-new", "Open the new release", () => run("app.open_link", { link: latest.url || url }), "primary")];
+    }
+    const github = /^https:\/\/github\.com\//.test(url);
+    return [div().child(github ? "This build checks GitHub for a new release when it starts and once a day." : "This build doesn't check for updates. New releases are on the releases page."),
       this.button(t, "st-releases", "Open releases page", () => run("app.open_link", { link: url }))];
   },
 
@@ -127,7 +134,7 @@ export const updatesPage = {
     if (u.off_because) {
       app = [disabled, null];
     } else if (!a.updates && u.source?.releases) {
-      app = this.releaseUpdate(t, u.source.releases);
+      app = this.releaseUpdate(t, u.source);
     } else if (!a.updates && u.source) {
       // HERDR 한국어 판: 소스에서 빌드한 판은 그 소스 폴더의 새 커밋을 확인하고, 받아서 다시 빌드합니다.
       app = this.sourceUpdate(t, u.source);

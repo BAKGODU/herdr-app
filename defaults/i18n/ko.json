@@ -985,6 +985,9 @@
     "Remove?": "지울까요?",
     ".worktreeinclude files with the same path were not copied over them.": ".worktreeinclude 의 같은 경로 파일은 덮어쓰지 않았습니다.",
     "Open releases page": "릴리스 페이지 열기",
+    "Download it from the release page and install it over this one.": "릴리스 페이지에서 받아 지금 판 위에 깔면 됩니다.",
+    "Open the new release": "새 판 릴리스 열기",
+    "This build checks GitHub for a new release when it starts and once a day.": "이 판은 켜질 때와 하루에 한 번 GitHub 에서 새 판을 확인합니다.",
     "This build doesn't check for updates. New releases are on the releases page.": "이 판은 업데이트를 확인하지 않습니다. 새 판은 릴리스 페이지에서 받습니다.",
     "Fit to pane (0)": "창에 맞춤 (0)",
     "Fix the unclosed quote in source to edit cells": "셀을 편집하려면 원본의 닫히지 않은 따옴표를 고치세요",
@@ -1901,6 +1904,7 @@
     "No answer from the computer": "컴퓨터에서 답이 없습니다",
     "Remove the attachments that failed to upload, or attach them again": "올리지 못한 첨부를 빼거나 다시 붙인 뒤 보내 주세요",
     "Disconnected before the computer confirmed it. If it isn't in the chat, send it again.": "컴퓨터가 받았는지 확인하기 전에 연결이 끊겼습니다. 대화에 없으면 다시 보내 주세요.",
+    "Could not save the pairing on this device, so you may need to scan the QR code again next time.": "이 기기에 짝을 저장하지 못해, 다음에 열 때 QR 을 다시 찍어야 할 수 있습니다.",
     "Jump to latest": "맨 아래로",
     "Message": "보낼 글",
     "Move up": "위로",
@@ -2125,6 +2129,7 @@
     "s": ""
   },
   "patterns": {
+    "New version {} is out.": "새 판 {} 이 나왔습니다.",
     "Focus pane {}": "{} 창으로 이동",
     "{} lines of the results log could not be read": "맡긴 결과 기록에서 {}줄을 읽지 못했습니다",
     "Chosen by you: {}": "사용자 지정: {}",

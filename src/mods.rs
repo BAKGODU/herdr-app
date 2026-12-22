@@ -1888,6 +1888,13 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
             }));
             Ok(to_host(&Value::Array(out.collect())))
         })
+        // HERDR 한국어 판: 글과 HTML 을 같이 클립보드에 넣습니다(src/clipboard_html.rs). 맥 · 윈도우만 되고, 안 되면 false 라 부르는 쪽이 글만 넣습니다.
+        // Power Tools 편집기의 표 복사가 씁니다(엑셀 · Numbers 는 글을 칸으로, Notion · 문서 · 메일은 HTML 표로 붙음).
+        .function("writeClipboardHtml", |a| {
+            let text = a.string(0)?.to_owned();
+            let html = a.string(1)?.to_owned();
+            Ok(HostValue::Bool(crate::clipboard_html::write(&text, &html).is_ok()))
+        })
         // HERDR 한국어 판: 복사한 파일(그림 밖)의 경로 목록입니다. 대화 탭의 파일 첨부가 씁니다.
         .function("clipboardFiles", |_| {
             let item = herdr_shell::with_current_app(|cx| cx.read_from_clipboard()).flatten();

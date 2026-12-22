@@ -1,6 +1,13 @@
 --- a/main.js
 +++ b/main.js
-@@ -44,6 +44,7 @@
+@@ -39,11 +39,14 @@
+ import { View, div, svg, image } from "gpui-kit";
+ import { v_flex, h_flex, Editor, EditorState, InputState, Input, TextareaState, Textarea, TextView, v_virtual_list, VirtualListScrollHandle, ScrollHandle, Scrollbar } from "gpui-base";
+ import { props, shared, setShared, readTextFile, writeTextFile, exec, theme, settings, nextCommand, notify, keys, checking, panes, focused, layout, run, openOverlay, closeOverlay, appHome, window as app } from "herdr";
++// HERDR ko: 새 판 앱에만 있는 함수(writeClipboardHtml)는 이름 공간으로 받아, 옛 판 앱에서도 모드가 열립니다.
++import * as herdrHost from "herdr";
+ import * as edit from "./edit.js";
+ import * as diff from "./diff.js";
  import * as remote from "./remote.js";
  import * as fieldKeys from "./fieldkeys.js";
  import * as previews from "./preview.js";
@@ -8,7 +15,7 @@
  import * as mediaZoom from "./media-zoom.mjs";
  import { formatShortcut } from "./shortcut.js";
  import { scanMarkdownImages } from "./markdown-images.mjs";
-@@ -95,6 +96,48 @@
+@@ -95,6 +98,51 @@
  const CSV_WIDTH = 150, CSV_MIN_WIDTH = 64, CSV_MAX_WIDTH = 800, CSV_GUTTER = 52;
  const CSV_ROW = 27, CSV_EDIT_ROW = 76;
  const csvWidth = width => Math.max(CSV_MIN_WIDTH, Math.min(CSV_MAX_WIDTH, width));
@@ -39,6 +46,9 @@
 +};
 +// 여러 칸은 탭 · 줄바꿈으로 잇습니다(엑셀 · Numbers 에 붙이면 칸으로 들어감). 탭 · 줄바꿈 · 큰따옴표가 든 칸은 큰따옴표로 감쌉니다.
 +const tsvCell = v => /[\t\n\r\x22]/.test(v) ? '\x22' + v.replace(/\x22/g, '\x22\x22') + '\x22' : v;
++// HERDR ko: 여러 칸 복사에 같이 넣는 HTML 표입니다. 칸 안 줄바꿈은 <br>, 테두리를 그어 문서 · 메일에서도 표로 보입니다.
++const htmlCell = v => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r?\n/g, "<br>");
++const htmlTable = rows => `<meta charset="utf-8"><table border="1" style="border-collapse:collapse"><tbody>${rows.map(row => `<tr>${row.map(v => `<td>${htmlCell(v)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 +// HERDR ko: 칸 글을 줄마다 [글, 굵게] 조각으로 나눕니다(엑셀의 칸 전체 굵게 · 일부만 굵은 글).
 +const cellLines = cell => {
 +  const lines = [[]];
@@ -57,7 +67,7 @@
  const zoomable = d => d?.media && !d.mediaError && (d.kind === "image" || d.media.pages || (d.kind === "svg" && d.preview));
  const mediaViewport = d => d.side.mediaSize ?? { width: 360, height: 360 };
  const mediaLayout = d => d.media.cache
-@@ -115,7 +158,13 @@
+@@ -115,7 +163,13 @@
  }
  // At most this many of the find bar's matches are lit in the preview: each is a call in render().
  const LIT_MOST = 300;
@@ -72,7 +82,7 @@
  // The step a task begun in render() waits before it does anything: out of the draw, and
  // still this pane's. Not `await null`: that continuation waits in the one job queue every mod
  // shares, and runs in whichever view's drain comes first, under that mod's scope. What it then
-@@ -286,7 +335,7 @@
+@@ -286,7 +340,7 @@
            const cell = this.csvReplacement(d);
            const draft = cell ? d.text.slice(0, cell.range.start) + cell.insert + d.text.slice(cell.range.end) : d.text;
            return { path: d.path, on: d.on, preview: d.preview, wrap: d.wrap, pinned: d.pinned, temporary: d.temporary, ...side,
@@ -81,7 +91,7 @@
              ...(d.dirty || Boolean(cell) ? { draft, base: d.base } : {}) };
          }),
        }));
-@@ -373,10 +422,13 @@
+@@ -373,10 +427,13 @@
        base: o.base ?? null, // the file's text as last read or saved: what a save must still find there. null: no file
        text: draft ?? "", prev: draft ?? "", // preserve a restored draft even before the file is read
        dirty: draft !== null && draft !== (o.base ?? null), readonly: null, // or why, as the pane says it
@@ -97,7 +107,7 @@
        pinned: Boolean(o.pinned),
        temporary: o.temporary === true && !o.pinned && draft === null,
        place: null, picked: "", // the preview's last selection: its range in the text, and what it says
-@@ -429,8 +481,9 @@
+@@ -429,8 +486,9 @@
          if (draft !== null && text !== d.base) { if (text === null) { d.base = null; d.notice = "gone"; } else { d.notice = "changed"; d.disk = text; } }
          const t = theme(), ext = d.name.includes(".") ? d.name.split(".").pop().toLowerCase() : "txt";
          const indent = indentOf(d);
@@ -109,7 +119,7 @@
            font_family: settings().font_family, font_size: textSize(), tab_size: indent.size, hard_tabs: indent.hard,
            // Markdown's own as code's: headings and list marks as keywords, code as strings,
            // quotes as comments, links as functions; bold and italic as types and constants.
-@@ -438,13 +491,26 @@
+@@ -438,13 +496,26 @@
              keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6,
              heading: t.ansi5, list: t.ansi5, code: t.ansi2, quote: t.dim, link: t.ansi4, strong: t.ansi3, emphasis: t.ansi6,
            },
@@ -137,12 +147,10 @@
          if (this.shown(d)) this.found(d.side);
          if (show && this.want?.id === id && this.want.grab && this.shown(d) && d.side === this.cur) this.focus();
          reveal(d);
-@@ -674,6 +740,15 @@
-     if (d.kind === "svg") d.stats.dimensions = previews.svgDimensions(text);
-     if (d.kind === "csv") this.loadCsv(d);
+@@ -676,6 +747,15 @@
      if (d.kind === "html" || d.kind === "svg") d.sourceLinks = edit.sourceUrls(text);
-+  }
-+
+   }
+ 
 +  // HERDR ko: 문서를 기본 앱에서 엽니다(미리보기를 못 그렸거나 글자만 보일 때의 단추).
 +  openOriginal(d, cx) {
 +    const { path, on } = d;
@@ -150,10 +158,12 @@
 +      try { await previews.openExternal(path, on); }
 +      catch { notify({ title: "Could not open this file externally", level: "info" }); }
 +    });
-   }
- 
++  }
++
    selectSheet(d, index) {
-@@ -687,7 +762,8 @@
+     d.sheet = index;
+     d.csv = null;
+@@ -687,7 +767,8 @@
    loadCsv(d) {
      if (d.readonly || (d.csv && d.csv.text === d.text && d.csv.page === d.csvPage && d.csv.columnPage === d.csvColumnPage)) return;
      d.csvScroll ??= VirtualListScrollHandle.new();
@@ -163,7 +173,7 @@
        : previews.csv(d.text, d.csvPage, d.csvColumnPage);
      let result = read();
      const lastRowPage = Math.max(0, Math.ceil(result.rowCount / previews.CSV_ROWS) - 1);
-@@ -700,8 +776,13 @@
+@@ -700,8 +781,13 @@
      for (const row of result.rows) for (const cell of row.cells) {
        cell.link = d.kind === "csv" && Boolean(edit.firstUrl(cell.display));
        cell.label = cell.display.replace(/\r\n|\r|\n/g, " ↵ ");
@@ -178,7 +188,7 @@
    }
  
    startCsv(d, rowIndex, column, cx) {
-@@ -1343,7 +1424,10 @@
+@@ -1343,7 +1429,10 @@
        return;
      }
      if (name === "refresh-preview" && d) return this.refreshPreview(d, cx, true);
@@ -190,7 +200,7 @@
      if (name === "page-next" || name === "page-prev") return this.previewPage(d, name === "page-next" ? 1 : -1, cx);
      if (name === "find-next") return this.step(1);
      if (name === "find-prev") return this.step(-1);
-@@ -1834,52 +1918,144 @@
+@@ -1834,52 +1923,156 @@
      const firstCol = result.columnPage * previews.CSV_COLS;
      const cols = Math.min(result.columns - firstCol, previews.CSV_COLS);
      const id = `fe-csv-${d.n}-${d.sheet ?? "csv"}-${result.page}-${result.columnPage}`, first = result.page * previews.CSV_ROWS;
@@ -205,10 +215,22 @@
 +      if (Number.isFinite(width)) return csvWidth(width);
 +      return original && result.colWidths?.[i] ? csvWidth(result.colWidths[i]) : Math.min(CSV_AUTO_MAX, csvFit(result.fit?.[i]));
      });
-+    const widths = bases.map(width => Math.round(width * z));
-     const editing = d.csvEdit;
+-    const editing = d.csvEdit;
 -    const sizes = editing ? result.rows.map((_, i) => i === editing.rowIndex ? CSV_EDIT_ROW : CSV_ROW) : null;
 -    const cell = width => div().w(width).h_full().flex_none().flex().items_center().px(8).border_r(1).border_color(t.border);
++    const widths = bases.map(width => Math.round(width * z));
++    // HERDR ko: 보이는 열의 폭을 손으로 바꾼 적이 없으면, 창이 표보다 넓을 때 남는 폭을 열마다 지금 폭에 비례해 나눠 창 폭에 맞춥니다(오른쪽에 빈 곳이 남지 않게).
++    // 창이 좁으면 그대로 두고 가로로 스크롤합니다. 끌기 · 두 번 누르기를 시작하면 그때 보이던 폭을 저장하고(bake) 그 폭에서 이어 바꿉니다.
++    // 창 폭은 표 칸의 on_size_change 가 d.csvViewW 에 둡니다(세로 막대 자리 12px 은 뺌).
++    const manual = widths.some((_, i) => Number.isFinite(d.csvWidths?.[firstCol + i]));
++    const room = (d.csvViewW ?? 0) - gut - 12, used = widths.reduce((sum, width) => sum + width, 0);
++    const filled = !manual && used > 0 && room > used;
++    if (filled) {
++      let left = room;
++      for (let i = 0; i < widths.length; i++) { widths[i] = i === widths.length - 1 ? left : Math.floor(widths[i] * room / used); left -= widths[i]; }
++    }
++    const bake = () => { if (filled) widths.forEach((width, i) => { (d.csvWidths ??= {})[firstCol + i] = csvWidth(Math.round(width / z)); }); };
++    const editing = d.csvEdit;
 +    // HERDR ko: 고른 칸(d.csvSel)은 시트 전체 기준 행 · 열입니다. 행 번호 · 열 번호 · # 을 누르면 행 · 열 · 전체를 고릅니다.
 +    const sel = !editing && d.csvSel?.key === (d.sheet ?? null) ? d.csvSel : null;
 +    const [selR0, selR1] = sel ? [Math.min(sel.r0, sel.r1), Math.max(sel.r0, sel.r1)] : [-1, -2];
@@ -298,6 +320,7 @@
 +            .hover(s => s.bg(t.accent)).tooltip("Drag to resize, double-click to fit")
              .on_mouse_down("left", (e, cx) => {
                cx.stop_propagation();
++              bake();
                if (e.click_count === 2) {
 -                if (d.csvWidths) delete d.csvWidths[col];
 +                // HERDR ko: 글 전체 폭으로 맞추고, 이미 맞춰져 있으면 처음 폭으로 돌립니다.
@@ -307,7 +330,7 @@
                  this.csvDrag = null;
                  this.store();
 -              } else this.csvDrag = { doc: d, col, x: e.position.x, width };
-+              } else this.csvDrag = { doc: d, col, x: e.position.x, width: bases[i] };
++              } else this.csvDrag = { doc: d, col, x: e.position.x, width: filled ? csvWidth(Math.round(widths[i] / z)) : bases[i] };
                cx.notify();
              }));
        }));
@@ -354,7 +377,7 @@
          index++;
        }
        if (y < 0 || index >= result.rows.length) return;
-@@ -1901,12 +2077,13 @@
+@@ -1901,12 +2094,13 @@
          const drag = this.csvDrag;
          if (drag?.doc !== d) return;
          if (e.pressed_button !== "left") { this.csvDrag = null; this.store(); cx.notify(); return; }
@@ -370,7 +393,7 @@
          if (this.csvDrag?.doc !== d) return;
          this.csvDrag = null;
          this.store();
-@@ -1921,22 +2098,151 @@
+@@ -1921,22 +2115,179 @@
          .child(this.button(t, `fe-next-col-${d.n}`, "›", "Next columns", cx => this.csvColumns(d, 1, cx), { off: firstCol + cols >= result.columns }))))
        .when(result.clipped || result.unclosed, el => el.child(div().px(8).py(4).flex_none().text_size(11).text_color(t.muted)
          .child([result.clipped ? "Long cells shortened in the grid" : "", result.unclosed ? "Fix the unclosed quote in source to edit cells" : ""].filter(Boolean).join(" · "))))
@@ -385,7 +408,11 @@
 -            .child(Scrollbar.vertical(id).absolute().inset_0()))))
 +      // HERDR ko: 가로 막대는 표 아래 따로 둔 줄(fe-csv-x)에 늘 보여 글을 가리지 않고, 본문과 같은 스크롤 위치(csvXScroll)를 씁니다.
 +      // 세로 막대는 넓은 표의 오른쪽 끝이 아니라 보이는 칸의 오른쪽(머리줄 아래)에 둡니다.
-+      .child(div().flex_1().min_h(0).min_w(0).relative()
++      .child(div().id(`fe-csv-view-${d.n}`).flex_1().min_h(0).min_w(0).relative()
++        .on_size_change((size, cx) => {
++          const width = Math.floor(size.width / (settings().zoom || 1));
++          if (width > 0 && width !== d.csvViewW) { d.csvViewW = width; cx.notify(); }
++        })
 +        // 가로로만 스크롤하는 칸은 세로 휠을 가로로 바꿔 써, 세로로 굴리면 표가 좌우로도 움직였습니다.
 +        // 두 방향 칸으로 두면 세로 휠은 바뀌지 않고(이 칸은 세로로 움직일 것이 없음), 세로 이동은 안쪽 목록이 맡습니다.
 +        .child(div().id(`fe-csv-scroll-${d.n}`).size_full().overflow_scroll().track_scroll(d.csvXScroll)
@@ -418,14 +445,14 @@
          .when(Boolean(editing), el => el
            .child(this.button(t, `fe-csv-cancel-${d.n}`, "Cancel", "Discard typing in this cell", cx => this.finishCsv(d, cx, true)))
            .child(this.button(t, `fe-csv-apply-${d.n}`, "Apply cell", "Apply to the unsaved CSV draft", cx => this.finishCsv(d, cx), { on: true }))));
-+  }
+   }
 +  // HERDR ko: 행 · 열 전체를 고를 때의 범위입니다. 엑셀은 시트 전체 글이 있어 전체 행 · 열을, CSV 는 지금 쪽만 씁니다.
 +  csvSpan(d) {
 +    const r = d.csv, first = r.page * previews.CSV_ROWS, firstCol = r.columnPage * previews.CSV_COLS;
 +    if (this.sheetRows(d)) return { r0: 0, r1: r.rowCount - 1, c0: 0, c1: r.columns - 1 };
 +    return { r0: first, r1: first + r.rows.length - 1, c0: firstCol, c1: firstCol + Math.min(r.columns - firstCol, previews.CSV_COLS) - 1 };
 +  }
-+
+ 
 +  sheetRows(d) {
 +    const rows = d.kind === "sheet" ? d.media?.sheets?.[d.sheet]?.rows : null;
 +    return Array.isArray(rows) ? rows : null;
@@ -474,18 +501,42 @@
 +    };
 +    // 한 칸만 고르면 글 그대로 복사합니다(큰따옴표 감싸기는 여러 칸을 표에 붙일 때 칸이 갈라지지 않게 하려는 것).
 +    if (r0 === r1 && c0 === c1) return value(r0, c0);
++    const cells = this.csvCopyCells(d);
++    return cells.map(line => line.map(tsvCell).join("\t")).join(app()?.platform === "windows" ? "\r\n" : "\n");
++  }
++
++  // HERDR ko: 고른 칸의 값을 행 · 열 그대로 모읍니다(csvCopyText 의 글과 csvCopy 의 HTML 표가 같이 씀). 고른 칸이 없으면 [].
++  csvCopyCells(d) {
++    const s = d.csvSel, r = d.csv;
++    if (!s || !r || s.key !== (d.sheet ?? null)) return [];
++    const rows = this.sheetRows(d), span = this.csvSpan(d);
++    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
++    const r0 = clamp(Math.min(s.r0, s.r1), span.r0, span.r1), r1 = clamp(Math.max(s.r0, s.r1), span.r0, span.r1);
++    const c0 = clamp(Math.min(s.c0, s.c1), span.c0, span.c1), c1 = clamp(Math.max(s.c0, s.c1), span.c0, span.c1);
++    const first = r.page * previews.CSV_ROWS, firstCol = r.columnPage * previews.CSV_COLS;
++    const value = (row, col) => {
++      if (rows) return String(rows[row]?.[col] ?? "");
++      const cell = r.rows[row - first]?.cells[col - firstCol];
++      if (!cell) return "";
++      return d.kind === "csv" && cell.start != null ? previews.csvValue(r.text.slice(cell.start, cell.end)) : String(cell.display ?? "");
++    };
 +    const out = [];
 +    for (let row = r0; row <= r1; row++) {
 +      const line = [];
-+      for (let col = c0; col <= c1; col++) line.push(tsvCell(value(row, col)));
-+      out.push(line.join("\t"));
++      for (let col = c0; col <= c1; col++) line.push(value(row, col));
++      out.push(line);
 +    }
-+    return out.join(app()?.platform === "windows" ? "\r\n" : "\n");
-   }
- 
++    return out;
++  }
++
 +  csvCopy(d, cx) {
 +    if (!d.csvSel) return;
-+    cx.write_to_clipboard(this.csvCopyText(d));
++    const text = this.csvCopyText(d), cells = this.csvCopyCells(d);
++    // HERDR ko: 여러 칸이면 HTML 표도 같이 넣어(앱의 writeClipboardHtml), 엑셀 · Numbers 에는 칸으로, Notion · 문서 · 메일에는 표로 붙습니다.
++    // 한 칸이거나 그 기능이 없는 앱(옛 판 · 리눅스)이면 글만 넣습니다.
++    const both = cells.length && (cells.length > 1 || cells[0].length > 1) && typeof herdrHost.writeClipboardHtml === "function"
++      && herdrHost.writeClipboardHtml(text, htmlTable(cells));
++    if (!both) cx.write_to_clipboard(text);
 +    d.csvCopied = true;
 +    cx.notify();
 +  }
@@ -532,7 +583,7 @@
    zoomCommand(d, name) {
      if (!zoomable(d)) return;
      const current = mediaLayout(d);
-@@ -1956,14 +2262,30 @@
+@@ -1956,14 +2307,30 @@
  
    previewKey(e, cx) {
      const d = this.doc(), m = e.modifiers ?? {};
@@ -566,7 +617,7 @@
      cx.stop_propagation();
      cx.notify();
    }
-@@ -1982,6 +2304,8 @@
+@@ -1982,6 +2349,8 @@
        }, { on: !d.hideThumbs }));
        const label = current.vw < 420 ? `${page} / ${pages}` : `Page ${page} of ${pages}`;
        row.children(this.pageButtons(t, d, label, !d.previewJob && page > 1, !d.previewJob && page < pages))
@@ -575,7 +626,7 @@
          .child(div().w(1).h(14).mx(3).flex_none().bg(t.border));
      }
      row.child(button("out", "−", "Zoom out (-)", "zoom-out", { off: current.scale <= current.minScale }))
-@@ -1990,6 +2314,8 @@
+@@ -1990,6 +2359,8 @@
        .child(button("fit", "Fit", "Fit to pane (0)", "zoom-fit", { on: current.mode === "fit" }));
      if (labels.actual) row.child(button("actual", labels.actual, labels.actualTip, "zoom-actual", { on: labels.actualOn }));
      if (labels.resolution) row.child(div().ml(4).flex_none().text_size(11).text_color(t.dim).child(labels.resolution));
@@ -584,7 +635,7 @@
      return h_flex().id(`fe-zoom-bar-${d.n}`).h(32).flex_none().min_w(0).overflow_x_scroll().items_center()
        .border_b(1).border_color(t.border).bg(t.surface).text_size(12).text_color(t.muted).child(row);
    }
-@@ -2157,10 +2483,16 @@
+@@ -2157,10 +2528,16 @@
      const message = d.mediaError ?? "Loading preview…";
      if (!media || d.mediaError) return v_flex().flex_1().min_h(0)
        .child(empty(message))

@@ -4,6 +4,7 @@
 mod alert;
 mod awake;
 mod badge;
+mod clipboard_html;
 mod diag;
 mod bench;
 // HERDR 한국어 판: 대화 탭의 에이전트를 코어 터미널에서 돌리는 중계(macOS · 윈도우).

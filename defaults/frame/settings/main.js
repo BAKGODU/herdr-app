@@ -161,7 +161,8 @@ export default class Settings extends View {
 
   navigation(t, compact) {
     const u = updates();
-    const waiting = Boolean(u.app.ready || (u.app.available && !(u.mode === "auto" && u.app.downloading)) || (u.core.ready && !u.core.managed));
+    // HERDR 한국어 판: 릴리스 판이 GitHub 에서 새 판을 찾았으면(source.latest) 업데이트 줄에도 점을 찍습니다.
+    const waiting = Boolean(u.app.ready || (u.app.available && !(u.mode === "auto" && u.app.downloading)) || (u.core.ready && !u.core.managed) || u.source?.latest);
     return v_flex().id("st-nav").flex_none().w(compact ? 144 : 188).h_full().min_h(0)
       .bg(t.rail).border_r(1).border_color(t.subtleBorder)
       .child(h_flex().id("st-brand").h(48).flex_none().px(compact ? 12 : 14).items_center().justify_between().gap(8)

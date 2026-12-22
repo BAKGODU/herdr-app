@@ -27,6 +27,8 @@ pub const ESCAPE_HATCH: &str = "ctrl-alt-shift-escape";
 /// The shipped keys: prefix-free; plain ctrl+letter always stays with the
 /// program. Herdr uses ctrl+shift (defaults/keys.json), or cmd on macOS
 /// (defaults/keys.macos.json, with Mac terminal editing keys).
+/// HERDR 한국어 판: 윈도우 · 리눅스도 맥의 ⌘T · W · N · P · D · B 처럼 Ctrl+T · W · N · P · D · B 를 씁니다.
+/// 터미널 구역에서는 같은 키를 "terminal" 로 두어 셸이 받습니다(Ctrl+W 앞 낱말 지우기 등). Ctrl+Shift 키는 어디서나 그대로입니다.
 #[cfg(not(target_os = "macos"))]
 pub const DEFAULTS: &str = include_str!("../defaults/keys.json");
 #[cfg(target_os = "macos")]
@@ -41,6 +43,8 @@ const SHIPPED_KEYS: &[&str] = &[
     include_str!("keys/shipped/v0.1.12-keys.json"),
     // HERDR 한국어 판: Ctrl+Tab 을 최근 창 목록(tab-switcher)으로 바꾸기 전의 한국어 판 기본값입니다.
     include_str!("keys/shipped/v0.1.21-ko-keys.json"),
+    // HERDR 한국어 판: 터미널 밖의 Ctrl+T · W · N · P · D · B(맥의 ⌘ 짝)를 더하기 전의 기본값입니다(0.1.9 까지).
+    include_str!("keys/shipped/v0.1.21-ko.0.1.9-keys.json"),
 ];
 #[cfg(any(target_os = "macos", test))]
 const SHIPPED_MACOS_KEYS: &[&str] = &[

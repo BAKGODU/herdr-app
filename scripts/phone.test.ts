@@ -124,8 +124,12 @@ test("the service worker stays on this computer and the device key can't leave t
   const sw = await readFile(new URL("../src/phone/sw.js", import.meta.url), "utf8");
   expect(sw).not.toMatch(/https?:\/\/|importScripts|fetch\(/);
   expect(sw).toContain("showNotification");
-  // 기기 키는 WebCrypto 로 내보낼 수 없게(extractable false) 만들고 IndexedDB 에 둡니다. 비밀키를 localStorage · 주소에 싣지 않습니다.
-  expect(page).toContain('crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"])');
+  // 기기 키의 비밀키 원문은 저장하지 않습니다. pkcs8 은 내보낼 수 없는 AES-GCM 키로 암호화해서만 IndexedDB 에 두고(WebKit 은 X25519 CryptoKey 를 저장하지 못함),
+  // 다시 들일 때는 내보낼 수 없는 키로 들입니다. 비밀키를 localStorage · 주소에 싣지 않습니다.
+  expect(page).toContain('crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"])');
+  expect(page).toContain('crypto.subtle.encrypt({ name: "AES-GCM", iv }, aes, await crypto.subtle.exportKey("pkcs8", keys.privateKey))');
+  expect(page.split('exportKey("pkcs8"').length - 1).toBe(1);
+  expect(page).toContain('crypto.subtle.importKey("pkcs8", p8, { name: "X25519" }, false, ["deriveBits"])');
   expect(page).not.toMatch(/localStorage\.setItem\(KEY,/);
   expect(page).not.toContain("#m=");
   // http 화면은 짝을 맺지 않고, 일회용 코드(#p=) · 알림 대화(#t=)만 들고 https 로 옮깁니다.

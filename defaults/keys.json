@@ -56,6 +56,12 @@
     "ctrl-shift-e": "pane.split:down",
     "ctrl-shift-w": "tab.close",
     "ctrl-shift-x": "pane.close",
+    "ctrl-t": "tab.new",
+    "ctrl-w": "tab.close",
+    "ctrl-n": "space.new",
+    "ctrl-p": "mod.open:picker",
+    "ctrl-d": "pane.split:right",
+    "ctrl-b": "layout.toggle:sidebar",
     "ctrl-shift-z": "pane.zoom",
     "ctrl-shift-l": "layout.switch",
     "f2": "tab.rename",
@@ -70,7 +76,13 @@
     "ctrl-shift-f": "terminal.search",
     "ctrl-v": "terminal.paste_image",
     "ctrl-insert": "terminal.copy",
-    "shift-insert": "terminal.paste"
+    "shift-insert": "terminal.paste",
+    "ctrl-t": "terminal",
+    "ctrl-w": "terminal",
+    "ctrl-n": "terminal",
+    "ctrl-p": "terminal",
+    "ctrl-d": "terminal",
+    "ctrl-b": "terminal"
   },
   "mod:tab-switcher": {
     "ctrl-tab": "tab-switcher.next",

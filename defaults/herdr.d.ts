@@ -630,6 +630,10 @@ export function quitting(): boolean;
  *  [] when the clipboard holds none. */
 export function clipboardImages(): { path: string; mediaType: string; data: string }[];
 
+/** Puts plain text and HTML on the clipboard together (macOS and Windows), so a table copy pastes as cells
+ *  into spreadsheets and as a table into documents. False when this system can't, so write the text instead. */
+export function writeClipboardHtml(text: string, html: string): boolean;
+
 /** The files copied to the clipboard (Finder) other than images, up to 20, folders included.
  *  [] when the clipboard holds none. Images come from `clipboardImages`. */
 export function clipboardFiles(): { path: string; folder: boolean }[];

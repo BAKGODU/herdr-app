@@ -159,6 +159,7 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
         ("quitting".into(), json!(false)),
         ("clipboardImages".into(), json!([])),
         ("clipboardFiles".into(), json!([])),
+        ("writeClipboardHtml".into(), json!(false)),
         ("droppedFiles".into(), json!({"images": [], "files": []})),
         ("checking".into(), json!(false)),
         ("machines".into(), json!([{ "name": null, "layout": "ready" }])),
@@ -1797,6 +1798,9 @@ fn settings_sections_and_updates(cx: &mut TestAppContext) {
     // HERDR 한국어 판: 내려받은 릴리스 판은 빌드한 컴퓨터의 소스 폴더 대신 릴리스 페이지 단추를, 소스 판은 새 커밋 확인을 보입니다.
     for (source, has, lacks) in [
         (json!({"releases": "https://example.com/me/herdr-app/releases"}), "st-releases", "Built from source"),
+        // HERDR 한국어 판: GitHub 릴리스 판이 새 판을 찾았으면(source.latest) 그 판과 새 릴리스 열기를 보입니다.
+        (json!({"releases": "https://github.com/me/herdr-app/releases", "latest": {"version": "0.1.21-ko.0.1.10", "url": "https://github.com/me/herdr-app/releases/tag/v0.1.21-ko.0.1.10"}}), "New version 0.1.21-ko.0.1.10 is out.", "st-releases"),
+        (json!({"releases": "https://github.com/me/herdr-app/releases", "latest": null}), "checks GitHub for a new release", "st-release-new"),
         (json!({"dir": "/src/herdr-app", "commit": null}), "st-source-check", "st-releases"),
     ] {
         let mut p = props();
