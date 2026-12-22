@@ -52,7 +52,8 @@
   - 탭을 윈도우 밖으로 끌어 놓으면 새 윈도우로 열고, 그 탭을 끌어 메인 윈도우에 다시 넣습니다.
   - 떼어 낸 윈도우는 `src/window/detached.rs` 가 그리고, 메인 윈도우는 떼어 낸 탭을 그리지 않습니다.
   - 끄는 동안 새 윈도우가 열릴 자리에 반투명 윈도우를 띄웁니다.(`src/window/drag_ghost.rs`)
-  - 반투명 윈도우를 옮기려고 vendor GPUI 에 창 옮기기 패치(G14 · M12, `vendor/PATCHES.md`)를 넣었습니다.
+  - 맥은 반투명 윈도우를 옮기려고 vendor GPUI 에 창 옮기기 패치(G14 · M12, `vendor/PATCHES.md`)를 넣었습니다.
+  - Windows 는 창 옮기기를 앱에서 직접 부릅니다.(`src/window/titlebar.rs` 의 `win::move_to_pointer`)
 
 <br>
 

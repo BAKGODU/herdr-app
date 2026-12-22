@@ -479,7 +479,12 @@ export default class Tabs extends View {
         .when(Boolean(reveal), el => el.on_size_change(reveal))
         .when(on && !compact, el => flush && i === 0 ? el.pr(9) : el.px(9))
         // 창을 끄는 동안 탭의 왼쪽 반이면 앞, 오른쪽 반이면 뒤를 놓을 자리로 알리고 세로줄로 보입니다.
-        .on_mouse_move((e, cx) => { if (paneDragging) this.overPane(o.pane, e.local_position.x >= e.bounds.width / 2, cx); })
+        .on_mouse_move((e, cx) => {
+          if (!paneDragging) return;
+          // 이 탭을 감싼 칸 구간이 같은 움직임으로 "마지막 탭 뒤" 를 덮어쓰지 않게 합니다.
+          cx.stop_propagation();
+          this.overPane(o.pane, e.local_position.x >= e.bounds.width / 2, cx);
+        })
         .when(Boolean(o.dragging), el => el.opacity(0.5))
         .when(Boolean(mark), el => el.child(div().absolute().top(6).bottom(0).w(2).rounded(1).bg(t.accent)
           .when(mark.after, d => d.right(0)).when(!mark.after, d => d.left(0))))

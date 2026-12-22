@@ -227,12 +227,16 @@ impl AppWindow {
 }
 
 #[cfg(windows)]
-mod win {
+pub(super) mod win {
     use super::*;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{IsZoomed, PostMessageW, SC_MOVE, SW_MAXIMIZE, SW_RESTORE, ShowWindowAsync, WM_SYSCOMMAND};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsZoomed, PostMessageW, SC_MOVE, SW_MAXIMIZE, SW_RESTORE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+        ShowWindowAsync, WM_SYSCOMMAND, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
+    };
 
     fn hwnd(window: &Window) -> Option<HWND> {
         match HasWindowHandle::window_handle(window).ok()?.as_raw() {
@@ -257,6 +261,36 @@ mod win {
         let Some(h) = hwnd(window) else { return };
         unsafe {
             ShowWindowAsync(h, if IsZoomed(h) != 0 { SW_RESTORE } else { SW_MAXIMIZE });
+        }
+    }
+
+    /// HERDR 한국어 판: 창의 왼쪽 위(제목 줄 포함)가 포인터 자리에 오게 옮깁니다.
+    /// 왼쪽은 내용의 자리로 맞춥니다. 창 테두리는 보이는 자리보다 왼쪽으로 몇 픽셀 넓습니다.
+    /// SetWindowPos 는 끝나기 전에 GPUI 의 창 이동 처리를 부르므로, 지금 일이 끝난 뒤에 돌립니다.
+    pub(in crate::window) fn move_to_pointer(window: &Window, cx: &App) {
+        let Some(h) = hwnd(window) else { return };
+        let mut to: POINT = unsafe { std::mem::zeroed() };
+        if unsafe { GetCursorPos(&mut to) } == 0 {
+            return;
+        }
+        cx.foreground_executor().spawn(async move {
+            unsafe {
+                let mut frame: RECT = std::mem::zeroed();
+                let mut content: POINT = std::mem::zeroed();
+                if GetWindowRect(h, &mut frame) == 0 || ClientToScreen(h, &mut content) == 0 {
+                    return;
+                }
+                SetWindowPos(h, std::ptr::null_mut(), frame.left + to.x - content.x, to.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }).detach();
+    }
+
+    /// HERDR 한국어 판: 포인터가 이 창을 지나 아래 창에 닿고, 눌러도 앞으로 나오지 않게 합니다.
+    pub(in crate::window) fn pass_through(window: &Window) {
+        let Some(h) = hwnd(window) else { return };
+        unsafe {
+            let style = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, style | (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) as isize);
         }
     }
 

@@ -423,13 +423,13 @@ impl AppWindow {
         true
     }
 
-    /// 떼어 낸 창을 놓은 자리(`screen`, 왼쪽 위)로 옮깁니다. 창을 옮길 수 없는 플랫폼은 메인 창으로 되돌립니다.
-    #[cfg(target_os = "macos")]
-    fn move_detached(_tab: &str, screen: Point<Pixels>, window: &mut Window, _this: &mut Self, _cx: &mut Context<Self>) {
-        window.set_origin(screen);
+    /// 떼어 낸 창을 놓은 자리(`screen`, 왼쪽 위)로 옮깁니다. 창을 옮길 수 없는 플랫폼(리눅스)은 메인 창으로 되돌립니다.
+    #[cfg(any(target_os = "macos", windows))]
+    fn move_detached(_tab: &str, screen: Point<Pixels>, window: &mut Window, _this: &mut Self, cx: &mut Context<Self>) {
+        drag_ghost::move_window(window, screen, cx);
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", windows)))]
     fn move_detached(tab: &str, _screen: Point<Pixels>, _window: &mut Window, this: &mut Self, cx: &mut Context<Self>) {
         this.attach_tab(tab, cx);
     }

@@ -178,7 +178,7 @@ test("a shell's title never replaces its tab's name", () => {
 
 const sheetSource = await readFile(new URL("../defaults/mods/sheet-tabs/main.js", import.meta.url), "utf8");
 
-function sheetTabs(tabIds: string[], hidden?: string[]) {
+function sheetTabs(tabIds: string[], hidden?: string[], more: Record<string, unknown> = {}) {
   let ids = tabIds;
   const viewport = { width: 0, x: 0 };
   const scrolledTo: number[] = [];
@@ -200,6 +200,7 @@ function sheetTabs(tabIds: string[], hidden?: string[]) {
     PathBuilder: { fill: () => path }, Background: { linear_gradient() {} },
     globalThis: { window: { paint_path: element } },
     SIDEBAR: { id: "sidebar" }, findNode: () => null, rememberWidth() {}, sidebarMode: () => "rail",
+    ...more,
   };
   const SheetTabs = new Function(...Object.keys(globals), sheetSource.replace(/^import .*;\n/gm, "").replace("export default class Tabs", "return class Tabs"))(...Object.values(globals));
   const view = new SheetTabs();
@@ -295,4 +296,33 @@ test("a long overflow menu scrolls to the keyboard selection in both directions"
   for (const key of ["up", "down", "down", "up", "up", "enter"]) press({ key }, sheet.cx);
   expect(sheet.scrolledTo).toEqual([11, 0, 1, 0, 11]);
   expect(sheet.picked).toEqual(["tab-11"]);
+});
+
+// HERDR 한국어 판: 나눈 탭에서 그룹 탭을 다른 탭 위로 끌면, 그 탭의 앞 · 뒤가 놓을 자리입니다.
+// 움직임은 안쪽 탭 → 바깥 구간 순서로 오므로, 구간이 "마지막 탭 뒤" 로 덮어쓰면 순서를 바꿀 수 없습니다.
+test("dragging a grouped tab over another tab in a split keeps that tab's drop place", () => {
+  const drops: unknown[] = [];
+  const pane = (id: string, order: number, extra = {}) => ({ pane: id, tab: "a", group: "g1", order, focused: false, program: null, title: id, name: id, ...extra });
+  const sheet = sheetTabs(["a"], undefined, {
+    spaces: () => [{ active: true, tabs: [{ id: "a", name: "a", active: true }] }],
+    panes: () => [pane("p1", 0), pane("p2", 1, { shown: true, focused: true, dragging: true, lift: { x: 0, w: 600 } }),
+      { ...pane("p3", 0, { shown: true, lift: { x: 600, w: 600 } }), group: "g2" }],
+    run: (command: string, args: unknown) => { if (command === "pane.drop_at") drops.push(args); },
+  });
+  sheet.render();
+  const root = sheet.render();
+  // 안쪽부터 차례로 부르고, stop_propagation 을 부르면 바깥은 부르지 않습니다.
+  const move = (x: number, ...path: Element[]) => {
+    let stopped = false;
+    for (const el of path) {
+      if (stopped) break;
+      (el.calls.on_mouse_move[0] as (e: unknown, cx: unknown) => void)({ local_position: { x }, bounds: { width: 100 } }, { ...sheet.cx, stop_propagation() { stopped = true; } });
+    }
+  };
+  const segment = root.findById("seg-g1")!;
+  move(20, segment.findById("gtab-slot-p1")!, segment);
+  expect(drops).toEqual([{ pane: "p1", after: false }]);
+  // 탭이 없는 빈자리는 그 칸의 마지막 탭 뒤입니다.
+  move(400, segment);
+  expect(drops.at(-1)).toEqual({ pane: "p2", after: true });
 });

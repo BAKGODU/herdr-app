@@ -1,7 +1,8 @@
 //! HERDR 한국어 판: 탭 · 창을 OS 창 밖으로 끄는 동안, 놓으면 새 창이 열릴 자리에 반투명 창을 보입니다.
 //!
 //! 창 밖은 그 창이 그릴 수 없어, 포인터가 지나가는 작은 OS 창(PopUp)을 따로 띄우고 포인터를 따라 옮깁니다.
-//! 옮기기는 vendor 패치 G14 · M12 의 `Window::set_origin` 을 씁니다. macOS 에서만 띄우고, 다른 플랫폼은 끄는 창의 테두리만 보입니다.
+//! macOS 의 옮기기는 vendor 패치 G14 · M12 의 `Window::set_origin`, 윈도우의 옮기기는 titlebar.rs 의 `win::move_to_pointer` 를 씁니다.
+//! 리눅스는 창을 옮길 수 없어(Wayland) 띄우지 않고, 끄는 창의 테두리만 보입니다.
 
 use super::*;
 
@@ -28,7 +29,7 @@ impl Render for GhostView {
 impl AppWindow {
     /// 새 창이 열릴 자리(`at`)와 크기(`size`)로 미리보기 창을 보이거나, 떠 있으면 그 자리로 옮깁니다.
     pub(super) fn show_drag_ghost(&mut self, at: Point<Pixels>, size: Size<Pixels>, title: String, cx: &mut Context<Self>) {
-        if !cfg!(target_os = "macos") {
+        if !cfg!(any(target_os = "macos", windows)) {
             return;
         }
         if let Some(g) = self.drag_ghost.as_mut() {
@@ -36,7 +37,7 @@ impl AppWindow {
                 g.at = at;
                 if let Some(handle) = g.handle {
                     cx.defer(move |cx| {
-                        let _ = handle.update(cx, |_, window, _| move_window(window, at));
+                        let _ = handle.update(cx, |_, window, cx| move_window(window, at, cx));
                     });
                 }
             }
@@ -70,8 +71,9 @@ impl AppWindow {
                 }
                 _ => None,
             }).ok().flatten();
-            let _ = handle.update(cx, |_, window, _| match latest {
-                Some(latest) if latest != at => move_window(window, latest),
+            let _ = handle.update(cx, |_, window, cx| match latest {
+                // 윈도우는 열 때 주 모니터의 배율로 자리를 잡으므로, 자리가 그대로여도 한 번 맞춥니다.
+                Some(latest) if cfg!(windows) || latest != at => move_window(window, latest, cx),
                 Some(_) => {}
                 None => window.remove_window(),
             });
@@ -94,13 +96,24 @@ fn pass_through(window: &mut Window) {
     window.set_ignores_mouse_events(true);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
+fn pass_through(window: &mut Window) {
+    titlebar::win::pass_through(window);
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn pass_through(_window: &mut Window) {}
 
+/// 창 내용의 왼쪽 위를 `at` 으로 옮깁니다. `at` 은 끄는 포인터의 자리라, 윈도우는 포인터의 물리 좌표를 바로 씁니다(모니터마다 배율이 달라도 맞음).
 #[cfg(target_os = "macos")]
-fn move_window(window: &mut Window, at: Point<Pixels>) {
+pub(super) fn move_window(window: &mut Window, at: Point<Pixels>, _cx: &App) {
     window.set_origin(at);
 }
 
-#[cfg(not(target_os = "macos"))]
-fn move_window(_window: &mut Window, _at: Point<Pixels>) {}
+#[cfg(windows)]
+pub(super) fn move_window(window: &mut Window, _at: Point<Pixels>, cx: &App) {
+    titlebar::win::move_to_pointer(window, cx);
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn move_window(_window: &mut Window, _at: Point<Pixels>, _cx: &App) {}
