@@ -22,7 +22,7 @@ This fork adds the following.
 | [Safety](#safety) | Confirm before close, reopen, backups, logs |
 | [Sidebar and alerts](#sidebar-and-alerts) | Chats, activity and models tabs, quieter alerts |
 | [Settings and security](#settings-and-security) | Settings search, shortcut editor, link and mod checks |
-| [Languages](#languages) | English (default), Korean, one file per language |
+| [Languages](#languages) | English, Korean, one file per language |
 | [Releases](#releases) | macOS dmg and Windows zip |
 
 Everything below is what this fork adds to upstream Herdr.
@@ -76,7 +76,7 @@ The linked docs under `docs/` are in Korean.
 
 <p><img src="docs/images/phone-chat-en.png" width="280" alt="A chat seen on a phone"> <img src="docs/images/phone-changes-en.png" width="280" alt="Changes seen on a phone"></p>
 
-- Turn it on from the Browser popup under the sidebar and scan the QR code (or open the one-time link from Copy link) to use your agents from a browser on the same Wi-Fi, hotspot or office network.
+- Turn it on from the Browser popup under the sidebar and scan the QR code (or open the one-time link from Copy link; steps in [Pair a phone](#pair-a-phone-or-another-browser)) to use your agents from a browser on the same Wi-Fi, hotspot or office network.
 - Phones show one column, and tablets, foldables and dual-screen devices show the list and the chat side by side.
 - The browser has the same Agents, Chats, Activity and Models tabs as the PC, with full history, model, effort and mode changes, the queue, attachments, approvals and stop.
 - Each finished turn shows its time, tokens and cost, as on the PC.
@@ -106,16 +106,17 @@ The linked docs under `docs/` are in Korean.
 
 - About 200 languages get syntax colors, and Markdown files open as a rendered preview.
 - With a language server installed (22 languages), you get error underlines, go to definition, hover and completion.
-- The Files panel shows the first 30 pages of a PDF as images, with nothing to install (PDFKit on macOS, Windows.Data.Pdf on Windows).
+- The editor ships with the app. Click a file to open it beside the current pane, or in a new tab when the space has none.
+- Markdown, PDF, images, HTML, Word, Excel and PowerPoint files open as previews.
 - The Files panel has an Open folder button that opens the folder as a new space.
 - CSV and Excel tables open with each column fitted to its text, and double-clicking a column edge fits the whole text.
 - Line breaks inside a cell show as real lines, and bold cells or bold parts of a cell in Excel files show in bold.
-- Excel sheets keep their look: cell colors, font colors, alignment, wrapping and column widths, on a white background (Theme colors switches to the app's colors).
+- Excel sheets keep their look: cell and font colors, fonts and sizes, borders, merged cells, row heights and column widths, on a white background (Theme colors switches to the app's colors).
 - Click or drag across table cells to select them, and ⌘C copies them so they paste into Excel or Numbers as cells.
 
   ![An Excel sheet in its own cell colors, bold, wrapping and column widths, with cells in two rows selected](docs/images/sheet-en.png)
 - On macOS, Word files preview as pages through Pages and PowerPoint files through Keynote, keeping the original page breaks and fonts; without those apps, Quick Look draws them.
-- On Windows, Word, PowerPoint and Excel files preview as pages through Office; without Office, Word files are drawn by a bundled renderer, and a file nothing can draw offers Open externally instead.
+- On Windows, previews need nothing installed: the app draws docx, pptx, xlsx, PDF and HTML itself with the Edge that comes with Windows. Old doc, xls and ppt files need Office, or use Open externally.
 - PDF, Word and PowerPoint previews copy the current page's text with Copy text or ⌘C.
 
   ![A Word file previewed as a page, after Copy text copied page 1](docs/images/doc-preview-en.png)
@@ -208,8 +209,8 @@ The linked docs under `docs/` are in Korean.
 
 ## Languages
 
-- **The app starts in English.**
-  - Pick a language in Settings › Look › Language, or set `"language": "ko"` in `~/.config/herdr-app/settings.json`.
+- **The first start follows your system language, or English when there is no translation for it.**
+  - Pick another language in Settings › Look › Language, or set `"language": "ko"` in `~/.config/herdr-app/settings.json`.
   - What the fork adds follows the same setting: chat tabs, browser access, notifications, and the guidance a chat tab gives to its agent.
   - Approval reasons that Claude Code sends are shown in Korean too when the sentence is known.
 - **Add a language with one file.**
@@ -219,22 +220,81 @@ The linked docs under `docs/` are in Korean.
   - The new language shows up in Settings. `defaults/i18n/ko.json` is a complete example.
   - The checker covers the app, the browser access page and the chat relay.
 
-## Download
+## Install
 
-Each release on this repo's [Releases](../../releases) page has a macOS dmg and a Windows zip.
+Get the file from the top of this repo's [Releases](../../releases) page.
 
-| File | Install |
+| OS | File |
 |---|---|
-| `herdr-app-ko-<version>-macos-arm64.dmg` | Drag Herdr to Applications |
-| `herdr-app-ko-<version>-windows-x86_64.zip` | Unzip, then run `install.cmd` |
+| Windows 10, 11 | `herdr-app-ko-<version>-windows-x86_64.zip` |
+| macOS (Apple Silicon) | `herdr-app-ko-<version>-macos-arm64.dmg` |
+
+**Windows**
+
+1. Right-click the downloaded zip › Properties, tick Unblock and click OK. Skip this if there is no Unblock box.
+2. Right-click the zip › Extract All.
+3. Double-click `install.cmd` in the extracted folder.
+4. If "Windows protected your PC" appears, click More info › Run anyway.
+5. When the window says `Herdr is installed`, open Herdr from the Start menu.
+
+**macOS**
+
+1. Open the dmg and drag Herdr to Applications.
+2. Open Herdr from Applications.
+3. If macOS warns, close the warning and click Open Anyway under the Herdr message in System Settings › Privacy & Security.
+4. If a window offers to set up herdr-core, click Install it for me.
+
+**After the first start**
+
+1. Click `+` in the tab row to open a terminal or a Claude, Codex or Gemini chat.
+2. A chat tab needs that agent's CLI installed and signed in.
+3. Click a file in the Files panel to open it in the editor, beside the current pane or in a new tab.
+
+**Update and uninstall**
+
+- Settings › Updates tells you about a new version. Download the new file and install it the same way; settings and chats stay.
+- To uninstall, remove Herdr in Settings › Apps › Installed apps on Windows, or move Herdr from Applications to the Trash on macOS.
+
+**Good to know**
 
 - The app has upstream's name (Herdr) and settings folder, so install either this fork or upstream, not both.
-- The macOS build is for Apple Silicon.
+- The builds are not signed with an Apple or Windows publisher certificate, so each OS warns the first time. On macOS, `xattr -dr com.apple.quarantine /Applications/Herdr.app` does the same as Open Anyway.
+- On Windows, `install.cmd` installs the app and herdr-core, and adds the Start menu entry and PATH. Running `herdr-app.exe` straight from the extracted folder works too, without the Start menu entry and PATH.
+- Terminals run in herdr-core (`hc`). If it is missing, a setup window offers to install it, in English and Korean.
 - There is no Linux build. This fork is not built or tested on Linux, so use upstream there.
-- The builds are not signed with an Apple or Windows publisher certificate, so each OS warns the first time you open them:
-  - macOS: close the warning, then click Open Anyway under the Herdr message in System Settings › Privacy & Security (macOS 15 and later no longer accept Control-click › Open). Or run `xattr -dr com.apple.quarantine /Applications/Herdr.app` once.
-  - Windows: before unzipping, right-click the zip › Properties › Unblock. If SmartScreen still shows "Windows protected your PC", click More info › Run anyway.
-- Terminals run in herdr-core (`hc`). The app helps you install it if it is missing.
+
+## Pair a phone or another browser
+
+Pair each phone, tablet or other PC once, and use your agents from its browser.
+
+<p><img src="docs/images/pair-popup-en.png" height="440" alt="The QR code in the Browser popup on the PC"> <img src="docs/images/pair-cert-en.png" height="440" alt="The certificate steps shown on the phone the first time"> <img src="docs/images/pair-scan-en.png" height="440" alt="The Scan QR code button on a phone that is not paired yet"></p>
+
+1. Put the PC and the phone on the same Wi-Fi, or connect the PC to the phone's hotspot.
+2. On the PC, click Browser at the bottom of the sidebar and turn on the switch (left picture).
+3. Scan the QR code with the phone's camera and open the link. On iPhone, use Safari.
+4. The first time, the phone shows how to install the PC's certificate (middle picture). Follow the table below.
+5. Go back to the browser. It moves to https, finishes pairing and shows your agents.
+6. If it isn't paired, scan the QR code on the PC again. A code works once, for 5 minutes.
+
+| Device | Install the certificate |
+|---|---|
+| iPhone, iPad | Tap Get certificate › Allow. In Settings, tap Profile Downloaded › Install. Then search Settings for "trust", open Certificate Trust Settings and turn on `Herdr local CA`. |
+| Android | Tap Get certificate. Search Settings for "certificate", open CA certificate and pick the downloaded file. |
+| Windows PC | Open the downloaded file and install it in Trusted Root Certification Authorities. |
+| Mac | Add the file to Keychain Access and set it to Always Trust. |
+
+**Notifications on iPhone**
+
+1. In Safari, tap Share › Add to Home Screen, then open Herdr from its icon.
+2. Tap Scan QR code and scan the PC's code once more (right picture). The home screen app keeps its own storage, separate from Safari.
+3. Tap Enable at the top and allow notifications.
+
+**After pairing**
+
+- Updating the app keeps the pairing.
+- A PC without a camera opens the link from Copy link instead.
+- If the page says it could not read the saved pairing, tap Open again.
+- If you opened a different address from the one you paired at, tap "Paired before? Open …".
 
 ## Build from source (macOS)
 
