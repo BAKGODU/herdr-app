@@ -270,7 +270,21 @@ fn load(path: &PathBuf) -> Saved {
     if saved.port == 0 {
         saved.port = DEFAULT_PORT;
     }
+    one_per_browser(&mut saved.devices);
     saved
+}
+
+/// HERDR 한국어 판: 알림 주소(endpoint)는 브라우저마다 하나라, 주소가 같은 기기는 QR 을 다시 찍기 전의 자기 기록입니다.
+/// 남겨 두면 그 수만큼 같은 알림이 가므로 가장 최근에 붙은 것만 둡니다.
+fn one_per_browser(devices: &mut Vec<Device>) {
+    let mut latest = HashMap::<String, (u64, String)>::new();
+    for d in devices.iter() {
+        let Some(p) = &d.push else { continue };
+        if latest.get(&p.endpoint).is_none_or(|(seen, _)| *seen <= d.seen) {
+            latest.insert(p.endpoint.clone(), (d.seen, d.key.clone()));
+        }
+    }
+    devices.retain(|d| d.push.as_ref().is_none_or(|p| latest[&p.endpoint].1 == d.key));
 }
 
 /// 저장합니다. 비밀키(서버 키 · 인증 기관 · 푸시 키)가 들어 있어 유닉스에서는 처음부터 0600 으로 만듭니다(쓴 뒤 바꾸면 그사이 읽힐 수 있음).
@@ -1764,7 +1778,12 @@ fn set_push(shared: &Shared, key: &str, sub: &Value) -> Value {
     let Ok(mut devices) = shared.devices.lock() else { return error(&crate::i18n::tr("Could not lock the device list.")) };
     let Some(d) = devices.iter_mut().find(|d| d.key == key) else { return error(&crate::i18n::tr("This device is not paired.")) };
     d.push = parsed;
-    let on = d.push.is_some();
+    let endpoint = d.push.as_ref().map(|p| p.endpoint.clone());
+    let on = endpoint.is_some();
+    // HERDR 한국어 판: 같은 브라우저가 다시 짝을 맺었으면 옛 기록을 지웁니다(one_per_browser 와 같은 까닭).
+    if on {
+        devices.retain(|d| d.key == key || d.push.as_ref().map(|p| &p.endpoint) != endpoint.as_ref());
+    }
     drop(devices);
     save_devices(shared);
     json!({ "op": "done", "of": "push", "on": on })
@@ -3317,6 +3336,37 @@ mod tests {
         let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([1u8; 18]);
         assert!(qr(&format!("http://192.168.0.5:6790/#p=1.{key}.{token}")).unwrap()["size"].as_u64().unwrap() <= 37);
         assert!(qr(&format!("http://[2001:db8:1234:5678:abcd:ef01:2345:6789]:6790/#p=1.{key}.{token}")).unwrap()["size"].as_u64().unwrap() <= 41);
+    }
+
+    /// QR 을 다시 찍은 브라우저는 새 기기로 등록되지만 알림 주소는 그대로입니다. 알림은 하나만 가야 합니다.
+    #[test]
+    fn a_browser_paired_again_gets_each_notification_once() {
+        let b64u = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let sub = |name: &str| json!({ "endpoint": format!("https://web.push.apple.com/{name}"), "keys": { "p256dh": b64u.encode([4u8; 65]), "auth": b64u.encode([1u8; 16]) } });
+        let device = |key: &str, seen: u64| Device { key: key.into(), name: "iPhone".into(), paired: seen, seen, push: None, host: None };
+        let dir = scratch("again");
+        let sent = Arc::new(Mutex::new(Vec::<String>::new()));
+        let log = sent.clone();
+        let mut shared = Arc::try_unwrap(shared_in(Arc::new(|_: &[&str]| Ok(String::new())), dir.clone())).ok().unwrap();
+        shared.vapid = Some(push::new_vapid().unwrap());
+        shared.send_push = Arc::new(move |sub, _, _| {
+            log.lock().unwrap().push(sub.endpoint.clone());
+            push::Sent::Ok
+        });
+        *shared.devices.lock().unwrap() = vec![device("old", 1), device("ipad", 2), device("new", 3)];
+        for (key, name) in [("old", "phone"), ("ipad", "tablet"), ("new", "phone")] {
+            assert_eq!(set_push(&shared, key, &sub(name))["on"], true);
+        }
+        notify(&shared, &[("t7".into(), "대화".into(), false)]);
+        assert_eq!(*sent.lock().unwrap(), ["https://web.push.apple.com/tablet", "https://web.push.apple.com/phone"]);
+
+        // 고치기 전에 겹쳐 저장된 목록은 읽을 때 최근 것만 남깁니다. 알림을 켜지 않은 기기는 그대로입니다.
+        let push = shared.devices.lock().unwrap().iter().find(|d| d.key == "new").unwrap().push.clone();
+        let path = dir.join("phone.json");
+        let devices = vec![device("a", 5), Device { push: push.clone(), ..device("b", 9) }, Device { push, ..device("c", 7) }, device("d", 1)];
+        assert!(store(&path, &Saved { devices, ..load(&path) }));
+        assert_eq!(load(&path).devices.iter().map(|d| d.key.as_str()).collect::<Vec<_>>(), ["a", "b", "d"]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// https 를 켠 서버: 한 포트에서 http · https 를 같이 받고, https 로 짝을 맺으면 푸시 키를 주고, 구독 · 시험 알림 · 화면 보기를 받습니다.
