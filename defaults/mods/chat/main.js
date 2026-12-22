@@ -1981,13 +1981,15 @@ export default class Chat extends View {
         const forkable = Boolean(e.at) && Boolean(this.chat.session ?? this.chat.thread) && (this.chat.kind === "claude" || this.chat.kind === "codex");
         // HERDR 한국어 판: 답에 마우스를 올리면 복사가 보입니다. 코드 블록이 있는 답은 코드 블록 안 글만(여럿이면 빈 줄로 이음),
         // 없는 답은 마크다운 기호를 뺀 화면 글(plainText)을 복사합니다.
-        const code = codeBlocks(e.text);
         return v_flex().id(`answer-${e.key}`).w_full().gap(2)
           .on_hover((hovered, cx) => { this.hoverAnswer = hovered ? e.key : this.hoverAnswer === e.key ? null : this.hoverAnswer; cx.notify(); })
           .child(div().w_full().child(md("a", e.text)))
           .child(h_flex().h(18).gap(6).items_center()
             .when(this.hoverAnswer !== e.key, row => row.opacity(0))
-            .child(this.chip(t, `copy-${e.key}`, "Copy", cx => cx.write_to_clipboard(code.length > 0 ? code.join("\n\n") : plainText(e.text))))
+            .child(this.chip(t, `copy-${e.key}`, "Copy", cx => {
+              const code = codeBlocks(e.text);
+              cx.write_to_clipboard(code.length > 0 ? code.join("\n\n") : plainText(e.text));
+            }))
             .when(forkable, row => row.child(this.chip(t, `fork-${e.key}`, "Fork from here", () => this.forkFrom(e)))));
       }
       case "thinking":
@@ -2107,8 +2109,9 @@ export default class Chat extends View {
     const pending = Boolean(e.ask && !e.ask.picked) || Boolean(e.form && !e.form.done);
     const open = this.isOpen(e) || pending;
     const color = { running: t.dim, done: t.done, error: t.ansi1, denied: t.ansi1, stopped: t.dim }[e.status] ?? t.dim;
-    const out = tail(e.output, e.fullOutput ? FULL_OUTPUT_LINES : undefined);
-    const body = v_flex().px(10).pb(9).gap(6)
+    // 접힌 칸은 본문을 만들지 않습니다. 긴 대화는 화면을 그릴 때마다 도구 칸 수백 개를 거쳐, 본문까지 만들면 그리기 제한 시간(50ms)을 넘깁니다.
+    const out = open ? tail(e.output, e.fullOutput ? FULL_OUTPUT_LINES : undefined) : null;
+    const body = () => v_flex().px(10).pb(9).gap(6)
       .when(Boolean(e.diffs?.length), el => el.child(this.diff(e, t, mono)))
       .when(Boolean(e.detail), el => el.child(md("d", e.detail)))
       // HERDR 한국어 판: 출력 위에 숨긴 줄 수 · 전체 보기(접기) · 출력 복사를 둡니다.
@@ -2138,7 +2141,7 @@ export default class Chat extends View {
           .hover(st => st.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); e.logOpen = !e.logOpen; e.logAt = 0; cx.notify(); })
           .child("Log")))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(open ? "▾" : "▸"))))
-      .when(open && !e.form && Boolean(e.detail || out.text || e.diffs?.length), el => el.child(body))
+      .when(open && !e.form && Boolean(e.detail || out.text || e.diffs?.length), el => el.child(body()))
       .when(Boolean(e.logOpen), el => el.child(this.logView(e, t, mono)))
       .when(Boolean(e.form), el => el.child(this.form(e, t)))
       .when(Boolean(e.ask), el => el.child(this.approval(e, t, md)));

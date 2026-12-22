@@ -2495,3 +2495,20 @@ fn status_bar_counts_agents_in_the_singular_and_the_plural(cx: &mut TestAppConte
     assert!(tree.contains("2 agents"), "two agents are plural: {tree}");
     assert!(tree.contains("2 need you") && !tree.contains("2 needs you"), "two blocked agents need you: {tree}");
 }
+
+/// HERDR 한국어 판: 접힌 도구 칸은 출력을 읽지 않습니다. 긴 대화에서 그릴 때마다 모든 출력을 훑으면 그리기 제한 시간(50ms)을 넘겨 "interrupted" 가 뜹니다.
+#[gpui::test]
+fn closed_tool_cards_leave_their_output_alone(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let card = |open: bool| {
+        format!(
+            r#"this.started = true; this.entries = [{{ kind: "tool", key: 1, name: "Bash", verb: "Run", target: "build", detail: "", status: "done", open: {open},
+              output: {{ toString() {{ throw new Error("read the output"); }} }} }}];"#
+        )
+    };
+    let closed = describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(&card(false))).unwrap();
+    assert!(closed.contains("build"), "{closed}");
+    let open = describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(&card(true)));
+    assert!(format!("{:#}", open.unwrap_err()).contains("read the output"));
+}

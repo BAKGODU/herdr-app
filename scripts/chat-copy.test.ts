@@ -1,7 +1,7 @@
 // HERDR 한국어 판: 대화 탭 답의 "복사" 가 마크다운 기호를 뺀 화면 글을 넘기는지 봅니다.
 // 대상은 defaults/mods/chat/common.js 의 plainText 입니다(main.js 의 답 복사 단추가 씀).
 import { test, expect } from "bun:test";
-import { plainText, codeBlocks, queuedPrompt } from "../defaults/mods/chat/common.js";
+import { plainText, codeBlocks, queuedPrompt, tail } from "../defaults/mods/chat/common.js";
 
 test("링크는 글자만, 굵게 · 인라인 코드 기호는 뺍니다", () => {
   const md = "12-01 에 돌린 8곳입니다.([노션 페이지](https://app.notion.com/p/abc) 결과 절, 파이프라인 [10027](https://x/-/pipelines/10027))\n"
@@ -40,4 +40,15 @@ test("queued prompts read both plain text and block lists", () => {
   expect(queuedPrompt("그냥 글")).toEqual({ text: "그냥 글", pictures: 0 });
   expect(queuedPrompt([{ type: "text", text: "조각 하나" }, { type: "image", source: {} }, { type: "text", text: "조각 둘" }])).toEqual({ text: "조각 하나\n조각 둘", pictures: 1 });
   expect(queuedPrompt(undefined)).toEqual({ text: "", pictures: 0 });
+});
+
+// 출력 칸은 끝 줄만 보입니다. 숨긴 줄 수까지 전체를 나눠 센 것과 같아야 합니다.
+test("tool output keeps its last lines and counts the hidden ones", () => {
+  for (const text of ["", "하나", "\n\n앞이 빈 줄", "가\n나\n다\n", "가\n\n나\n\n\n다  \n\n", "\n".repeat(5), Array.from({ length: 300 }, (_, i) => `줄 ${i}`).join("\n")]) {
+    for (const keep of [1, 2, 3, 120]) {
+      const lines = text.trimEnd().split("\n");
+      expect(tail(text, keep)).toEqual({ text: lines.slice(-keep).join("\n"), hidden: Math.max(0, lines.length - keep) });
+    }
+  }
+  expect(tail(null)).toEqual({ text: "", hidden: 0 });
 });

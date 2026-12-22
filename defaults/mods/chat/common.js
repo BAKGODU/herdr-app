@@ -18,10 +18,17 @@ export function relative(path, folder) {
 }
 
 // 출력은 끝 OUTPUT_LINES 줄만 보이고, 숨긴 줄 수를 같이 돌려줍니다.
+// 출력이 길어도(수십만 자) 화면을 그릴 때마다 부르므로, 전체를 나누지 않고 끝에서부터 그 줄 수만큼만 찾습니다.
 export function tail(text, keep = OUTPUT_LINES) {
-  const lines = String(text ?? "").replace(/\s+$/, "").split("\n");
-  if (lines.length <= keep) return { text: lines.join("\n"), hidden: 0 };
-  return { text: lines.slice(-keep).join("\n"), hidden: lines.length - keep };
+  const all = String(text ?? "").trimEnd();
+  let from = all.length;
+  for (let i = 0; i < keep; i++) {
+    from = from > 0 ? all.lastIndexOf("\n", from - 1) : -1;
+    if (from < 0) return { text: all, hidden: 0 };
+  }
+  let hidden = 1;
+  for (let at = all.indexOf("\n"); at >= 0 && at < from; at = all.indexOf("\n", at + 1)) hidden++;
+  return { text: all.slice(from + 1), hidden };
 }
 
 // HERDR 한국어 판: 도구 출력의 "전체 보기" 에서 보이는 줄 수입니다(더 많으면 앞을 숨김).
