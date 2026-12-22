@@ -21467,6 +21467,8 @@ declare module "gpui-base" {
     /** The selection (UTF-16 offsets); start equals end at a plain cursor. */
     selected_range(): InputRange;
     replace(text: string): void;
+    /** Hands a pasted whole table (spreadsheet or table-preview copy) to `paste_other` instead of inserting its tab-separated text. */
+    paste_tables(on: boolean): void;
     value(): string;
     /** Plain text, or a content snapshot to restore its tokens as well. */
     set_value(next: string | InputContent): void;
@@ -21544,6 +21546,8 @@ declare module "gpui-base" {
     /** The selection (UTF-16 offsets); start equals end at a plain cursor. */
     selected_range(): InputRange;
     replace(text: string): void;
+    /** Hands a pasted whole table (spreadsheet or table-preview copy) to `paste_other` instead of inserting its tab-separated text. */
+    paste_tables(on: boolean): void;
     value(): string;
     /** Plain text, or a content snapshot to restore its tokens as well. */
     set_value(next: string | InputContent): void;

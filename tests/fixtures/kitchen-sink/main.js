@@ -166,6 +166,8 @@ import {
   quitting,
   clipboardImages,
   clipboardFiles,
+  clipboardText,
+  writeClipboardHtml,
   droppedFiles,
   writeProcess,
   readProcess,
@@ -296,6 +298,7 @@ export default class KitchenSink extends View {
       this.events.push("input-blur");
       cx.notify();
     });
+    this.input.paste_tables(false);
     this.input.on("paste_other", (_ev, cx) => {
       this.events.push("input-paste-other");
       cx.notify();
@@ -307,6 +310,7 @@ export default class KitchenSink extends View {
     this.numberInput.set_max(100);
 
     this.textarea = TextareaState.new({ placeholder: "Notes", value: "line 1", rows: 3 });
+    this.textarea.paste_tables(false);
     this.textarea.set_rows(3);
     this.textarea.set_auto_grow(2, 6);
     this.textarea.set_soft_wrap(true);
@@ -549,6 +553,8 @@ export default class KitchenSink extends View {
       void quitting();
       void clipboardImages();
       void clipboardFiles();
+      void clipboardText();
+      void writeClipboardHtml("a", "<b>a</b>");
       void droppedFiles([]);
       await localStorage.flush();
       this.events.push("async-done");
