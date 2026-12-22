@@ -4,7 +4,7 @@
 // 이 파일은 항목을 그립니다. 탭을 닫으면 중계를 끝내고, 앱을 끄면 중계를 두었다가 다시 켤 때 다시 붙습니다.
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle, InputState, Input, NumberInput } from "gpui-base";
-import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, droppedFiles, commands, translate, listDir, readTextFile, appHome } from "herdr";
+import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, clipboardText, droppedFiles, commands, translate, listDir, readTextFile, appHome } from "herdr";
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { Gemini } from "./gemini.js";
@@ -18,7 +18,7 @@ import { refreshRoster, refreshRanking, rankingStale, coreReady, unloggedNote, T
 import { capture, changedSince, restore } from "./checkpoints.js";
 import { autoSwitch, nextAccount, activate } from "./accounts.js";
 import { accountBound } from "./preserved.js";
-import { tsvTables } from "./tsvtable.js";
+import { tsvTables, tableRows, markdownTable } from "./tsvtable.js";
 
 // 화면에 그리는 마지막 항목 수입니다. 앞 항목은 숨긴 수만 알립니다.
 const SHOWN = 300;
@@ -209,6 +209,13 @@ export default class Chat extends View {
     this.queueSeq = 0;
     this.queuePaused = false;
     this.input.on("paste_other", (_e, cx) => this.paste(cx));
+    // HERDR 한국어 판: 통째로 표인 붙여 넣기는 글로 넣지 않고 paste_other 로 받아 표 칩으로 넣습니다(옛 앱에는 이 메서드가 없음).
+    this.input.paste_tables?.(true);
+    // 붙인 표입니다: 칩 id → { rows, md }. 입력 칸에는 칩(토큰)만 있고, 보낼 때 그 자리를 마크다운 표로 바꿉니다(composed).
+    this.tables = new Map();
+    this.tableSeq = 0;
+    this.tableShown = null;
+    this.tableHover = null;
     this.inputFocused = true;
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
@@ -691,7 +698,7 @@ export default class Chat extends View {
     // given 은 입력 칸 대신 보낼 글(한도 풀린 뒤 이어 하기) 또는 대기열 항목입니다. 그때는 쓰던 글 · 첨부를 건드리지 않습니다.
     const item = given && typeof given === "object" ? given : null;
     // HERDR 한국어 판: 탭으로 나눈 표(엑셀 · 표 미리보기에서 복사한 칸)는 마크다운 표로 보내, 말풍선에도 표로 보입니다(tsvtable.js).
-    const text = tsvTables(item ? item.text : given ?? this.input.value().trim());
+    const text = tsvTables(item ? item.text : given ?? this.composed());
     const images = item ? item.images ?? [] : given ? [] : this.images;
     const files = item ? item.files ?? [] : given ? [] : this.files;
     if ((!text && !images.length && !files.length) || !this.started || this.remote) return;
@@ -710,6 +717,9 @@ export default class Chat extends View {
       this.input.set_value("");
       this.images = [];
       this.files = [];
+      this.tables.clear();
+      this.tableShown = null;
+      this.tableHover = null;
     }
     // 일하는 중에 Enter 로 보낸 글은 대기열에 넣습니다(⌘Enter 는 지금 턴에 보탬).
     if (this.busy && !given && !steer) {
@@ -740,6 +750,10 @@ export default class Chat extends View {
   }
 
   paste(cx) {
+    // HERDR 한국어 판: 스프레드시트 · 표 미리보기에서 복사한 표는 입력 칸에 표 칩으로 넣습니다.
+    let rows = null;
+    try { rows = tableRows(clipboardText()); } catch { rows = null; }
+    if (rows) return this.addTable(rows, cx);
     let got = [], files = [];
     try {
       got = clipboardImages();
@@ -748,6 +762,40 @@ export default class Chat extends View {
       this.notice(`paste: ${e?.message ?? e}`, "error");
     }
     this.attach(got, files, cx);
+  }
+
+  // HERDR 한국어 판: 붙인 표를 입력 칸의 커서 자리에 칩(토큰)으로 넣고, 입력 칸 위에 그 표를 보입니다.
+  addTable(rows, cx) {
+    const id = `table-${++this.tableSeq}`;
+    this.tables.set(id, { rows, md: markdownTable(rows) });
+    const label = translate(`Table · ${rows.length} rows × ${rows[0].length} columns`);
+    this.input.replace_with_token({ id, text: `[${label}]`, label: `▦ ${label}` });
+    this.tableShown = id;
+    cx.notify();
+  }
+
+  // HERDR 한국어 판: 입력 칸 글에서 표 칩 자리를 마크다운 표로 바꿔 보낼 글을 만듭니다(앞뒤 빈 줄로 떼어 표로 읽힘).
+  composed() {
+    const c = this.tables.size ? this.input.content?.() : null;
+    if (!c?.tokens?.length) return this.input.value().trim();
+    let out = "", at = 0;
+    for (const span of [...c.tokens].sort((a, b) => a.range.start - b.range.start)) {
+      const table = this.tables.get(span.token.id);
+      out += c.text.slice(at, span.range.start) + (table ? `\n\n${table.md}\n\n` : c.text.slice(span.range.start, span.range.end));
+      at = span.range.end;
+    }
+    return (out + c.text.slice(at)).replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  // HERDR 한국어 판: 입력 칸 위의 붙인 표 미리보기입니다. 칩에 마우스를 올리거나 누른 표, 방금 붙인 표를 보입니다.
+  tableView(t, id) {
+    const table = this.tables.get(id);
+    return v_flex().id(`table-preview-${id}`).w_full().gap(4).p(8).rounded(8).border_1().border_color(t.border).bg(t.background)
+      .child(h_flex().gap(6).items_center().text_size(11).text_color(t.dim)
+        .child(div().flex_1().min_w(0).truncate().child("Pasted table · sent as a markdown table"))
+        .child(div().id(`table-preview-x-${id}`).px(4).rounded(4).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => { this.tableShown = null; this.tableHover = null; cx.notify(); }).child("✕")))
+      .child(div().id(`table-preview-body-${id}`).max_h(220).overflow_y_scroll().child(TextView.markdown(`tbl-${id}`, table.md).selectable().raw_html(false)));
   }
 
   // 끌어다 놓은 파일입니다. 그림은 그림으로, 그 밖의 파일 · 폴더는 첨부로 받습니다.
@@ -1626,7 +1674,11 @@ export default class Chat extends View {
   restoreDraft() {
     const d = loadDraft(this.pane);
     if (!d) return;
-    if (d.text) this.input.set_value(String(d.text));
+    if (d.content && d.tables && typeof d.tables === "object") {
+      this.tables = new Map(Object.entries(d.tables).filter(([, rows]) => Array.isArray(rows) && rows.length).map(([id, rows]) => [id, { rows, md: markdownTable(rows) }]));
+      this.tableSeq = Math.max(0, ...[...this.tables.keys()].map(id => Number(id.split("-")[1]) || 0));
+      this.input.set_value(d.content);
+    } else if (d.text) this.input.set_value(String(d.text));
     // 그림은 경로만 두었다가 다시 읽습니다(droppedFiles). 지워져 읽지 못한 그림은 수를 알립니다.
     let lost = 0;
     const images = (paths) => {
@@ -1652,8 +1704,11 @@ export default class Chat extends View {
   persistDraft() {
     if (!this.pane || checking()) return;
     // HERDR 한국어 판: 입력 칸에 붙인 그림 · 파일과 대기열의 그림도 남깁니다(그림은 경로만).
+    // HERDR 한국어 판: 표 칩이 있으면 칩째 글(content)과 표를 같이 남겨, 되살릴 때 칩으로 돌아옵니다.
+    const tables = this.tables.size ? Object.fromEntries([...this.tables].map(([id, table]) => [id, table.rows])) : null;
     const draft = {
       text: this.input.value() ?? "", images: this.images.map(i => i.path), files: this.files,
+      ...(tables ? { content: this.input.content?.() ?? null, tables } : {}),
       queue: this.queue.map(q => ({ text: q.text ?? "", files: q.files ?? [], images: (q.images ?? []).map(i => i.path) })),
     };
     const key = JSON.stringify(draft);
@@ -1799,7 +1854,8 @@ export default class Chat extends View {
   menuView(t) {
     const kind = this.menu;
     const items = kind === "model" ? this.chat.models : this.chat.modes;
-    const current = kind === "model" ? this.chat.model : this.chat.mode;
+    // HERDR 한국어 판: 모델 ✓ 는 지금 실제로 도는 모델의 항목에 둡니다(claude.js 의 runningModel, 없으면 고른 항목).
+    const current = kind === "model" ? this.chat.runningModel ?? this.chat.model : this.chat.mode;
     // 스크롤 막대 감싸개(overflow_y_scrollbar)는 최대 높이까지 채워 빈 공간이 생겨, 높이가 항목에 맞는 overflow_y_scroll 을 씁니다.
     const list = v_flex().id("chat-menu").w_full().flex_none().max_h(360).overflow_y_scroll().px(6).py(5)
       .rounded(8).border_1().border_color(t.border).bg(t.background).text_size(12.5);
@@ -2257,6 +2313,12 @@ export default class Chat extends View {
       : this.busy ? (window()?.platform === "macos" ? "Working… Enter queues, ⌘Enter adds to this turn, Esc stops" : "Working… Enter queues, Ctrl+Enter adds to this turn, Esc stops")
       : "Enter to send, Shift+Enter for a new line";
     const status = this.status(t);
+    // HERDR 한국어 판: 입력 칸에서 칩을 지운 표는 버리고, 남은 표 가운데 마우스를 올렸거나 누른 · 방금 붙인 표를 미리 봅니다.
+    if (this.tables.size) {
+      const live = new Set((this.input.tokens?.() ?? []).map(span => span.token.id));
+      for (const id of [...this.tables.keys()]) if (!live.has(id)) this.tables.delete(id);
+    }
+    const shownTable = [this.tableHover, this.tableShown].find(id => id && this.tables.has(id)) ?? null;
     const stop = h_flex().id("chat-stop").h(24).px(10).items_center().rounded(6).cursor_pointer().border_1().border_color(t.input).bg(t.raised)
       .text_size(11.5).text_color(t.foreground).hover(s => s.opacity(0.88)).on_click((_e, cx) => this.stop(cx)).child("Stop");
     const send = h_flex().id("chat-send").h(24).px(10).items_center().rounded(6).cursor_pointer().bg(t.solid)
@@ -2280,8 +2342,24 @@ export default class Chat extends View {
       .when(Boolean(this.suggest?.items?.length), el => el.child(this.suggestView(t)))
       .when(this.images.length > 0, el => el.child(pics))
       .when(this.files.length > 0, el => el.child(files))
+      .when(Boolean(shownTable), el => el.child(this.tableView(t, shownTable)))
+      // HERDR 한국어 판: 붙인 표는 글 사이의 칩으로 그리고, 마우스를 올리거나 누르면 입력 칸 위에 그 표를 보입니다.
       .child(Textarea.new(this.input).w_full().px(10).py(7).rounded(9).border_1()
-        .border_color(this.inputFocused ? t.accent : t.input).bg(t.background).text_size(13).text_color(t.foreground))
+        .border_color(this.inputFocused ? t.accent : t.input).bg(t.background).text_size(13).text_color(t.foreground)
+        .token((tok, _cx) => this.tables.has(tok.token.id)
+          ? h_flex().h(Math.max(14, tok.line_height - 3)).px(6).items_center().rounded(4).bg(t.raised).border_1()
+            .border_color(tok.selected || this.tableShown === tok.token.id ? t.accent : t.border).text_size(12).text_color(t.foreground).child(raw(tok.token.label ?? tok.token.text))
+          : null)
+        .on_token_hover((e, cx) => {
+          if (!this.tables.has(e.token.id)) return;
+          this.tableHover = e.hovered ? e.token.id : this.tableHover === e.token.id ? null : this.tableHover;
+          cx.notify();
+        })
+        .on_token_click((e, cx) => {
+          if (!this.tables.has(e.token.id)) return;
+          this.tableShown = this.tableShown === e.token.id ? null : e.token.id;
+          cx.notify();
+        }))
       // HERDR 한국어 판: 입력 아래는 두 줄입니다. 윗줄은 고르는 단추(모델 · 추론 수준 · 모드 · 다른 에이전트로),
       // 아랫줄은 컨텍스트 · 작업 · 안내와 오른쪽의 주소 · 중지 · 보내기입니다. 윗줄은 창이 좁으면 다음 줄로 내립니다.
       .child(v_flex().gap(3)

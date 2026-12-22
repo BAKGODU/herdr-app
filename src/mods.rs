@@ -1895,6 +1895,11 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
             let html = a.string(1)?.to_owned();
             Ok(HostValue::Bool(crate::clipboard_html::write(&text, &html).is_ok()))
         })
+        // HERDR 한국어 판: 클립보드의 글입니다(없으면 ""). 대화 탭이 붙여 넣은 표(paste_tables)를 읽습니다.
+        .function("clipboardText", |_| {
+            let text = herdr_shell::with_current_app(|cx| cx.read_from_clipboard()).flatten().and_then(|item| item.text()).unwrap_or_default();
+            Ok(text.into())
+        })
         // HERDR 한국어 판: 복사한 파일(그림 밖)의 경로 목록입니다. 대화 탭의 파일 첨부가 씁니다.
         .function("clipboardFiles", |_| {
             let item = herdr_shell::with_current_app(|cx| cx.read_from_clipboard()).flatten();

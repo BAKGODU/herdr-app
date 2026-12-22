@@ -26,3 +26,10 @@ test("code, indentation, one-line rows and uneven rows stay as they are", () => 
   expect(tsvTables("그냥 글")).toBe("그냥 글");
   expect(tsvTables('"닫히지 않은\ta\nb\tc')).toBe('"닫히지 않은\ta\nb\tc');
 });
+
+test("a whole pasted table gives its rows, and anything else gives null", async () => {
+  const { tableRows, markdownTable } = await import("../defaults/mods/chat/tsvtable.js");
+  expect(tableRows('a\tb\nc\t"d\ne"\n')).toEqual([["a", "b"], ["c", "d\ne"]]);
+  expect(markdownTable([["a", "b"], ["c", "d\ne"]])).toBe("| a | b |\n| --- | --- |\n| c | d e |");
+  for (const text of ["a\tb", "이 표 봐 줘\na\tb\nc\td", "\tx\n\ty", "a\tb\nc", "그냥 글"]) expect(tableRows(text)).toBeNull();
+});

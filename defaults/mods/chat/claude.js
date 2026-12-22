@@ -8,6 +8,7 @@ import { launch, connect, end, moving, relayError, helloLine, chatHooks } from "
 import { hcGuide } from "./roster.js";
 import { splitEnv, withAccount, activeAccount } from "./accounts.js";
 import { koReason } from "./reasons.js";
+import { olderVersion, savedEffort, carriedEffort } from "./carry.js";
 
 // 권한 모드입니다. 이름 · 설명은 VS Code 확장의 모드 메뉴를 따릅니다. default 는 CLI 에 넘기지 않습니다(claude 의 기본값).
 // bypassPermissions 는 --dangerously-skip-permissions 로 띄운 세션에서만 바꿀 수 있어 넣지 않습니다.
@@ -37,6 +38,8 @@ export class Claude {
     // 생각 수준입니다. effortLevel 은 사용자가 고른 값(null 은 설정 파일대로), shownEffort 는 claude 가 지금 쓰는 값입니다.
     this.effortLevel = null;
     this.shownEffort = null;
+    // HERDR 한국어 판: 앱이 claude 에 넘긴 수준입니다(carry, 넘긴 적이 없으면 null). 사용자가 고른 값이 아니라서 effortLevel 과 나눕니다.
+    this.carried = null;
     // claude 가 알린 금액 누계(total_cost_usd)입니다. 턴마다 이 값과의 차이를 그 턴의 금액으로 씁니다.
     this.costTotal = 0;
     // 중계 소켓(또는 중계 없이 띄운 claude)의 id 입니다. writeProcess · readProcess 로 씁니다.
@@ -79,6 +82,7 @@ export class Claude {
     this.forkNext = false;
     this.forkAt = null;
     this.session = fork ? null : resume;
+    this.carried = null;
     // 새 프로세스는 금액 누계를 0 부터 셉니다.
     this.costTotal = 0;
     const token = this.token = {};
@@ -122,6 +126,7 @@ export class Claude {
     this.relay = relay;
     // HERDR 한국어 판: 다시 붙을 때는 띄울 때 남긴 계정 칸을 되살립니다(saved 의 account).
     if (again && relay && "account" in relay) this.account = relay.account;
+    if (again) this.carried = relay?.carried ?? null;
     const pid = await connect(relay, cx);
     this.pid = pid;
     // 첫 줄은 중계의 인사(hello)입니다. 지난 글을 먼저 그린 뒤에 그다음 줄을 읽습니다.
@@ -157,8 +162,10 @@ export class Claude {
     } catch (e) {
       this.ui.notice(`initialize: ${e?.message ?? e}`, "error");
     }
+    // HERDR 한국어 판: 새로 띄웠을 때는 모델 · 추론 수준을 맞춘 뒤에 첫 글을 받습니다(첫 턴부터 그 값으로 돌게).
+    if (cached) this.effortLater();
+    else await this.effortLater();
     this.ui.ready();
-    this.effortLater();
     this.contextLater();
   }
 
@@ -170,7 +177,7 @@ export class Claude {
   // 지금 쓰는 생각 수준입니다(get_settings 의 applied.effort, 모델을 부르지 않습니다). 못 읽으면 설정 파일을 읽습니다.
   effortLater() {
     if (this.pid === null) return this.effortFromFiles();
-    this.request({ subtype: "get_settings" }).then(r => {
+    return this.request({ subtype: "get_settings" }).then(r => this.carry(r)).then(r => {
       // 지금 실제로 쓰는 모델도 같은 답에 있습니다(프로젝트 설정까지 반영, 첫 턴 전의 모델 단추).
       if (r?.applied?.model) this.activeModel = r.applied.model;
       const level = r?.applied?.effort ?? r?.effective?.effortLevel ?? null;
@@ -179,6 +186,44 @@ export class Claude {
       this.ui.effort(EFFORTS[level] ?? level);
       if (this.cx) this.ui.changed(this.cx);
     }, () => this.effortFromFiles());
+  }
+
+  // HERDR 한국어 판: 새 버전이 나온 뒤에도 쓰던 대로 이어 갑니다(carry.js). r 은 get_settings 의 답이고, 바꿨으면 다시 읽은 답을 돌려줍니다.
+  async carry(r) {
+    try {
+      // 기본 모델로 둔 대화를 CLI 가 옛 버전에 묶어 두었으면 지금 기본 모델로 올립니다. 설정 파일에 모델을 정해 두었으면 그대로 둡니다.
+      const target = this.models.find(m => m.value === "default")?.resolved;
+      if (this.model === "default" && !r?.effective?.model && olderVersion(r?.applied?.model, target)) {
+        // 도는 턴의 모델은 바꾸지 않고, 그 턴이 끝나면 올립니다(finish).
+        if (this.turning) this.raiseLater = true;
+        else {
+          const from = r.applied.model;
+          await this.request({ subtype: "set_model", model: "default" });
+          r = await this.request({ subtype: "get_settings" });
+          this.ui.notice(`Moved this chat to the new default model: ${modelName(from)} → ${modelName(r?.applied?.model ?? target)}`, "dim");
+        }
+      }
+      // 이 대화에서 고른 수준이 없으면, 저장된 수준이 없는 새 버전에 앞 버전의 수준을 물려줍니다.
+      // 한 번 넘긴 수준은 모델을 바꿔도 남고, null 로 거두면 CLI 가 저장된 수준 대신 모델 기본값을 씁니다. 그래서 바꾼 모델의 저장된 수준을 직접 넘깁니다.
+      if (this.effortLevel) return r;
+      const model = r?.applied?.model;
+      const all = r?.effective?.modelSettings;
+      const inherited = carriedEffort(all, model, this.models.find(m => m.resolved === model)?.efforts);
+      if (inherited === null && this.carried === null) return r;
+      const want = inherited ?? savedEffort(all, model);
+      if (want !== r?.applied?.effort) {
+        await this.request({ subtype: "apply_flag_settings", settings: { effortLevel: want } });
+        r = await this.request({ subtype: "get_settings" });
+      }
+      if (this.carried !== want) {
+        this.carried = want;
+        this.ui.relayed(this.saved());
+      }
+    } catch (e) {
+      // 탭을 닫아 끊긴 요청은 알리지 않습니다.
+      if (this.pid !== null) this.ui.notice(`model: ${e?.message ?? e}`, "error");
+    }
+    return r;
   }
 
   // 설정 파일의 effortLevel 입니다(뒤에 읽은 파일이 이깁니다).
@@ -214,7 +259,7 @@ export class Claude {
   // HERDR 한국어 판: account 는 이 대화가 실제로 쓰는 계정 칸입니다(한도 때 다음 계정으로 옮기면 바뀜). 계정 메뉴가 쓰는 칸을 지우지 않게 봅니다.
   // 이 기록 전에 띄운 중계는 모르므로 넣지 않습니다.
   saved() {
-    return this.relay ? { ...this.relay, session: this.session, model: this.model, mode: this.mode, effort: this.effortLevel, costTotal: this.costTotal, ...(this.account !== undefined ? { account: this.account } : {}) } : null;
+    return this.relay ? { ...this.relay, session: this.session, model: this.model, mode: this.mode, effort: this.effortLevel, carried: this.carried, costTotal: this.costTotal, ...(this.account !== undefined ? { account: this.account } : {}) } : null;
   }
 
   // 소켓만 닫습니다. 중계와 claude 는 계속 돕니다(앱을 끌 때).
@@ -347,10 +392,21 @@ export class Claude {
     this.request({ subtype: "interrupt" }).catch(e => this.ui.notice(`interrupt: ${e.message ?? e}`, "error"));
   }
 
+  // HERDR 한국어 판: 지금 실제로 도는 모델의 메뉴 항목 값입니다(메뉴의 ✓ · 입력 아래 모델 단추).
+  // 고른 항목(기본 모델 등)이 가리키는 판과 실제 판이 다르면(이어 연 대화를 CLI 가 옛 판에 붙잡아 둔 때) 실제 판을 가리키는 항목
+  // (「Opus 5.5 · Newer version available」 등)을 고릅니다. 그런 항목이 없거나 실제 판을 아직 모르면 고른 항목입니다.
+  get runningModel() {
+    const bare = id => String(id ?? "").replace(/\[[^\]]*\]$/, "");
+    const chosen = this.models.find(m => m.value === this.model);
+    const active = bare(this.activeModel);
+    if (!active || !chosen?.resolved || bare(chosen.resolved) === active) return this.model;
+    return this.models.find(m => m !== chosen && (bare(m.resolved) === active || bare(m.value) === active))?.value ?? this.model;
+  }
+
   // 입력 아래 모델 단추의 글자입니다. 고른 모델 이름 뒤에 지금 실제로 쓰는 모델을 붙입니다(기본 모델(Default) · Opus 5.5).
   // 첫 턴 전에는 initialize 가 알린 resolvedModel 을 씁니다. 고른 이름이 실제 이름으로 시작하면 실제 이름만 씁니다.
   get modelLabel() {
-    const chosen = this.models.find(m => m.value === this.model);
+    const chosen = this.models.find(m => m.value === this.runningModel);
     const label = chosen?.label ?? this.model;
     const active = modelName(this.activeModel ?? chosen?.resolved);
     if (!active) return label;
@@ -520,6 +576,7 @@ export class Claude {
     this.ui.settle();
     const stopped = this.interrupting;
     this.turning = false;
+    if (this.raiseLater) { this.raiseLater = false; this.effortLater(); }
     this.interrupting = false;
     if (stopped) this.ui.notice("Stopped", "dim");
     else if (m.is_error || (m.subtype && m.subtype !== "success")) {

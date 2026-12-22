@@ -985,6 +985,7 @@
     "Remove?": "지울까요?",
     ".worktreeinclude files with the same path were not copied over them.": ".worktreeinclude 의 같은 경로 파일은 덮어쓰지 않았습니다.",
     "Open releases page": "릴리스 페이지 열기",
+    "Pasted table · sent as a markdown table": "붙인 표 · 보낼 때 마크다운 표로 보냅니다",
     "Download it from the release page and install it over this one.": "릴리스 페이지에서 받아 지금 판 위에 깔면 됩니다.",
     "Open the new release": "새 판 릴리스 열기",
     "This build checks GitHub for a new release when it starts and once a day.": "이 판은 켜질 때와 하루에 한 번 GitHub 에서 새 판을 확인합니다.",
@@ -2129,6 +2130,8 @@
     "s": ""
   },
   "patterns": {
+    "Table · {} rows × {} columns": "표 · {}행 × {}열",
+    "Moved this chat to the new default model: {} → {}": "이 대화를 새 기본 모델로 옮겼습니다: {} → {}",
     "New version {} is out.": "새 판 {} 이 나왔습니다.",
     "Focus pane {}": "{} 창으로 이동",
     "{} lines of the results log could not be read": "맡긴 결과 기록에서 {}줄을 읽지 못했습니다",

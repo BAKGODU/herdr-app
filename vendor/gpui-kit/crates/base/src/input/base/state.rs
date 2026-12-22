@@ -524,6 +524,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) masked: bool,
     /// HERDR (B32): see [`Self::set_files_paste_other`].
     pub(super) files_paste_other: bool,
+    /// HERDR (B35): see [`Self::set_tables_paste_other`].
+    pub(super) tables_paste_other: bool,
     pub(super) clean_on_escape: bool,
     pub(super) submit_on_enter: bool,
     /// Overrides for [`Self::text_input_configuration`].
@@ -1054,6 +1056,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             text_align: TextAlign::Left,
             masked: false,
             files_paste_other: false,
+            tables_paste_other: false,
             clean_on_escape: false,
             submit_on_enter: false,
             input_action: None,
@@ -1810,6 +1813,14 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// [`InputEvent::PasteWithoutText`] instead of inserting their names.
     pub fn set_files_paste_other(&mut self, on: bool) {
         self.files_paste_other = on;
+    }
+
+    /// HERDR (B35): when on, pasting a whole tab-separated table (a spreadsheet or
+    /// table-preview copy, see [`looks_like_table`]) emits
+    /// [`InputEvent::PasteWithoutText`] instead of inserting its text, so the host
+    /// can show it as a table.
+    pub fn set_tables_paste_other(&mut self, on: bool) {
+        self.tables_paste_other = on;
     }
 
     /// HERDR: Give up the keyboard when the field or one of its descendants has focus.
@@ -3523,6 +3534,12 @@ impl<M: InputModeKind> InputBaseState<M> {
             cx.emit(InputEvent::PasteWithoutText);
             return;
         };
+        // HERDR (B35): a copied table goes to the host on an opted-in input instead of
+        // being pasted as tab-separated text.
+        if self.tables_paste_other && looks_like_table(&new_text) {
+            cx.emit(InputEvent::PasteWithoutText);
+            return;
+        }
         // A paste is one atomic edit, never part of a typing run.
         self.undo_manager.set_pending_intent(EditIntent::Atomic);
 
@@ -5771,6 +5788,87 @@ impl<M: InputModeKind> InputBaseState<M> {
         M::register_actions(element, &entity, window)
             .test_support()
             .track_focus(&self.focus_handle)
+    }
+}
+
+/// HERDR (B35): true when `text` is a whole tab-separated table as spreadsheets and
+/// table previews copy it: two or more rows, each with the same number (two or
+/// more) of tab-separated cells. Quoted cells may hold tabs, newlines and `""`.
+/// Tab-indented code (every row starting with an empty cell) is not a table.
+pub fn looks_like_table(text: &str) -> bool {
+    if !text.contains('\t') {
+        return false;
+    }
+    // (cells, first cell empty) for each row.
+    let mut rows: Vec<(usize, bool)> = Vec::new();
+    let (mut cells, mut first_empty, mut cell_len, mut quoted, mut at_start) = (1usize, true, 0usize, false, true);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if quoted {
+            if c != '"' {
+                cell_len += 1;
+            } else if chars.peek() == Some(&'"') {
+                chars.next();
+                cell_len += 1;
+            } else {
+                quoted = false;
+            }
+            continue;
+        }
+        match c {
+            '"' if at_start => {
+                quoted = true;
+                at_start = false;
+            }
+            '\t' => {
+                if cells == 1 {
+                    first_empty = cell_len == 0;
+                }
+                cells += 1;
+                cell_len = 0;
+                at_start = true;
+            }
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\n' => {
+                if cells == 1 {
+                    first_empty = cell_len == 0;
+                }
+                rows.push((cells, first_empty));
+                (cells, first_empty, cell_len, at_start) = (1, true, 0, true);
+            }
+            _ => {
+                cell_len += 1;
+                at_start = false;
+            }
+        }
+    }
+    if quoted {
+        return false;
+    }
+    if cells > 1 || cell_len > 0 {
+        if cells == 1 {
+            first_empty = cell_len == 0;
+        }
+        rows.push((cells, first_empty));
+    }
+    rows.len() >= 2 && rows[0].0 >= 2 && rows.iter().all(|row| row.0 == rows[0].0) && !rows.iter().all(|row| row.1)
+}
+
+#[cfg(test)]
+mod herdr_table_tests {
+    use super::looks_like_table;
+
+    #[test]
+    fn copied_tables_are_tables_and_code_or_prose_is_not() {
+        assert!(looks_like_table("a\tb\nc\td"));
+        assert!(looks_like_table("a\tb\r\nc\td\r\n"));
+        assert!(looks_like_table("이 표준은\tGenUI\t따릅니다\n모든 시스템\tGenUI\t\"• 첫째\n• 둘째\"\n"));
+        assert!(!looks_like_table("a\tb"));
+        assert!(!looks_like_table("a\tb\nc\td\te"));
+        assert!(!looks_like_table("func main() {\n\tx()\n\ty()\n}"));
+        assert!(!looks_like_table("\tx\n\ty"));
+        assert!(!looks_like_table("\"열린 따옴표\ta\nb\tc"));
+        assert!(!looks_like_table("그냥 글\n두 줄"));
     }
 }
 

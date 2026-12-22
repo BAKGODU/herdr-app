@@ -160,6 +160,7 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
         ("clipboardImages".into(), json!([])),
         ("clipboardFiles".into(), json!([])),
         ("writeClipboardHtml".into(), json!(false)),
+        ("clipboardText".into(), json!("")),
         ("droppedFiles".into(), json!({"images": [], "files": []})),
         ("checking".into(), json!(false)),
         ("machines".into(), json!([{ "name": null, "layout": "ready" }])),
@@ -809,6 +810,75 @@ fn an_answer_opened_from_activity_is_shown_with_a_way_back(cx: &mut TestAppConte
       const item = herdr.shared("chat.activity")[0];
       if (item.kind !== "error" || item.check !== "API Error: overloaded") throw new Error(`activity points at ${item.kind} ${item.check}`);"#;
     describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(error)).unwrap();
+}
+
+/// HERDR 한국어 판: 대화 입력 칸은 복사한 표를 글이 아니라 표 칩으로 받고, 보낼 때 그 자리를 마크다운 표로 바꿉니다.
+#[gpui::test]
+fn a_table_pasted_in_the_composer_becomes_a_chip(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let mut values = fixture(true, props(), updates("current", "current"));
+    values.insert("clipboardText".into(), json!("이름\t메모\nA\t\"두 줄\n글\"\nB\t\n"));
+    let setup = r#"this.input.set_value("앞 ");
+      this.input.set_selected_range({ start: 2, end: 2 });
+      this.paste(cx);
+      if (this.tables.size !== 1) throw new Error("no table chip");
+      const sent = this.composed();
+      if (sent !== "앞 \n\n| 이름 | 메모 |\n| --- | --- |\n| A | 두 줄 글 |\n| B |   |") throw new Error(JSON.stringify(sent));"#;
+    let tree = describe_with_values(cx, &staged, "mods/chat", values, Some(setup)).unwrap();
+    assert!(tree.contains("Pasted table · sent as a markdown table"), "{tree}");
+}
+
+/// HERDR 한국어 판: 실제 붙여 넣기(⌘V · Ctrl+V)입니다. `paste_tables(true)` 를 켠 칸은 표를 paste_other 로 넘기고 글은 그대로 넣습니다. 끈 칸은 표도 글로 넣습니다.
+#[gpui::test]
+fn pasted_tables_reach_paste_other_only_when_asked(cx: &mut TestAppContext) {
+    use gpui::{ClipboardItem, VisualTestContext};
+
+    cx.update(herdr_shell::init);
+    let table = "이름\t메모\nA\t\"두 줄\n글\"\nB\t";
+    for (on, text, expected) in [
+        (true, table, "other=1 value=\\\"\\\""),
+        (true, "그냥 글", "other=0 value=\\\"그냥 글\\\""),
+        (false, table, "other=0 value=\\\"이름"),
+    ] {
+        let staged = Staged::new();
+        std::fs::write(staged.0.join("main.js"), format!(r#"
+import {{ View, div }} from "gpui-kit";
+import {{ v_flex, TextareaState, Textarea }} from "gpui-base";
+export default class Demo extends View {{
+  init() {{
+    this.other = 0;
+    this.input = TextareaState.new({{}});
+    this.input.on("paste_other", (_e, cx) => {{ this.other++; cx.notify(); }});
+    this.input.on("change", (_e, cx) => cx.notify());
+    this.input.paste_tables({on});
+    this.input.focus();
+  }}
+  render() {{
+    return v_flex().w(300).h(200).child(Textarea.new(this.input).w_full())
+      .child(div().child(`other=${{this.other}} value=${{JSON.stringify(this.input.value())}}`));
+  }}
+}}
+"#)).unwrap();
+        let runtime = ShellRuntime::new_isolated().unwrap();
+        let window = cx.add_window(|window, cx| RootedView(runtime.try_load(&staged.0, window, cx).unwrap()));
+        let mut context = VisualTestContext::from_window(window.into(), cx);
+        context.update(|window, cx| window.draw(cx).clear(cx));
+        let view: gpui::Entity<herdr_shell::ScriptView> = window
+            .root(&mut context)
+            .unwrap()
+            .read_with(&context, |root, cx| root.0.read(cx).content().clone().downcast().unwrap());
+        context.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.into())));
+        context.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" });
+        context.run_until_parked();
+        context.update(|window, cx| window.draw(cx).clear(cx));
+        let tree = context.update(|_, cx| {
+            view.read(cx).snapshot().map(herdr_shell::RenderSnapshot::debug_tree).unwrap_or_default()
+        });
+        assert!(tree.contains(expected), "{on} {text:?}: {tree}");
+        context.update(|window, _| window.remove_window());
+        context.run_until_parked();
+    }
 }
 
 /// HERDR 한국어 판: 대화 목록 줄의 오른쪽 클릭 메뉴에 보관 · 보관 풀기 · 지우기가 있고, 지우기는 한 번 더 눌러야 지웁니다.

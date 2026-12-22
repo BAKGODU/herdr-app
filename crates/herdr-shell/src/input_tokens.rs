@@ -233,6 +233,8 @@ pub(crate) const METHODS: &[(&str, &str, bool)] = &[
     ("set_selected_range", "(range: InputRange): void", false),
     ("selected_range", "(): InputRange", true),
     ("replace", "(text: string): void", false),
+    // HERDR 한국어 판: 켜면 통째로 표인 붙여 넣기(스프레드시트 · 표 미리보기 복사)를 글로 넣지 않고 paste_other 로 넘깁니다(vendor B35).
+    ("paste_tables", "(on: boolean): void", false),
 ];
 
 macro_rules! state_binding {
@@ -283,6 +285,11 @@ macro_rules! state_binding {
                 ("replace", [text]) => {
                     let text = string(text)?;
                     entity.update(cx, |state, cx| state.replace(text, window, cx));
+                    Ok(Data::Null)
+                }
+                ("paste_tables", [Data::Boolean(on)]) => {
+                    let on = *on;
+                    entity.update(cx, |state, _| state.set_tables_paste_other(on));
                     Ok(Data::Null)
                 }
                 _ => bail!("invalid arguments for input state operation `{name}`"),
@@ -444,6 +451,22 @@ impl InlineTokenCallbacks {
         match &self.hover_listener {
             Some(listener) => on_token_hover(element, listener.clone()),
             None => element,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// HERDR 한국어 판: 여기 적은 메서드가 JS 쪽 목록(engine/quickjs/mod.rs)에도 있어야 모드가 부를 수 있습니다.
+    /// 빠지면 `this.input.paste_tables?.(true)` 처럼 조용히 건너뜁니다.
+    #[test]
+    fn js_exposes_every_state_method() {
+        let js = include_str!("engine/quickjs/mod.rs");
+        for (name, _, _) in super::METHODS {
+            assert!(
+                js.contains(&format!("\"{name}\"")) || js.contains(&format!("{name}: ")),
+                "JS 입력 칸 상태에 {name} 이 없습니다"
+            );
         }
     }
 }

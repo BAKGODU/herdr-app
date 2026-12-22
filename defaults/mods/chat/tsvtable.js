@@ -29,7 +29,7 @@ function records(text) {
 }
 
 const cell = v => v.replace(/\r?\n/g, " ").replace(/\|/g, "\\|").trim() || " ";
-const table = rows => [
+export const markdownTable = rows => [
   `| ${rows[0].map(cell).join(" | ")} |`,
   `|${rows[0].map(() => " --- ").join("|")}|`,
   ...rows.slice(1).map(row => `| ${row.map(cell).join(" | ")} |`),
@@ -48,7 +48,7 @@ function convert(text) {
     if (n >= 2 && run.length >= 2 && !run.every(r => r.fields[0] === "")) {
       // 표는 앞뒤를 빈 줄로 떼어야 문단에 붙지 않고 표로 읽힙니다.
       if (out && !/\n\s*\n$/.test(out) ) out += out.endsWith("\n") ? "\n" : "\n\n";
-      out += table(run.map(r => r.fields));
+      out += markdownTable(run.map(r => r.fields));
       out += j < recs.length ? "\n\n" : run[run.length - 1].raw.endsWith("\n") ? "\n" : "";
     } else out += run.map(r => r.raw).join("");
     i = j;
@@ -60,4 +60,16 @@ export function tsvTables(text) {
   if (typeof text !== "string" || !text.includes("\t")) return text;
   // 코드 블록은 그대로 두고 그 밖만 바꿉니다(홀수 조각이 코드 블록).
   return text.split(/(```[\s\S]*?```)/).map((part, i) => (i % 2 ? part : convert(part))).join("");
+}
+
+// HERDR 한국어 판: 붙인 글 전체가 표이면 행 · 칸 값을, 아니면 null 을 줍니다(입력 칸의 표 칩, main.js 의 paste).
+// vendor 입력 칸의 looks_like_table(B35)과 같은 규칙입니다.
+export function tableRows(text) {
+  if (typeof text !== "string" || !text.includes("\t")) return null;
+  const recs = records(text);
+  if (!recs) return null;
+  const rows = recs.filter((r, i) => !(i === recs.length - 1 && r.fields.length === 1 && r.fields[0] === "")).map(r => r.fields);
+  const n = rows[0]?.length ?? 0;
+  if (rows.length < 2 || n < 2 || rows.some(r => r.length !== n) || rows.every(r => r[0] === "")) return null;
+  return rows;
 }

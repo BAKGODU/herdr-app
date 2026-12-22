@@ -630,6 +630,9 @@ export function quitting(): boolean;
  *  [] when the clipboard holds none. */
 export function clipboardImages(): { path: string; mediaType: string; data: string }[];
 
+/** The clipboard's text, or "" when it holds none. */
+export function clipboardText(): string;
+
 /** Puts plain text and HTML on the clipboard together (macOS and Windows), so a table copy pastes as cells
  *  into spreadsheets and as a table into documents. False when this system can't, so write the text instead. */
 export function writeClipboardHtml(text: string, html: string): boolean;
