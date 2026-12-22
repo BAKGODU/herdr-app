@@ -2,7 +2,7 @@
 # HERDR 한국어 판: 지금 커밋(HEAD)으로 맥 dmg 와 윈도우 zip 을 만들어, .release-targets 에 적은 GitLab · GitHub 의 Releases 에 올립니다.
 #
 #   scripts/release-ko --dry-run   태그 · 파일 이름 · 릴리스 설명만 보입니다(빌드 · 업로드 없음)
-#   scripts/release-ko --notes     작업 트리의 변경 이력으로 만든 릴리스 설명만 출력합니다(올린 릴리스의 설명을 고칠 때)
+#   scripts/release-ko --notes [버전]  작업 트리의 변경 이력으로 만든 릴리스 설명만 출력합니다(올린 릴리스의 설명을 고칠 때). 버전을 안 넣으면 Cargo.toml 의 버전입니다.
 #   scripts/release-ko             빌드 → dmg · zip → 태그 push → 패키지 업로드 → 릴리스 만들기
 #
 # - HEAD 를 레포 옆 .worktrees/ 에 따로 꺼내 빌드합니다. 작업 트리의 커밋 안 한 변경이 섞이지 않습니다.
@@ -31,6 +31,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 REPO=$PWD
 DRY=${1:-}
+NOTES_VERSION=${2:-}
 
 TARGETS=${RELEASE_TARGETS_FILE:-$REPO/.release-targets}
 [[ -f $TARGETS ]] || { echo "$TARGETS 가 없습니다. 올릴 곳을 한 줄씩 적습니다(scripts/release-ko 머리 설명)." >&2; exit 1; }
@@ -64,6 +65,7 @@ release_notes() { # release_notes <ref>
     'An unofficial fork of Herdr (herdrdev/herdr-app). It is not affiliated with the Herdr project.' '' \
     "$(changelog_of "$1" CHANGELOG.en.md)" '' \
     '### Install' \
+    '- Only the latest release has the installers (dmg and zip).' \
     '- macOS (Apple Silicon): open the dmg and drag Herdr to Applications. It shares upstream'"'"'s name and settings folder, so use either this fork or upstream.' \
     '- Windows (x64): unzip, then run install.cmd.' \
     '- The builds are not signed with a publisher certificate, so the OS warns the first time: on macOS click Open Anyway in System Settings › Privacy & Security, on Windows unblock the zip, then More info › Run anyway.' \
@@ -71,15 +73,16 @@ release_notes() { # release_notes <ref>
     '---' '' \
     '## 한국어' '' \
     '원본(herdrdev/herdr-app)과 관계없는 비공식 포크입니다.' '' \
-    "$(changelog_of "$1" CHANGELOG.md | sed -e 's/^비공식 포크입니다\.(\(.*\) 위)$/\1 위에서 만들었습니다./' \
+    "$(changelog_of "$1" CHANGELOG.md | sed -E -e 's/^비공식 (포크|한국어 판)입니다\.\((.*) 위\)$/\2 위에서 만들었습니다./' \
       -e 's/^### New$/### 새 기능/' -e 's/^### Changed$/### 바뀐 점/' -e 's/^### Fixed$/### 고친 점/')" '' \
     '### 설치' \
+    '- 설치 파일(dmg · zip)은 최신 판에만 있습니다.' \
     '- 맥(Apple Silicon): dmg 를 열어 Herdr 를 Applications 로 끌어다 놓습니다. 원본 앱과 이름 · 설정 폴더가 같아 함께 쓰지 않습니다.' \
     '- 윈도우(x64): zip 을 풀고 install.cmd 를 두 번 누릅니다.' \
     '- 게시자 서명이 없어 처음 열 때 경고가 뜹니다. 맥은 시스템 설정 › 개인정보 보호 및 보안의 그래도 열기, 윈도우는 zip 차단 해제 뒤 추가 정보 › 실행입니다.' \
     '- 터미널은 herdr-core(hc)가 실행합니다. 없으면 앱이 설치를 돕습니다.'
 }
-ref=HEAD; [[ $DRY == --notes ]] && ref=
+ref=HEAD; [[ $DRY == --notes ]] && { ref=; version=${NOTES_VERSION:-$version}; }
 for f in CHANGELOG.en.md CHANGELOG.md; do
   [[ -n $(changelog_of "$ref" "$f") ]] || { echo "$f 에 $version 항목이 없습니다. 영어 · 한국어 변경 이력을 둘 다 씁니다." >&2; exit 1; }
 done

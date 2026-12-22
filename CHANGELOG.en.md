@@ -1,6 +1,6 @@
 # Herdr unofficial fork changelog
 
-English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md).
+English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
 ## [0.1.21-ko.0.1.11] - 2026-12-22
 
@@ -21,3 +21,194 @@ Built on upstream 0.1.21 plus the three fixes that followed it, up to December 2
   - Splitting a pane while another tab was in its own window no longer starts the new terminal two rows short.
 - Git branch-drawing glyphs render without gaps in the terminal. (upstream)
 - Repeating opacity animations take less work to draw. (upstream)
+
+## [0.1.21-ko.0.1.10] - 2026-12-22
+
+Built on upstream 0.1.21.
+
+### New
+- **Copying several cells from a table preview also copies them as an HTML table.**
+  - They paste as a table in Notion, documents and mail, and as cells in Excel and Numbers. (macOS, Windows)
+- A tab-separated table pasted into the chat input (cells copied from Excel or a table preview) is sent as a Markdown table, so the chat shows it as a table.
+- **Windows uses Ctrl+T, W, N, P, D and B the way macOS uses Cmd.**
+  - While a terminal has focus, the shell gets these keys. The Ctrl+Shift keys work as before.
+- Release builds check GitHub for a new version at launch and once a day, and show it in Settings › Updates.
+- CSV and Excel tables widen their columns to fill a wide window. (Power Tools editor patch)
+
+### Changed
+- The release script deletes the previous version's installers (dmg and zip) after it uploads a new version.
+- The README opens with a clearer pointer to the Korean version.
+
+### Fixed
+- **The phone view no longer asks for the QR code every time you reopen it on iPhone or Safari.**
+  - WebKit can't store X25519 keys in IndexedDB, so the key is stored as encrypted bytes instead.
+  - Pair once more after you update.
+- The model field in the phone view no longer shows English such as "Default model" when Herdr is in Korean.
+
+## [0.1.21-ko.0.1.9] - 2026-12-22
+
+Built on upstream 0.1.21.
+
+### New
+- **Claude Opus 5.6 and Sonnet 5.6.**
+  - With Claude CLI 2.1.354 or later, Default, Opus and Sonnet in the model menu are 5.6. Per-turn cost and the public scores in the multi-agent ranking use 5.6 too.
+- When a chat moves to the next account at a usage limit, Herdr tells you if the earlier account's thinking can't carry over. This applies to models that tie thinking to an account (Fable 5.2, Opus 5.6, Sonnet 5.6, Sonnet 5.5, Haiku 5.5).
+- If a phone was paired by IP address, Herdr suggests pairing once more with the Mac's `.local` address. The paired address shows on the device's row in Settings › Browser access.
+- A new chat started from the phone opens on the phone as soon as it is ready.
+
+### Changed
+- The account menu says which account you are signing in to again, and warns when two slots use the same account.
+- The account menu no longer deletes an account slot that an open chat is using.
+
+### Fixed
+- **The phone no longer treats a dropped connection as connected, which lost sent messages and chat deletions.**
+  - It checks the connection when you return to the page or when it goes quiet, and reconnects right away.
+- With the chat tab closed on the computer, the phone's chat list no longer goes stale and deletions from the phone are carried out.
+- Restarting Herdr from a Herdr terminal or chat tab no longer leaves that tab's account folder in the app, which made two account slots look like the same account.
+- The cache of delegated-work measurements is updated again after it is first created.
+
+## [0.1.21-ko.0.1.8] - 2026-12-21
+
+Built on upstream 0.1.21.
+
+### New
+- **The browser view opens over https only, and device keys are made with the browser's own cryptography (WebCrypto).** It connects only within the same network (not through Tailscale addresses), shows file changes, and queues messages you send while disconnected.
+- **The multi-agent ranking shows the time and cost of delegated work, side-by-side comparisons and the share of correct findings.** Short jobs such as searches and summaries run once without a terminal (`codex exec`, `claude -p`).
+- **CSV and Excel previews fit columns to their content, zoom, and always show a horizontal scrollbar.** Double-click a column edge to fit its full text. Line breaks inside cells and bold text from Excel are kept. (Power Tools editor patch)
+- Downloaded release builds open the releases page from Settings › Updates.
+- Settings has a choice for how long to keep Claude chat transcripts.
+- The small icons inside the app are color-inverted to match the app icon.
+- **Word and PowerPoint previews look like the original.** macOS draws them with Pages and Keynote, Windows with Office. Without Office, Word files use a bundled renderer. Files that can't be drawn open in their default app with `Open externally`. (Power Tools editor patch)
+- PDF, Word and PowerPoint previews copy the current page's text with the `Copy text` button or ⌘C.
+- Click or drag to select cells in an Excel table, then press ⌘C to paste them into Excel or Numbers as cells.
+
+### Changed
+- In the Korean UI, `Fork from here` and `Rewind to here` have clearer names, and so do the buttons that ask whether to rewind the chat only or the files too.
+- Chips for detached windows (`↗ … ⤶`) sit after the open tabs and `+` in the top row.
+- The project is now called an "unofficial fork" instead of a "Korean edition".
+
+### Fixed
+- **In the Korean UI, the file panel no longer shows names such as `docs` and `aem` as `doc초` and `ae분`.**
+- Chat relay access tokens are made with cryptographic random numbers.
+- The phone shows commands and edits from newer Codex versions as the computer does, and its home screen icon fills the whole square.
+- The phone also hides notices about background work that finished while the chat was idle.
+- Release builds no longer contain folder paths from the computer that built them.
+- **In narrow panes, group tabs no longer overlap the next tab or `+`, and the current tab is no longer cut off.** Tabs shrink only to a minimum width, then the tab row scrolls sideways.
+- Detached window chips in the top row no longer overlap the first pane's group tabs.
+- Codex no longer drops out of the model ranking when an account lookup fails briefly.
+- In the Korean UI, the model name `Opus` no longer shows as `Opu초`.
+- Error underlines show in the editor again.
+- Herdr asks before it deletes something or discards what you were writing in places where it didn't before.
+
+## [0.1.21-ko.0.1.7] - 2026-12-20
+
+Built on upstream 0.1.21.
+
+### New
+- **A chat tab that isn't logged in shows a login prompt above the input.** Messages wait until you log in, then the same chat continues.
+- **Links in answers open web pages in the browser and local files as files.** dmg and zip files are shown in Finder or File Explorer.
+- The phone and browser view works like the computer for sending, stopping, queueing and sending now.
+- Answers have one copy button. If the answer has a code block, it copies only the code.
+
+### Fixed
+- **Links open when you click with a trackpad.**
+- Approval cards no longer come back for finished tools when you stop a turn and restart the app.
+- On Windows, delegating to another model starts its command directly instead of using a role template.
+- On Windows (ARM64), you can install and update while the app is running.
+- The top-left corner of the content area lines up with the tab.
+- The app is called Herdr again, as upstream is, and the Windows icon is color-inverted too.
+
+## [0.1.21-ko.0.1.6] - 2026-12-19
+
+Built on upstream 0.1.21.
+
+### New
+- **Watch and direct your agents from the browser on a phone or tablet on the same Wi-Fi or hotspot.**
+- A release script (`scripts/release-ko`) uploads the macOS dmg and Windows zip.
+- Delegated work you ended up not using can be recorded as unused, and work with a missing result can be skipped.
+
+### Fixed
+- The agent list stays when an account or model lookup fails briefly.
+
+## [0.1.21-ko.0.1.5] - 2026-12-18
+
+Built on upstream 0.1.21.
+
+### New
+- **Chat tabs run through the relay on Windows too.**
+- Archive and delete chats from the chat list.
+- Click a row in Activity to go to that answer. A closed chat opens in a new tab.
+- An install script and platform documentation for Windows.
+
+### Changed
+- Chat history and handing a chat to another agent work the same on macOS and Windows, without `sh`, Python or `sqlite3`.
+- Model tiers have new names (top, standard, light, mini), and Herdr shows the trial progress of each tier and delegated work with no result recorded.
+- Moving to the next account at a usage limit is an on/off switch in the account menu.
+- Copying an answer copies the text as shown, without Markdown symbols.
+
+### Fixed
+- On Windows, starting agents installed with npm, cleaning up child processes and the install script.
+- Turn records count waiting time, queued messages and Gemini messages with only an image correctly.
+
+## [0.1.21-ko.0.1.4] - 2026-12-17
+
+Built on upstream 0.1.21.
+
+### New
+- **Move a tab into its own OS window, and drag it back into the main window.**
+- Reopen closed tabs, schedule automations and connect to PRs and CI.
+- **Keep several accounts per agent.** You can also rewind a chat, queue messages and leave review notes on changes.
+- **Herdr picks the model to delegate to from official material, independent benchmarks and past results**, and shows this in the Models tab and Settings › Models.
+- Duplicate a chat from the chat list.
+- Drag a pane's tab onto the top row to open it as a new tab.
+
+### Fixed
+- Clicking a detached window no longer makes typing disappear and the screen shake.
+- Approval cards that didn't show, and chats that lost their permission mode when reopened from the chat list.
+- The notification for a finished chat no longer arrives twice.
+- The command palette, shortcut help and chat search also find items by the Korean names shown on screen.
+
+## [0.1.21-ko.0.1.3] - 2026-12-16
+
+Built on upstream 0.1.21.
+
+### New
+- **Use Claude, Codex and Gemini as chat tabs, like the VS Code extensions.**
+  - Chats run in `hc` terminals. There is a chat list, model and effort selection, account switching, file attachments, and tokens and cost for each turn.
+- Hand a chat you started in Claude over to Codex or Gemini, or the other way around.
+- The agent in a chat tab can call models from other companies as subagents if they are installed and logged in.
+- **Each pane has its own tab group, as in VS Code, and you can drag tabs to merge and split them.**
+- The left sidebar has tabs for spaces, files and chats.
+- Preview PDFs in the file panel.
+- Double-click a split line to make both sides equal.
+
+### Changed
+- With a single tab, the tab row is one line at the top.
+- The Power Tools mods (explorer, Git panel, editor, search) are translated into Korean.
+
+### Fixed
+- Chat settings and sessions come back after a reboot.
+
+## [0.1.21-ko.0.1.2] - 2026-12-15
+
+Built on upstream 0.1.21.
+
+### New
+- **The editor uses language servers for error underlines, go to definition, hover and completion.** It covers 22 languages, including Dockerfile, Helm and Java.
+- Syntax colors for about 200 languages.
+- `Open folder…` opens a new space in the folder you choose.
+- Choose the language in Settings › Look.
+- Markdown files open as a preview.
+
+### Changed
+- The Korean edition uses a color-inverted icon.
+- The whole Korean translation was reviewed and missing text filled in. The Chinese translation was removed.
+
+## [0.1.21-ko.0.1.1] - 2026-11-27
+
+Built on upstream 0.1.21.
+
+### New
+- **Use Herdr in Korean.**
+  - The translation includes input placeholders and text inside frames, and the language setting is documented.
+- A translation hook for on-screen text, and a Chinese translation.
