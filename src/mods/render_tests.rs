@@ -1076,6 +1076,25 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
     values.insert("checking".into(), json!(true));
     let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, Some(&acked)).unwrap();
     assert!(tree.contains("New version: GPT-6.2 Astra → GPT-6.3 Astra") && !tree.contains("Opus 5.6"), "{tree}");
+    // HERDR 한국어 판: 아래 순위 확인 차례면 순위와 이번 차례를 나눠 보입니다. 다음 모델(GPT-6.2 Sol)이 1위가 아니라는 것과 까닭을 같이 적습니다.
+    let recheck = r#"const opus = { kind: "claude", launch: "opus", id: "claude-opus-5-6", name: "Claude Opus 5.6", delegations: 30, accepted: 0.82, judged: 0, rank: 1 };
+      const sol = { kind: "codex", launch: "gpt-6.2-sol", id: "gpt-6.2-sol", name: "GPT-6.2 Sol", delegations: 19, accepted: 0.7, judged: 0, rank: 2 };
+      herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 49, explore: { need: 20, got: 20, settled: 1, total: 1, per: 10 }, every: 10,
+        tiers: [{ id: "medium", exploring: false, needed: true, state: "check", next: "gpt-6.2-sol", order: [opus, sol] }],
+        axes: [{ id: "reason", name: "Reasoning", share: 1, turns: 40, pinned: null, tiers: [{ id: "medium", state: "check", basis: "tier", order: [sol, opus] }] }] });"#;
+    let note = "Claude Opus 5.6 ranks 1st. One in 10 goes to a lower rank to see whether the order still holds, and this time it is GPT-6.2 Sol.";
+    let mut values = fixture(true, json!({"part":"models"}), updates("current", "current"));
+    values.insert("checking".into(), json!(true));
+    let left = describe_with_values(cx, &staged, "mods/sheet-side", values, Some(recheck)).unwrap();
+    let page = describe(cx, &staged, "frame/settings", true, json!({"section":"models"}), updates("current", "current"), Some(&format!("{recheck} this.selectSection(\"models\", cx);"))).unwrap();
+    for tree in [left, page] {
+        for text in [note, "No. 1", "No. 2", "Rechecking a lower rank", "By the whole tier"] {
+            assert!(tree.contains(text), "{text}: {tree}");
+        }
+        // 다음 차례가 앞에 오지 않고 순위대로 놓입니다.
+        let cell = &tree[tree.find("By the whole tier").unwrap()..];
+        assert!(cell.find("Claude Opus 5.6").unwrap() < cell.find("GPT-6.2 Sol").unwrap(), "{cell}");
+    }
     let settings = format!("{auto} this.selectSection(\"models\", cx);");
     let tree = describe(cx, &staged, "frame/settings", true, json!({"section":"models"}), updates("current", "current"), Some(&settings)).unwrap();
     assert!(tree.contains("st-turnlog") && tree.contains("Keep turn records"), "{tree}");

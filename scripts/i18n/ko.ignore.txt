@@ -213,6 +213,7 @@ delN
 relN
 exit {}
 Claude {} {}.{}
+Gemini {}
 GPT-{} {}
 Gemini {} {}
 # 모델별 근거 있는 강점 표(defaults/mods/chat/strengths.js)입니다. 대화 탭 안내에만 들어가고 화면에 나오지 않습니다

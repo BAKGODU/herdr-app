@@ -17,7 +17,7 @@
 //   축 × 등급 칸마다 따로 채우면 16칸 × 후보 × 건수가 필요해 드문 칸은 끝나지 않아, 탐색은 등급 단위(4등급 × 후보 × 건수)로 셉니다.
 // - 그 뒤 축 칸마다: 그 칸의 후보가 모두 그 축 결과 MIN_DELEGATIONS 건 이상이면 그 축 기록(basis "axis"), 아니면 그 등급의 모든 축 기록(basis "tier")으로
 //   받아들임 비율(표본이 적으면 낮춰 봄) > 턴 안정성 > 환산 금액 > 그 축의 공개 수치 > 걸린 시간 순입니다.
-//   EXPLORE_EVERY 번에 한 번은 2위 아래에 차례로 맡겨, 판이 바뀌거나 패치로 달라진 것을 봅니다. 창 안 결과가 모자란 후보는 먼저 채웁니다.
+//   EXPLORE_EVERY 번에 한 번은 1위가 아닌 모델에 차례로 맡겨, 판이 바뀌거나 패치로 달라진 것을 봅니다. 창 안 결과가 모자란 후보는 먼저 채웁니다.
 import { appendTextFile, appHome, home, listDir, readLines, removeFile } from "herdr";
 import { BENCH, BENCH_CHECKED, DELEGATION_LOG, PRICES, STRENGTHS } from "./strengths.js";
 
@@ -53,7 +53,7 @@ export const MIN_DELEGATIONS = 5;
 export const EXPLORE_DELEGATIONS = 10;
 // 턴 안정성은 판정한 턴이 이만큼 있어야 봅니다.
 export const MIN_TURNS = 10;
-// 탐색을 마친 칸에서 이만큼 맡길 때마다 한 번은 2위 아래에 차례로 맡깁니다.
+// 탐색을 마친 칸에서 이만큼 맡길 때마다 한 번은 1위가 아닌 모델에 차례로 맡깁니다.
 export const EXPLORE_EVERY = 10;
 // HERDR 한국어 판: 등급에서 이만큼 맡길 때마다 한 번은 같은 일을 두 모델에 같이 맡겨 견줍니다(짝 비교, 검토 · 진단처럼 지적을 세는 일).
 export const PAIR_EVERY = 10;
@@ -306,6 +306,9 @@ export function familyOf(id) {
   if (m) return { family: m[2], version: m[1] };
   m = s.match(/^gemini-([\d.]+)-(.+)$/);
   if (m) return { family: m[2], version: m[1] };
+  // 판 번호 없이 나온 Gemini(gemini-helium)입니다. 판을 0 으로 두어 후보로 세고, 나중에 번호가 붙은 같은 계열이 나오면 그쪽을 새 판으로 봅니다.
+  m = s.match(/^gemini-([a-z][a-z-]*)$/);
+  if (m) return { family: m[1], version: "0" };
   return { family: s || "default", version: null };
 }
 
@@ -526,7 +529,7 @@ export function summarize(records, delegations = [], now = Date.now(), resets = 
   const judgedTurns = turns.filter(keepTurn);
   const kept = delegations.filter(d => d && !d.unused && keepDel(d));
   const dels = kept.filter(d => d.axis && inWindow(d));
-  // 2위 확인 주기는 판정 창 밖까지 센 누적 건수로 셉니다(창에서 빠지는 만큼 들어와도 주기가 멈추지 않게).
+  // 아래 순위 확인 주기는 판정 창 밖까지 센 누적 건수로 셉니다(창에서 빠지는 만큼 들어와도 주기가 멈추지 않게).
   const allCount = new Map();
   for (const d of kept) if (d.axis) allCount.set(`${d.axis}:${d.kind}:${d.model}`, (allCount.get(`${d.axis}:${d.kind}:${d.model}`) ?? 0) + 1);
   const axes = AXES.map(axis => {
@@ -539,7 +542,7 @@ export function summarize(records, delegations = [], now = Date.now(), resets = 
     const mine = turns.filter(t => t.axis === axis.id);
     for (const t of judgedTurns) if (t.axis === axis.id && familyOf(t.model).version) group(t.kind, t.model).turns.push(t);
     for (const d of dels) if (d.axis === axis.id) group(d.kind, d.model).delegations.push(d);
-    // 창 밖 결과만 있는 모델도 누적 건수(탐색 완료 · 2위 확인)는 셉니다.
+    // 창 밖 결과만 있는 모델도 누적 건수(탐색 완료 · 아래 순위 확인)는 셉니다.
     for (const d of kept) if (d.axis === axis.id) group(d.kind, d.model);
     return { id: axis.id, turns: mine.length, share: turns.length ? mine.length / turns.length : 0, models: [...groups.values()].map(g => statsOf(g, now)) };
   });
@@ -622,7 +625,7 @@ export function publicStale(now = Date.now()) {
 const EMPTY = { delegations: 0, allDelegations: 0, delN: 0, delSum: 0, turns: 0, judged: 0, relN: 0, relSum: 0, rewound: 0, ms: null, cost: null, measured: 0, dms: null, dcost: null, pairN: 0, pairWins: 0 };
 
 // 후보 하나의 요약입니다. 그 판의 맡긴 결과가 모자라면 같은 계열의 이전 판 기록을 비율에만 더해 보고 older 로 표시합니다.
-// 탐색 건수(delegations)와 2위 확인 주기(allDelegations)는 그 판의 기록만 셉니다. 이전 판도 후보면(둘 다 목록에 있음) 더하지 않습니다.
+// 탐색 건수(delegations)와 아래 순위 확인 주기(allDelegations)는 그 판의 기록만 셉니다. 이전 판도 후보면(둘 다 목록에 있음) 더하지 않습니다.
 // 다시 쌓기를 누른 모델(fresh)은 이전 판 기록도 더하지 않습니다(바뀐 모델의 예전 기록이라).
 function candidateStats(c, models, candidateIds, fresh = false) {
   const own = models.find(m => m.kind === c.kind && m.model === c.id) ?? EMPTY;
@@ -668,7 +671,7 @@ export function byMerit(a, b, use = {}, useRel = false) {
 // 축 · 등급마다 다음에 맡길 모델과 순서를 정합니다.
 // cands: 이 컴퓨터에서 쓸 수 있는 모델({ kind, launch, id, name, tier, bench, benchOther }, roster.js 의 candidatesOf),
 // summary: summarize 의 값, manual: 설정에서 축마다 고른 회사({ agent: "codex" }).
-// 칸의 state: pinned(사용자 지정) · only(후보 하나) · explore(그 등급 탐색 중) · refill(창 안 결과가 모자란 후보 채우는 중) · mine(기록으로 고름) · check(2위 아래 확인 차례),
+// 칸의 state: pinned(사용자 지정) · only(후보 하나) · explore(그 등급 탐색 중) · refill(창 안 결과가 모자란 후보 채우는 중) · mine(기록으로 고름) · check(아래 순위 확인 차례),
 // basis: 기록으로 고를 때 쓴 기록(axis 그 축 · tier 그 등급의 모든 축). 후보의 delegations 등은 basis 의 값입니다(탐색 중이면 tier).
 // explore: 전체 탐색 진행 { need, got, settled, total, per(모델별 건수) }. 회사를 지정해 탐색하지 않는 칸만 남은 등급은 셈에서 뺍니다.
 export function rank(cands, summary, manual = {}, now = Date.now(), resets = {}) {
@@ -676,7 +679,7 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {})
   const fresh = c => Boolean(resets?.[`${c.kind}:${c.id}`]);
   const pinnedIn = (axisId, pool) => Boolean(manual?.[axisId] && pool.some(c => c.kind === manual[axisId]));
   // 탐색에서 모자란 건수입니다(누적 EXPLORE_DELEGATIONS 건). 판정 창(90일)에서 빠져도 탐색으로 되돌아가지 않고,
-  // 창 안 기록이 모자란 모델은 받아들임을 모르는 것으로 뒤에 서서 2위 확인 차례에 다시 받습니다.
+  // 창 안 기록이 모자란 모델은 받아들임을 모르는 것으로 뒤에 서서 아래 순위 확인 차례에 다시 받습니다.
   const need = st => Math.max(EXPLORE_DELEGATIONS - st.allDelegations, 0);
   // 탐색 중 같은 건수면 등급 단위로 같은 모델을 고르게(축마다 갈리지 않게) 공개 지능 지수 > id 로 가릅니다.
   const reason = AXES.find(a => a.id === "reason");
@@ -733,21 +736,32 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {})
         pick = rest[0];
         rest = order;
       } else {
-        // 탐색을 마친 칸은 누적 EXPLORE_EVERY 번에 한 번 2위 아래를 차례로 확인합니다(후보가 셋 이상이면 3위도 돌아가며).
+        // 탐색을 마친 칸은 누적 EXPLORE_EVERY 번에 한 번 1위가 아닌 모델을 차례로 확인합니다(후보가 셋 이상이면 3위도 돌아가며).
         const done = rows.reduce((a, c) => a + c.allDelegations, 0);
         state = done % EXPLORE_EVERY === EXPLORE_EVERY - 1 ? "check" : "mine";
         pick = order[state === "check" ? 1 + (Math.floor(done / EXPLORE_EVERY) % (order.length - 1)) : 0];
       }
+      // 기록으로 매긴 순위(1부터)입니다. 확인 차례에는 다음 모델이 1위가 아니므로 화면이 순위와 차례를 나눠 보입니다. 탐색 중에는 순위가 없습니다(null).
+      order.forEach((c, i) => { c.rank = state === "explore" ? null : i + 1; });
       return { id: ti.id, state, basis, use, order: [pick, ...rest.filter(c => c !== pick)] };
     });
     return { id: axis.id, name: axis.name, share: s?.share ?? 0, turns: s?.turns ?? 0, pinned, tiers };
   });
   // 등급마다 후보와 그 등급(모든 축)의 맡긴 결과입니다. 왼쪽 메뉴 · 설정의 등급별 탐색에 씁니다.
+  // state 는 탐색을 마친 등급에서 지정하지 않은 축 칸의 상태가 모두 같을 때 그 상태(check 이면 아래 순위 확인 차례), 갈리면 null 입니다.
   // next 는 탐색 중이면 그 등급의 다음(모든 축이 같음), 탐색을 마쳤으면 지정하지 않은 축 칸의 다음이 모두 같을 때 그 모델, 갈리면 null 입니다.
   const tierView = tierInfo.filter(ti => ti.pool.length).map((ti, n) => {
     const rows = ti.pool.map(c => ({ kind: c.kind, launch: c.launch, id: c.id, name: c.name, ...ti.stats.get(c), explored: ti.stats.get(c).allDelegations,
       reset: resets?.[`${c.kind}:${c.id}`]?.at ?? null }));
-    let next = null;
+    let next = null, state = null;
+    // 지정하지 않은 축 칸들의 순위가 모두 같은 모델은 그 순위를 붙이고, 모두 붙으면 순위대로 놓습니다.
+    const cells = ti.exploring ? [] : axes.map(a => a.tiers.find(x => x.id === ti.id)).filter(x => x && x.state !== "pinned" && x.order.length > 1);
+    for (const r of rows) {
+      const ranks = new Set(cells.map(x => x.order.find(c => c.kind === r.kind && c.id === r.id)?.rank));
+      r.rank = ranks.size === 1 ? [...ranks][0] ?? null : null;
+    }
+    if (cells.length && rows.every(r => r.rank)) rows.sort((a, b) => a.rank - b.rank);
+    if (cells.length && cells.every(x => x.state === cells[0].state)) state = cells[0].state;
     if (ti.exploring) next = ti.first.id;
     else if (rows.length > 1) {
       const picks = new Set(axes.map(a => a.tiers.find(x => x.id === ti.id)).filter(x => x && x.state !== "pinned" && x.order[0]).map(x => x.order[0].id));
@@ -758,7 +772,7 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {})
     const pairsDone = (summary?.pairs ?? []).filter(x => inPool(x.a) && inPool(x.b)).length;
     const results = rows.reduce((a, c) => a + c.explored, 0);
     const pair = rows.length > 1 && Math.floor(results / PAIR_EVERY) > pairsDone;
-    return { id: ti.id, exploring: ti.exploring, needed: ti.needed, next, pair, pairsDone, order: rows };
+    return { id: ti.id, exploring: ti.exploring, needed: ti.needed, state, next, pair, pairsDone, order: rows };
   });
   const active = tierInfo.filter(ti => ti.needed);
   const explore = {
@@ -770,6 +784,8 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {})
     at: now, turns: summary?.turns ?? 0, delegations: summary?.delegations ?? 0, since: summary?.since ?? null,
     stale: publicStale(now), checked: BENCH_CHECKED, explore, delegatedTurns: summary?.delegatedTurns ?? 0, unlogged: summary?.unlogged ?? 0, inherited: summary?.inherited ?? 0, unparsed: summary?.unparsed ?? 0,
     axisBad: summary?.axisBad ?? [],
+    // 이만큼 맡길 때마다 한 번 아래 순위를 확인합니다(화면의 설명 글).
+    every: EXPLORE_EVERY,
     tiers: tierView, axes,
   };
 }

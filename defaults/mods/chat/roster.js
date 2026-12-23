@@ -7,7 +7,7 @@
 // 부를 때 쓰는 역할 템플릿(~/.config/herdr-core/templates/<에이전트>-review · -work)도 설치된 에이전트마다 씁니다.
 import { coreConfigDir, knownAgents, listDir, machines, readTextFile, removeFile, shared, setShared, translate, writeTextFile, window } from "herdr";
 import { antigravityAccount, antigravityUsage, claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
-import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES, STRENGTHS_FILE, companyKind, overrideTables } from "./strengths.js";
+import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES, STRENGTHS_FILE, companyKind, dropReplaced, overrideTables } from "./strengths.js";
 import { measureDelegations } from "./measure.js";
 import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_DELEGATIONS, EXPLORE_EVERY, PAIR_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, rebuildTiers, resolveModel, summarize, tierOf } from "./turnlog.js";
 
@@ -280,7 +280,7 @@ export function unknownModels(agents, googleModels, googleRan = false) {
   return listedModels(agents, googleModels, googleRan).filter(x => !x.tier).map(({ kind, launch, id, name }) => ({ kind, launch, id, name }));
 }
 
-// 이 컴퓨터에서 쓸 수 있는 고정 모델(판이 있는 id)입니다. 같은 회사 · 같은 계열은 가장 새 판 하나만 남깁니다.
+// 이 컴퓨터에서 쓸 수 있는 고정 모델(판이 있는 id)입니다. 같은 회사 · 같은 계열은 가장 새 판 하나만 남기고, 다른 이름의 새 모델이 대신한 것(Hydrogen → Helium)도 뺍니다.
 function listedModels(agents, googleModels, googleRan) {
   const out = [];
   for (const a of agents ?? []) {
@@ -293,7 +293,8 @@ function listedModels(agents, googleModels, googleRan) {
       out.push({ kind: a.kind, launch: m.value, id, name: displayName(id), tier: tierOf(a.kind, id) });
     }
   }
-  return out.filter(c => !out.some(o => o !== c && o.kind === c.kind && familyOf(o.id).family === familyOf(c.id).family && newer(familyOf(o.id).version, familyOf(c.id).version)));
+  const newest = out.filter(c => !out.some(o => o !== c && o.kind === c.kind && familyOf(o.id).family === familyOf(c.id).family && newer(familyOf(o.id).version, familyOf(c.id).version)));
+  return dropReplaced(newest, c => c.id);
 }
 
 const CHANGE_MS = CHANGE_DAYS * 86400000;
@@ -337,9 +338,10 @@ const AXIS_NAME = Object.fromEntries(AXES.map(a => [a.id, a.name]));
 const TIER_NAME = Object.fromEntries(TIERS.map(t => [t.id, t.name]));
 const axisName = id => L(AXIS_NAME[id]);
 const tierName = id => L(TIER_NAME[id]);
+const lead = t => { const m = t.order.find(x => x.rank === 1) ?? t.order[0]; return `${NAMES[m.kind]} ${m.launch}`; };
 const stateText = t => {
   if (t.state === "mine") return t.basis === "axis" ? L("Chosen by this axis's records") : L("Chosen by the whole tier's records");
-  return { pinned: () => L("Set by user"), only: () => L("Only candidate"), explore: () => L("Exploring"), refill: () => L("Filling records (candidates with under 5 results in the last 90 days first)"), check: () => L("Next to check below 2nd place") }[t.state]?.();
+  return { pinned: () => L("Set by user"), only: () => L("Only candidate"), explore: () => L("Exploring"), refill: () => L("Filling records (candidates with under 5 results in the last 90 days first)"), check: () => L("Rechecking a lower rank; 1st is {}", lead(t)) }[t.state]?.();
 };
 
 // 걸린 시간을 짧게 씁니다(45초 · 3분 · 1시간 5분).
@@ -382,7 +384,7 @@ export function rankingText(auto) {
     L("If that company is at its limit or unavailable, go to the next model in the same cell. If the user picked a model, follow that."),
     L("- Exploring: until each model in a tier has {} delegated results on any axis, the model with the fewest in that tier is next.", EXPLORE_DELEGATIONS),
     L("- Chosen by records: if every model in the cell has {} or more results on that axis, use that axis's records, otherwise all of the tier's records; the model with the higher accepted rate (lowered when samples are few) is next.", MIN_DELEGATIONS),
-    L("- One in every {} goes below 2nd place (next to check below 2nd place; in turn when there are three or more candidates).", EXPLORE_EVERY),
+    L("- One in every {} goes to a model below 1st place, to see whether the order still holds (rechecking a lower rank; in turn when there are three or more candidates).", EXPLORE_EVERY),
     L("- When accepted rates are close, pair comparison wins come next, then the measured cost of a delegation (differences within 25% count as equal), the public figures and the measured time."),
     L("- Pair comparison: once in every {} delegated results in a tier, give the same review or diagnosis job to both of its models and compare.", PAIR_EVERY),
     L("- Axis: Agent coding if it edits and also runs, Code writing if it only edits, Image understanding if it handles pictures without editing, Reasoning otherwise."),
@@ -646,17 +648,17 @@ function evidence(roster) {
     out.push(L("{} could not read the model list · usage, so start it with the model names in the table below (-m <model>). Its usage is unknown, so delegate to it only when the evidence is clearly better or the other companies are at their limit.", [...unlisted].map(k => NAMES[k]).join(" · ")));
     out.push(L("Companies whose login · model access could not be checked are not in the ranking file. If you delegate to one and it fails, log rejected in the delegation results and go to another company."));
   }
-  const strengths = STRENGTHS.filter(has);
+  const strengths = dropReplaced(STRENGTHS.filter(has), x => x.model);
   if (strengths.length) {
     out.push(L("What the official sources say (model · tier · strengths · notes · source)."));
     for (const x of strengths) out.push(`- ${NAMES[x.kind]} ${x.model} · ${L(x.tier)} · ${L(x.good)} · ${L(x.note)} · ${L(x.source)}`);
   } else {
     out.push(L("There are no official sources yet that match this computer's model list. Choose by the descriptions in the list above."));
   }
-  const bench = BENCH.filter(x => has(x) && rowOf(x) === x);
+  const bench = dropReplaced(BENCH.filter(x => has(x) && rowOf(x) === x), x => x.id);
   if (bench.length) {
     const v = (x, unit = "") => (x == null ? L("none") : `${x}${unit}`);
-    out.push(L("Figures measured on the same tests by an independent body (Artificial Analysis), checked 2026-12-17 (Claude Opus · Sonnet 5.6 on 2026-12-22), at the model's highest reasoning setting."));
+    out.push(L("Figures measured on the same tests by an independent body (Artificial Analysis), checked 2026-12-23 (Intelligence Index v5.1), at the model's highest reasoning setting."));
     // 표를 덮는 파일에서 더한 행은 수치가 빠져 있을 수 있어(null) 모든 칸을 v 로 씁니다.
     for (const x of bench) {
       // 출력 속도가 아직 없는 새 판(Opus 5.6 등)은 "초당 없음토큰" 대신 "출력 속도 없음" 으로 적습니다.
@@ -690,6 +692,8 @@ export function displayName(id) {
   if (m) return `GPT-${m[1]} ${cap(m[2])}`;
   m = s.match(/^gemini-([\d.]+)-(.+)$/);
   if (m) return `Gemini ${m[1]} ${cap(m[2])}`;
+  m = s.match(/^gemini-([a-z][a-z-]*)$/);
+  if (m) return `Gemini ${cap(m[1])}`;
   return s;
 }
 

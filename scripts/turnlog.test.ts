@@ -56,6 +56,11 @@ test("model ids split into family and version, tiers follow the family, display 
   expect(api.familyOf("claude-opus-5-5")).toEqual({ family: "opus", version: "5.5" });
   expect(api.familyOf("gpt-6.2-sol")).toEqual({ family: "sol", version: "6.2" });
   expect(api.familyOf("opus")).toEqual({ family: "opus", version: null });
+  // 판 번호 없이 나온 Gemini 는 판 0 이라 후보로 세고, 번호가 붙은 같은 계열이 더 새 판입니다.
+  expect(api.familyOf("gemini-helium")).toEqual({ family: "helium", version: "0" });
+  expect(api.familyOf("gemini-5-helium")).toEqual({ family: "helium", version: "5" });
+  expect(api.tierOf("antigravity", "gemini-helium")).toBe("light");
+  expect(api.displayName("gemini-helium")).toBe("Gemini Helium");
   expect(api.cleanModel("claude-opus-5-5-20261201")).toBe("claude-opus-5-5");
   expect(api.cleanModel("claude-opus-5-5[1m]")).toBe("claude-opus-5-5");
   expect(api.tierOf("codex", "gpt-6.4-sol")).toBe("medium");
@@ -143,6 +148,35 @@ test("after exploring, accepted results decide, every tenth goes to the runner-u
   const c = light(mk(10, 2), { agent: "codex" });
   expect(c.state).toBe("pinned");
   expect(c.order[0].launch).toBe("gpt-6.1-terra");
+});
+
+test("a runner-up check keeps the ranks apart from whose turn it is", () => {
+  const cands = api.candidatesOf(agents, null);
+  const dels = [
+    ...Array.from({ length: 14 }, () => del("claude", "claude-sonnet-5-5", "agent", 1)),
+    ...Array.from({ length: 15 }, (_, i) => del("codex", "gpt-6.1-terra", "agent", i < 2 ? 1 : 0)),
+  ];
+  const r = api.rank(cands, api.summarize([], dels, NOW), {}, NOW);
+  const cell = r.axes.find((a: any) => a.id === "reason").tiers.find((t: any) => t.id === "light");
+  // 다음은 terra 지만 순위는 2위이고, 1위는 sonnet 입니다.
+  expect(cell.state).toBe("check");
+  expect(cell.order.map((m: any) => [m.launch, m.rank])).toEqual([["gpt-6.1-terra", 2], ["sonnet", 1]]);
+  const tier = r.tiers.find((t: any) => t.id === "light");
+  expect(tier).toMatchObject({ state: "check", next: "gpt-6.1-terra" });
+  expect(tier.order.map((m: any) => [m.launch, m.rank])).toEqual([["sonnet", 1], ["gpt-6.1-terra", 2]]);
+  expect(api.rankingText(r)).toContain("다음 Codex gpt-6.1-terra [아래 순위 확인 차례, 1위는 Claude sonnet]");
+  // 탐색 중인 등급에는 순위가 없습니다.
+  const heavy = r.tiers.find((t: any) => t.id === "heavy");
+  expect(heavy.state).toBeNull();
+  expect(heavy.order.every((m: any) => m.rank === null)).toBe(true);
+});
+
+test("Gemini Helium takes Hydrogen's place when both are listed, and an unknown Gemini without a version number is reported", () => {
+  const ids = (models: string[]) => api.candidatesOf([{ kind: "antigravity", models: [] }], models.map(value => ({ value }))).map((c: any) => c.id);
+  expect(ids(["gemini-helium", "gemini-4-hydrogen"])).toEqual(["gemini-helium"]);
+  // Helium 이 목록에 없는 옛 agy 에서는 Hydrogen 이 그대로 후보입니다.
+  expect(ids(["gemini-4-hydrogen"])).toEqual(["gemini-4-hydrogen"]);
+  expect(api.unknownModels([{ kind: "antigravity", models: [] }], [{ value: "gemini-xenon" }]).map((m: any) => m.name)).toEqual(["Gemini Xenon"]);
 });
 
 test("a shifted model keeps its count and is judged by its recent results instead of falling back", () => {
@@ -554,7 +588,7 @@ test("the strengths file adds a new family as a candidate, changes only the fiel
     expect(api.tierOf("claude", "claude-mythos-5-2")).toBe("heavy");
     // 이미 있는 행은 적은 칸만 바뀝니다(Sol 의 등급 · 속도 · 입력 단가).
     expect(api.tierOf("codex", "gpt-6.2-sol")).toBe("light");
-    expect(cands.find((c: any) => c.id === "gpt-6.2-sol").bench).toMatchObject({ speed: 99, iq: [57, 52], task: 1.01 });
+    expect(cands.find((c: any) => c.id === "gpt-6.2-sol").bench).toMatchObject({ speed: 99, iq: [54, 48], task: 1.14 });
     expect(api.STRENGTHS.find((x: any) => x.model === "gpt-6.2-sol").good).toBe("Writing and testing code, document drafts, multi-step work");
     expect(api.PRICES["gpt-6.2-sol"]).toEqual({ in: 3, out: 10, read: 0.1, write: 2 });
     expect(api.costOf({ model: "gpt-7-nova", tokens: { uncached: 1e6, output: 1e6 } })).toBeCloseTo(30, 9);
@@ -572,7 +606,7 @@ test("the strengths file adds a new family as a candidate, changes only the fiel
     expect(api.tierOf("codex", "gpt-6.2-sol")).toBe("medium");
     expect(api.PRICES["gpt-7-nova"]).toBeUndefined();
     expect(api.PRICES["gpt-6.2-sol"].in).toBe(2);
-    expect(api.BENCH.find((b: any) => b.id === "gpt-6.2-sol").speed).toBe(67);
+    expect(api.BENCH.find((b: any) => b.id === "gpt-6.2-sol").speed).toBe(66);
   }
   // 파일이 받는 등급 이름은 turnlog.js 의 등급 이름과 같습니다.
   expect([...new Set(api.STRENGTHS.map((x: any) => x.tier))].sort()).toEqual(api.TIERS.map((t: any) => t.name).sort());

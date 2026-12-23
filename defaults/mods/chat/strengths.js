@@ -5,9 +5,12 @@
 
 const ANTHROPIC = "Anthropic model overview (platform.claude.com/docs/en/about-claude/models/overview), model table of the Claude API skill, 2026-11-03 version";
 const OPENAI = "OpenAI model selection guide (developers.openai.com/api/docs/guides/model-selection) checked 2026-12-17; prices from the first table on the pricing page (developers.openai.com/api/docs/pricing)";
+const HELIUM = "Google's Gemini Helium announcement (blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-helium) checked 2026-12-23";
 const GOOGLE = "Google Cloud model selection guide (docs.cloud.google.com/gemini/platform/models/gemini/choosing-a-model) checked 2026-12-17";
 
 // 공식 자료에 적힌 강점입니다. tier 는 Top tier · Standard tier · Light tier · Mini tier 가운데 하나입니다(turnlog.js 의 TIERS name 과 같은 글자).
+// 등급은 점수가 아니라 그 회사가 맡긴 자리(값 · 견주는 상대)로 정합니다. 점수로 정하면 추론 수준 · 지수 판에 따라 등급이 바뀝니다.
+// replaces: 이름(계열)이 달라졌지만 이 모델이 대신하는 모델 id 입니다. 둘 다 쓸 수 있으면 대신하는 쪽만 후보 · 안내에 넣습니다(dropReplaced).
 export const STRENGTHS = [
   { kind: "claude", model: "fable", tier: "Top tier", good: "The hardest reasoning · long-running agent work", note: "Reasoning level from high, $8 · $40 per million input · output tokens", source: ANTHROPIC },
   { kind: "claude", model: "opus", tier: "Standard tier", good: "Default model, everyday and complex work in general", note: "Default reasoning level medium, $4 · $20", source: ANTHROPIC },
@@ -20,47 +23,50 @@ export const STRENGTHS = [
   { kind: "antigravity", model: "gemini-4-carbon", tier: "Top tier", good: "The hardest long-term engineering · finance · law · science research, when depth matters more than speed", note: "Default thinking level medium (low · high also work)", source: GOOGLE },
   { kind: "antigravity", model: "gemini-4-neon", tier: "Standard tier", good: "Complex coding · analytical reasoning · agent work, when responses must be fast. Start complex work here", note: "Default thinking level high (up to xhigh), $3 · $15 per input · output", source: GOOGLE },
   { kind: "antigravity", model: "gemini-4-argon", tier: "Standard tier", good: "Deep reasoning under region · version pinning conditions", note: "", source: GOOGLE },
+  { kind: "antigravity", model: "gemini-helium", tier: "Light tier", replaces: "gemini-4-hydrogen", good: "High-volume work · parallel subagents · complex everyday tasks", note: "Google compares it with GPT-6.1 Terra and Claude Sonnet 5.5, $1.50 · $7.50", source: HELIUM },
   { kind: "antigravity", model: "gemini-4-hydrogen", tier: "Light tier", good: "Fast everyday coding · tool use · sub-task workers", note: "$1.50 · $7.50 (as listed by Artificial Analysis)", source: GOOGLE },
   { kind: "antigravity", model: "gemini-3.5-flash-lite", tier: "Mini tier", good: "High-volume classifying · routing · extracting, light sub-task workers", note: "", source: GOOGLE },
 ];
 
-// 독립 기관이 같은 시험으로 잰 수치입니다(Artificial Analysis, artificialanalysis.ai/models/<모델>, 2026-12-17 확인, Claude Opus · Sonnet 5.6 은 2026-12-22 확인).
-// 지능은 지능 지수의 가장 높은 추론 설정과 medium, 과제 · 속도는 가장 높은 설정의 지능 지수 과제당 비용 · 초당 출력 토큰입니다.
-// 가장 높은 설정은 Claude · OpenAI 는 max, Gemini 는 Neon · Hydrogen xhigh, Carbon · Argon high 입니다(Astra 의 코딩은 persistent).
+// 독립 기관이 같은 시험으로 잰 수치입니다(Artificial Analysis, artificialanalysis.ai/leaderboards/models · /models/<모델>, 2026-12-23 확인).
+// 지능 지수는 v5.1 입니다. 판이 바뀌면 같은 모델도 값이 달라지므로(v5.0 → v5.1 에서 2~5 내려감), 고칠 때는 모든 줄을 같은 판으로 함께 바꿉니다.
+// 지능은 가장 높은 추론 설정과 medium, 과제 · 속도는 가장 높은 설정의 지능 지수 과제당 비용 · 초당 출력 토큰입니다.
+// 가장 높은 설정은 Claude · OpenAI 는 max, Gemini 는 Neon · Hydrogen · Helium xhigh, Carbon · Argon high 입니다.
 // 코딩은 Terminal-Bench 4.1(터미널 에이전트 코딩) · FrontierCode-AA 2.0, 그림은 MMMU-Pro · VIALS-AA(과학 그림 추론) · MKA(여러 매체 업무)입니다.
-// Gemini 의 MMMU-Pro 는 medium 값입니다. 페이지에 없는 값은 null 입니다. model 은 CLI 목록의 값(Claude 는 별칭), id 는 정확한 모델 id 입니다.
-export const BENCH_CHECKED = "2026-12-17";
+// Gemini 의 MMMU-Pro 는 medium 값입니다. 페이지에 없는 값은 null 입니다(Argon 은 v5.1 지능 지수가 없음). model 은 CLI 목록의 값(Claude 는 별칭), id 는 정확한 모델 id 입니다.
+export const BENCH_CHECKED = "2026-12-23";
 export const BENCH = [
-  { kind: "claude", model: "fable", id: "claude-fable-5-2", iq: [65, 56], task: 26.54, speed: 108, tb: 61.6, fc: 48.8, mmmu: null, vials: 67, mka: 57 },
-  // 같은 별칭(opus · sonnet)은 새 판을 앞에 둡니다. CLI 가 실제 id 를 알리지 않으면 앞 줄을 씁니다(turnlog.js 의 resolveModel).
-  // 5.6 은 발표 다음 날이라 출력 속도 · MMMU-Pro · VIALS 가 아직 페이지에 없습니다(null). 5.5 줄은 옛 CLI(별칭이 5.5)를 위해 둡니다.
-  { kind: "claude", model: "opus", id: "claude-opus-5-6", iq: [65, 59], task: 11.56, speed: null, tb: 73.2, fc: 50.9, mmmu: null, vials: null, mka: 57 },
-  { kind: "claude", model: "opus", id: "claude-opus-5-5", iq: [59, 48], task: 10.04, speed: 113, tb: 59.1, fc: 46.9, mmmu: 88, vials: 61, mka: 53 },
-  { kind: "claude", model: "sonnet", id: "claude-sonnet-5-6", iq: [59, 49], task: 7.89, speed: null, tb: 62.6, fc: 48.9, mmmu: null, vials: null, mka: 54 },
-  { kind: "claude", model: "sonnet", id: "claude-sonnet-5-5", iq: [55, 31], task: 10.02, speed: 146, tb: 65.2, fc: 41.9, mmmu: null, vials: 60, mka: 52 },
-  { kind: "claude", model: "haiku", id: "claude-haiku-5-5", iq: [37, 25], task: 1.87, speed: 255, tb: 33.3, fc: 34.9, mmmu: null, vials: 49, mka: 41 },
-  { kind: "codex", model: "gpt-6.3-astra", id: "gpt-6.3-astra", iq: [64, 57], task: 6.13, speed: 60, tb: 63.6, fc: 48.1, mmmu: 88, vials: null, mka: 56 },
-  { kind: "codex", model: "gpt-6.2-sol", id: "gpt-6.2-sol", iq: [57, 52], task: 1.01, speed: 67, tb: 60.1, fc: 44.4, mmmu: null, vials: 63, mka: null },
-  { kind: "codex", model: "gpt-6.1-terra", id: "gpt-6.1-terra", iq: [51, 38], task: 0.96, speed: 59, tb: 56.6, fc: 42.1, mmmu: 85, vials: 60, mka: 44 },
-  { kind: "codex", model: "gpt-6-luna", id: "gpt-6-luna", iq: [28, 18], task: 0.20, speed: 148, tb: 12.6, fc: 25.2, mmmu: 80, vials: 27, mka: 37 },
-  { kind: "antigravity", model: "gemini-4-neon", id: "gemini-4-neon", iq: [62, 55], task: 6.44, speed: 119, tb: 65.2, fc: 44.4, mmmu: null, vials: null, mka: 56 },
-  { kind: "antigravity", model: "gemini-4-carbon", id: "gemini-4-carbon", iq: [60, 58], task: 7.76, speed: 84, tb: 66.2, fc: 40.6, mmmu: 89, vials: 64, mka: 54 },
-  { kind: "antigravity", model: "gemini-4-hydrogen", id: "gemini-4-hydrogen", iq: [54, 41], task: 3.16, speed: 195, tb: 55.1, fc: 39.0, mmmu: null, vials: null, mka: null },
-  { kind: "antigravity", model: "gemini-4-argon", id: "gemini-4-argon", iq: [51, 48], task: 7.06, speed: 79, tb: 58.1, fc: 25.7, mmmu: 88, vials: 60, mka: 51 },
+  { kind: "claude", model: "fable", id: "claude-fable-5-2", iq: [62, 54], task: 32.63, speed: 109, tb: 61.6, fc: 48.8, mmmu: null, vials: 69, mka: 57 },
+  // 같은 별칭(opus · sonnet)은 새 판을 앞에 둡니다. CLI 가 실제 id 를 알리지 않으면 앞 줄을 씁니다(turnlog.js 의 resolveModel). 5.5 줄은 옛 CLI(별칭이 5.5)를 위해 둡니다.
+  { kind: "claude", model: "opus", id: "claude-opus-5-6", iq: [65, 59], task: 11.56, speed: 128, tb: 73.2, fc: 50.9, mmmu: null, vials: 68, mka: 57 },
+  { kind: "claude", model: "opus", id: "claude-opus-5-5", iq: [55, 45], task: 12.22, speed: 113, tb: 59.1, fc: 46.9, mmmu: 88, vials: 64, mka: 53 },
+  { kind: "claude", model: "sonnet", id: "claude-sonnet-5-6", iq: [59, 49], task: 7.89, speed: 170, tb: 62.6, fc: 48.9, mmmu: null, vials: 69, mka: 54 },
+  { kind: "claude", model: "sonnet", id: "claude-sonnet-5-5", iq: [52, 28], task: 12.25, speed: 146, tb: 65.2, fc: 41.9, mmmu: null, vials: 62, mka: 52 },
+  { kind: "claude", model: "haiku", id: "claude-haiku-5-5", iq: [34, 22], task: 2.28, speed: 257, tb: 33.3, fc: 34.9, mmmu: null, vials: 51, mka: 41 },
+  { kind: "codex", model: "gpt-6.3-astra", id: "gpt-6.3-astra", iq: [61, 54], task: 8.06, speed: 53, tb: 66.2, fc: 48.4, mmmu: 88, vials: 70, mka: 56 },
+  { kind: "codex", model: "gpt-6.2-sol", id: "gpt-6.2-sol", iq: [54, 48], task: 1.14, speed: 66, tb: 60.1, fc: 44.4, mmmu: null, vials: 65, mka: null },
+  { kind: "codex", model: "gpt-6.1-terra", id: "gpt-6.1-terra", iq: [47, 34], task: 1.08, speed: 63, tb: 56.6, fc: 42.1, mmmu: 85, vials: 63, mka: 44 },
+  { kind: "codex", model: "gpt-6-luna", id: "gpt-6-luna", iq: [24, 16], task: 0.27, speed: 141, tb: 12.6, fc: 25.2, mmmu: 80, vials: 27, mka: 37 },
+  { kind: "antigravity", model: "gemini-4-neon", id: "gemini-4-neon", iq: [59, 51], task: 7.52, speed: 132, tb: 65.2, fc: 44.4, mmmu: null, vials: 71, mka: 56 },
+  { kind: "antigravity", model: "gemini-4-carbon", id: "gemini-4-carbon", iq: [55, 53], task: 8.80, speed: 93, tb: 66.2, fc: 40.6, mmmu: 89, vials: 66, mka: 54 },
+  { kind: "antigravity", model: "gemini-helium", id: "gemini-helium", iq: [55, 40], task: 3.80, speed: 234, tb: 61.6, fc: 40.2, mmmu: null, vials: null, mka: 54 },
+  { kind: "antigravity", model: "gemini-4-hydrogen", id: "gemini-4-hydrogen", iq: [50, 36], task: 3.61, speed: 221, tb: 55.1, fc: 39.0, mmmu: null, vials: 65, mka: null },
+  { kind: "antigravity", model: "gemini-4-argon", id: "gemini-4-argon", iq: [null, null], task: null, speed: 96, tb: 58.1, fc: 25.7, mmmu: 88, vials: null, mka: 51 },
 ];
 
 // 위 독립 수치와 회사 발표를 읽은 요약입니다. 수치가 바뀌면 같이 고칩니다.
 export const FINDINGS = [
-  "Top tier: Fable 5.2 (intelligence 65) and GPT-6.3 Astra (64) are almost equal, and Astra's cost per task is about a quarter. Fable is slightly higher on images and multi-media work.",
-  "Standard tier: Opus 5.6 reaches 65 at its highest setting, the same as Fable 5.2, at less than half the cost per task ($11.56 vs $26.54). At default reasoning (medium), Opus 5.6 (59) is higher than GPT-6.2 Sol (52), and Sol's cost per task is about a tenth ($1.01).",
-  "Terminal agent coding (Terminal-Bench 4.1) is highest for Opus 5.6 (73.2%), then Gemini 4 Carbon (66.2%) and Gemini 4 Neon (65.2%); Sonnet 5.6 is 62.6%. For coding pieces you delegate, look first at whichever of these you can use.",
-  "For image understanding OpenAI recommends terra, but on independent figures Gemini 4 Carbon (MMMU-Pro 89) and Astra · Gemini 4 Argon (88) are higher than terra (85). Opus 5.6 and Sonnet 5.6 have no MMMU-Pro or VIALS-AA figures yet, and on multi-media work (MKA) Opus 5.6 (57) equals Fable 5.2. terra's advantage is its low price.",
-  "Gemini 4: Google recommends Carbon for the hardest work, but Neon (62, xhigh) has a higher intelligence index than Carbon (60) and a lower cost per task ($6.44 vs $7.76). Hydrogen is fast at 195 tokens per second, and its index of 54 (xhigh) is a little below Sonnet 5.6 (59).",
-  "Mini tier: Haiku 5.5 is higher than GPT-6 Luna on intelligence (37 vs 28), coding (33.3% vs 12.6%) and speed (255 vs 148), and Luna's cost per task is about a ninth.",
+  "Top tier: Fable 5.2 (intelligence 62) and GPT-6.3 Astra (61) are almost equal, and Astra's cost per task is about a quarter ($8.06 vs $32.63). On this index Opus 5.6 in the Standard tier (65) is higher than both.",
+  "Standard tier: Opus 5.6 (65 at its highest setting, 59 at medium) is higher than GPT-6.2 Sol (54, 48). Sol's cost per task is about a tenth at the highest setting ($1.14 vs $11.56) and about a third at medium ($0.47 vs $1.62).",
+  "Terminal agent coding (Terminal-Bench 4.1) is highest for Opus 5.6 (73.2%), then GPT-6.3 Astra · Gemini 4 Carbon (66.2%) and Gemini 4 Neon (65.2%); Sonnet 5.6 is 62.6%, and Fable 5.2 · Gemini Helium are 61.6%. For coding pieces you delegate, look first at whichever of these you can use.",
+  "For image understanding OpenAI recommends terra, but on independent figures Gemini 4 Carbon (MMMU-Pro 89) and Astra · Gemini 4 Argon (88) are higher than terra (85). On science figures (VIALS-AA) Gemini 4 Neon (71), Astra (70) and Fable 5.2 · Sonnet 5.6 (69) lead terra (63). terra's advantage is its low price.",
+  "Gemini: Google recommends Carbon for the hardest work, but Neon (59, xhigh) has a higher intelligence index than Carbon (55) and a lower cost per task ($7.52 vs $8.80).",
+  "Gemini Helium takes Hydrogen's place at the same price: 55 vs 50 at xhigh and 40 vs 36 at medium, at 234 tokens per second. Its xhigh index is close to GPT-6.2 Sol's highest (54), but it is lower than Hydrogen on FrontierCode at medium (23.8% vs 31.5%) and makes up answers more often (18% vs 9% at xhigh), so use high or xhigh for coding and check facts.",
+  "Mini tier: Haiku 5.5 is higher than GPT-6 Luna on intelligence (34 vs 24), coding (33.3% vs 12.6%) and speed (257 vs 141), and Luna's cost per task is about an eighth ($0.27 vs $2.28).",
   "Company announcements (not the same conditions): OpenAI said Astra scored 67.3% and Fable 5.2 · Opus 5.5 65.8% on Terminal-Bench 4.1 (openai.com/index/introducing-gpt-6-3-astra), and Anthropic said Fable 5.2 scored 89.3% and Opus 5.5 87.2% on some OSWorld 2.1 tasks (anthropic.com/claude-fable-and-mythos-5-2).",
 ];
 
-// 정확한 모델 id 별 API 단가입니다(100만 토큰당 달러, 2026-12-17 각 회사 가격 문서에서 확인).
+// 정확한 모델 id 별 API 단가입니다(100만 토큰당 달러, 2026-12-17 각 회사 가격 문서에서 확인, Gemini Helium 은 2026-12-23 발표 글).
 // in · out: 입력 · 출력, read: 캐시 읽기, write: 캐시 쓰기(Claude 는 5분 캐시), write1h: Claude 1시간 캐시 쓰기.
 // 캐시 읽기 배율은 모델마다 다릅니다(Opus · Sonnet 5.5 · 5.6 은 0.05배, Fable 5.2 는 0.025배, Haiku 5.5 · GPT-6 Luna 는 0.1배, 그 밖은 0.05배).
 // OpenAI · Google 은 캐시 쓰기에 웃돈이 없어 write 를 입력 단가로 둡니다(Google 은 2027-01-12 부터 1.25배라고 적음).
@@ -80,6 +86,7 @@ export const PRICES = {
   "gpt-6-luna": { in: 0.1, out: 0.5, read: 0.01, write: 0.1 },
   "gemini-4-carbon": { in: 4, out: 20, read: 0.2, write: 4 },
   "gemini-4-neon": { in: 3, out: 15, read: 0.15, write: 3 },
+  "gemini-helium": { in: 1.5, out: 7.5, read: 0.075, write: 1.5 },
   "gemini-4-hydrogen": { in: 1.5, out: 7.5, read: 0.075, write: 1.5 },
   "gemini-3.5-flash-lite": { in: 0.3, out: 2.5, read: 0.03, write: 0.3 },
 };
@@ -88,6 +95,10 @@ export const PRICES = {
 // 우리가 같은 일을 시켜 본 실측은 컴퓨터마다 다르고 사내 · 고객 일이 들어가므로 레포에 두지 않습니다.
 // 각자 ~/.config/herdr-core/measured.json([{ "kind": "codex", "model": "gpt-6.2-sol", "text": "…" }])에 적으면 roster.js 가 안내에 붙입니다.
 export const MEASURED = [];
+
+// 대신하는 모델(STRENGTHS 의 replaces)이 같이 있으면 옛 모델을 뺍니다. idOf 는 항목에서 모델 id 를 꺼내는 함수입니다.
+export const dropReplaced = (list, idOf) => list.filter(x => !STRENGTHS.some(s => s.replaces && s.kind === x.kind && s.replaces === idOf(x)
+  && list.some(o => o.kind === s.kind && idOf(o) === s.model)));
 
 // 여러 회사 안내가 같은 말을 하는 고르는 요령입니다.
 export const ADVICE = [
@@ -133,7 +144,7 @@ export function overrideTables(v) {
     if (!isObject(x) || !KINDS.includes(x.kind) || typeof x.model !== "string" || !x.model) continue;
     const i = strengths.findIndex(s => s.kind === x.kind && s.model === x.model);
     const row = { ...(i >= 0 ? strengths[i] : { good: "", note: "", source: STRENGTHS_FILE }) };
-    for (const k of ["tier", "good", "note", "source"]) if (typeof x[k] === "string") row[k] = x[k];
+    for (const k of ["tier", "replaces", "good", "note", "source"]) if (typeof x[k] === "string") row[k] = x[k];
     if (!TIER_NAMES.includes(row.tier)) continue;
     Object.assign(row, { kind: x.kind, model: x.model });
     if (i >= 0) strengths[i] = row;

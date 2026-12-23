@@ -24,8 +24,13 @@ const AXIS = { agent: "Agent coding", code: "Code writing", image: "Image unders
 // 칸 지도의 행 머리(짧은 축 이름)입니다.
 const AXIS_SHORT = { agent: "Agent", code: "Code", image: "Image", reason: "Reason" };
 // 칸의 판정 상태입니다(chat/turnlog.js 의 rank, 설정 › 모델과 같은 글자). 기록으로 고른 칸은 그 축 기록인지 등급 전체 기록인지 나눕니다.
-const STATE = { explore: "Exploring", refill: "Refilling records", check: "Checking others", pinned: "Chosen by you", only: "Only candidate" };
+const STATE = { explore: "Exploring", refill: "Refilling records", check: "Rechecking a lower rank", pinned: "Chosen by you", only: "Only candidate" };
 const stateOf = tier => (tier.state === "mine" ? (tier.basis === "axis" ? "By this axis" : "By the whole tier") : STATE[tier.state] ?? tier.state);
+// 아래 순위 확인 차례인 칸의 설명입니다: 1위가 누구이고, 왜 이번에는 다른 모델이 다음인지(설정 › 모델과 같은 글자). 그 밖의 칸은 null 입니다.
+export function recheckNote(tier, auto) {
+  const first = tier.state === "check" ? tier.order.find(m => m.rank === 1) : null;
+  return first ? `${first.name} ranks 1st. One in ${auto?.every ?? 10} goes to a lower rank to see whether the order still holds, and this time it is ${tier.order[0].name}.` : null;
+}
 const RESET = "chat.model-reset";
 // 결과가 안 적힌 맡김을 넘긴 때입니다(mods/chat/roster.js 의 UNLOGGED_ACK). 덜 적힌 수는 그 뒤부터 다시 셉니다.
 // counting 은 defaults/mods/chat/roster.js 의 UNLOGGED_COUNTING 과 같게 둡니다(넘기기도 지금 세는 방식의 기준점).
@@ -53,7 +58,7 @@ const pale = t => `${t.accent}33`;
 // 칸 지도에 쓰는 짧은 모델 이름입니다(GPT-6.3 Astra → Astra, Claude Sonnet 5.5 → Sonnet).
 function short(m) {
   const id = String(m.id ?? "");
-  const hit = id.match(/^claude-([a-z]+)-/) ?? id.match(/^gpt-[\d.]+-([a-z]+)/) ?? id.match(/^gemini-[\d.]+-(.+)$/);
+  const hit = id.match(/^claude-([a-z]+)-/) ?? id.match(/^gpt-[\d.]+-([a-z]+)/) ?? id.match(/^gemini-(?:[\d.]+-)?(.+)$/);
   const word = hit ? hit[1] : m.name ?? id;
   return word.split("-").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
 }
@@ -78,7 +83,7 @@ function steps(t, n, per) {
     div().w(5).h(6).rounded(1).bg(i < n ? t.accent : pale(t))));
 }
 
-// 후보 한 줄입니다: 다음 모델 점 · 이름 · 진행(탐색 중이면 누적 n/per 칸, 마쳤으면 받아들임 비율 막대) · 숫자 · 다시 쌓기(↻).
+// 후보 한 줄입니다: 다음 모델 점 · 순위(탐색을 마친 등급만) · 이름 · 진행(탐색 중이면 누적 n/per 칸, 마쳤으면 받아들임 비율 막대) · 숫자 · 다시 쌓기(↻).
 function candidate(t, m, next, exploring, per, where) {
   const judged = !exploring && (m.delegations ?? 0) > 0;
   const done = Math.min(m.explored ?? m.delegations ?? 0, per);
@@ -86,6 +91,7 @@ function candidate(t, m, next, exploring, per, where) {
   const reset = shared(RESET)?.[`${m.kind}:${m.id}`]?.at ?? null;
   return h_flex().gap(6).items_center().text_size(12)
     .child(div().size(5).flex_none().rounded_full().when(next, el => el.bg(t.accent)))
+    .when(!exploring && Boolean(m.rank), el => el.child(div().w(20).flex_none().text_size(11).text_color(t.dim).child(`No. ${m.rank}`)))
     .child(div().flex_1().min_w(0).truncate().text_color(next ? t.foreground : t.muted).when(next, el => el.font_medium()).child(m.name))
     .when(Boolean(reset), el => el.child(div().flex_none().text_size(10).text_color(t.dim).child(`Since ${day(reset)}`)))
     .when(Boolean(m.shifted), el => el.child(div().flex_none().text_size(10).text_color(t.blocked).child("Changed lately")))
@@ -143,13 +149,13 @@ function tierCard(t, auto) {
   return v_flex().flex_none().mx(10).mb(8).px(10).py(8).gap(8).rounded(7).bg(t.raised)
     .child(v_flex().gap(2)
       .child(div().text_size(12).font_medium().text_color(t.foreground).child("By tier"))
-      .child(div().text_size(10.5).text_color(t.dim).child("● is the model to delegate to next. Squares count results; 10 ends exploring. ↻ rebuilds a model after it changes.")))
+      .child(div().text_size(10.5).text_color(t.dim).child("● is the model to delegate to next. Squares count results; 10 ends exploring. % is how often its results were accepted. ↻ rebuilds a model after it changes.")))
     .children((auto.tiers ?? []).map(tier => v_flex().gap(3)
       .child(h_flex().gap(6).items_center().text_size(11)
         .child(div().flex_none().text_color(t.foreground).child(TIER[tier.id]))
         .child(div().flex_none().text_color(t.dim).child(TIER_JOB[tier.id]))
         .child(div().flex_1())
-        .child(div().flex_none().text_color(t.dim).child(tier.exploring ? "Exploring" : tier.needed === false && tier.order.length > 1 ? "Chosen by you" : tier.order.length > 1 ? "Explored" : "Only candidate")))
+        .child(div().flex_none().text_color(t.dim).child(tier.exploring ? "Exploring" : tier.needed === false && tier.order.length > 1 ? "Chosen by you" : tier.state === "check" ? STATE.check : tier.order.length > 1 ? "Explored" : "Only candidate")))
       .children(tier.order.map(m => candidate(t, m, m.id === tier.next, tier.exploring, per, `tier-${tier.id}`)))));
 }
 
@@ -186,15 +192,19 @@ function grid(t, auto, selected, view, width) {
 }
 
 // 고른 축의 판정입니다. 탐색을 마친 등급만, 등급마다 상태 한 줄과 후보마다 받아들임 비율 한 줄입니다.
-function detail(t, a, per) {
+function detail(t, a, per, auto) {
   const tiers = a.tiers.filter(x => x.order.length && x.state !== "explore");
   const rows = tiers.map(tier => {
     const [next] = tier.order;
+    // 순위대로 놓고, 다음에 맡길 모델은 점으로 보입니다. 확인 차례면 머리에는 순위를 매긴 기록을, 그 아래에 이번 차례의 까닭을 적습니다.
+    const ranked = tier.order.every(m => m.rank) ? [...tier.order].sort((x, y) => x.rank - y.rank) : tier.order;
+    const note = recheckNote(tier, auto);
     return v_flex().gap(3)
       .child(h_flex().gap(6).items_center().text_size(11)
         .child(div().flex_none().text_color(t.muted).child(TIER[tier.id]))
-        .child(div().flex_none().text_color(tier.state === "pinned" ? t.accent : t.dim).child(stateOf(tier))))
-      .children(tier.order.map(m => candidate(t, m, m === next, false, per, `${a.id}-${tier.id}`)));
+        .child(div().flex_none().text_color(tier.state === "pinned" ? t.accent : t.dim).child(stateOf(note ? { ...tier, state: "mine" } : tier))))
+      .children(ranked.map(m => candidate(t, m, m === next, false, per, `${a.id}-${tier.id}`)))
+      .when(Boolean(note), el => el.child(div().pt(2).text_size(10.5).text_color(t.dim).child(note)));
   });
   return v_flex().flex_none().gap(8).px(10).py(8).rounded(7).bg(t.raised)
     .child(h_flex().items_center().justify_between().text_size(12).font_medium()
@@ -229,5 +239,5 @@ export function modelsView(t, view = {}, width = 300) {
       .child(overview(t, auto, width))
       .when(Boolean(auto.tiers?.length), el => el.child(tierCard(t, auto)))
       .child(grid(t, auto, selected.id, view, width))
-      .child(div().flex_none().mx(10).mb(10).child(detail(t, selected, perOf(auto)))));
+      .child(div().flex_none().mx(10).mb(10).child(detail(t, selected, perOf(auto), auto))));
 }

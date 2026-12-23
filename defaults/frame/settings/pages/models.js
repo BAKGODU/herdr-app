@@ -15,10 +15,15 @@ const AXIS = { agent: "Agent coding", code: "Code writing", image: "Image unders
 const TIER = { heavy: "Top tier", medium: "Standard tier", light: "Light tier", lightest: "Mini tier" };
 const TIER_JOB = { heavy: "Hard calls", medium: "Everyday work", light: "Repetitive work", lightest: "Quick lookups" };
 // 칸의 판정 상태입니다(turnlog.js 의 rank). 기록으로 고른 칸은 그 축 기록인지 등급 전체 기록인지 나눕니다(왼쪽 메뉴 모델 탭과 같은 글자).
-const STATE = { explore: "Exploring", refill: "Refilling records", check: "Checking others", pinned: "Chosen by you", only: "Only candidate" };
+const STATE = { explore: "Exploring", refill: "Refilling records", check: "Rechecking a lower rank", pinned: "Chosen by you", only: "Only candidate" };
 const stateOf = tier => (tier.state === "mine" ? (tier.basis === "axis" ? "By this axis" : "By the whole tier") : STATE[tier.state] ?? tier.state);
 // HERDR 한국어 판: 다시 쌓기를 누른 모델입니다(왼쪽 메뉴 모델 탭과 같은 값, mods/chat/roster.js 의 MODEL_RESET).
 const RESET = "chat.model-reset";
+// 아래 순위 확인 차례인 칸의 설명입니다(왼쪽 메뉴 모델 탭의 recheckNote 와 같은 글자).
+function recheckNote(tier, auto) {
+  const first = tier.state === "check" ? tier.order.find(m => m.rank === 1) : null;
+  return first ? `${first.name} ranks 1st. One in ${auto?.every ?? 10} goes to a lower rank to see whether the order still holds, and this time it is ${tier.order[0].name}.` : null;
+}
 const day = ms => { const d = new Date(ms); return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 // 등급 탐색을 마치는 모델별 맡긴 결과 수입니다. 순위 값의 explore.per(mods/chat/turnlog.js 의 EXPLORE_DELEGATIONS)를 쓰고, 없으면 10입니다.
 const perOf = auto => auto?.explore?.per ?? 10;
@@ -66,8 +71,8 @@ export const modelsPage = {
     // 등급별 탐색입니다. 등급마다 이름 · 맡기는 일 · 상태와 후보별 진행(그 등급의 모든 축 기록)입니다.
     const per = perOf(auto);
     const tiers = this.group(t, "By tier", (auto.tiers ?? []).map(x => this.tierRow(t, `st-tier-${x.id}`, x.id,
-      x.exploring ? "Exploring" : x.needed === false && x.order.length > 1 ? "Chosen by you" : x.order.length > 1 ? "Explored" : "Only candidate", t.muted, x.order, m => m.id === x.next, x.exploring, per)),
-      "Next marks the model to delegate to next in that tier. Squares count results; 10 ends exploring. ↻ rebuilds a model's records from now after it changes (earlier records stay but are not used).");
+      x.exploring ? "Exploring" : x.needed === false && x.order.length > 1 ? "Chosen by you" : x.state === "check" ? STATE.check : x.order.length > 1 ? "Explored" : "Only candidate", t.muted, x.order, m => m.id === x.next, x.exploring, per)),
+      "Next marks the model to delegate to next in that tier. Squares count results; 10 ends exploring. % is how often its results were accepted. ↻ rebuilds a model's records from now after it changes (earlier records stay but are not used).");
     // 고를 수 있는 회사는 순위에 모델이 하나라도 있는 회사이고, 이미 고른 회사가 빠졌으면 "쓸 수 없음" 으로 둡니다.
     const present = new Set(auto.axes.flatMap(a => a.tiers.flatMap(x => x.order.map(m => m.kind))));
     const axes = auto.axes.map(a => {
@@ -83,8 +88,13 @@ export const modelsPage = {
       }));
       // 축별 판정은 탐색을 마친 등급만 보입니다(탐색 중인 등급은 위 등급별 탐색에).
       const judged = a.tiers.filter(x => x.order.length && x.state !== "explore");
-      return this.group(t, AXIS[a.id] ?? a.name, [choose, ...judged.map(x => this.tierRow(t, `st-model-${a.id}-${x.id}`, x.id, stateOf(x),
-        x.state === "pinned" ? t.accent : t.muted, x.order, m => m === x.order[0], false, per))],
+      return this.group(t, AXIS[a.id] ?? a.name, [choose, ...judged.map(x => {
+        // 순위대로 놓고, 다음에 맡길 모델은 "다음" 표시로 보입니다. 확인 차례면 순위를 매긴 기록과 이번 차례의 까닭을 같이 적습니다.
+        const ranked = x.order.every(m => m.rank) ? [...x.order].sort((p, q) => p.rank - q.rank) : x.order;
+        const note = recheckNote(x, auto);
+        return this.tierRow(t, `st-model-${a.id}-${x.id}`, x.id, stateOf(note ? { ...x, state: "mine" } : x),
+          x.state === "pinned" ? t.accent : t.muted, ranked, m => m === x.order[0], false, per, note);
+      })],
         judged.length ? null : "Axis judgments appear once a tier finishes exploring.");
     });
     return v_flex().w_full().gap(26).child(summary).child(tiers).children(axes).child(records);
@@ -112,7 +122,8 @@ export const modelsPage = {
   // 진행은 탐색 중이면 맡긴 결과 칸(n/10), 탐색을 마쳤으면 받아들임 비율 막대(건수)입니다. 턴 기록이 있으면 정상 비율을 덧붙입니다.
   // 조각마다 따로 그려야 번역표가 맞습니다.
   // 줄 끝의 ↻ 는 그 모델의 기록을 지금부터 다시 쌓습니다(다시 누르면 취소). 누른 날은 이름 옆에 적습니다.
-  tierRow(t, id, tierId, state, color, order, isNext, exploring, per) {
+  // note 는 후보 아래에 적는 설명입니다(아래 순위 확인 차례의 까닭).
+  tierRow(t, id, tierId, state, color, order, isNext, exploring, per, note = null) {
     const model = m => {
       const next = isNext(m);
       const judged = !exploring && (m.delegations ?? 0) > 0;
@@ -121,6 +132,7 @@ export const modelsPage = {
       // 다시 쌓기 표시는 공유 값을 바로 따릅니다(순위는 30초 안에 다시 매겨짐).
       const reset = shared(RESET)?.[key]?.at ?? null;
       return h_flex().gap(8).items_center()
+        .when(!exploring && Boolean(m.rank), el => el.child(div().w(22).flex_none().text_color(t.dim).child(`No. ${m.rank}`)))
         .child(div().w(150).flex_none().truncate().text_color(next ? t.foreground : t.muted).when(next, el => el.font_medium()).child(m.name))
         .child(judged ? this.meter(t, m.accepted, 69) : this.steps(t, done, per))
         .child(div().w(40).flex_none().text_color(t.dim).child(judged ? pct(m.accepted) : `${done}/${per}`))
@@ -147,6 +159,7 @@ export const modelsPage = {
         .child(div().text_size(12.5).font_medium().text_color(t.foreground).child(TIER[tierId]))
         .child(div().text_size(11).text_color(t.dim).child(TIER_JOB[tierId]))
         .child(div().text_size(11).text_color(color).child(state)))
-      .child(v_flex().flex_1().min_w(0).gap(4).text_size(12).children(order.map(model)));
+      .child(v_flex().flex_1().min_w(0).gap(4).text_size(12).children(order.map(model))
+        .when(Boolean(note), el => el.child(div().text_size(11).text_color(t.dim).child(note))));
   },
 };

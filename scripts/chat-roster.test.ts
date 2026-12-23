@@ -39,10 +39,10 @@ test("evidence covers the models this computer lists, and the delegation log's t
   // 실측은 레포에 없고, 이 컴퓨터의 기록 가운데 목록에 있는 모델 것만 붙습니다.
   expect(text).toContain("우리가 같은 일을 시켜 본 실측입니다.\n- Codex gpt-6.1-terra: 번역 시험: 줄마다 2~3초");
   expect(text).not.toContain("gpt-9");
-  expect(text).toContain("- Claude sonnet: 지능 55(가장 높은 설정) · 31(medium), 과제당 $10.02, 초당 146토큰, 코딩 Terminal-Bench 4.1 65.2% · FrontierCode 41.9%, 그림 MMMU-Pro 없음 · VIALS 60% · MKA 52%");
+  expect(text).toContain("- Claude sonnet: 지능 52(가장 높은 설정) · 28(medium), 과제당 $12.25, 초당 146토큰, 코딩 Terminal-Bench 4.1 65.2% · FrontierCode 41.9%, 그림 MMMU-Pro 없음 · VIALS 62% · MKA 52%");
   expect(text).not.toContain("- Claude sonnet: 지능 59(가장 높은 설정)");
-  expect(text).toContain("- Claude opus: 지능 65(가장 높은 설정) · 59(medium), 과제당 $11.56, 출력 속도 없음, 코딩 Terminal-Bench 4.1 73.2% · FrontierCode 50.9%, 그림 MMMU-Pro 없음 · VIALS 없음 · MKA 57%");
-  expect(text).not.toContain("- Claude opus: 지능 59(가장 높은 설정)");
+  expect(text).toContain("- Claude opus: 지능 65(가장 높은 설정) · 59(medium), 과제당 $11.56, 초당 128토큰, 코딩 Terminal-Bench 4.1 73.2% · FrontierCode 50.9%, 그림 MMMU-Pro 없음 · VIALS 68% · MKA 57%");
+  expect(text).not.toContain("- Claude opus: 지능 55(가장 높은 설정)");
   expect(text).toContain("터미널 에이전트 코딩(Terminal-Bench 4.1)은 Opus 5.6(73.2%)이 가장 높고");
   // Antigravity 를 깔지 않은 컴퓨터에는 구글 모델 줄이 없습니다.
   expect(text).not.toContain("Antigravity gemini-4-neon");
@@ -74,7 +74,11 @@ test("Antigravity, whose model list hasn't been read yet, gets every Google mode
   expect(text).toContain("Antigravity 는 모델 목록 · 사용량을 읽지 못해, 아래 표의 모델 이름으로 띄웁니다(-m <모델>).");
   expect(text).toContain("Antigravity gemini-4-neon · 표준 · 복잡한 코딩");
   expect(text).toContain("Antigravity gemini-3.5-flash-lite · 초경량");
-  expect(text).toContain("- Antigravity gemini-4-carbon: 지능 60(가장 높은 설정) · 58(medium)");
+  expect(text).toContain("- Antigravity gemini-4-carbon: 지능 55(가장 높은 설정) · 53(medium)");
+  // Helium 이 대신한 Hydrogen 은 강점 · 수치 줄에 넣지 않습니다.
+  expect(text).toContain("- Antigravity gemini-helium · 경량");
+  expect(text).toContain("- Antigravity gemini-helium: 지능 55(가장 높은 설정) · 40(medium)");
+  expect(text).not.toContain("Antigravity gemini-4-hydrogen");
   expect(text).not.toContain("gpt-6.1-terra");
   // 한 번 실행은 -p 바로 뒤가 할 일입니다.
   expect(text).toContain("`agy --mode plan --model <모델> -p \"<할 일>\"`");
@@ -149,7 +153,7 @@ test("refreshRoster reads ~/.config/herdr-core/strengths.json so a new family be
     expect(auto.tiers.find((t: any) => t.id === "heavy").order.map((m: any) => m.id).sort()).toEqual(["gpt-6.3-astra", "gpt-7-nova"]);
     expect((good.store.get("chat.prices") as any)["gpt-7-nova"]).toEqual({ in: 5, out: 25 });
     expect(good.api.hcGuide("codex")).toContain("- Codex gpt-7-nova · 최상위 · New family");
-    expect(good.api.hcGuide("codex")).toContain("- Codex gpt-7-nova: 지능 70(가장 높은 설정) · 61(medium), 과제당 $없음");
+    expect(good.api.hcGuide("codex")).toContain("- Codex gpt-7-nova: 지능 70(가장 높은 설정) · 61(medium), 과제당 $없음, 출력 속도 없음");
     // 대화 탭의 30초 고리(main.js)처럼, 첫 순위 매기기가 바꾼 값(넘기기 기준점)으로 한 번 더 매기면 안정됩니다.
     if (await good.api.rankingStale()) await good.api.refreshRanking();
     expect(await good.api.rankingStale()).toBe(false);
