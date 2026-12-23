@@ -2,6 +2,37 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.13] - 2026-12-23
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### New
+- **Gemini chats are now Antigravity chats.**
+  - Google closed the Gemini CLI to personal accounts, so chats use its new CLI for Gemini models, `agy`.
+  - Install `agy`, then sign in to Google with the button in the chat tab.
+  - Gemini tabs you left open start as new Antigravity chats.
+- **The Chats list shows Antigravity chats, account and weekly usage.**
+  - Open, duplicate, continue with another agent, rename, archive and delete chats from the list.
+  - Switch account signs you in again with another Google account.
+  - If Google asks you to verify the new account, the list shows the full message and an Open verification page button. The account you were using stays signed in.
+- **Groups work the same way for all three agents.**
+  - Create, rename and delete groups for Claude, Codex and Antigravity chats.
+  - Each agent always has one `Default` group.
+- A message sent from a phone that has not reached the chat after 30 seconds shows a Send again button.
+
+### Changed
+- Gemini Helium replaces Gemini 4 Hydrogen as the light-tier choice for delegated work.
+- The Models tab and Settings › Models show a model's rank separately from whose turn is next.
+- All public model scores now use the same version of the intelligence index (v5.1).
+
+### Fixed
+- **Messages sent from a phone to a chat tab you had not opened since restarting the app are no longer lost.**
+  - Restarting the app no longer puts the same message in the chat twice.
+- **A phone paired again by QR code no longer gets the same notification several times.**
+- The Antigravity sign-in page no longer stops at a black screen on macOS.
+  - On Windows, the app explains how to fix the address if the page stops. (Signing in on Windows has not been tested yet.)
+- A duplicated chat keeps its group after you restart the app.
+
 ## [0.1.21-ko.0.1.12] - 2026-12-22
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
