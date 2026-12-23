@@ -1142,6 +1142,39 @@ fn agent_command(argv: &[String]) -> Option<Command> {
     Some(cmd)
 }
 
+/// HERDR 한국어 판: agy 1.6.1 이 여는 로그인 화면(http://127.0.0.1:<포트>/onboarding?…)은 웹소켓으로 붙으려다 검은 화면에서 멈춥니다
+/// (agy acp 의 서버가 /connect-websocket 에 HTML 을 돌려줌). 주소에 useWebSocket=false 를 붙이면 화면이 나옵니다.
+/// agy 는 맥에서 `open <주소>` 로 브라우저를 열므로, 그 주소만 고쳐 넘기는 open 을 PATH 맨 앞에 둡니다. 그 밖의 open 은 그대로 넘깁니다.
+#[cfg(target_os = "macos")]
+const SIGN_IN_OPEN: &str = r#"#!/bin/sh
+# Herdr: Antigravity's sign-in page stays black over WebSocket (agy 1.6.1), so open it without one. Anything else goes to the system's open as is.
+if [ "$#" -eq 1 ]; then
+  case "$1" in
+    *useWebSocket=*) ;;
+    http://127.0.0.1:*/onboarding\?*|http://localhost:*/onboarding\?*) set -- "$1&useWebSocket=false" ;;
+  esac
+fi
+exec /usr/bin/open "$@"
+"#;
+
+#[cfg(target_os = "macos")]
+fn sign_in_page(command: &mut Command, dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let file = dir.join("open");
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(SIGN_IN_OPEN) {
+        std::fs::create_dir_all(dir)?;
+        // 다른 중계의 agy 가 읽는 중일 수 있어, 다 쓴 파일로 바꿔 놓습니다.
+        let new = dir.join(format!("open.{}", std::process::id()));
+        std::fs::write(&new, SIGN_IN_OPEN)?;
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(&new, &file)?;
+    }
+    let path = command.get_envs().find(|(name, _)| *name == "PATH").and_then(|(_, value)| value.map(ToOwned::to_owned)).or_else(|| std::env::var_os("PATH")).unwrap_or_default();
+    let dirs = std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&path));
+    command.env("PATH", std::env::join_paths(dirs).map_err(std::io::Error::other)?);
+    Ok(())
+}
+
 /// 대화 탭이 붙으며 보낸 첫 줄이 확인 값(`{"herdr":"auth","token":…}`)과 맞는지 봅니다.
 fn authorized(first: &str, token: &str) -> bool {
     serde_json::from_str::<Value>(first.trim_end()).is_ok_and(|v| v["herdr"] == "auth" && v["token"] == token)
@@ -1918,6 +1951,12 @@ pub fn main(args: &[String]) -> i32 {
         eprintln!("herdr-app chat-host: no agent command");
         return 2;
     };
+    #[cfg(target_os = "macos")]
+    if kind == Kind::Antigravity
+        && let Err(e) = sign_in_page(&mut command, &events_path(&sock).with_file_name("agy-bin"))
+    {
+        eprintln!("herdr-app chat-host: {e}");
+    }
     // 윈도우: 에이전트를 멈춘 채 띄워 작업 개체에 넣은 뒤 깨웁니다. 에이전트가 띄우는 하위 프로세스(npm 껍데기의 node 등)도
     // 처음부터 작업 개체 안이라, hc kill 등으로 중계가 끝나면(작업 개체 핸들이 닫히면) 함께 끝납니다.
     #[cfg(windows)]
@@ -2516,6 +2555,31 @@ mod command_tests {
             .collect();
         // HERDR 한국어 판: 화면 언어(HERDR_LANG)도 에이전트에게 넘깁니다(그 훅이 같은 언어로 글을 씀).
         assert_eq!(envs, [("CLAUDE_CONFIG_DIR".to_owned(), Some("/x/y".to_owned())), ("HERDR_LANG".to_owned(), Some(crate::i18n::language()))]);
+    }
+
+    /// HERDR 한국어 판: agy 앞에 두는 open 은 로그인 주소에만 useWebSocket=false 를 붙이고, 나머지는 받은 그대로 넘깁니다.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_sign_in_page_opens_without_a_websocket() {
+        use super::{SIGN_IN_OPEN, sign_in_page};
+        use std::process::Command;
+        let dir = std::env::temp_dir().join(format!("herdr-sign-in-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut command = agent_command(&["env".into(), "PATH=/a:/b".into(), "agy".into(), "acp".into()]).unwrap();
+        sign_in_page(&mut command, &dir).unwrap();
+        let path = command.get_envs().find(|(name, _)| *name == "PATH").unwrap().1.unwrap().to_string_lossy().into_owned();
+        assert_eq!(path, format!("{}:/a:/b", dir.display()));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no half-written copy stays");
+        // 진짜 open 대신 받은 인자를 적는 프로그램으로 바꿔 돌립니다.
+        std::fs::write(dir.join("echo"), "#!/bin/sh\nfor a; do printf '[%s]' \"$a\"; done\n").unwrap();
+        std::fs::write(dir.join("probe"), SIGN_IN_OPEN.replace("exec /usr/bin/open", &format!("exec /bin/sh {}", dir.join("echo").display()))).unwrap();
+        let opened = |args: &[&str]| String::from_utf8(Command::new("/bin/sh").arg(dir.join("probe")).args(args).output().unwrap().stdout).unwrap();
+        assert_eq!(opened(&["http://127.0.0.1:56306/onboarding?login=true&acpOnboarding=1"]), "[http://127.0.0.1:56306/onboarding?login=true&acpOnboarding=1&useWebSocket=false]");
+        for as_is in ["http://127.0.0.1:1/onboarding?useWebSocket=true", "https://accounts.google.com/o/oauth2/auth?a=1", "http://127.0.0.1:3000/", "a b.txt"] {
+            assert_eq!(opened(&[as_is]), format!("[{as_is}]"));
+        }
+        assert_eq!(opened(&["-a", "Safari", "http://127.0.0.1:1/onboarding?a=1"]), "[-a][Safari][http://127.0.0.1:1/onboarding?a=1]");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 

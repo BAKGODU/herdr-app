@@ -234,8 +234,12 @@
   - 로그인을 마치면 같은 대화로 에이전트를 다시 띄워 새 로그인을 읽게 합니다.(`defaults/mods/chat/main.js` 의 `checkLogin` · `startLogin`)
   - 로그인 상태를 묻지 못하면 막지 않습니다.
 - **Antigravity 는 로그인하라는 답을 받았을 때 같은 안내를 띄웁니다.**
-  - `agy` 에 로그인 상태를 묻는 명령이 없어, 세션을 열거나 보내다 받은 `Authentication required` 로 압니다.
+  - ACP 에 로그인 상태를 묻는 요청이 없어, 세션을 열거나 보내다 받은 `Authentication required` 로 압니다.
   - `로그인` 단추는 도는 `agy` 에 브라우저 로그인을 시키고, `agy` 를 다시 띄우지 않습니다.(`defaults/mods/chat/antigravity.js` 의 `login`)
+  - 로그인 화면은 그 `agy` 가 띄우는 것이라, 로그인을 마칠 때까지 대화 탭을 닫지 않아야 합니다.
+  - `agy` 1.6.1 이 여는 로그인 주소는 웹소켓 연결에 실패해 검은 화면에서 멈춥니다.([같은 증상의 이슈](https://github.com/openbot-hub/openbot/issues/32951))
+    - 맥에서는 중계가 `open` 을 가로채 주소 끝에 `&useWebSocket=false` 를 붙여 엽니다.(`src/chat_host.rs` 의 `sign_in_page`)
+    - 윈도우에서는 로그인 안내에 그 값을 직접 붙이라고 적습니다.
   - 대화 중에 로그인이 풀렸으면 로그인한 뒤 같은 세션에서 이어 갑니다.
   - 터미널에서 `agy acp --login` 으로 먼저 로그인했으면 브라우저를 열지 않고 대화를 엽니다.
 - **머리줄 바로 아래에 Claude · Codex 의 사용량 한도를 막대로 보입니다.**

@@ -2303,7 +2303,12 @@ export default class Chat extends View {
 
   loginView(t) {
     const busy = Boolean(this.loggingIn?.cancel);
-    const text = busy ? "Log in in the browser that opened." : this.loggingIn?.error ? `Login failed: ${this.loggingIn.error}` : `You aren't logged in to ${this.chat.name}. Log in to start chatting.`;
+    // HERDR 한국어 판: agy 1.6.1 은 로그인 화면을 스스로 띄우는 서버라, 이 대화를 닫으면 로그인도 끝납니다. 맥에서는 중계가 검은 화면을 피한 주소로 엽니다
+    // (src/chat_host.rs 의 sign_in_page). 그 밖의 OS 는 주소를 고치는 법을 적습니다.
+    const text = busy ? this.chat.kind !== "antigravity" ? "Log in in the browser that opened."
+        : window()?.platform === "macos" ? "Log in in the browser that opened. Keep this chat open until you finish."
+        : "Log in in the browser that opened. Keep this chat open until you finish. If the page stays black, add &useWebSocket=false to the end of its address."
+      : this.loggingIn?.error ? `Login failed: ${this.loggingIn.error}` : `You aren't logged in to ${this.chat.name}. Log in to start chatting.`;
     const act = (id, label, fn) => h_flex().id(id).h(24).px(10).flex_none().items_center().rounded(6).border_1().border_color(t.input).bg(t.background)
       .text_size(11.5).text_color(t.foreground).cursor_pointer().hover(st => st.opacity(0.88)).on_click((_e, cx) => fn(cx)).child(label);
     return h_flex().id("chat-login").gap(8).items_center().px(10).py(6).rounded(7).border_1().border_color(t.border).bg(t.raised)
