@@ -713,7 +713,8 @@ export default class FileEditor extends View {
     let preview = d.markdownPreview;
     if (preview?.source !== d.text) {
       const links = edit.markdownLinks(d.text);
-      const blocks = d.text.includes("![") ? scanMarkdownImages(links?.text ?? d.text) : null;
+      // HERDR ko: 첫머리의 머리말(front matter)은 따로 떼어 코드 블록으로 그립니다.
+      const blocks = edit.markdownBlocks(links?.text ?? d.text, scanMarkdownImages);
       const paths = blocks?.filter(block => block.type === "image").map(block => block.path) ?? [];
       if (!paths.length && preview?.paths.length) closeMedia(d);
       preview = d.markdownPreview = { source: d.text, links, blocks, paths };
@@ -1956,7 +1957,7 @@ export default class FileEditor extends View {
         })));
   }
 
-  // The rendered Markdown. HTML in it is shown as text. What the reader selects is kept (`place`,
+  // The rendered Markdown. HTML in it is shown as text, but `<br>` breaks the line. What the reader selects is kept (`place`,
   // in the text), for going back to the text there. While the find bar has a query its matches
   // are lit, the one it is at in the theme's yellow: no more than LIT_MOST of them, and found
   // by search(), never here.

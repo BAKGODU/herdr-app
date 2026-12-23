@@ -217,6 +217,24 @@ fn inline_groups(children: &[Node], render_html: bool) -> Vec<InlineGroup<'_>> {
     groups
 }
 
+/// HERDR ko: whether raw HTML is only `<br>`, `<br/>` or `<br />` tags, with nothing else to show.
+fn only_line_breaks(html: &str) -> bool {
+    let mut rest = html.trim();
+    while let Some(tag) = rest.strip_prefix('<') {
+        let Some((tag, after)) = tag.split_once('>') else {
+            return false;
+        };
+        if !tag.trim_end_matches(['/', ' ']).eq_ignore_ascii_case("br") {
+            return false;
+        }
+        rest = after.trim_start();
+        if rest.is_empty() {
+            return true;
+        }
+    }
+    false
+}
+
 fn inline_html_tag(node: &Node) -> Option<(bool, String, &str)> {
     let Node::Html(html) = node else {
         return None;
@@ -395,7 +413,6 @@ fn normalize_inline_boundaries(paragraph: &mut Paragraph) -> String {
 
 /// Removes the first `count` bytes of white space from the node's text,
 /// shifting its marks and source segments over the removed range.
-#[allow(dead_code)]
 fn trim_leading_white_space(node: &mut InlineNode, count: usize) {
     let old_text = std::mem::take(&mut node.text);
     node.text = old_text[count..].into();
@@ -975,7 +992,20 @@ fn parse_paragraph(
             // (matching 1ccf011) instead of collapsing runs or stripping spaces
             // after breaks/comments.
             text = val.value.replace("\r\n", " ").replace(['\n', '\r'], " ");
-            paragraph.push(mapped_inline(source, text.clone(), node, cx))
+            let mut inline = mapped_inline(source, text.clone(), node, cx);
+            // HERDR ko: the line ending after a `<br>` is not an indent on the new line.
+            if !cx.markdown_extensions.renders_raw_html()
+                && val.value.starts_with(['\n', '\r'])
+                && paragraph
+                    .children
+                    .last()
+                    .is_some_and(|last| last.text == "\n")
+            {
+                let count = text.len() - text.trim_start_matches([' ', '\t']).len();
+                trim_leading_white_space(&mut inline, count);
+                text.drain(..count);
+            }
+            paragraph.push(inline)
         }
         Node::Emphasis(val) => {
             text = merge_children_with_mark(
@@ -1088,6 +1118,13 @@ fn parse_paragraph(
                     .source_segments(code_source_segments(source, &text, span, cx.offset))
                     .marks(vec![(0..text.len(), TextMark::default())]),
             );
+        }
+        // HERDR ko: `<br>` carries no content, so it stays a line break when raw_html is false.
+        Node::Html(val)
+            if !cx.markdown_extensions.renders_raw_html() && only_line_breaks(&val.value) =>
+        {
+            text.push('\n');
+            paragraph.push(mapped_inline(source, "\n", node, cx));
         }
         // HERDR: render inline HTML tags as literal text when raw_html is false.
         Node::Html(val) if !cx.markdown_extensions.renders_raw_html() => {
@@ -1415,6 +1452,17 @@ fn ast_to_node(source: &str, value: mdast::Node, cx: &mut NodeContext) -> BlockN
             BlockNode::CodeBlock(
                 CodeBlock::new(val.value.into(), None, span).source_segments(segments),
             )
+        }
+        // HERDR ko: a block of nothing but `<br>` is that many blank lines when raw_html is false.
+        Node::Html(ref val)
+            if !cx.markdown_extensions.renders_raw_html() && only_line_breaks(&val.value) =>
+        {
+            let span = new_span(val.position.clone(), cx);
+            let lines = val.value.matches('<').count();
+            let mut paragraph = Paragraph::default();
+            paragraph.push(mapped_inline(source, "\n".repeat(lines - 1), &value, cx));
+            paragraph.span = span;
+            BlockNode::Paragraph(paragraph)
         }
         // HERDR: render HTML blocks as literal text when raw_html is false.
         Node::Html(ref val) if !cx.markdown_extensions.renders_raw_html() => {
@@ -2983,6 +3031,32 @@ mod tests {
                 .iter()
                 .all(|child| child.image.is_none())
         );
+    }
+
+    #[test]
+    fn raw_html_off_still_breaks_lines_at_br() {
+        let mut cx = NodeContext {
+            markdown_extensions: Arc::new(MarkdownExtensions::default().raw_html(false)),
+            ..Default::default()
+        };
+        let source = "one<br>two<br/>\nthree<BR />\r\n**four** <b>b</b> `<br>`\n\n<br>\n<br />\n\n<br>text\n\n| a |\n|---|\n| x<br>y |";
+        let document = parse(source, &mut cx).unwrap();
+        let BlockNode::Paragraph(paragraph) = &document.blocks[0] else {
+            panic!("expected paragraph");
+        };
+        assert_eq!(paragraph.text(), "one\ntwo\nthree\nfour <b>b</b> <br>");
+        let BlockNode::Paragraph(blank) = &document.blocks[1] else {
+            panic!("expected blank lines: {:?}", document.blocks[1]);
+        };
+        assert_eq!(blank.text(), "\n", "two `<br>` are two lines");
+        let BlockNode::Paragraph(paragraph) = &document.blocks[2] else {
+            panic!("expected paragraph");
+        };
+        assert_eq!(paragraph.text(), "\ntext");
+        assert!(document.text().contains("x\ny"), "{}", document.text());
+        for literal in ["<brand>", "<br", "<br> <b>", "text", ""] {
+            assert!(!only_line_breaks(literal), "{literal}");
+        }
     }
 
     #[test]

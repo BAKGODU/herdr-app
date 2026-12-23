@@ -1590,7 +1590,7 @@ import { TextView, v_flex } from "gpui-base";
 export default class Demo extends View {
   init() { this.mode = 0; }
   render() {
-    const source = 'hello <b>bold</b> <span title="*a* &amp;">text</span>\n\n<div>\n*b* &amp;\n</div>';
+    const source = 'hello <b>bold</b> <span title="*a* &amp;">text</span>\n\n<div>\n*b* &amp;\n</div>\n\n<br>\n\none<br>two';
     const text = TextView.markdown("text", source).selectable(true);
     if (this.mode !== 2) text.raw_html(this.mode === 1);
     return v_flex().w(600)
@@ -1623,6 +1623,8 @@ export default class Demo extends View {
         if literal {
             assert!(text.contains(r#"hello <b>bold</b> <span title="*a* &amp;">text</span>"#), "{text:?}");
             assert!(text.contains("<div>\n*b* &amp;\n</div>"), "{text:?}");
+            // HERDR ko: `<br>` is no content to show, so it breaks the line in both modes.
+            assert!(text.contains("one\ntwo") && !text.contains("<br>"), "{text:?}");
         } else {
             assert!(text.contains("hello bold text"), "{text:?}");
             assert!(!text.contains("<div>"), "{text:?}");

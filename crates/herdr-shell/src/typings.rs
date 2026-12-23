@@ -2503,8 +2503,8 @@ const BASE: &str = r#"  /** A row. */
     scrollable(value?: boolean): this;
     /**
      * Whether raw HTML in Markdown renders as HTML (the default). `false`
-     * shows HTML tags and blocks as literal text. Markdown autolinks outside
-     * the HTML stay clickable. Applies to `TextView.markdown`.
+     * shows HTML tags and blocks as literal text, except `<br>`, which breaks
+     * the line. Markdown autolinks outside the HTML stay clickable. Applies to `TextView.markdown`.
      */
     raw_html(value?: boolean): this;
   }

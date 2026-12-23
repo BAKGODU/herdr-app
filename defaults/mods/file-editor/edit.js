@@ -136,11 +136,36 @@ export function urlAt(text, selection) {
   return null;
 }
 
+// HERDR ko: 문서 첫머리의 머리말(YAML front matter, `---` 사이의 `이름: 값`)입니다: { from, to, end }.
+// from ~ to 는 값이 든 줄들이고, end 는 닫는 `---` 다음 줄입니다. 머리말이 없으면 null 입니다.
+export function frontMatter(text) {
+  const found = /^\uFEFF?---[ \t]*\r?\n(?:([^]*?)\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text.slice(0, 65536));
+  if (!found) return null;
+  const key = /^(?:"[^"]+"|'[^']+'|[^\s:#\-|>[\]{}*`][^:]*):(?:\s|$)/;
+  const body = found[1] ?? "", lines = body.split(/\r?\n/).filter(line => line.trim() && !line.startsWith("#"));
+  // 들여 쓰지 않은 줄이 모두 yaml 이어야 합니다. 가로줄 사이에 글을 둔 문서는 머리말이 아닙니다.
+  if (!lines.length || !key.test(lines[0]) || !lines.every(line => /^(?:\s|- |-$|[\]}])/.test(line) || key.test(line))) return null;
+  const from = found[0].indexOf("\n") + 1;
+  return { from, to: from + body.length, end: found[0].length };
+}
+
+// HERDR ko: 머리말이 있는 문서의 미리보기 조각들입니다. 머리말은 yaml 코드 블록으로, 나머지는 scan(그림 나누기)이 준 조각 그대로 둡니다.
+// 머리말이 없으면 scan 이 준 것을 그대로 돌려줍니다(그림도 없으면 null).
+export function markdownBlocks(text, scan) {
+  const front = frontMatter(text);
+  if (!front) return scan(text);
+  const { from, to, end } = front, body = text.slice(from, to), rest = text.slice(end);
+  const fence = "`".repeat(Math.max(3, ...(body.match(/`+/g) ?? []).map(run => run.length + 1))), head = `${fence}yaml\n`;
+  const blocks = scan(rest) ?? (rest.trim() ? [{ type: "text", start: 0, end: rest.length, text: rest }] : []);
+  return [{ type: "text", start: from, end: to, text: `${head}${body}\n${fence}`, prefixLength: head.length },
+    ...blocks.map(block => ({ ...block, start: block.start + end, end: block.end + end }))];
+}
+
 // Give TextView native autolinks for bare Markdown URLs. The only insertions are
 // angle brackets, so selections and search marks can still use source offsets.
 export function markdownLinks(text) {
   if (!/https?:\/\//i.test(text)) return null;
-  const positions = [];
+  const positions = [], front = frontMatter(text)?.end ?? 0; // HERDR ko: 머리말은 코드 블록으로 보이므로 주소에 <> 를 넣지 않습니다.
   let fence = null, offset = 0;
   for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line);
@@ -148,7 +173,7 @@ export function markdownLinks(text) {
       const mark = marker[1];
       if (!fence) fence = mark;
       else if (mark[0] === fence[0] && mark.length >= fence.length && !line.slice(marker[0].length).trim()) fence = null;
-    } else if (!fence && !/^(?: {4}|\t|\s*\[[^\]]+\]:)/.test(line)) {
+    } else if (!fence && offset >= front && !/^(?: {4}|\t|\s*\[[^\]]+\]:)/.test(line)) {
       // Keep code spans, explicit links/images and already-marked autolinks unchanged.
       const protectedText = /`+[^`]*`+|<[^<>]*>|\[[^[\]]*\](?:\((?:[^()]|\([^()]*\))*\)|\[[^[\]]*\])?/g;
       let span = protectedText.exec(line);
