@@ -2,6 +2,21 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.14] - 2026-12-24
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### New
+- **The Chats list shows Antigravity even when its CLI (`agy`) is not installed.**
+  - It says Not installed and has a How to install button that opens the install guide.
+  - After you install it, refreshing the list shows the sign-in button and your chats.
+
+### Fixed
+- **Markdown previews no longer show `<br>` as text.**
+  - It breaks the line in sentences and table cells, and a line with only `<br>` is a blank line.
+  - Chat answers and table previews do the same.
+- YAML front matter at the top of a Markdown file shows in a small box instead of a large heading.
+
 ## [0.1.21-ko.0.1.13] - 2026-12-23
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
