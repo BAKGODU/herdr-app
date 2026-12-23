@@ -93,28 +93,40 @@
 
 ## 대화 목록
 
-| 칸 | Claude | Codex |
-|---|---|---|
-| 묶음 | VS Code Claude 확장의 묶음 | 고정 · Codex 의 묶음 |
-| 묶이지 않음 | 묶음에 없는 최근 40개 | 묶음에 없는 최근 60개 |
-| 보관됨 | VS Code · Herdr 에서 보관한 것(접힘) | 보관한 스레드(접힘) |
+| 칸 | Claude | Codex | Antigravity |
+|---|---|---|---|
+| 묶음 | VS Code · Herdr 묶음 | 고정 · Codex 앱 · Herdr 묶음 | Herdr 묶음 |
+| 기본 | 그 밖의 최근 40개 | 그 밖의 최근 60개 | 그 밖의 최근 60개 |
+| 보관됨(접힘) | VS Code · Herdr 에서 보관 | 보관한 스레드 | Herdr 에서 보관 |
 
 <br>
 
 왼쪽 메뉴의 `대화` 탭이 지금 스페이스 폴더의 대화를 위 묶음으로 보입니다.<br>
-에이전트마다 머리줄에 계정 · 계정 바꾸기를, 그 바로 아래에 사용량 한도 막대를 둡니다.
+에이전트마다 머리줄에 계정 · 새 묶음 단추 · 계정 바꾸기를, 그 바로 아래에 사용량 한도 막대를 둡니다.
 
 <br>
 
 - **누르면 그 대화의 탭으로 갑니다.**
   - Herdr 탭에서 열려 있으면 그 창으로 가고, 아니면 새 탭에서 이어 엽니다.
   - 새 대화는 탭 줄의 `+` 메뉴(Claude · Codex · Antigravity 대화, 새 worktree)로 엽니다.
-- **묶음은 Herdr 에서도 만들고 바꿉니다.**
-  - VS Code(Claude) · Codex 앱의 묶음은 읽기만 하고, Herdr 에서 만든 묶음과 옮긴 소속을 합쳐 보입니다.
-  - 줄 오른쪽 클릭의 `묶음으로 옮기기…` 에서 있는 묶음 · 새 묶음 · 묶음에서 빼기를 고릅니다.
-  - Herdr 에서 만든 묶음은 머리를 오른쪽 클릭해 이름 바꾸기 · 지우기를 합니다.
+- **에이전트마다 `기본` 묶음이 늘 하나 있습니다.**
+  - 다른 묶음에 넣지 않은 대화가 여기 모이고, 비어 있어도 보입니다.
+  - 이름을 바꾸거나 지우지 않고, 같은 이름(`기본`)으로 묶음을 만들면 여기에 합칩니다.
+- **세 에이전트 모두 묶음을 만들고, 이름을 바꾸고, 지웁니다.**
+  | 하고 싶은 것 | 누르는 곳 |
+  |---|---|
+  | 묶음 만들기 | 에이전트 머리줄의 폴더 `+` 단추 |
+  | 이름 바꾸기 · 지우기 | 묶음 머리의 `⋯`(마우스를 올리면 나옴)나 오른쪽 클릭 |
+  | 대화 옮기기 | 대화 줄의 `⋯` 나 오른쪽 클릭 → `묶음으로 옮기기…` |
+  - 묶음을 지워도 안의 대화는 남아 `기본` 묶음으로 갑니다.
+  - VS Code · Codex 앱의 묶음에서 옮겨 온 대화는 원래 묶음으로 돌아갑니다.
+  - 묶음은 폴더마다 · 에이전트마다 따로 둡니다.
+  - 이름을 있는 묶음과 같게 바꾸면 한 묶음으로 합칩니다.
   - 복제한 대화는 원래 대화의 묶음에 들어갑니다.
-  - 저장 위치는 `shared.json` 의 `chat.groups` 이고, VS Code 화면에는 Herdr 에서 옮긴 소속이 보이지 않습니다.
+- **VS Code(Claude) · Codex 앱에서 만든 묶음도 이름을 바꾸고 지웁니다.**
+  - 바꾼 것은 Herdr 목록과 브라우저로 보기에만 보이고, VS Code · Codex 앱 화면은 그대로입니다.
+  - 지운 묶음은 같은 이름으로 새 묶음을 만들면 안의 대화와 함께 돌아옵니다.
+  - 저장 위치는 `shared.json` 의 `chat.groups` 이고, 규칙은 `defaults/mods/chat/groups.js` 에 있습니다.
 - **계정은 여러 개 둡니다.**
   - 머리줄의 `계정 바꾸기` 메뉴에서 기본 계정 · 추가한 계정 가운데 지금 계정을 고르고, 새로 여는 대화부터 씁니다.
   - `계정 추가…` 는 새 계정 폴더로 브라우저 로그인을 하고, 성공하면 그 계정으로 바꿉니다.
@@ -127,21 +139,33 @@
   - `한도에 닿으면 다음 계정으로` 가 켜져 있으면, 한도에 걸린 대화를 다음 계정으로 바꿔 같은 대화로 다시 열고 이어 보냅니다.
   - 옮기기 전 모델이 계정에 묶인 생각을 쓰면(Fable 5.2 · Opus 5.6 · Sonnet 5.6 · Sonnet 5.5 · Haiku 5.5) 앞 계정의 생각은 이어지지 않는다고 대화에 알립니다.(`defaults/mods/chat/preserved.js`)
   - 이미 떠 있는 다른 Codex(터미널 · hc)는 다시 띄울 때까지 예전 계정 로그인을 씁니다.(`defaults/mods/chat/accounts.js`)
-- **Antigravity 대화는 목록에 나오지 않습니다.**
-  - 새 Antigravity 대화는 새 메뉴 · 명령 팔레트로 엽니다.
-  - 계정 바꾸기도 두지 않습니다.
-  - 약관이 `agy` 의 로그인 정보(OAuth 토큰)를 다른 프로그램이 쓰는 것을 막습니다.([Antigravity 약관](https://antigravity.google/terms/) 6절)
-- **줄을 오른쪽 클릭하면 이름 바꾸기 · 대화 열기 · 복제 · 터미널에서 이어 하기 · 묶음으로 옮기기 · 다른 에이전트로 이어 하기 · 보관 · 삭제 메뉴가 열립니다.**
+- **Antigravity 칸은 `agy` 를 설치한 컴퓨터에만 나옵니다.**
+  - 터미널의 `agy` 에서 한 대화도 같은 폴더면 같이 보입니다.
+  - 로그인하지 않았으면 머리줄에 `로그인` 단추가 나오고, 누르면 브라우저에서 구글 로그인을 엽니다.(`agy login`)
+  - 질문을 한 번도 보내지 않은 대화는 `agy` 가 목록에 넣지 않습니다.
+- **Antigravity 계정 바꾸기는 다른 계정으로 다시 로그인하는 것입니다.**
+  - 머리줄의 `계정 바꾸기` → `다른 계정으로 로그인…` 이 `agy login` 을 불러 브라우저를 엽니다.
+  - 기다리는 동안 `취소` 를 누르면 지금 계정이 남습니다.
+  - `agy` 는 컴퓨터에 로그인을 하나만 둬서, 새 계정이 앞 계정을 대신하고 Antigravity 앱도 같이 바뀝니다.
+  - 새 계정은 새로 여는 대화부터 씁니다.
+  - Google 이 새 계정에 계정 확인(Account verification)을 요구하면, 브라우저에 로그인 완료가 떠도 `agy` 가 거절하고 앞 계정이 남습니다.
+    - 머리줄 아래에 받은 글 전체와 `계정 확인 열기` 단추가 나옵니다.(`agy` 가 확인 주소를 알려 줄 때)
+    - 확인을 마치고 몇 분 뒤 계정 바꾸기를 다시 누릅니다.
+  - 계정 여러 개를 저장하거나 한도에 닿을 때 자동으로 바꾸지는 않습니다.
+    - 그러려면 Herdr 가 `agy` 의 로그인 정보를 다뤄야 하는데, 약관이 다른 프로그램이 쓰는 것을 막습니다.([Antigravity 약관](https://antigravity.google/terms/) 6절)
+- **줄의 `⋯` 나 오른쪽 클릭으로 이름 바꾸기 · 대화 열기 · 복제 · 터미널에서 이어 하기 · 묶음으로 옮기기 · 다른 에이전트로 이어 하기 · 보관 · 삭제 메뉴가 열립니다.**
   - 터미널에서 이어 하기는 같은 기록의 사본을 터미널 CLI 로 엽니다.(Claude `--resume <id> --fork-session`, Codex `codex fork <id>`)
+    - Antigravity 는 사본을 터미널로 여는 명령이 없어 이 메뉴를 두지 않습니다.
   - 대화 열기는 줄을 누를 때와 같이, 열려 있으면 그 탭으로 가고 아니면 새 탭으로 엽니다.
   - 복제는 같은 기록을 가진 새 대화를 새 탭(이름 끝에 `(복제)`)으로 엽니다.
-    - Claude 는 `--resume <세션> --fork-session` 으로, Codex 는 `thread/fork` 로 새 세션 · 스레드를 만듭니다.
+    - Claude 는 `--resume <세션> --fork-session` 으로, Codex 는 `thread/fork` 로, Antigravity 는 `session/fork` 로 새 세션 · 스레드를 만듭니다.
     - 원래 대화는 그대로 남고, 두 대화는 그 뒤로 따로 이어집니다.
     - Claude 복제의 새 세션 id 는 첫 질문 때 정해지므로, 묻기 전에 앱을 다시 켜면 원래 대화에서 다시 복제합니다.
   - 이름 바꾸기는 그 줄을 입력 칸으로 바꾸고, Enter 로 저장 · Esc 나 다른 곳 누르기로 그만둡니다.
   - Claude 는 기록 파일 끝에 `custom-title` 줄(터미널 claude 의 `/rename` 과 같은 꼴)을 붙이고 세션 폴더의 `custom-title.json` 도 씁니다.
   - VS Code Claude 확장도 기록 끝 → `custom-title.json` 순서로 이름을 읽어, 같은 이름으로 보입니다.
   - Codex 는 `codex app-server` 를 잠깐 띄워 `thread/name/set` 으로 바꿉니다.
+  - Antigravity 는 `agy` 에 이름 바꾸기가 없어 Herdr 쪽(`chat.groups` 의 `names`)에만 적습니다.
   - 그 대화가 Herdr 탭에 열려 있으면 탭 · 창 이름도 따라 바뀝니다.(`shared.json` 의 `chat.renamed`)
   - 열린 Claude 대화는 탭이 도는 claude 에도 `/rename <이름>` 을 보냅니다.
     - 도는 claude 는 들고 있는 이름을 턴마다 기록 파일에 다시 써서, 파일에만 쓰면 이름이 되돌아갑니다.
@@ -149,10 +173,12 @@
     - 일하는 중이면 턴이 끝난 뒤 보냅니다.
   - Claude 이름 바꾸기는 앱의 파일 기능(`appendTextFile`)으로 기록 파일에 줄을 붙여, 윈도우에서도 `sh` 없이 됩니다.
 - **보관 · 삭제**
-  | 메뉴 | Claude | Codex |
+  | 에이전트 | 보관 · 보관 풀기 | 삭제 |
   |---|---|---|
-  | 보관 · 보관 풀기 | Herdr 쪽에만 적음(`chat.groups` 의 `archived`) | `thread/archive` · `thread/unarchive` |
-  | 삭제 | 기록 파일 `<id>.jsonl` 과 `<id>` 폴더를 지움 | `thread/delete` |
+  | Claude | Herdr 쪽에만 적음 | `<id>.jsonl` 과 `<id>` 폴더를 지움 |
+  | Codex | `thread/archive` · `thread/unarchive` | `thread/delete` |
+  | Antigravity | Herdr 쪽에만 적음 | `agy conversations clean --yes <id>` |
+  - Herdr 쪽에 적는 자리는 `chat.groups` 의 `archived` 입니다.
   - 삭제는 한 번 누르면 `한 번 더 누르면 지웁니다` 로 바뀌고, 다시 눌러야 지웁니다.
   - 지운 대화는 되돌릴 수 없습니다.
   - Herdr 탭에 열린 대화는 "한 번 더 누르면 탭을 닫고 지웁니다" 로 알리고, 다시 누르면 그 탭(중계 · 에이전트)을 닫고 지웁니다.
@@ -183,13 +209,15 @@
   - VS Code 상태는 VS Code 전역 상태 DB(`state.vscdb`)의 `Anthropic.claude-code` 값입니다.
   - 그 DB 는 macOS `~/Library/Application Support/Code/User/globalStorage/`, 윈도우 `%APPDATA%\Code\User\globalStorage\` 에 있습니다.
   - Codex 는 `codex app-server` 를 잠깐 띄워 `thread/list` · `threadSection/list` 로 읽습니다.
+  - Antigravity 는 `agy acp` 를 잠깐 띄워 `session/list` 로 읽고, 계정은 `agy login --status`, 사용량은 `agy usage --json` 으로 읽습니다.
+  - Antigravity 요금제는 대화 탭이 세션을 열 때 받은 값이라, 대화 탭을 연 적이 없으면 나오지 않습니다.
   - VS Code 상태와 Codex 의 고정(pinned) 표시는 앱의 `readSqlite`(읽기 전용, `src/mod_files.rs`)로 읽어 sqlite3 프로그램이 없어도 됩니다.
   - VS Code 상태 파일은 읽기만 합니다.
-  - Herdr 에서 만든 묶음 · Claude 보관은 Herdr 쪽(`chat.groups`)에 적습니다.
+  - Herdr 에서 만들거나 고친 묶음, Claude · Antigravity 보관, Antigravity 이름은 Herdr 쪽(`chat.groups`)에 적습니다.
 - **다시 읽는 때**
   - 패널이 보일 때만 읽고, 상태는 4초, 목록은 30초마다 다시 읽습니다.
   - 스페이스를 바꾸거나 `↻` 를 누르면 바로 다시 읽습니다.
-- **Claude · Codex 머리줄 오른쪽에 로그인한 계정과 요금제를 적습니다.**
+- **에이전트 머리줄에 로그인한 계정과 요금제를 적습니다.**
   - Claude 는 `claude auth status --json` 의 `email` · `subscriptionType` 입니다.
   - Codex 는 `codex app-server` 를 잠깐 띄워 `account/read` 로 묻고, 모델을 부르지 않아 사용량이 들지 않습니다.
   - 패널을 처음 볼 때, `↻` 를 누를 때, 패널이 보이는 동안 5분마다 읽습니다.(`defaults/mods/chat/sessions.js` 의 `claudeAccount` · `codexAccount`)
@@ -414,7 +442,7 @@ Claude 에서 진행하던 대화를 Codex 나 Antigravity 로 넘겨줄 수 있
 
 | 여는 곳 | 넘기는 대화 | 새 탭 자리 |
 |---|---|---|
-| 대화 목록 줄 오른쪽 클릭 | Claude · Codex | 열린 창의 묶음, 없으면 새 탭 |
+| 대화 목록 줄 오른쪽 클릭 | 세 에이전트 모두 | 열린 창의 묶음, 없으면 새 탭 |
 | 입력 아래 `다른 에이전트로 이어 하기` | 세 에이전트 모두 | 그 창의 묶음 |
 
 <br>
@@ -434,6 +462,7 @@ Claude 에서 진행하던 대화를 Codex 나 Antigravity 로 넘겨줄 수 있
   - 하위 에이전트 기록(`isSidechain`) · Codex 규약 안내(`# AGENTS.md instructions`)도 뺍니다.
   - 형식은 줄마다 알아봐, 한 함수(`talkText`)로 Claude · Codex 의 기록을 읽습니다.
   - Antigravity 는 기록 파일 대신 대화 탭에 보이는 글을 넘깁니다.(`entriesTalk`)
+  - 대화 목록에서 넘기는 Antigravity 대화는 `session/load` 가 다시 보내는 글을 넘깁니다.(`defaults/mods/chat/sessions.js` 의 `handOff`)
   - 일하는 중에 다시 붙은 Antigravity 대화는 지난 글을 불러온 뒤(그 턴이 끝난 뒤)에 넘길 수 있습니다.
   - 4 MiB 넘는 기록 줄(도구 출력 · 그림)은 읽지 않습니다.
 - **기록 파일 찾는 곳**
@@ -1085,7 +1114,8 @@ Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적
 | `defaults/mods/chat/codex.js` | Codex 어댑터 |
 | `defaults/mods/chat/antigravity.js` | Antigravity 어댑터(ACP) |
 | `defaults/mods/chat/relay.js` | 중계 띄우기 · 붙기 · 끝내기 · 옮기는 창 표시 |
-| `defaults/mods/chat/panel.js` | 대화 목록 · 사용량 · 계정 메뉴 · 묶음 |
+| `defaults/mods/chat/panel.js` | 대화 목록 · 사용량 · 계정 메뉴 · 묶음 화면 |
+| `defaults/mods/chat/groups.js` | 묶음 규칙(세 에이전트 공통) |
 | `defaults/mods/chat/accounts.js` | 계정 여러 개 · 바꾸기 |
 | `defaults/mods/chat/checkpoints.js` | 대화 되돌리기용 작업 폴더 체크포인트 |
 | `defaults/mods/changes/main.js` | 변경 사항 검토 · diff 줄 메모 |

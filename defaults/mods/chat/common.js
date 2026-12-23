@@ -205,3 +205,8 @@ export function queuedPrompt(prompt) {
   const text = blocks.filter(b => b?.type === "text" && typeof b.text === "string").map(b => b.text).join("\n");
   return { text, pictures: blocks.filter(b => b?.type === "image").length };
 }
+
+// HERDR 한국어 판: 시스템 프롬프트에 덧붙이기를 받지 않는 agy 에서 hc 안내를 싣는 내장 자료(embedded resource)의 주소입니다. 글에 @주소 가 남고 내용이 질문 끝에 붙습니다.
+export const GUIDE_URI = "herdr://hc-guide";
+// 이어 열 때 agy 가 다시 보내는 사용자 글에는 붙인 파일 · 내장 자료의 내용이 이 표시 뒤에 같이 옵니다.
+export const REFERENCED = "\n--- Content from referenced ";

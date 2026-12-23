@@ -7,6 +7,7 @@
 // 받은 줄은 FAKE_ANTIGRAVITY_LOG(안 넣으면 남기지 않음)에, 대화 기록은 FAKE_ANTIGRAVITY_DIR(안 넣으면 <임시 폴더>/fake-antigravity)에 둡니다.
 // FAKE_ANTIGRAVITY_LOGIN=needed 면 authenticate 를 받을 때까지 세션을 열지 않습니다. 안 넣으면 로그인된 것으로 봅니다.
 // FAKE_ANTIGRAVITY_STEER=now 면 보탠 글에 바로, after 면 원래 글의 답 뒤에 답합니다. 안 넣으면 턴이 끝날 때 보탠 글부터 답합니다.
+// `agy login`(FAKE_ANTIGRAVITY_LOGIN_MS 만큼 기다린 뒤 계정을 바꿈, 안 넣으면 5000) · `agy login --status` · `agy usage --json` · `agy conversations clean --yes <id>` 에도 답합니다(대화 목록의 머리줄 · 삭제). FAKE_ANTIGRAVITY_LOGIN=needed 면 로그인 안 됨으로 답하고, verify 면 agy login 이 계정 확인 요구로 실패합니다.
 // 글에 logout 이 있으면 대화 중에 로그인이 풀린 것처럼 답하고, crash 가 있으면 답하다 끝납니다(exit 1).
 import fs from "node:fs";
 import os from "node:os";
@@ -42,6 +43,8 @@ const optionsOf = s => {
     { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: s.mode, options: MODES.availableModes.map(m => ({ value: m.id, name: m.name, description: m.description })) },
   ];
 };
+// 세션을 열 때 알려 주는 요금제입니다(무료 계정에서 받은 값).
+const TIER = { antigravity: { tier: { name: "Antigravity Starter Quota", id: "free-tier" } } };
 let loggedIn = process.env.FAKE_ANTIGRAVITY_LOGIN !== "needed";
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -56,6 +59,42 @@ const file = id => path.join(DIR, `${id.replace(/[^A-Za-z0-9-]/g, "")}.json`);
 const sessions = new Map();
 const load = id => sessions.get(id) ?? (fs.existsSync(file(id)) ? sessions.set(id, JSON.parse(fs.readFileSync(file(id), "utf8"))).get(id) : null);
 const save = (id, s) => fs.writeFileSync(file(id), JSON.stringify(s));
+
+// 대화 목록이 부르는 한 번짜리 명령입니다. 답의 모양은 agy 1.6.1 에서 받은 것과 같습니다.
+const [command, sub] = process.argv.slice(2);
+// 로그인(계정 바꾸기)은 브라우저 대신 잠깐 기다렸다가 다음 계정으로 바꿉니다. 지금 계정은 파일에 두어 다음 명령도 압니다.
+const ACCOUNT = path.join(DIR, "account.txt");
+if (command === "login") {
+  const kept = fs.existsSync(ACCOUNT) ? fs.readFileSync(ACCOUNT, "utf8") : loggedIn ? "me@example.com" : null;
+  if (sub !== "--status") {
+    console.log("Opening your browser to sign in with Google...\nWaiting for sign-in to complete...");
+    await sleep(Number(process.env.FAKE_ANTIGRAVITY_LOGIN_MS ?? 5000));
+    // 계정 확인(VALIDATION_REQUIRED) 요구입니다. 브라우저 로그인은 끝났지만 거절돼 앞 계정이 남습니다. 실제 글의 줄 나눔은 확인하지 못했습니다.
+    if (process.env.FAKE_ANTIGRAVITY_LOGIN === "verify") {
+      console.error("Error: Account verification is required for your personal Antigravity plan. Verify your account to continue.\nhttps://accounts.google.com/v3/signin/continue?fake=1");
+      process.exit(1);
+    }
+    fs.mkdirSync(DIR, { recursive: true });
+    fs.writeFileSync(ACCOUNT, kept === "other@example.com" ? "me@example.com" : "other@example.com");
+    console.log(`Signed in as ${fs.readFileSync(ACCOUNT, "utf8")} (Google OAuth).`);
+    process.exit(0);
+  }
+  console.log(kept ? `Signed in as ${kept} (Google OAuth).` : "Not signed in.");
+  process.exit(kept ? 0 : 1);
+}
+if (command === "usage") {
+  const reset_time = new Date(Date.now() + 5 * 86400000).toISOString();
+  const buckets = [{ id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0.82, reset_time }];
+  console.log(JSON.stringify({ status: "SUCCESS", command: { name: "usage", data: { groups: [{ name: "Gemini Models", buckets }] } } }));
+  process.exit(0);
+}
+if (command === "conversations" && sub === "clean") {
+  const id = process.argv.at(-1);
+  if (!load(id)) { console.error(`Error: conversation "${id}" not found`); process.exit(1); }
+  fs.rmSync(file(id));
+  console.log("Deleted 1 conversation(s)");
+  process.exit(0);
+}
 
 // 에이전트가 보내는 요청(승인)의 답을 기다립니다.
 let seq = 0;
@@ -198,7 +237,7 @@ function handle(m) {
     case "initialize":
       return send({ id: m.id, result: {
         protocolVersion: 1,
-        agentCapabilities: { loadSession: true, promptCapabilities: { image: true, audio: true, embeddedContext: true }, _meta: { antigravity: { systemPrompt: { append: true } } } },
+        agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, fork: {} }, promptCapabilities: { image: true, audio: true, embeddedContext: true }, _meta: { antigravity: { systemPrompt: { append: true } } } },
         authMethods: [{ id: "oauth-personal", name: "Continue with Google" }],
       } });
     case "authenticate":
@@ -209,7 +248,23 @@ function handle(m) {
       const s = { cwd: p.cwd ?? process.cwd(), mode: MODES.currentModeId, model: MODELS[0].value, effort: "medium", system: Boolean(p._meta?.antigravity?.systemPrompt?.append), history: [] };
       sessions.set(sid, s);
       save(sid, s);
-      return send({ id: m.id, result: { sessionId: sid, modes: MODES, configOptions: optionsOf(s) } });
+      return send({ id: m.id, result: { sessionId: sid, modes: MODES, configOptions: optionsOf(s), _meta: TIER } });
+    }
+    // 이 폴더에서 질문을 한 번이라도 한 세션입니다(agy 도 빈 세션은 넣지 않음).
+    case "session/list": {
+      if (!loggedIn) return send({ id: m.id, error: { code: -32000, message: "Authentication required" } });
+      const all = fs.readdirSync(DIR).filter(f => f.endsWith(".json")).map(f => ({ id: f.slice(0, -5), at: fs.statSync(path.join(DIR, f)).mtime, s: JSON.parse(fs.readFileSync(path.join(DIR, f), "utf8")) }));
+      const shown = all.filter(x => x.s.history.length && (!p.cwd || x.s.cwd === p.cwd)).sort((a, b) => b.at - a.at);
+      return send({ id: m.id, result: { sessions: shown.map(x => ({ sessionId: x.id, cwd: x.s.cwd, title: x.s.history[0].text.split("\n")[0].slice(0, 60), updatedAt: x.at.toISOString() })) } });
+    }
+    case "session/fork": {
+      const s = load(p.sessionId);
+      if (!s) return send({ id: m.id, error: { code: -32002, message: `Session not found: ${p.sessionId}` } });
+      const sid = `fake-${Date.now().toString(36)}f`;
+      const copy = { ...structuredClone(s), cwd: p.cwd ?? s.cwd };
+      sessions.set(sid, copy);
+      save(sid, copy);
+      return send({ id: m.id, result: { sessionId: sid, modes: { ...MODES, currentModeId: copy.mode }, configOptions: optionsOf(copy) } });
     }
     case "session/load": {
       if (!loggedIn) return send({ id: m.id, error: { code: -32000, message: "Authentication required" } });
@@ -217,7 +272,7 @@ function handle(m) {
       if (!s) return send({ id: m.id, error: { code: -32002, message: `Session not found: ${p.sessionId}` } });
       s.system = Boolean(p._meta?.antigravity?.systemPrompt?.append);
       for (const h of s.history) update(p.sessionId, { sessionUpdate: h.role === "user" ? "user_message_chunk" : "agent_message_chunk", content: { type: "text", text: h.text } });
-      return send({ id: m.id, result: { modes: { ...MODES, currentModeId: s.mode }, configOptions: optionsOf(s) } });
+      return send({ id: m.id, result: { modes: { ...MODES, currentModeId: s.mode }, configOptions: optionsOf(s), _meta: TIER } });
     }
     case "session/prompt":
       return void prompt(m.id, p);

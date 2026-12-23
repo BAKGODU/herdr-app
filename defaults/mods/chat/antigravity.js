@@ -2,15 +2,11 @@
 // 한 줄에 JSON-RPC 2.0 한 건입니다. 진행은 session/update 알림이고, 턴의 끝은 session/prompt 요청의 답(stopReason · usage)입니다.
 // 승인은 에이전트가 보내는 session/request_permission 요청에, 고른 선택지의 optionId 로 답합니다.
 // agy 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
-import { startProcess, writeProcess, readProcess, processErrors, stopProcess, knownAgents, setShared } from "herdr";
-import { fence, relative, firstLine, diff, looksLimited } from "./common.js";
+import { startProcess, writeProcess, readProcess, processErrors, stopProcess, knownAgents, setShared, shared } from "herdr";
+import { fence, relative, firstLine, diff, looksLimited, GUIDE_URI, REFERENCED } from "./common.js";
 import { launch, connect, end, moving, relayError, helloLine } from "./relay.js";
 import { hcGuide, ANTIGRAVITY_MODELS } from "./roster.js";
 
-// 시스템 프롬프트에 덧붙이기를 받지 않는 판에서 hc 안내를 싣는 내장 자료(embedded resource)의 주소입니다. 글에 @주소 가 남고 내용이 질문 끝에 붙습니다.
-const GUIDE_URI = "herdr://hc-guide";
-// 이어 열 때 agy 가 다시 보내는 사용자 글에는 붙인 파일 · 내장 자료의 내용이 이 표시 뒤에 같이 옵니다.
-const REFERENCED = "\n--- Content from referenced ";
 // 이어 열 때 agy 가 다시 보내는 지난 대화의 알림입니다.
 const REPLAYED = ["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"];
 
@@ -89,6 +85,8 @@ export class Antigravity {
     this.signing = null;
     // 로그인하기 전이라 열지 못한 세션 id 입니다. 로그인한 뒤 이 세션을 엽니다.
     this.wanted = null;
+    // 이어 열 세션을 복제해 여는지입니다(대화 목록의 복제). 복제하면 끕니다(open).
+    this.forking = false;
     // 일하는 중에 다시 붙어 지난 글을 아직 불러오지 못했는지입니다. 그 턴이 끝나면 불러옵니다.
     this.missed = false;
     // 다시 붙은 중계가 턴이 끝나면 넣을 글을 쥐고 있는지입니다. 그 글의 턴까지 끝난 뒤에 지난 글을 불러옵니다.
@@ -331,7 +329,13 @@ export class Antigravity {
   async open(session) {
     let r = null;
     try {
-      if (session && this.caps.loadSession) {
+      if (session && this.forking) {
+        // 복제: 같은 기록을 가진 새 세션을 만들고(session/fork) 그것을 엽니다. 못 하면 원래 대화를 열지 않고 알립니다.
+        if (!this.caps.sessionCapabilities?.fork) throw new Error("this version of agy can't duplicate a chat");
+        const copy = (await this.call("session/fork", { sessionId: session, ...this.opening() })).sessionId;
+        this.forking = false;
+        r = await this.loadSession(copy);
+      } else if (session && this.caps.loadSession) {
         // 지난 세션이 없어졌으면(다른 기기의 대화 · 지운 대화) 새 세션을 엽니다. 로그인 문제는 아래에서 다룹니다.
         r = await this.loadSession(session).catch(e => { if (e === STOPPED || AUTH.test(String(e?.message ?? e))) throw e; return null; });
       }
@@ -348,7 +352,10 @@ export class Antigravity {
         this.wanted = session;
         this.session = null;
         this.ui.relayed(this.saved());
-      } else this.failed("session", e);
+      } else {
+        if (this.forking) this.forking = false, this.wanted = null;
+        this.failed("session", e);
+      }
       return;
     }
     this.loggedOut = false;
@@ -412,7 +419,10 @@ export class Antigravity {
     }
     this.optioned = this.take(r?.configOptions);
     // HERDR 한국어 판: 이 계정에서 쓸 수 있는 모델 목록을 둡니다. 다른 대화 탭이 맡길 후보로 씁니다(roster.js 의 candidatesOf).
-    if (this.optioned || models.length) setShared(ANTIGRAVITY_MODELS, { at: Date.now(), models: this.models });
+    // plan 은 이 계정의 요금제입니다. 세션을 열 때만 알려 줘, 대화 목록의 머리줄(sessions.js 의 antigravityAccount)이 여기서 읽습니다.
+    const tier = r?._meta?.antigravity?.tier;
+    const plan = tier ? (tier.id === "free-tier" ? "Free" : tier.name ?? null) : shared(ANTIGRAVITY_MODELS)?.plan ?? null;
+    if (this.optioned || models.length) setShared(ANTIGRAVITY_MODELS, { at: Date.now(), models: this.models, plan });
     if (wantMode && wantMode !== this.mode && this.modes.some(m => m.value === wantMode)) await this.setMode(wantMode);
     if (wantModel && wantModel !== this.model && this.models.some(m => m.value === wantModel)) await this.setModel(wantModel);
     if (wantEffort && wantEffort !== this.shownEffort && this.levels.some(e => e.value === wantEffort)) await this.setEffort(wantEffort);
@@ -786,7 +796,9 @@ export class Antigravity {
     });
   }
 
-  async resume(id, cx) {
+  // fork 는 대화 목록의 복제입니다. 원래 세션은 그대로 두고 같은 기록의 새 세션을 엽니다.
+  async resume(id, cx, fork = false) {
+    this.forking = fork;
     if (this.pid === null) return this.start(cx, id);
     await this.ready;
     await this.prepare(() => this.open(id));

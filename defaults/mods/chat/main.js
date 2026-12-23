@@ -11,6 +11,7 @@ import { Antigravity } from "./antigravity.js";
 import { fence, tail, raw, diffLines, tint, codeBlocks, plainText, FULL_OUTPUT_LINES } from "./common.js";
 import { saved, remember, alive, end as endRelay, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft, rememberPrefs, sessionPrefs } from "./relay.js";
 import { SessionPanel } from "./panel.js";
+import { GROUPS } from "./groups.js";
 import { recordTurn, statsView } from "./stats.js";
 import { END, appendRecord, axisOf, cleanModel, delegationTally, launchesIn, signalsOf } from "./turnlog.js";
 import { chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv, claudeDir, claudeAccount, codexAccount, claudeLogin, codexLogin } from "./sessions.js";
@@ -92,13 +93,17 @@ export default class Chat extends View {
           if (hit) { hit.logOpen = true; hit.logAt = 0; this.follow = false; cx.notify(); }
         }
         // HERDR 한국어 판: 복제 · 갈래 친 대화는 새 id 를 받으면 원래 대화의 묶음(props.group)에 넣습니다(panel.js 의 chat.groups).
-        if (p.group && !this.grouped) {
+        // 갈라 낸 뒤 한 번만 적습니다. 앱을 켤 때마다 적으면 그사이 옮긴 묶음이 되돌아갑니다.
+        // agy 의 목록 제목은 첫 질문이라 원래 대화와 같으므로, 탭과 같은 이름을 적어 둡니다.
+        if (this.forked) {
           const id = this.chat.session ?? this.chat.thread;
           if (id && id !== p.resume) {
-            const store = JSON.parse(JSON.stringify(shared("chat.groups") ?? {}));
-            store.assign = { ...(store.assign ?? {}), [`${this.chat.kind}:${id}`]: p.group };
-            setShared("chat.groups", store);
-            this.grouped = true;
+            const key = `${this.chat.kind}:${id}`, store = JSON.parse(JSON.stringify(shared(GROUPS) ?? {}));
+            if (p.group) (store.assign ??= {})[key] = p.group;
+            if (this.chat.kind === "antigravity" && this.forked.title) (store.names ??= {})[key] = this.forked.title;
+            setShared(GROUPS, store);
+            this.forked = null;
+            this.save();
           }
         }
         // HERDR 한국어 판: 이 대화가 hc 로 맡긴 일(하위 터미널)이 승인을 기다리거나 끝나면 대화에 알립니다.
@@ -286,6 +291,7 @@ export default class Chat extends View {
       if (last.effort) this.chat.effortLevel = last.effort;
     }
     if (mine?.title) this.title = mine.title;
+    this.forked = mine?.forked ?? null;
     if (mine && await alive(mine.name)) {
       // 금액 누계는 같은 프로세스일 때만 이어 셉니다.
       if (typeof mine.costTotal === "number") this.chat.costTotal = mine.costTotal;
@@ -308,6 +314,7 @@ export default class Chat extends View {
     const fork = !mine?.session && Boolean(p.fork);
     if (resume) {
       const copy = fork ? (settings().language === "ko" ? " (복제)" : " (copy)") : "";
+      if (fork) this.forked = { title: p.title ? `${p.title}${copy}` : null };
       if (!mine?.title) this.title = `${this.chat.name}: ${short(p.title || resume)}${copy}`;
       this.retitle();
       await this.chat.resume(String(resume), cx, fork, fork ? p.at ?? null : null);
@@ -396,7 +403,7 @@ export default class Chat extends View {
   // 다시 켤 때 다시 붙을 수 있게 중계 · 모델 · 모드 · 제목을 창 id 와 함께 둡니다.
   save() {
     const info = this.chat.saved();
-    remember(this.pane, info ? { ...info, title: this.title, busy: this.busy, ...(this.remoteSeq ? { remoteSeq: this.remoteSeq } : {}) } : null);
+    remember(this.pane, info ? { ...info, title: this.title, busy: this.busy, ...(this.remoteSeq ? { remoteSeq: this.remoteSeq } : {}), ...(this.forked ? { forked: this.forked } : {}) } : null);
     if (info?.session) rememberPrefs(this.chat.kind, info.session, { model: info.model ?? null, mode: info.mode ?? null, effort: info.effort ?? null });
   }
 
@@ -2275,6 +2282,8 @@ export default class Chat extends View {
   // 로그인을 마쳐 세션이 열렸습니다. 로그인 안내에서 취소를 누른 뒤 브라우저에서 마친 것도 여기로 옵니다.
   loginDone() {
     this.loginNeeded = false;
+    // 대화 목록 · 사용량 칸이 새 계정과 사용량을 바로 읽게 합니다(panel.js 의 accountsTick).
+    setShared("chat.accounts-changed", Date.now());
   }
 
   // 대화 목록의 로그인 단추와 같은 흐름(브라우저 로그인)입니다. 로그인하면 이미 뜬 에이전트는 새 로그인을 읽지 않아, 같은 대화로 다시 띄웁니다.
@@ -2293,6 +2302,7 @@ export default class Chat extends View {
       else await this.checkLogin(cx);
       if (r.ok && this.chat.login) this.notice("Logged in. This chat is ready.", "dim");
       else if (r.ok && !this.loginNeeded) {
+        this.loginDone();
         const id = this.chat.session ?? this.chat.thread;
         this.chat.end();
         if (id) await this.chat.resume(String(id), cx);

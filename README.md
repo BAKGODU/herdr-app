@@ -53,7 +53,8 @@ The linked docs under `docs/` are in Korean.
 - Messages sent while the agent works wait in a queue, and Send now puts one into the current turn.
 - The `/` menu changes the model, effort and permission mode, and opens instructions and memory.
 - Each turn records its time, tokens, cost and changed files.
-- From the chat list you can reopen, rename, duplicate, group, archive and delete chats.
+- From the chat list you can reopen, rename, duplicate, archive and delete chats.
+- Sort chats into groups for each agent, and create, rename or delete the groups.
 - Links in answers open web pages in the browser and local files as files.
 
 ### Multi-agent

@@ -1036,7 +1036,7 @@
     if (!out.length) { note("list", T("No results.")); return; }
     $("list").replaceChildren(...out);
   }
-  // 대화: PC 대화 목록과 같은 묶음(묶음 이름 · 묶이지 않음 · 보관됨)입니다. 열려 있는 대화는 "열림" 으로, 누르면 그 대화로 갑니다.
+  // 대화: PC 대화 목록과 같은 묶음(묶음 이름 · 기본 · 보관됨)입니다. 열려 있는 대화는 "열림" 으로, 누르면 그 대화로 갑니다.
   function drawChats() {
     const data = tabData.chats;
     if (!data) { note("list", T("Loading.")); return; }
@@ -1048,7 +1048,7 @@
       for (const g of sec.groups) {
         const list = g.items.filter(x => matches(x.title));
         if (!list.length) continue;
-        const name = g.archived ? T("Archived") : g.name === "Pinned" ? T("Pinned") : g.name || T("Ungrouped");
+        const name = g.archived ? T("Archived") : g.name === "Pinned" ? T("Pinned") : g.name || T("Default group");
         const details = el("details", { className: "group", open: !g.archived || Boolean(query) },
           el("summary", {}, el("div", { className: "section" }, el("span", { textContent: ` ${name}` }), el("small", { textContent: String(list.length) }))));
         for (const x of list) {
@@ -1057,7 +1057,7 @@
             el("div", { className: "body" }, el("div", { className: "top" }, el("span", { className: "title", textContent: x.title || x.id }),
               busy ? el("span", { className: "pill", textContent: T("Working on it…") }) : x.t ? el("span", { className: "pill open", textContent: T("Open now") }) : null,
               el("span", { className: "time", textContent: ago(x.at) }))));
-          b.onclick = () => openChat({ kind: sec.kind, id: x.id, title: x.title, t: x.t });
+          b.onclick = () => openChat({ kind: sec.kind, id: x.id, title: x.title, t: x.t, folder: data.folder });
           const more = button("⋯", () => openChatMenu(sec.kind, x, g.archived), "more");
           more.setAttribute("aria-label", T("Chat menu"));
           details.append(el("div", { className: "chatRow" }, b, more));

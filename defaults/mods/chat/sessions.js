@@ -2,13 +2,14 @@
 // - Claude 세션: ~/.claude/projects/<폴더>/<id>.jsonl, 묶음 · 보관은 VS Code Claude 확장의 상태(state.vscdb)
 // - 다른 곳에서 열린 Claude 세션: ~/.claude/sessions/<pid>.json(VS Code · 터미널의 claude 가 씁니다)
 // - Codex 스레드: codex app-server 의 thread/list · threadSection/list, 고정 표시만 ~/.codex/state_<번호>.sqlite(readSqlite)
+// - Antigravity 세션: `agy acp` 의 session/list(폴더별), 계정은 `agy login --status`, 사용량은 `agy usage --json`(셋 다 모델을 부르지 않습니다)
 // - Herdr 대화 탭에서 열린 세션: shared("chat.relays")(relay.js · main.js 가 씁니다)
 // - 로그인한 계정: claude auth status --json, codex app-server 의 account/read(대화 탭은 같은 CLI 를 띄우므로 같은 계정입니다)
 // - 사용량: claude 의 get_usage 제어 요청, codex app-server 의 account/rateLimits/read(둘 다 모델을 부르지 않습니다)
 // - 다른 에이전트로 이어 하기(handOff): 세션의 기록 파일에서 질문 · 답만 뽑아 <앱 폴더>/data/chat/handoff 에 나눠 쓰고, 받는 에이전트의 첫 질문에 그 경로를 넣습니다
-// 계정 바꾸기(claudeLogin · codexLogin)만 로그인을 씁니다. 로그아웃하지 않고 새 로그인으로 덮어써서, 취소하면 지금 계정이 남습니다.
+// 계정 바꾸기(claudeLogin · codexLogin · antigravityLogin)만 로그인을 씁니다. 로그아웃하지 않고 새 로그인으로 덮어써서, 취소하면 지금 계정이 남습니다.
 import { exec, hc, home, appHome, coreConfigDir, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors, appendTextFile, listDir, readLines, readTextFile, readSqlite, translate, writeTextFile, removeFile, aliveProcesses } from "herdr";
-import { firstLine, TITLE_LINES } from "./common.js";
+import { firstLine, TITLE_LINES, GUIDE_URI, REFERENCED } from "./common.js";
 import { splitEnv, withAccount } from "./accounts.js";
 
 // HERDR 한국어 판: 다른 에이전트로 이어 하기 글은 영어 원문이고, 화면 언어가 한국어면 사전(defaults/i18n/ko.json)의 번역으로 바뀝니다.
@@ -180,18 +181,124 @@ async function codexPinned() {
 }
 
 // 이 폴더의 Codex 스레드와 묶음입니다. codex app-server 의 thread/list · threadSection/list 로 읽습니다(sqlite3 없이 macOS · 윈도우가 같음).
-export async function codexSessions(folder, limit = 60, cx = null) {
+// ids(Herdr 묶음에 든 스레드)는 최근 limit 개에 들지 않아도 넣습니다.
+export async function codexSessions(folder, ids = [], limit = 60, cx = null) {
   const cwd = [...new Set([folder, await real(folder)])];
   const list = archived => ({ method: "thread/list", params: { cwd, limit, sortKey: "updated_at", archived, sourceKinds: CODEX_KINDS, useStateDbOnly: true } });
-  const [open, archived, sections] = await codexAsk([list(false), list(true), { method: "threadSection/list", params: {} }], cx).catch(() => [null, null, null]);
+  const kept = ids.length ? [{ method: "thread/list", params: { cwd, includedThreadIds: ids, limit: ids.length, archived: false, sourceKinds: CODEX_KINDS, useStateDbOnly: true } }] : [];
+  const [open, archived, sections, grouped] = await codexAsk([list(false), list(true), { method: "threadSection/list", params: {} }, ...kept], cx).catch(() => [null, null, null]);
   const pinned = await codexPinned();
-  const threads = [...(open?.data ?? []).map(t => [t, false]), ...(archived?.data ?? []).map(t => [t, true])]
+  const recent = [...(open?.data ?? []).map(t => [t, false]), ...(archived?.data ?? []).map(t => [t, true])]
     .filter(([t]) => t.preview)
     .sort(([a], [b]) => b.updatedAt - a.updatedAt)
-    .slice(0, limit)
-    .map(([t, archived]) => ({ kind: "codex", id: t.id, at: t.updatedAt, archived, pinned: pinned.has(t.id), section: t.section?.id ?? "",
+    .slice(0, limit);
+  const have = new Set(recent.map(([t]) => t.id)), want = new Set(ids);
+  // Codex 앱의 고정은 처음부터 있는 "Pinned" 묶음입니다. 묶음 목록에서 빼고 고정됨으로 보입니다.
+  const groups = (sections?.data ?? []).filter(x => x.name !== "Pinned");
+  const fixed = new Set((sections?.data ?? []).filter(x => x.name === "Pinned").map(x => x.id));
+  const threads = [...recent, ...(grouped?.data ?? []).filter(t => t.preview && want.has(t.id) && !have.has(t.id)).map(t => [t, false])]
+    .map(([t, archived]) => ({ kind: "codex", id: t.id, at: t.updatedAt, archived, pinned: pinned.has(t.id) || fixed.has(t.section?.id), section: t.section?.id ?? "",
       title: firstLine(t.name || t.preview || t.id, 80) }));
-  return { threads, sections: (sections?.data ?? []).map(x => ({ id: x.id, name: x.name })) };
+  return { threads, sections: groups.map(x => ({ id: x.id, name: x.name })) };
+}
+
+// ---- Antigravity ----
+
+// 이 컴퓨터에 설치됐는지입니다(checkTargets 가 채운 값). 아직 확인 전이면 false 입니다.
+export const installed = kind => Boolean(shared(KNOWN)?.[""]?.some(a => a.key === kind && a.installed));
+
+// `agy acp` 를 잠깐 띄워 work(call, updates) 를 돌립니다. call(요청, 값)은 답을, updates 는 그사이 온 session/update 들을 줍니다.
+// 모델을 부르지 않는 요청만 씁니다. ms 가 넘으면 agy 를 끊어, 부르는 쪽이 멈추지 않게 합니다.
+async function agyAsk(folder, work, cx = null, ms = 15000) {
+  const pid = startProcess("agy", ["acp"], { cwd: folder });
+  cx?.sleep?.(ms).then(() => stopProcess(pid), () => {});
+  const updates = [];
+  let seq = 0;
+  const call = async (method, params) => {
+    const id = ++seq;
+    writeProcess(pid, JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    for (;;) {
+      const line = await readProcess(pid);
+      if (line === null) throw new Error(firstLine(processErrors(pid)) || "agy acp ended");
+      let m;
+      try { m = JSON.parse(line); } catch { continue; }
+      if (m.method === "session/update") updates.push(m.params?.update ?? {});
+      if (m.method || m.id !== id) continue;
+      if (m.error) throw new Error(m.error.message ?? method);
+      return m.result ?? {};
+    }
+  };
+  try {
+    await call("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "herdr", title: "Herdr", version: "1" } });
+    return await work(call, updates);
+  } finally {
+    stopProcess(pid);
+  }
+}
+
+// 이 폴더의 Antigravity 세션입니다. 질문을 한 번도 안 한 세션은 agy 가 목록에 넣지 않습니다.
+// ids(Herdr 묶음에 든 세션)는 최근 limit 개에 들지 않아도 넣습니다.
+export async function antigravitySessions(folder, ids = [], limit = 60, cx = null) {
+  const cwds = [...new Set([folder, await real(folder)])];
+  return agyAsk(folder, async call => {
+    const found = new Map();
+    for (const cwd of cwds) {
+      for (let cursor = null, page = 0; page < 10; page++) {
+        const r = await call("session/list", { cwd, ...(cursor ? { cursor } : {}) });
+        for (const s of r.sessions ?? []) {
+          found.set(s.sessionId, { kind: "antigravity", id: s.sessionId, at: Math.floor((Date.parse(s.updatedAt ?? "") || 0) / 1000), title: firstLine(s.title || s.sessionId, 80) });
+        }
+        cursor = r.nextCursor ?? null;
+        if (!cursor) break;
+      }
+    }
+    const want = new Set(ids);
+    return [...found.values()].sort((a, b) => b.at - a.at).filter((x, i) => i < limit || want.has(x.id));
+  }, cx);
+}
+
+// Antigravity 에 로그인한 계정입니다. { email, plan } 또는 { none: true }(로그인 안 됨)입니다.
+// 요금제는 agy 가 세션을 열 때만 알려 줘, 대화 탭이 남긴 값(antigravity.js 의 adopt)을 씁니다. 연 적이 없으면 null 입니다.
+export async function antigravityAccount() {
+  const r = await exec("agy", ["login", "--status"], { timeout: 20000 });
+  if (r.code !== 0) return { none: true };
+  return { email: /[^\s<>()]+@[^\s<>()]+/.exec(r.stdout)?.[0] ?? null, plan: shared("chat.antigravity-models")?.plan ?? null };
+}
+
+// Antigravity 계정의 사용량 한도입니다: [{label, percent, resets(ms)}]. agy 는 남은 비율(remaining_fraction)을 알려 줘, 쓴 비율로 바꿉니다.
+// 모델 묶음(groups)이 여럿이면 이름에 묶음 이름을 붙입니다.
+export async function antigravityUsage() {
+  const r = await exec("agy", ["usage", "--json"], { timeout: 60000 });
+  return antigravityLimits(JSON.parse(r.stdout || "{}"));
+}
+
+export function antigravityLimits(answer) {
+  const groups = answer?.command?.data?.groups ?? [];
+  return groups.flatMap(g => (g.buckets ?? []).filter(b => typeof b.remaining_fraction === "number").map(b => {
+    const kind = `${b.window ?? ""} ${b.id ?? ""} ${b.name ?? ""}`;
+    const label = /week/i.test(kind) ? "Weekly" : /5.?h|five/i.test(kind) ? "5-hour" : b.name ?? "Limit";
+    return { label: groups.length > 1 && g.name ? `${label} ${g.name.replace(/ models$/i, "")}` : label, percent: (1 - b.remaining_fraction) * 100, resets: Date.parse(b.reset_time ?? "") || null };
+  }));
+}
+
+// 이어 열 때 agy 가 다시 보내는 지난 글(session/update)을 대화 탭의 항목 모양으로 모읍니다(다른 에이전트로 이어 하기용).
+export function replayed(updates) {
+  const out = [];
+  let last = null;
+  for (const u of updates) {
+    const kind = { user_message_chunk: "user", agent_message_chunk: "assistant" }[u.sessionUpdate];
+    if (kind) {
+      const text = u.content?.type === "text" ? u.content.text ?? "" : "";
+      if (last?.kind === kind) last.text += text;
+      else out.push(last = { kind, text });
+    } else if (u.sessionUpdate === "tool_call") {
+      last = null;
+      out.push({ kind: "tool", verb: "", target: u.title ?? "" });
+    }
+  }
+  // 붙인 파일 · hc 안내의 내용은 빼고 사용자가 쓴 글만 둡니다.
+  for (const e of out) if (e.kind === "user") e.text = e.text.split(REFERENCED)[0].replace(`@${GUIDE_URI}`, "").trimEnd();
+  return out.filter(e => e.kind === "tool" || e.text);
 }
 
 // ~/.codex/sessions(날짜 폴더) · archived_sessions 아래에서 *-<id>.jsonl 을 찾습니다(app-server 가 경로를 모를 때).
@@ -510,6 +617,13 @@ export async function writeHandoff(from, id, file, now = Date.now(), talk = null
 // near(그 세션이 열린 창)가 있으면 그 창의 묶음에, 없으면 지금 초점 창의 묶음에 탭으로 넣습니다.
 // entries(그 대화 탭의 항목)가 있으면 기록 파일 대신 그것을 넘깁니다.
 export async function handOff(from, folder, id, target, near = null, entries = null) {
+  // HERDR 한국어 판: Antigravity 는 기록 파일 모양이 정해져 있지 않아, 대화 목록에서 넘길 때는 agy 가 다시 보내는 지난 글을 씁니다.
+  if (!entries && from === "antigravity") {
+    entries = await agyAsk(folder, async (call, updates) => {
+      await call("session/load", { sessionId: id, cwd: folder, mcpServers: [] });
+      return replayed(updates);
+    });
+  }
   const file = entries ? null : await historyFile(from, folder, id);
   if (!file && !entries) throw new Error("Could not find the history file");
   const { dir, count } = await writeHandoff(from, id, file, Date.now(), entries && entriesTalk(entries, AGENT_NAMES[from] ?? from));
@@ -538,7 +652,14 @@ export async function renameClaude(folder, id, name) {
 // HERDR 한국어 판: 대화 목록의 지우기입니다. 되돌릴 수 없습니다.
 // Claude 는 기록 파일(~/.claude/projects/<폴더>/<id>.jsonl)과 같은 이름의 폴더(하위 에이전트 기록 · 정한 이름)를 지웁니다.
 // Codex 는 app-server 의 thread/delete 로 지웁니다(Codex 앱 목록에서도 사라짐).
+// Antigravity 는 agy conversations clean 으로 그 대화 하나만 지웁니다.
 export async function deleteChat(kind, folder, id) {
+  if (kind === "antigravity") {
+    if (!/^[0-9a-z-]{8,}$/i.test(id)) throw new Error(`not a session id: ${id}`);
+    const r = await exec("agy", ["conversations", "clean", "--yes", id], { timeout: 30000 });
+    if (r.code !== 0) throw new Error(firstLine(r.stderr || r.stdout) || "agy did not delete it");
+    return;
+  }
   if (kind === "codex") {
     const [r] = await codexAsk([{ method: "thread/delete", params: { threadId: id } }]);
     if (!r) throw new Error("Codex did not delete it");
@@ -600,6 +721,48 @@ export function claudeLogin(id) {
     }
   })();
   return { done, cancel: () => { canceled = true; stopProcess(pid); } };
+}
+
+// agy login 이 실패하며 낸 글에서 보일 글과 확인 주소를 뽑습니다: { error, link }.
+// Google 이 새 계정에 계정 확인(Account verification)을 요구하면, 브라우저 로그인은 끝나도 agy 가 거절하고 확인할 주소를 글에 같이 적습니다.
+// 주소는 글자 색 · 링크 제어 글자 안에도 있어 지우기 전에 찾고, 구글의 https 주소만 씁니다. 로그인을 시작한 주소(oauth2)는 뺍니다.
+export function loginFailure(text) {
+  const raw = String(text ?? "");
+  const link = (raw.match(/https:\/\/[^\s\u0007\u001b"'<>]+/g) ?? []).map(u => u.replace(/[).,]+$/, ""))
+    .find(u => /^https:\/\/([a-z0-9-]+\.)*(google\.com|antigravity\.google)([/?#]|$)/i.test(u) && !/\/oauth2\//.test(u)) ?? null;
+  const plain = raw.replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "").replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "");
+  const lines = plain.split("\n").map(l => l.replace(/https:\/\/\S+/g, "").trim()).filter(Boolean);
+  const error = lines.join(" ").replace(/^error:\s*/i, "");
+  return { error: error.length > 400 ? `${error.slice(0, 400)}…` : error, link };
+}
+
+// Antigravity 계정 바꾸기입니다. agy 의 공식 로그인 명령(agy login)이 브라우저를 열고, 마치면 끝납니다. 돌려주는 것은 claudeLogin 과 같습니다.
+// agy 는 로그인을 컴퓨터에 하나만 두므로(맥은 키체인, Antigravity 앱과 같이 씀) 새 로그인이 앞 계정을 대신합니다. Herdr 는 로그인 정보를 읽거나 저장하지 않습니다.
+// 이미 로그인했어도 새 로그인을 시작하고, 그만두면 지금 계정이 남습니다(agy 1.6.1 에서 확인).
+export function antigravityLogin() {
+  const before = antigravityAccount().catch(() => null);
+  let pid = null, canceled = false;
+  const done = (async () => {
+    const old = await before;
+    if (canceled) return { ok: false, error: null };
+    pid = startProcess("agy", ["login"], { cwd: home() });
+    let said = "";
+    try {
+      for (let line; (line = await readProcess(pid)) !== null;) said += `${line}\n`;
+      if (canceled) return { ok: false, error: null };
+      // 오류 글이 비어 있으면 출력의 마지막 줄을 씁니다(앞줄은 브라우저를 여는 안내).
+      const failed = loginFailure(processErrors(pid).trim() || (said.trim().split("\n").pop() ?? ""));
+      const now = await antigravityAccount().catch(() => null);
+      if (!now?.email || (now.email === old?.email && !/signed in as/i.test(said))) return { ok: false, error: failed.error || "agy login failed", link: failed.link ?? loginFailure(said).link };
+      // 요금제는 앞 계정의 값이라 지웁니다. 새 계정으로 대화 탭을 열면 다시 채워집니다.
+      const kept = shared("chat.antigravity-models");
+      if (kept?.plan) setShared("chat.antigravity-models", { ...kept, plan: null });
+      return { ok: true, error: null };
+    } finally {
+      stopProcess(pid);
+    }
+  })();
+  return { done, cancel: () => { canceled = true; if (pid !== null) stopProcess(pid); } };
 }
 
 // Codex 계정 바꾸기입니다. 앱 서버에 account/login/start 를 보내 받은 주소를 open(url) 으로 브라우저에 열고,

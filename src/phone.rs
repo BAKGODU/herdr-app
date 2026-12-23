@@ -2562,7 +2562,7 @@ fn set_remote(shared: &Shared, request: &Value, target: Option<String>) -> Value
 fn chat_action(shared: &Shared, request: &Value) -> Value {
     let fail = |message: &str| json!({ "op": "error", "of": "chat-action", "message": message });
     let action = request["action"].as_str().filter(|a| matches!(*a, "rename" | "archive" | "unarchive" | "delete"));
-    let kind = request["kind"].as_str().filter(|k| matches!(*k, "claude" | "codex"));
+    let kind = request["kind"].as_str().filter(|k| matches!(*k, "claude" | "codex" | "antigravity"));
     let id = request["id"].as_str().filter(|i| !i.is_empty() && i.len() <= 100 && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
     let name: Option<String> = request["name"].as_str().map(|n| n.trim().chars().take(200).collect());
     let (Some(action), Some(kind), Some(id)) = (action, kind, id) else { return fail(&crate::i18n::tr("Choose a chat to change.")) };
@@ -3110,9 +3110,11 @@ mod tests {
         assert!(old["op"] == "error" && old["message"].as_str().unwrap().contains("reopen the chat"), "{old}");
         assert_eq!(act(&shared, &json!({ "op": "answer", "t": "t5", "answers": null }), &mut state).unwrap()["op"], "error");
         assert_eq!(act(&shared, &json!({ "op": "approve", "t": "t7", "allow": false }), &mut state).unwrap()["op"], "done");
+        assert_eq!(act(&shared, &json!({ "op": "chat-action", "action": "archive", "kind": "antigravity", "id": "abc-123" }), &mut state).unwrap()["op"], "done");
         assert_eq!(act(&shared, &json!({ "op": "chat-action", "action": "rename", "kind": "claude", "id": "abc-123", "name": " 새 이름 " }), &mut state).unwrap()["op"], "done");
         assert_eq!(act(&shared, &json!({ "op": "chat-action", "action": "rename", "kind": "claude", "id": "abc-123", "name": " " }), &mut state).unwrap()["op"], "error");
         assert_eq!(act(&shared, &json!({ "op": "chat-action", "action": "delete", "kind": "claude", "id": "../x" }), &mut state).unwrap()["op"], "error");
+        assert_eq!(act(&shared, &json!({ "op": "chat-action", "action": "archive", "kind": "gemini", "id": "abc-123" }), &mut state).unwrap()["op"], "error");
         let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("remote.json")).unwrap()).unwrap();
         let last = v["requests"].as_array().unwrap().last().unwrap().clone();
         assert_eq!((last["pane"].clone(), last["list"]["action"].clone(), last["list"]["name"].clone()), (Value::Null, json!("rename"), json!("새 이름")));

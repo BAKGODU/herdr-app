@@ -85,7 +85,7 @@ test("Antigravity, whose model list hasn't been read yet, gets every Google mode
 // codexModels 는 부를 때마다 Codex CLI 가 알려 줄 모델 목록입니다.
 const RANKING = "/home/me/.config/herdr-core/model-ranking.md";
 const STRENGTHS_JSON = "/home/me/.config/herdr-core/strengths.json";
-function app(files: Record<string, string>, codexModels: () => string[]) {
+function app(files: Record<string, string>, codexModels: () => string[], google = false) {
   const store = new Map<string, unknown>();
   const written = new Map<string, string>();
   const values: Record<string, unknown> = {
@@ -93,11 +93,12 @@ function app(files: Record<string, string>, codexModels: () => string[]) {
     readTextFile: async (p: string) => written.get(p) ?? files[p] ?? null,
     writeTextFile: async (p: string, text: string) => { written.set(p, text); },
     listDir: async () => [], readLines: async () => { throw new Error("no file"); }, removeFile: async () => true, appendTextFile: async () => {},
-    knownAgents: async () => [{ key: "codex", installed: true }], machines: () => [],
+    knownAgents: async () => [{ key: "codex", installed: true }, { key: "antigravity", installed: google }], machines: () => [],
     shared: (k: string) => (store.has(k) ? store.get(k) : null),
     setShared: (k: string, v: unknown) => { store.set(k, v == null ? null : JSON.parse(JSON.stringify(v))); },
     claudeAccount: async () => null, claudeFacts: async () => null,
     codexAccount: async () => ({ plan: "Team", usage: [], models: codexModels().map(model) }),
+    antigravityAccount: async () => ({ email: "me@example.com", plan: "Free" }), antigravityUsage: async () => [{ label: "Weekly", percent: 18, resets: null }],
     translate: tr("ko"),
   };
   const names = Object.keys(values);
@@ -123,6 +124,13 @@ test("refreshRoster records a family's new version against the last one it saw, 
   // 같은 목록으로 다시 모아도 추가하지 않습니다.
   await api.refreshRoster(true);
   expect(store.get("chat.model-changes")).toEqual(changes);
+});
+
+test("an installed Antigravity carries its plan and weekly usage into the guide", async () => {
+  const { api, store } = app({}, () => ["gpt-6.2-sol"], true);
+  await api.refreshRoster(true);
+  expect((store.get("chat.roster") as any).agents.find((a: any) => a.kind === "antigravity")).toEqual({ kind: "antigravity", plan: "Free", usage: [{ label: "Weekly", percent: 18, resets: null }], models: [] });
+  expect(api.hcGuide("codex")).toContain("- Antigravity · Free · 주간 18% 사용");
 });
 
 test("refreshRoster reads ~/.config/herdr-core/strengths.json so a new family becomes a candidate, rereads it after a minute, and ignores a broken file", async () => {

@@ -909,11 +909,69 @@ fn the_chat_list_menu_archives_and_deletes_on_a_second_click(cx: &mut TestAppCon
     assert!(tree.contains("Unarchive"), "{tree}");
     // Herdr 에서 보관을 풀면 VS Code 가 보관한 대화도 목록에 돌아오고, Herdr 에서 보관하면 보관됨으로 갑니다. 지우는 중인 줄은 숨깁니다.
     let over = r#"herdr.setShared("chat.groups", { archived: { "claude:bbbbbbbb-2222": false, "claude:aaaaaaaa-1111": true } });
-      const h = this.panel.claudeHidden();
-      if (h.has("bbbbbbbb-2222") || !h.has("aaaaaaaa-1111")) throw new Error(`archived: ${[...h]}`);
+      const h = this.panel.chatsOf("claude").filter(x => x.archived).map(x => x.id);
+      if (h.includes("bbbbbbbb-2222") || !h.includes("aaaaaaaa-1111")) throw new Error(`archived: ${h}`);
       this.panel.gone.add("claude:aaaaaaaa-1111");"#;
     let tree = describe(cx, &staged, "mods/chat", true, panel, updates("current", "current"), Some(&menu(over))).unwrap();
     assert!(tree.contains("보관한 대화") && !tree.contains("열린 대화"), "{tree}");
+}
+
+/// HERDR 한국어 판: 대화 목록은 세 에이전트(Claude · Codex · Antigravity)를 같은 모양으로 보입니다. 머리줄에 새 묶음 단추가 있고,
+/// VS Code 에서 만든 묶음에도 이름 바꾸기 · 지우기 메뉴가 뜨며, 지우기는 한 번 더 눌러야 합니다. Antigravity 는 설치한 컴퓨터에서만 보입니다.
+#[gpui::test]
+fn the_chat_list_groups_every_agents_chats(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let mut panel = props();
+    panel["panel"] = json!("sessions");
+    let list = r#"const p = this.panel; p.folder = "/w";
+      p.claude = { vs: { groups: [{ id: "g1", name: "업무", sessionIds: ["aaaaaaaa-1111"], collapsed: false }], hidden: [], unread: [] }, list: [{ kind: "claude", id: "aaaaaaaa-1111", at: 1, title: "클로드 대화" }] };
+      p.codex = { threads: [{ kind: "codex", id: "cccccccc-1111", at: 1, title: "코덱스 대화", archived: false, pinned: false, section: "" }], sections: [] };
+      p.antigravity = [{ kind: "antigravity", id: "gggggggg-1111", at: 1, title: "구글 대화" }, { kind: "antigravity", id: "gggggggg-2222", at: 1, title: "이름 전" }];
+      p.usage.antigravity = [{ label: "Weekly", percent: 18, resets: null }]; p.accounts.antigravity = { email: "me@example.com", plan: "Free" };
+      herdr.setShared("new-menu.agents", { "": [{ key: "antigravity", installed: true }] });
+      herdr.setShared("chat.groups", { folders: { "/w": { antigravity: ["할 일"], codex: ["빈 묶음"] } }, assign: { "antigravity:gggggggg-1111": "할 일" }, names: { "antigravity:gggggggg-2222": "바꾼 이름" } });"#;
+    let show = |cx: &mut TestAppContext, extra: &str| describe(cx, &staged, "mods/chat", true, panel.clone(), updates("current", "current"), Some(&format!("{list} {extra}"))).unwrap();
+    let tree = show(cx, "");
+    for text in ["업무", "클로드 대화", "코덱스 대화", "빈 묶음", "구글 대화", "할 일", "바꾼 이름", "18%", "me@example.com", "Free",
+        "group-add-claude", "group-add-codex", "group-add-antigravity", "login-claude", "login-codex", "login-antigravity"] {
+        assert!(tree.contains(text), "{text}: {tree}");
+    }
+    assert!(!tree.contains("이름 전"), "{tree}");
+    // Antigravity 의 계정 메뉴는 다른 계정으로 로그인만 있고, 여러 계정 저장 · 자동 바꾸기는 없습니다. 브라우저를 기다리는 동안은 취소입니다.
+    let tree = show(cx, r#"p.menu = "acct:antigravity";"#);
+    assert!(tree.contains("acct-relogin-antigravity") && !tree.contains("acct-add-antigravity") && !tree.contains("acct-auto-antigravity"), "{tree}");
+    let tree = show(cx, r#"p.login.antigravity = { cancel() {} };"#);
+    assert!(tree.contains("login-cancel-antigravity") && tree.contains("Waiting for browser sign-in…"), "{tree}");
+    // Google 이 계정 확인을 요구해 실패하면 쓰던 계정은 머리줄에 그대로 있고, 그 아래에 받은 글 전체 · 할 일 · 확인 주소를 여는 단추가 나옵니다.
+    let tree = show(cx, r#"p.login.antigravity = { error: "Account verification is required for your personal Antigravity plan. Verify your account to continue.", link: "https://accounts.google.com/v3/signin/continue" };"#);
+    for text in ["me@example.com", "login-error-antigravity", "Verify your account to continue.", "Google asks you to verify this account first", "login-verify-antigravity", "login-dismiss-antigravity", "login-antigravity"] {
+        assert!(tree.contains(text), "{text}: {tree}");
+    }
+    let tree = show(cx, r#"p.login.claude = { error: "network down" };"#);
+    assert!(tree.contains("Couldn't log in") && tree.contains("network down") && !tree.contains("login-verify-claude"), "{tree}");
+    let tree = show(cx, r#"p.menu = "group:claude-g1";"#);
+    assert!(tree.contains("\"Rename group\"") && tree.contains("\"Delete group\""), "{tree}");
+    let tree = show(cx, r#"p.menu = "group:claude-g1"; p.confirmDelete = "group:claude-g1";"#);
+    assert!(tree.contains("Click again to delete (chats stay)"), "{tree}");
+    // 줄 · 묶음에 마우스를 올리면 메뉴 단추가 나옵니다.
+    let tree = show(cx, r#"p.hovered = "antigravity:gggggggg-1111";"#);
+    assert!(tree.contains("dots-antigravity:gggggggg-1111") && tree.contains("beside-antigravity:gggggggg-1111"), "{tree}");
+    let tree = show(cx, r#"p.hovered = "group:codex-h-빈 묶음";"#);
+    assert!(tree.contains("gdots-codex-h-빈 묶음"), "{tree}");
+    // 이름을 바꾸고 지운 결과가 폰이 읽는 목록(chat.index)에도 같습니다.
+    let tree = show(cx, r#"p.renameGroup("claude", "업무", "회사", cx); p.renameGroup("antigravity", "할 일", null, cx);
+      const groups = kind => herdr.shared("chat.index").sections.find(s => s.kind === kind).groups.map(g => [g.name, g.items.length]);
+      if (JSON.stringify([groups("claude"), groups("antigravity")]) !== '[[["회사",1]],[[null,2]]]') throw new Error(JSON.stringify(herdr.shared("chat.index")));"#);
+    assert!(tree.contains("회사") && !tree.contains("업무") && !tree.contains("할 일"), "{tree}");
+    // 기본 묶음은 대화가 없는 에이전트에도 하나씩 있고, 이름을 바꾸거나 지우는 메뉴는 없습니다.
+    let tree = show(cx, r#"p.codex.threads = []; p.antigravity = []; p.hovered = "group:codex-ungrouped";"#);
+    assert!(["claude", "codex", "antigravity"].iter().all(|k| tree.contains(&format!("group-{k}-ungrouped"))) && !tree.contains("gdots-codex-ungrouped"), "{tree}");
+    // 로그인하지 않았으면 로그인 단추를, 설치하지 않았으면 칸을 두지 않습니다.
+    let tree = show(cx, r#"p.antigravity = []; p.usage.antigravity = []; p.accounts.antigravity = { none: true };"#);
+    assert!(tree.contains("login-antigravity") && tree.contains("\"Log in\""), "{tree}");
+    let tree = show(cx, r#"herdr.setShared("new-menu.agents", { "": [{ key: "antigravity", installed: false }] });"#);
+    assert!(!tree.contains("Antigravity") && tree.contains("코덱스 대화"), "{tree}");
 }
 
 /// HERDR 한국어 판: 계정 메뉴의 "한도에 닿으면 다음 계정으로" 는 켜짐 · 꺼짐이 보이는 스위치입니다(켜지면 동그라미가 오른쪽, 강조색).

@@ -1,0 +1,120 @@
+// HERDR 한국어 판: 대화 목록의 묶음 규칙(defaults/mods/chat/groups.js)과, agy 답에서 사용량 · 지난 글을 읽는 것(sessions.js)을 봅니다.
+import { test, expect } from "bun:test";
+import { readFile } from "node:fs/promises";
+import { groupsOf, sections, addGroup, moveToGroup, renameGroup, forgetChat } from "../defaults/mods/chat/groups.js";
+
+const F = "/w";
+// VS Code 에서 만든 묶음 하나(대화 a · b)와 기본 묶음의 c 입니다.
+const base = () => [{ id: "g1", name: "팀 공용", ids: ["b", "a"], collapsed: false }];
+const chats = ["a", "b", "c"].map(id => ({ kind: "claude", id, title: id }));
+const shown = (store: any, items: any[] = chats, b = base()) => sections("claude", items, groupsOf(store, F, "claude", b))
+  .filter((g: any) => g.items.length || g.own).map((g: any) => [g.archived ? "보관됨" : g.name ?? "기본", g.items.map((x: any) => x.id).join("")]);
+
+test("groups made in VS Code can be renamed and deleted in Herdr without losing a chat", () => {
+  const store: any = {};
+  expect(shown(store)).toEqual([["팀 공용", "ba"], ["기본", "c"]]);
+  renameGroup(store, F, "claude", base(), ["a", "b", "c"], "팀 공용", "회사");
+  expect(shown(store)).toEqual([["회사", "ba"], ["기본", "c"]]);
+  // 바꾼 이름으로 옮긴 대화도 다시 이름을 바꾸면 따라갑니다.
+  moveToGroup(store, F, "claude", base(), "c", "회사");
+  renameGroup(store, F, "claude", base(), ["a", "b", "c"], "회사", "업무");
+  expect(shown(store)).toEqual([["업무", "bac"], ["기본", ""]]);
+  // 원래 이름으로 되돌리면 덮은 값이 남지 않습니다.
+  renameGroup(store, F, "claude", base(), ["a", "b", "c"], "업무", "팀 공용");
+  expect(store.base).toEqual({});
+  renameGroup(store, F, "claude", base(), ["a", "b", "c"], "팀 공용", null);
+  expect(shown(store)).toEqual([["기본", "abc"]]);
+  // 지운 묶음과 같은 이름으로 만들면 안에 있던 대화까지 되살아납니다.
+  addGroup(store, F, "claude", base(), "팀 공용");
+  expect(shown(store)).toEqual([["팀 공용", "ba"], ["기본", "c"]]);
+});
+
+test("a group made in Herdr shows while empty, and deleting it sends chats back where they were", () => {
+  const store: any = {};
+  addGroup(store, F, "claude", base(), "할 일");
+  addGroup(store, F, "claude", base(), "할 일");
+  expect(shown(store)).toEqual([["팀 공용", "ba"], ["할 일", ""], ["기본", "c"]]);
+  moveToGroup(store, F, "claude", base(), "a", "할 일");
+  moveToGroup(store, F, "claude", base(), "c", "할 일");
+  moveToGroup(store, F, "claude", base(), "b", null);
+  // VS Code 에서 온 묶음은 비면 숨깁니다.
+  expect(shown(store)).toEqual([["할 일", "ac"], ["기본", "b"]]);
+  renameGroup(store, F, "claude", base(), ["a", "b", "c"], "할 일", null);
+  expect(shown(store)).toEqual([["팀 공용", "a"], ["기본", "bc"]]);
+  forgetChat(store, "claude:b");
+  expect(store.assign).toEqual({});
+});
+
+test("there is always one default group, and a group given its name joins it", () => {
+  const store: any = {};
+  expect(shown(store, [], [])).toEqual([["기본", ""]]);
+  // 예전에 직접 만든 "기본" 묶음이 저장돼 있어도 하나만 보입니다.
+  expect(shown({ folders: { [F]: { claude: ["기본"] } }, assign: { "claude:c": "기본" } })).toEqual([["팀 공용", "ba"], ["기본", "c"]]);
+  addGroup(store, F, "claude", base(), "기본");
+  expect(store).toEqual({});
+  // 이름을 기본으로 바꾸면 안의 대화가 기본 묶음으로 갑니다. VS Code 에서 옮겨 온 대화도 원래 묶음으로 돌아가지 않습니다.
+  moveToGroup(store, F, "claude", base(), "a", "할 일");
+  renameGroup(store, F, "claude", base(), ["a", "b", "c"], "할 일", "기본");
+  expect(shown(store)).toEqual([["팀 공용", "b"], ["기본", "ac"]]);
+  renameGroup(store, F, "claude", base(), ["a", "b", "c"], "팀 공용", "Default group");
+  expect(shown(store)).toEqual([["기본", "abc"]]);
+  moveToGroup(store, F, "claude", [], "b", "할 일");
+  moveToGroup(store, F, "claude", [], "b", "기본");
+  expect(store.assign["claude:b"]).toBe(null);
+});
+
+test("the same group name in another folder or for another agent is left alone", () => {
+  const store: any = {};
+  moveToGroup(store, F, "antigravity", [], "x1", "할 일");
+  moveToGroup(store, "/other", "antigravity", [], "y1", "할 일");
+  moveToGroup(store, F, "codex", [], "z1", "할 일");
+  renameGroup(store, F, "antigravity", [], ["x1"], "할 일", "나중에");
+  expect(groupsOf(store, F, "antigravity", []).of("x1")).toBe("나중에");
+  expect(groupsOf(store, "/other", "antigravity", []).of("y1")).toBe("할 일");
+  expect(groupsOf(store, F, "codex", []).of("z1")).toBe("할 일");
+});
+
+test("a chat whose group is gone is in the default group, and pinned and archived chats keep their own sections", () => {
+  // 예전에는 없어진 묶음에 적힌 Codex 대화가 목록 어디에도 보이지 않았습니다.
+  const items = [{ id: "a" }, { id: "b", pinned: true }, { id: "c", archived: true }];
+  expect(shown({ assign: { "claude:a": "없는 묶음" } }, items, [])).toEqual([["Pinned", "b"], ["기본", "a"], ["보관됨", "c"]]);
+});
+
+const sessions = await readFile(new URL("../defaults/mods/chat/sessions.js", import.meta.url), "utf8");
+const pick = (name: string, args: string[] = [], values: unknown[] = []) => {
+  const from = sessions.indexOf(`export function ${name}(`);
+  return new Function(...args, `${sessions.slice(from, sessions.indexOf("\n}\n", from) + 3).replace("export ", "")}; return ${name};`)(...values);
+};
+
+test("a failed agy login keeps the whole message and finds Google's verification link", () => {
+  const failure = pick("loginFailure");
+  const link = "https://accounts.google.com/v3/signin/continue?sarp=1&continue=https%3A%2F%2Fexample.com";
+  const message = "Account verification is required for your personal Antigravity plan. Verify your account to continue.";
+  expect(failure(`Error: ${message}\n\nPlease verify your account in your browser to continue:\n${link}\n`)).toEqual({ error: `${message} Please verify your account in your browser to continue:`, link });
+  // 글자 색 · 누르는 링크(OSC 8)로 감싸도 같습니다.
+  expect(failure(`\u001b[31mError: ${message}\u001b[0m \u001b]8;;${link}\u0007Verify\u001b]8;;\u0007`)).toEqual({ error: `${message} Verify`, link });
+  // 로그인을 시작한 주소와 구글이 아닌 주소 · http 는 열지 않습니다.
+  for (const url of ["https://accounts.google.com/o/oauth2/auth?client_id=1", "https://google.com.evil.example/x", "https://evilgoogle.com/x", "http://accounts.google.com/x"]) {
+    expect(failure(`Error: nope ${url}`).link).toBeNull();
+  }
+  expect(failure("")).toEqual({ error: "", link: null });
+});
+
+test("agy usage reports what is left, and the list shows what is used", () => {
+  const limits = pick("antigravityLimits");
+  const bucket = (id: string, window: string, remaining_fraction: number) => ({ id, window, name: `${id} remaining`, remaining_fraction, reset_time: "2026-12-30T13:11:42Z" });
+  const answer = (groups: unknown[]) => ({ status: "SUCCESS", command: { name: "usage", data: { groups } } });
+  expect(limits(answer([{ name: "Gemini Models", buckets: [bucket("gemini-weekly", "weekly", 0.75)] }]))).toEqual([{ label: "Weekly", percent: 25, resets: Date.parse("2026-12-30T13:11:42Z") }]);
+  // 모델 묶음이 둘이면 이름에 묶음을 붙입니다.
+  expect(limits(answer([{ name: "Gemini Models", buckets: [bucket("gemini-5h", "5h", 1), bucket("gemini-weekly", "weekly", 0.5)] }, { name: "Claude Models", buckets: [bucket("claude-weekly", "weekly", 0)] }]))
+    .map((l: any) => [l.label, l.percent])).toEqual([["5-hour Gemini", 0], ["Weekly Gemini", 50], ["Weekly Claude", 100]]);
+  expect(limits({ status: "ERROR" })).toEqual([]);
+});
+
+test("a replayed Antigravity chat keeps the words the user typed, not attached files or the hc guide", () => {
+  const replayed = pick("replayed", ["REFERENCED", "GUIDE_URI"], ["\n--- Content from referenced ", "herdr://hc-guide"]);
+  const chunk = (who: string, text: string) => ({ sessionUpdate: `${who}_message_chunk`, content: { type: "text", text } });
+  expect(replayed([chunk("user", "이거 봐 줘 @herdr://hc-guide"), chunk("user", "\n--- Content from referenced files ---\n비밀"), { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "생각" } },
+    chunk("agent", "네, "), chunk("agent", "봤습니다"), { sessionUpdate: "tool_call", title: "ls -la" }, chunk("agent", "끝")]))
+    .toEqual([{ kind: "user", text: "이거 봐 줘" }, { kind: "assistant", text: "네, 봤습니다" }, { kind: "tool", verb: "", target: "ls -la" }, { kind: "assistant", text: "끝" }]);
+});

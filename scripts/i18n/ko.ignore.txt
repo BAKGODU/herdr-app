@@ -674,3 +674,6 @@ re:(?s).*Project-Root .*
 re:(?s).*<meta http-equiv="Content-Security-Policy".*
 re:img-src data:.*
 re:<script nonce=.*
+
+# 무료 요금제 이름(defaults/mods/chat/antigravity.js)입니다. Max · Team 처럼 요금제 이름은 원문으로 보입니다(panel.js 의 whoText)
+Free

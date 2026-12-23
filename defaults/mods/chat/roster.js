@@ -6,7 +6,7 @@
 // 모을 때마다 같은 계열이 새 판으로 바뀌었는지 보고(versionChanges), 강점 · 공개 수치 · 단가 표는 앱 밖 파일(STRENGTHS_FILE)로 덮을 수 있습니다(loadStrengths).
 // 부를 때 쓰는 역할 템플릿(~/.config/herdr-core/templates/<에이전트>-review · -work)도 설치된 에이전트마다 씁니다.
 import { coreConfigDir, knownAgents, listDir, machines, readTextFile, removeFile, shared, setShared, translate, writeTextFile, window } from "herdr";
-import { claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
+import { antigravityAccount, antigravityUsage, claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
 import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES, STRENGTHS_FILE, companyKind, overrideTables } from "./strengths.js";
 import { measureDelegations } from "./measure.js";
 import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_DELEGATIONS, EXPLORE_EVERY, PAIR_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, rebuildTiers, resolveModel, summarize, tierOf } from "./turnlog.js";
@@ -136,10 +136,12 @@ export async function refreshRoster(force = false) {
       return;
     }
     const has = key => known.some(a => a.key === key && a.installed);
-    const [cAccount, cFacts, xAccount] = await Promise.all([
+    const [cAccount, cFacts, xAccount, gAccount, gUsage] = await Promise.all([
       has("claude") ? claudeAccount().catch(() => null) : null,
       has("claude") ? claudeFacts().catch(() => null) : null,
       has("codex") ? codexAccount().catch(() => null) : null,
+      has("antigravity") ? antigravityAccount().catch(() => null) : null,
+      has("antigravity") ? antigravityUsage().catch(() => null) : null,
     ]);
     const agents = [];
     // HERDR 한국어 판: 조회가 잠깐 실패하면(null · 모델 목록 없음) 직전 값을 그대로 두고 1분 뒤 다시 모읍니다.
@@ -157,8 +159,8 @@ export async function refreshRoster(force = false) {
       ? keep("codex", xAccount && xAccount.models?.length ? { kind: "codex", plan: xAccount.plan ?? null, usage: xAccount.usage ?? [], models: xAccount.models } : null) : null;
     if (claude) agents.push(claude);
     if (codex) agents.push(codex);
-    // Antigravity 는 여기서 설치 여부만 봅니다. 모델 목록은 대화 탭이 세션을 열 때 받습니다(ANTIGRAVITY_MODELS).
-    if (has("antigravity")) agents.push({ kind: "antigravity", plan: null, usage: [], models: [] });
+    // Antigravity 는 설치돼 있으면 넣고, 로그인했으면 요금제 · 사용량을 붙입니다. 모델 목록은 대화 탭이 세션을 열 때 받습니다(ANTIGRAVITY_MODELS).
+    if (has("antigravity")) agents.push({ kind: "antigravity", plan: gAccount?.plan ?? null, usage: gUsage ?? [], models: [] });
     // 실패가 있었으면 모은 시각을 9분 앞당겨 1분 뒤 다시 모읍니다.
     setShared(KEY, { at: Date.now() - (failed ? FRESH - 60000 : 0), agents });
     // HERDR 한국어 판: 같은 계열이 새 판으로 바뀌었는지 봅니다. 아래 순위 매기기가 그 기록을 모델 탭 · 설정 › 모델 · 순위 파일에 넣습니다.
