@@ -2,6 +2,14 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.15] - 2026-12-24
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Fixed
+- After you install the Antigravity CLI (`agy`), the Chats list no longer takes up to five minutes to show the Log in button.
+- The last agent under Start an agent in the `+` menu is no longer hidden.
+
 ## [0.1.21-ko.0.1.14] - 2026-12-24
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
