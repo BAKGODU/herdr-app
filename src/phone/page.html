@@ -1530,10 +1530,21 @@
       box.append(el("div", { className: "queue local" }, head, ...items));
     }
     for (const p of pendingSent.filter(p => p.t === open)) {
-      const node = el("div", { className: "msg user queued local", textContent: p.text }, el("span", { className: "q", textContent: p.offline ? T("Will send when connected") : p.working ? T("Queued · Will enter after the current turn") : T("Sending") }));
+      // 쉬는 대화에 보낸 글이 30초가 지나도 대화에 안 보이면 "보내는 중" 으로 계속 두지 않고, 다시 보낼 수 있게 합니다.
+      const lost = !p.offline && !busy && Date.now() - p.at > 30000;
+      const node = el("div", { className: "msg user queued local", textContent: p.text }, el("span", { className: "q", textContent: p.offline ? T("Will send when connected") : lost ? T("Not in the chat yet") : p.working ? T("Queued · Will enter after the current turn") : T("Sending") }));
+      if (lost) node.append(el("div", { className: "qa" }, button(T("Send again"), () => sendAgain(p))));
       box.append(node);
     }
   }
+  // 대화에 안 들어간 글을 다시 보냅니다. PC 탭의 대기열을 거치지 않고 중계로 바로 넘깁니다.
+  function sendAgain(p) {
+    if (!ask({ op: "send", t: p.t, text: p.text })) return;
+    Object.assign(p, { at: Date.now(), working: false });
+    unsent = { t: p.t, text: p.text, files: [], message: p.text, kind: "send" };
+    if ($("chat")) drawPending($("chat"));
+  }
+  setInterval(() => { if (pendingSent.some(p => p.t === open && !p.offline) && $("chat")) drawPending($("chat")); }, 5000);
   // 승인 카드는 마지막 사건이 그 승인일 때만 단추를 켭니다. 세션 파일에는 승인 요청이 없어, 입력 필요 상태에서 마지막 도구를 승인 카드로 보입니다.
   function waitCard(t) {
     const [label, what] = toolParts(t);

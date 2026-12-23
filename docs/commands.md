@@ -142,6 +142,14 @@ Move a tab (default: the shown one) into a new OS window, as pane.detach does; a
 | `x` | no |
 | `y` | no |
 
+## `pane.start`
+
+Start the mod in a pane whose tab hasn't been shown since the app started, without showing it (a chat tab reattaches to its running agent). A pane that already runs stays as it is.
+
+| Argument | Required |
+|---|---|
+| `pane` | yes |
+
 ## `tab.attach`
 
 Bring a tab that is in another OS window back into the main window and show it; that window closes.

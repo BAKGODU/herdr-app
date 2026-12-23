@@ -270,6 +270,8 @@ export default class Chat extends View {
     const handed = saved(this.pane) ? null : p.attach ?? null;
     // HERDR 한국어 판: 닫은 탭을 다시 열면(같은 창 id) 닫을 때 남긴 정보로 그 대화를 이어 엽니다.
     const info = saved(this.pane) ?? handed ?? takeClosed(this.pane);
+    // HERDR 한국어 판: 폰 요청은 이미 적용한 번호 다음부터 봅니다. 앱을 다시 켜도 같은 글이 두 번 들어가지 않습니다(applyRemote).
+    this.remoteSeq = info?.remoteSeq ?? 0;
     // 고른 모델 · 권한 모드 · 추론 수준과 제목은 중계가 살아 있든 없든 되살립니다(재부팅하면 중계가 사라집니다).
     const mine = info?.kind === this.chat.kind ? info : null;
     // HERDR 한국어 판: 이어 여는 대화가 아니면, 이 에이전트에 정해 둔 기본 권한 모드로 시작합니다.
@@ -394,7 +396,7 @@ export default class Chat extends View {
   // 다시 켤 때 다시 붙을 수 있게 중계 · 모델 · 모드 · 제목을 창 id 와 함께 둡니다.
   save() {
     const info = this.chat.saved();
-    remember(this.pane, info ? { ...info, title: this.title, busy: this.busy } : null);
+    remember(this.pane, info ? { ...info, title: this.title, busy: this.busy, ...(this.remoteSeq ? { remoteSeq: this.remoteSeq } : {}) } : null);
     if (info?.session) rememberPrefs(this.chat.kind, info.session, { model: info.model ?? null, mode: info.mode ?? null, effort: info.effort ?? null });
   }
 
@@ -899,7 +901,7 @@ export default class Chat extends View {
   }
 
   // 폰이 넘긴 요청입니다(src/phone.rs 가 <앱 폴더>/data/phone/remote.json 에 { requests: [{ seq, at, pane, model, effort, mode, stopTask, queue }] } 로 쌓음).
-  // 이 창 것 가운데 처음 보는 seq 를 차례로 적용합니다(60초 지난 것은 버림).
+  // 이 창 것 가운데 처음 보는 seq 를 차례로 적용합니다. 설정 · 중지는 60초가 지났으면 버리고, 보낸 글(queue.add)은 잃지 않게 15분까지 받습니다.
   async applyRemote(cx) {
     if (!this.pane || !this.started) return false;
     const text = await readTextFile(`${appHome()}/data/phone/remote.json`).catch(() => null);
@@ -907,7 +909,7 @@ export default class Chat extends View {
     this.remoteText = text;
     let all;
     try { all = JSON.parse(text)?.requests ?? []; } catch { return false; }
-    const mine = all.filter(r => r?.pane === this.pane && r.seq > (this.remoteSeq ?? 0) && Date.now() - (r.at ?? 0) <= 60000).sort((a, b) => a.seq - b.seq);
+    const mine = all.filter(r => r?.pane === this.pane && r.seq > (this.remoteSeq ?? 0) && Date.now() - (r.at ?? 0) <= (r.queue?.action === "add" ? 15 * 60000 : 60000)).sort((a, b) => a.seq - b.seq);
     for (const r of mine) {
       this.remoteSeq = r.seq;
       this.applyRemoteOne(r, cx);

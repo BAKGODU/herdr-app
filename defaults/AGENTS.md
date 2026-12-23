@@ -847,7 +847,8 @@ The main ones:
   terminal, or a mod pane; with a mod, `even: true` gives every pane in that row or column the same share), `pane.close {pane?, confirmed?, reopen?}`,
   `pane.zoom {pane?}`, `pane.focus {pane | terminal}`, `pane.go {direction}`,
   `pane.to_tab {pane?}` (moves the pane out of its tab into a new tab right after it, and
-  shows it; fails for a tab's only pane), `pane.detach {pane?, x?, y?}` and
+  shows it; fails for a tab's only pane), `pane.start {pane}` (starts the mod in a tab not shown
+  since the app started, without showing it), `pane.detach {pane?, x?, y?}` and
   `tab.detach {id?, x?, y?}` (into a new OS window of its own, at x, y on the screen;
   closing that window, dragging its tab out of it, or `tab.attach {id}`, brings it back to the
   main window; dragged over the main window it shows where it would go, and dropped on a pane's

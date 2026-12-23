@@ -85,6 +85,26 @@ fn default_open_tab() -> OpenTab {
     })
 }
 
+/// 아직 안 연 대화 탭(창 id)을 컴퓨터에서 켭니다. 앱은 `herdr-app do pane.start`, 시험은 기록만 합니다. 답을 기다리지 않습니다.
+type Wake = Arc<dyn Fn(&str) + Send + Sync>;
+
+fn default_wake() -> Wake {
+    Arc::new(|pane: &str| {
+        let args = json!({ "pane": pane }).to_string();
+        let _ = std::thread::Builder::new().name("phone-wake".into()).spawn(move || {
+            let Ok(exe) = std::env::current_exe() else { return };
+            match std::process::Command::new(exe).args(["do", "pane.start", &args]).stdin(std::process::Stdio::null()).output() {
+                Ok(out) if out.status.success() => {}
+                Ok(out) => tracing::warn!("phone: pane.start {args}: {}", String::from_utf8_lossy(&out.stderr).trim()),
+                Err(e) => tracing::warn!("phone: pane.start {args}: {e}"),
+            }
+        });
+    })
+}
+
+/// 이 앱이 켜진 시각(ms)입니다. 이보다 먼저 내보낸 대화 탭 상태(chat.live)는 지난번 앱의 값이라, 그 탭은 아직 돌지 않습니다.
+static APP_STARTED: AtomicU64 = AtomicU64::new(0);
+
 /// 대화 탭 중계 이름 → 대화 정보를 읽습니다. 앱은 chat_titles, 시험은 고정 값입니다.
 type Titles = Arc<dyn Fn() -> HashMap<String, Chat> + Send + Sync>;
 
@@ -196,6 +216,11 @@ struct Shared {
     hc: Hc,
     titles: Titles,
     open_tab: OpenTab,
+    wake: Wake,
+    /// 창 id → 마지막으로 켜 달라고 한 시각(ms)입니다. 켜지는 동안 거듭 부탁하지 않습니다.
+    woken: Mutex<HashMap<String, u64>>,
+    /// 앱이 켜진 시각(ms, APP_STARTED)입니다.
+    app_started: u64,
     path: Option<PathBuf>,
     /// 폰이 올린 첨부를 hc put 으로 넘기기 전에 잠깐 두는 폴더입니다.
     uploads: PathBuf,
@@ -324,8 +349,9 @@ fn with_phone<T>(f: impl FnOnce(&mut Phone) -> T) -> T {
     f(phone)
 }
 
-/// 앱이 켜질 때 부릅니다. 지난번에 켜 두었으면 다시 엽니다.
+/// 앱이 켜질 때(창 · mod 보다 먼저) 부릅니다. 지난번에 켜 두었으면 다시 엽니다.
 pub fn start_if_enabled() {
+    APP_STARTED.store(now_ms(), Ordering::Relaxed);
     with_phone(|p| {
         if p.saved.enabled && p.running.is_none() {
             start(p);
@@ -378,6 +404,9 @@ fn start(p: &mut Phone) {
         hc: default_hc(),
         titles: Arc::new(chat_titles),
         open_tab: default_open_tab(),
+        wake: default_wake(),
+        woken: Mutex::new(HashMap::new()),
+        app_started: APP_STARTED.load(Ordering::Relaxed),
         path: Some(p.path.clone()),
         uploads: crate::mods::app_dir().join("data").join("phone").join("uploads"),
         shared_file: crate::mods::app_dir().join("shared.json"),
@@ -1001,6 +1030,12 @@ fn session(mut ws: Ws, shared: &Shared, counted: &Uncount<'_>, host: Option<Stri
                     }
                     ops += 1;
                     if ops > OPS_PER_SECOND {
+                        // HERDR 한국어 판: 글 · 설정을 말없이 버리지 않고 알립니다(폰이 쓴 글을 입력 칸에 되돌림).
+                        if matches!(request["op"].as_str(), Some("send" | "set" | "resume" | "new" | "approve" | "answer"))
+                            && ws.send(channel.seal(json!({ "op": "error", "of": request["op"], "message": crate::i18n::tr("Too many requests at once. Try again in a moment.") })).into()).is_err()
+                        {
+                            break;
+                        }
                         continue;
                     }
                 }
@@ -1940,6 +1975,10 @@ fn act(shared: &Shared, request: &Value, state: &mut State) -> Option<Value> {
                 return Some(json!({ "op": "past", "t": state.key, "found": state.chat.is_some(), "folder": state.chat.as_ref().and_then(session_cwd) }));
             }
             let chat = target.as_ref().and_then(|t| terminals(shared)?.into_iter().find(|i| &i.t == t)?.chat);
+            // 앱을 다시 켠 뒤 안 연 탭이면 컴퓨터에서 켜 둡니다. 켜져야 모델 · 모드 · 대기열을 폰에서 바꿀 수 있습니다.
+            if let Some(chat) = &chat {
+                wake(shared, &chat.pane);
+            }
             state.relay = chat.is_some();
             state.session = chat.as_ref().and_then(|c| Some((c.kind.clone(), c.session.clone()?)));
             state.chat = state
@@ -1972,7 +2011,15 @@ fn act(shared: &Shared, request: &Value, state: &mut State) -> Option<Value> {
             if text.trim().is_empty() {
                 return None;
             }
-            Some(done((shared.hc)(&["send", "--", &t, &text])))
+            // HERDR 한국어 판: 대화 탭의 중계는 승인을 기다리는 중에 온 글을 쥐고 있다가 턴이 끝나면 넣으므로 바로 넘깁니다.
+            // 그 밖의 터미널은 hc 가 받을 수 있는 때인지 먼저 봅니다.
+            match terminals(shared).and_then(|items| items.into_iter().find(|i| i.t == t)?.chat) {
+                Some(chat) => {
+                    wake(shared, &chat.pane);
+                    Some(done(hand_over(shared, &t, &text)))
+                }
+                None => Some(done((shared.hc)(&["send", "--", &t, &text]))),
+            }
         }
         "keys" => {
             let t = target?;
@@ -2329,12 +2376,52 @@ fn live_sessions(shared: &Shared) -> HashMap<String, String> {
 fn live_of(shared: &Shared, t: &str) -> Option<Value> {
     let chat = terminals(shared)?.into_iter().find(|i| i.t == t)?.chat?;
     let live = shared_values(shared)["chat.live"][&chat.pane].clone();
-    live.is_object().then(|| {
+    // 지난번 앱이 남긴 값이면 그 탭은 아직 돌지 않아, 바꾼 설정을 받지 못합니다. 탭이 켜져 새 값을 내보낼 때까지 보내지 않습니다.
+    running(shared, &live).then(|| {
         let mut live = live;
         live["session"] = json!(chat.session);
         live["name"] = json!(chat.title);
         live
     })
+}
+
+/// 대화 탭 상태(chat.live 의 값)가 이 앱에서 나온 것인지 봅니다. 탭은 켜질 때 상태를 한 번 꼭 내보내므로, 그렇지 않으면 아직 안 켜진 탭입니다.
+fn running(shared: &Shared, live: &Value) -> bool {
+    live["at"].as_u64().is_some_and(|at| at >= shared.app_started)
+}
+
+/// 글을 대화 탭의 중계에 바로 넘깁니다. 중계는 쉬는 중이면 바로, 일하는 중이면 턴이 끝난 뒤 넣습니다.
+/// hc send 는 글을 넣은 뒤 턴이 시작되는지 5초까지 지켜봅니다. 일하는 중인 대화에서 그동안 이 연결이 멈추지 않게, 1.5초 안에 오류가 없으면 넘긴 것으로 봅니다.
+fn hand_over(shared: &Shared, t: &str, text: &str) -> Result<String, String> {
+    let (hc, t, text) = (shared.hc.clone(), t.to_owned(), text.to_owned());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("phone-send".into())
+        .spawn(move || {
+            let result = hc(&["send", "--force", "--", &t, &text]);
+            if let Err(e) = &result {
+                tracing::warn!("phone: hc send {t}: {e}");
+            }
+            let _ = tx.send(result);
+        })
+        .map_err(|e| e.to_string())?;
+    rx.recv_timeout(Duration::from_millis(1500)).unwrap_or_else(|_| Ok(String::new()))
+}
+
+/// 아직 안 켜진 대화 탭이면 컴퓨터에서 켭니다(탭을 앞으로 가져오지는 않음). 켜지는 동안 거듭 부탁하지 않게 10초에 한 번만 합니다.
+fn wake(shared: &Shared, pane: &str) {
+    if running(shared, &shared_values(shared)["chat.live"][pane]) {
+        return;
+    }
+    let now = now_ms();
+    {
+        let mut woken = shared.woken.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if woken.get(pane).is_some_and(|at| now.saturating_sub(*at) < 10_000) {
+            return;
+        }
+        woken.insert(pane.to_owned(), now);
+    }
+    (shared.wake)(pane);
 }
 
 /// PC 의 대화 목록(chat.index, 대화 패널이 내보냄)입니다. 열려 있는 대화는 터미널 주소를 붙입니다.
@@ -2445,13 +2532,23 @@ fn resume_chat(shared: &Shared, request: &Value) -> Value {
 /// 폰에서 바꾼 대화 탭 설정(모델 · 추론 수준 · 권한 모드)을 그 대화 탭에 넘깁니다. 대화 탭이 1초마다 remote.json 을 읽어 적용합니다(defaults/mods/chat/main.js 의 applyRemote).
 fn set_remote(shared: &Shared, request: &Value, target: Option<String>) -> Value {
     let fail = |message: &str| json!({ "op": "error", "of": "set", "message": message });
-    let Some(pane) = target.and_then(|t| terminals(shared)?.into_iter().find(|i| i.t == t)?.chat).map(|c| c.pane) else { return fail(&crate::i18n::tr("Only chat tabs can be changed.")) };
+    let Some((t, pane)) = target.and_then(|t| terminals(shared)?.into_iter().find(|i| i.t == t)?.chat.map(|c| (t, c.pane))) else { return fail(&crate::i18n::tr("Only chat tabs can be changed.")) };
     let pick = |k: &str| request[k].as_str().filter(|v| v.len() <= 100).map(str::to_owned);
     // 대기열 동작: { action: add · edit · steer · drop · up(한 칸 위로) · all · resume, id(대화 탭의 대기열 글 id), text(add · edit) }.
     let queue = request["queue"]["action"].as_str().filter(|a| matches!(*a, "add" | "edit" | "steer" | "drop" | "up" | "all" | "resume")).map(|a| {
         let text: Option<String> = request["queue"]["text"].as_str().map(|t| t.chars().take(20_000).collect());
         json!({ "action": a, "id": request["queue"]["id"].as_u64(), "text": text })
     });
+    // 앱을 다시 켠 뒤 안 연 탭은 remote.json 을 읽지 않습니다. 보낸 글은 중계로 바로 넘기고(중계는 앱과 따로 돕니다), 탭은 켜서 나머지 요청을 읽게 합니다.
+    if !running(shared, &shared_values(shared)["chat.live"][&pane]) {
+        wake(shared, &pane);
+        if let Some(text) = queue.as_ref().filter(|q| q["action"] == "add").and_then(|q| q["text"].as_str()).filter(|t| !t.trim().is_empty()) {
+            return match hand_over(shared, &t, text) {
+                Ok(_) => json!({ "op": "done", "of": "set", "queue": "add" }),
+                Err(e) => fail(&crate::i18n::trf("Could not send it: {}", &[&e])),
+            };
+        }
+    }
     // HERDR 한국어 판: 되감기는 PC 탭에 그 질문의 되감기 고르는 줄을 띄웁니다(파일까지 되돌리는 일이라 고르기는 PC 에서). 질문 글로 찾습니다.
     let rewind: Option<String> = request["rewind"].as_str().map(|t| t.chars().take(4000).collect());
     match push_remote(shared, json!({ "pane": pane, "model": pick("model"), "effort": pick("effort"), "mode": pick("mode"), "stopTask": pick("stopTask"), "queue": queue, "rewind": rewind })) {
@@ -2493,6 +2590,7 @@ fn ask_list_refresh(shared: &Shared) {
 }
 
 /// 폰 요청 하나를 remote.json 에 쌓습니다. 연달아 누른 동작이 서로 덮어쓰지 않게, 60초 안의 것 50개까지 둡니다(대화 탭 · 대화 목록이 1초마다 읽음).
+/// 보낸 글(queue.add)은 탭이 늦게 읽어도 잃지 않게 15분까지 둡니다(폰의 "보내는 중" 말풍선과 같은 시간, main.js 의 applyRemote 도 같음).
 fn push_remote(shared: &Shared, mut entry: Value) -> std::io::Result<()> {
     static WRITE: Mutex<()> = Mutex::new(());
     let _guard = WRITE.lock();
@@ -2503,7 +2601,7 @@ fn push_remote(shared: &Shared, mut entry: Value) -> std::io::Result<()> {
         .and_then(|v| v["requests"].as_array().cloned())
         .unwrap_or_default()
         .into_iter()
-        .filter(|r| now.saturating_sub(r["at"].as_u64().unwrap_or(0)) < 60_000)
+        .filter(|r| now.saturating_sub(r["at"].as_u64().unwrap_or(0)) < if r["queue"]["action"] == "add" { 15 * 60_000 } else { 60_000 })
         .collect();
     let seq = list.iter().filter_map(|r| r["seq"].as_u64()).max().map_or(now, |last| last.max(now - 1) + 1);
     entry["seq"] = json!(seq);
@@ -2724,6 +2822,9 @@ mod tests {
                 ])
             }),
             open_tab: Arc::new(|_| Ok(())),
+            wake: Arc::new(|_| {}),
+            woken: Mutex::new(HashMap::new()),
+            app_started: 0,
             path: None,
             uploads: dir.join("uploads"),
             shared_file: dir.join("shared.json"),
@@ -2922,6 +3023,7 @@ mod tests {
     #[test]
     fn phone_requests_stack_up_for_the_chat_tab() {
         let dir = scratch("remote");
+        std::fs::write(dir.join("shared.json"), json!({ "chat.live": { "p1": { "at": now_ms() } } }).to_string()).unwrap();
         let hc: Hc = Arc::new(|_| Ok(r#"{"terminals":[{"address":"t7","name":"claude-1a2b3c","state":"live"},{"address":"t9","name":"x","state":"live"}]}"#.into()));
         let shared = shared_in(hc, dir.clone());
         assert_eq!(set_remote(&shared, &json!({ "queue": { "action": "add", "text": "하나" } }), Some("t7".into()))["queue"], "add");
@@ -2933,6 +3035,66 @@ mod tests {
         assert!(list[1]["seq"].as_u64() > list[0]["seq"].as_u64());
         assert_eq!((list[0]["pane"].as_str(), list[0]["queue"]["text"].as_str(), list[1]["queue"]["id"].as_u64()), (Some("p1"), Some("하나"), Some(3)));
         assert_eq!(set_remote(&shared, &json!({ "queue": { "action": "rm -rf" } }), Some("t7".into()))["queue"], Value::Null, "unknown actions are dropped");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 앱을 다시 켠 뒤 안 연 탭(chat.live 가 지난번 앱의 값)에 보낸 글은 remote.json 이 아니라 중계로 바로 가고, 탭은 한 번만 켜 달라고 합니다.
+    /// 탭이 돌면 예전처럼 remote.json 으로 갑니다(되감기 지점 · 대기열을 탭이 맡음).
+    #[test]
+    fn a_message_to_a_tab_that_has_not_started_goes_straight_to_the_relay() {
+        let dir = scratch("unstarted");
+        let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = calls.clone();
+        let hc: Hc = Arc::new(move |args| {
+            if args[0] == "ls" {
+                return Ok(r#"{"terminals":[{"address":"t7","name":"claude-1a2b3c","state":"live"},{"address":"t9","name":"x","state":"live"}]}"#.into());
+            }
+            seen.lock().unwrap().push(args.join(" "));
+            if args.last() == Some(&"거절") { Err("no terminal".into()) } else { Ok(String::new()) }
+        });
+        let woken = Arc::new(Mutex::new(Vec::<String>::new()));
+        let woke = woken.clone();
+        let mut shared = Arc::try_unwrap(shared_in(hc, dir.clone())).ok().unwrap();
+        shared.app_started = 1_000;
+        shared.wake = Arc::new(move |pane| woke.lock().unwrap().push(pane.to_owned()));
+        let live = |at: u64| std::fs::write(dir.join("shared.json"), json!({ "chat.live": { "p1": { "model": "opus", "at": at } } }).to_string()).unwrap();
+        let add = |text: &str| set_remote(&shared, &json!({ "queue": { "action": "add", "text": text } }), Some("t7".into()));
+        live(999);
+        assert_eq!(live_of(&shared, "t7"), None, "the last run's state isn't shown");
+        assert_eq!(add("하나")["queue"], "add");
+        assert_eq!(*calls.lock().unwrap(), ["send --force -- t7 하나"]);
+        assert_eq!(add("거절")["op"], "error", "a refusal reaches the phone");
+        assert!(!dir.join("remote.json").exists());
+        // 설정은 켜진 탭이 읽게 쌓아 둡니다.
+        assert_eq!(set_remote(&shared, &json!({ "model": "sonnet" }), Some("t7".into()))["op"], "done");
+        assert!(dir.join("remote.json").exists());
+        assert_eq!(*woken.lock().unwrap(), ["p1"], "asked once while it starts");
+        live(1_000);
+        assert_eq!(live_of(&shared, "t7").unwrap()["model"], "opus");
+        assert_eq!(add("둘")["queue"], "add");
+        assert_eq!(calls.lock().unwrap().len(), 2, "a running tab takes it from remote.json");
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("remote.json")).unwrap()).unwrap();
+        assert_eq!(v["requests"][1]["queue"]["text"], "둘");
+        // 대화 탭이 아닌 터미널에는 hc 가 받을 수 있는 때인지 먼저 봅니다(--force 없음).
+        let mut state = State::default();
+        assert_eq!(act(&shared, &json!({ "op": "send", "t": "t9", "text": "셋" }), &mut state).unwrap()["op"], "done");
+        assert_eq!(act(&shared, &json!({ "op": "send", "t": "t7", "text": "넷" }), &mut state).unwrap()["op"], "done");
+        assert_eq!(calls.lock().unwrap()[2..], ["send -- t9 셋", "send --force -- t7 넷"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 보낸 글은 15분, 설정 · 중지는 60초 동안 남깁니다.
+    #[test]
+    fn a_message_waits_longer_than_a_setting() {
+        let dir = scratch("keep");
+        let shared = shared_in(Arc::new(|_| Ok(String::new())), dir.clone());
+        let old = now_ms() - 5 * 60_000;
+        let entry = |action: &str, at: u64| json!({ "pane": "p1", "seq": at, "at": at, "queue": { "action": action, "text": action } });
+        std::fs::write(dir.join("remote.json"), json!({ "requests": [entry("add", old - 11 * 60_000), entry("add", old), entry("drop", old)] }).to_string()).unwrap();
+        push_remote(&shared, json!({ "pane": "p1", "model": "opus" })).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("remote.json")).unwrap()).unwrap();
+        let kept: Vec<_> = v["requests"].as_array().unwrap().iter().map(|r| (r["queue"]["action"].as_str(), r["at"] == old)).collect();
+        assert_eq!(kept, [(Some("add"), true), (None, false)]);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -3165,7 +3327,7 @@ mod tests {
         let log = calls.lock().unwrap().clone();
         assert!(log.contains(&"put-content hello".to_owned()), "{log:?}");
         assert!(log.contains(&r#"send --force -- t7 /answer {"어디?":"GitHub"}"#.to_owned()) && log.contains(&"send --force -- t7 /answer null".to_owned()), "{log:?}");
-        assert!(log.contains(&"send -- t7 안녕".to_owned()) && log.contains(&"send --force -- t7 /allow".to_owned()) && log.contains(&"keys -- t7 enter".to_owned()) && log.contains(&"send -- t7 -h".to_owned()), "{log:?}");
+        assert!(log.contains(&"send --force -- t7 안녕".to_owned()) && log.contains(&"send --force -- t7 /allow".to_owned()) && log.contains(&"keys -- t7 enter".to_owned()) && log.contains(&"send --force -- t7 -h".to_owned()), "{log:?}");
         // 같은 토큰으로 다른 폰은 짝을 맺지 못합니다(이미 쓴 토큰).
         let other = SecretKey::from([8u8; 32]);
         let (mut ws2, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}/ws")).unwrap();
@@ -3230,7 +3392,7 @@ mod tests {
                 "effort": "high", "efforts": [{ "value": "high", "label": "높음" }, { "value": "max", "label": "최대" }],
                 "mode": "default", "modes": [{ "value": "default", "label": "묻기" }, { "value": "auto", "label": "자동" }], "context": 42, "busy": true,
                 "queue": [{ "id": 5, "text": "이것도 부탁해", "files": 0 }], "queuePaused": false,
-                "busySince": now_ms() - 254_000, "tasks": [{ "id": "task-1", "kind": "local_bash", "description": "시험 서버 띄우기", "started": now_ms() - 117_000, "stopping": false }],
+                "at": now_ms(), "busySince": now_ms() - 254_000, "tasks": [{ "id": "task-1", "kind": "local_bash", "description": "시험 서버 띄우기", "started": now_ms() - 117_000, "stopping": false }],
             } },
             "chat.index": { "folder": "/w", "at": now_ms(), "sections": [{ "kind": "claude", "groups": [
                 { "name": "WORK", "archived": false, "items": [{ "id": "aaaaaaaa-1111-2222", "title": "지난 대화 하나", "at": now_ms() - 3_600_000 }] },

@@ -4402,6 +4402,18 @@ impl AppWindow {
                     return self.fail(e);
                 }
             }
+            // HERDR 한국어 판: 아직 안 연 탭의 mod 를 보이지 않은 채 켭니다. 앱을 다시 켜면 대화 탭은 한 번 열 때까지 돌지 않아,
+            // 브라우저로 보기에서 바꾼 설정 · 보낸 글을 받지 못합니다(src/phone.rs 의 wake). 떼어 낸 탭은 그 창에서 이미 돕니다.
+            "pane.start" => {
+                let Some(pane) = Self::owned(a, "pane") else { return self.fail("pane.start needs pane") };
+                let Some(tab) = self.model.tab_of(&pane) else { return self.fail(format!("no pane {pane:?}")) };
+                if !tab.detached && !self.copies.contains_key(&pane) {
+                    let Some(inst) = self.owned_mods().remove(&pane) else { return self.fail(format!("pane {pane:?} is not a mod")) };
+                    let copy = self.load(&pane, inst, window, cx);
+                    self.copies.insert(pane, copy);
+                    self.publish_shown_copies();
+                }
+            }
             // HERDR 한국어 판: 떼어 낸 탭을 메인 창으로 되돌립니다.
             "tab.attach" => {
                 let Some(id) = Self::owned(a, "id") else { return self.fail("tab.attach needs id") };
@@ -8574,6 +8586,41 @@ export default class Bar extends View {
     }
 
     // HERDR 한국어 판: 탭을 새 OS 창으로 떼어 내면 메인 창은 다른 탭을 보이고, 그 창을 닫으면(되돌리기) 탭이 메인으로 돌아옵니다.
+    // HERDR 한국어 판: 안 연 탭의 mod 는 pane.start 로 보이지 않은 채 켜고, 두 번 불러도 한 번만 켭니다. 떼어 낸 탭 · 없는 창은 켜지 않습니다.
+    #[test]
+    fn a_hidden_tabs_mod_starts_without_being_shown() {
+        in_own_process("start_hidden_pane");
+    }
+
+    #[gpui::test]
+    fn start_hidden_pane(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("start_hidden_pane") { return; }
+        let layout = json!({"id":"test","type":"column","children":[
+            {"id":"tabs","type":"block","content":{"tab":"active"}}
+        ]});
+        let (view, cx) = open_window(cx, "start-probe", "export default () => null;", layout);
+        view.update_in(cx, |this, window, cx| {
+            let block = |id: &str| crate::layout::Node::block(id, crate::layout::Content::Mod { name: "start-probe".into(), props: json!({ "p": id }) });
+            this.model.add_space("s", "s", "/", crate::model::Tab::with_pane("c1", "one", block("x1")));
+            this.model.add_tab_unselected("s", crate::model::Tab::with_pane("c2", "two", block("y1")));
+            this.documents.entry(String::new()).or_default().available = true;
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+        view.update_in(cx, |this, window, cx| {
+            assert!(this.copies.contains_key("x1") && !this.copies.contains_key("y1"));
+            this.dispatch("pane.start", &json!({ "pane": "y1" }), false, window, cx);
+            let id = this.copies["y1"].id;
+            assert_eq!(this.model.active_space().unwrap().active_tab().unwrap().id, "c1", "the shown tab stays");
+            this.dispatch("pane.start", &json!({ "pane": "y1" }), false, window, cx);
+            this.sync(window, cx);
+            assert_eq!(this.copies["y1"].id, id, "still the same copy");
+            this.dispatch("pane.start", &json!({ "pane": "none" }), false, window, cx);
+            assert!(!this.copies.contains_key("none"));
+        });
+    }
+
     // HERDR 한국어 판: 떼어 낸 창의 탭을 끌어 메인 창의 창 가장자리에 놓으면 그 탭에 나눠 붙고 떼어 낸 창은 닫힙니다.
     // 메인 창 위에 있는 동안 메인 창은 들어갈 자리(target)를 압니다. 메인 창의 빈 곳(자리 없음)에 놓으면 탭으로 돌아옵니다.
     #[test]
