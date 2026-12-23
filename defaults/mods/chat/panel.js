@@ -255,6 +255,8 @@ export class SessionPanel {
     // 설치하고 돌아온 때도 바로 알도록 늘 다시 확인합니다(코어가 1분 동안 결과를 재사용함).
     await checkTargets();
     if (!installed("antigravity")) return false;
+    // 설치하기 전에 읽어 둔 계정 값에는 Antigravity 가 없어, 로그인 단추가 나오도록 새로 읽습니다.
+    if (!this.accounts.antigravity && !this.reading) this.accountsLater(cx, true);
     const list = await antigravitySessions(folder, ids, 60, cx).catch(() => null);
     if (this.folder !== folder) return false;
     this.antigravity = list ?? this.antigravity ?? [];

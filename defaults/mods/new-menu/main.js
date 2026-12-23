@@ -93,8 +93,8 @@ export default class NewMenu extends View {
     const chats = [["claude", image("icons/claude.svg").size(14), "Claude chat"], ["codex", image("icons/codex.svg").size(14), "Codex chat"],
       ["antigravity", image("icons/antigravity.svg").size(14), "Antigravity chat"]].filter(([key]) => chatShown(key));
     const installed = this.agents.filter(a => a.installed);
-    // 높이는 위아래 여백 10 · 터미널 31 · 목록 머리 30 · 구분선 둘 22 · 아래 네 줄 124 를 더한 217 에 줄마다 31 입니다.
-    return v_flex().min_h(0).w_full().h(Math.min(560, 217 + (chats.length + Math.max(1, installed.length + (this.failed ? 1 : 0))) * 31)).bg(t.popover).p(5).text_size(12.8)
+    // 높이는 위아래 여백 10 · 터미널 31 · 목록 머리 30 · 구분선 둘 22 · 아래 다섯 줄 155 를 더한 248 에 줄마다 31 입니다.
+    return v_flex().min_h(0).w_full().h(Math.min(560, 248 + (chats.length + Math.max(1, installed.length + (this.failed ? 1 : 0))) * 31)).bg(t.popover).p(5).text_size(12.8)
       .id("new-menu").track_focus(this.handle)
       .on_key_down((e) => {
         if (e.modifiers.control || e.modifiers.platform || e.modifiers.alt) return;

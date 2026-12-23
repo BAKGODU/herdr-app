@@ -979,6 +979,19 @@ fn the_chat_list_groups_every_agents_chats(cx: &mut TestAppContext) {
     assert!(tree.contains("Loading…") && !tree.contains("Not installed"), "{tree}");
 }
 
+/// HERDR 한국어 판: 새 메뉴의 높이는 그 안의 줄 수에 맞습니다. 모자라면 마지막 에이전트가 스크롤 아래로 가려집니다.
+#[gpui::test]
+fn the_new_menu_is_as_tall_as_its_rows(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let menu = r#"this.agents = ["claude", "codex", "antigravity"].map(key => ({ key, name: key, icon: `icons/${key}.svg`, run: [key], installed: true }));"#;
+    let tree = describe(cx, &staged, "mods/new-menu", true, props(), updates("current", "current"), Some(menu)).unwrap();
+    let rows = tree.matches(".h[Number(31.0)]").count();
+    assert_eq!(rows, 12, "{tree}");
+    // 줄 말고는 위아래 여백 10 · 목록 머리 30 · 구분선 둘 22 입니다.
+    assert!(tree.contains(&format!(".h[Number({}.0)]", 62 + rows * 31)), "{tree}");
+}
+
 /// HERDR 한국어 판: 계정 메뉴의 "한도에 닿으면 다음 계정으로" 는 켜짐 · 꺼짐이 보이는 스위치입니다(켜지면 동그라미가 오른쪽, 강조색).
 #[gpui::test]
 fn the_account_menu_shows_auto_switch_as_a_switch(cx: &mut TestAppContext) {
