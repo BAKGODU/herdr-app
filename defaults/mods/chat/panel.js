@@ -9,7 +9,7 @@ import { when, raw } from "./common.js";
 import { saved, markMoving, remember } from "./relay.js";
 import { coreReady } from "./roster.js";
 import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAccount, activate, autoSwitch, setAutoSwitch } from "./accounts.js";
-import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeUsage, claudeLogin, codexLogin, antigravityLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv, installed, antigravitySessions, antigravityAccount, antigravityUsage } from "./sessions.js";
+import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeUsage, claudeLogin, codexLogin, antigravityLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv, installed, missing, ANTIGRAVITY_INSTALL, antigravitySessions, antigravityAccount, antigravityUsage } from "./sessions.js";
 import { GROUPS, groupsOf, sections, addGroup, moveToGroup, renameGroup, forgetChat } from "./groups.js";
 import { phoneListPlan } from "./phonelist.js";
 
@@ -252,7 +252,8 @@ export class SessionPanel {
 
   // 이 폴더의 Antigravity 세션을 읽습니다. 못 읽으면(로그인 안 됨 등) 앞서 읽은 목록을 둡니다. 목록이 바뀌었으면 true 입니다.
   async readAntigravity(folder, ids, cx) {
-    if (!shared("new-menu.agents")?.[""]) await checkTargets();
+    // 설치하고 돌아온 때도 바로 알도록 늘 다시 확인합니다(코어가 1분 동안 결과를 재사용함).
+    await checkTargets();
     if (!installed("antigravity")) return false;
     const list = await antigravitySessions(folder, ids, 60, cx).catch(() => null);
     if (this.folder !== folder) return false;
@@ -261,11 +262,6 @@ export class SessionPanel {
   }
 
   // ---- 목록 ----
-
-  // 목록에 두는 에이전트입니다. Antigravity 는 설치한 컴퓨터에서만 둡니다.
-  kinds() {
-    return KINDS.filter(kind => kind !== "antigravity" || installed(kind));
-  }
 
   // 그 에이전트의 대화들입니다: [{ kind, id, at(초), title, unread, archived, pinned }].
   // Claude 의 보관은 VS Code 확장이 보관한 것(hiddenSessionIds)에 Herdr 에서 보관 · 보관 풀기 한 것을 덮고, Antigravity 는 보관 · 이름을 Herdr 쪽에만 둡니다(groups.js).
@@ -299,7 +295,7 @@ export class SessionPanel {
   // { folder, at, sections: [{ kind, groups: [{ name, archived, items: [{ id, title, at, unread }] }] }] }. 묶음 나누기는 화면(agentRows)과 같습니다.
   publishIndex() {
     const loaded = { claude: this.claude, codex: this.codex, antigravity: this.antigravity };
-    const all = this.kinds().filter(kind => loaded[kind]).map(kind => ({ kind, groups: this.sectionsOf(kind).filter(g => g.items.length)
+    const all = KINDS.filter(kind => loaded[kind]).map(kind => ({ kind, groups: this.sectionsOf(kind).filter(g => g.items.length)
       .map(g => ({ name: g.name, archived: Boolean(g.archived), items: g.items.map(x => ({ id: x.id, title: x.title, at: (x.at ?? 0) * 1000, unread: Boolean(x.unread) })) })) }));
     const index = { folder: this.folder, sections: all };
     const text = JSON.stringify(index);
@@ -625,7 +621,7 @@ export class SessionPanel {
     if (this.claude === null) {
       rows.push(div().px(12).py(10).text_size(12).text_color(t.dim).child("Loading…"));
     } else {
-      this.kinds().forEach((kind, i) => rows.push(...this.agentRows(t, kind, i > 0)));
+      KINDS.forEach((kind, i) => rows.push(...this.agentRows(t, kind, i > 0)));
     }
     const button = (id, label, action) => h_flex().id(id).h(24).px(8).items_center().rounded(6).flex_none().cursor_pointer()
       .text_size(11.5).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => action(cx)).child(label);
@@ -736,11 +732,13 @@ export class SessionPanel {
   // 오른쪽 끝에는 계정 바꾸기(로그인 안 됐으면 로그인) 단추를 두고, 브라우저 로그인을 기다리는 동안은 취소 단추를 둡니다.
   // 계정 바꾸기(로그인 안 됐으면 로그인) 단추입니다. 브라우저 로그인을 기다리는 동안은 취소 단추입니다.
   // 대화 목록의 머리줄과 왼쪽 메뉴의 사용량 카드가 같이 씁니다. where 는 단추 id 를 가르는 글자입니다.
+  // Antigravity CLI 를 설치하지 않은 컴퓨터에는 그 자리에 설치 안내 단추를 둡니다.
   loginLink(t, kind, account, where = "") {
     const login = this.login[kind];
     const link = (id, label, action) => h_flex().id(id).h(20).px(6).flex_none().items_center().rounded(5).cursor_pointer()
       .text_size(10.5).text_color(t.dim).border_1().border_color(t.border).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => action(cx)).child(label);
+    if (this.absent(kind)) return link(`install-${where}${kind}`, "How to install", cx => cx.open_url(ANTIGRAVITY_INSTALL));
     if (login?.cancel) return link(`login-cancel-${where}${kind}`, "Cancel", cx => this.cancelLogin(kind, cx));
     if (account?.none && (kind === "antigravity" || !savedAccounts(kind).length)) return link(`login-${where}${kind}`, "Log in", cx => this.switchAccount(kind, cx));
     const key = `acct:${kind}`;
@@ -848,6 +846,7 @@ export class SessionPanel {
 
   // 계정 칸의 글입니다: 로그인 기다리는 중 · 계정과 요금제. 실패해도 쓰던 계정이 남으므로 계정을 그대로 적고, 오류는 아래 줄(loginError)에 적습니다.
   loginText(kind, account) {
+    if (this.absent(kind)) return "Not installed";
     return this.login[kind]?.cancel ? "Waiting for browser sign-in…" : whoText(account);
   }
 
@@ -871,6 +870,11 @@ export class SessionPanel {
         .child(button("login-dismiss", "Close", cx => { this.login[kind] = null; cx.notify(); })));
   }
 
+  // Antigravity CLI(agy)가 없는 컴퓨터입니다. 머리줄에 설치 안 됨과 설치 안내만 두고, 묶음은 두지 않습니다.
+  absent(kind) {
+    return kind === "antigravity" && missing(kind);
+  }
+
   heading(t, kind, account, divided = false) {
     const a = AGENTS[kind], login = this.login[kind];
     const text = this.loginText(kind, account);
@@ -880,10 +884,10 @@ export class SessionPanel {
       .child(image(a.icon).size(15).flex_none())
       .child(div().flex_none().text_size(12.5).font_semibold().text_color(a.color).child(a.name))
       .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(tone).when(Boolean(text), el => el.child(text)))
-      .child(h_flex().id(`group-add-${kind}`).size(20).flex_none().items_center().justify_center().rounded(5).cursor_pointer().text_color(t.dim)
+      .when(!this.absent(kind), el => el.child(h_flex().id(`group-add-${kind}`).size(20).flex_none().items_center().justify_center().rounded(5).cursor_pointer().text_color(t.dim)
         .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("New group")
         .on_click((_e, cx) => this.askName(`add:${kind}`, "", (name, cx) => this.saveGroups(store => addGroup(store, this.folder, kind, this.baseGroups(kind), name)), cx))
-        .child(svg("mods/workspace-chrome/folder-plus.svg").size(13)))
+        .child(svg("mods/workspace-chrome/folder-plus.svg").size(13))))
       .children([this.loginLink(t, kind, account)].filter(Boolean));
   }
 
@@ -1003,6 +1007,7 @@ export class SessionPanel {
 
   // 에이전트 하나의 줄들입니다: 머리줄 → 사용량 → (새 묶음 이름 칸) → 묶음들.
   agentRows(t, kind, divided) {
+    if (this.absent(kind)) return [this.heading(t, kind, null, divided)];
     const failed = this.loginError(t, kind);
     const rows = [this.heading(t, kind, this.accounts[kind], divided), ...(failed ? [div().px(12).pb(6).child(failed)] : []), ...this.usageRows(t, kind)];
     if (this.naming?.key === `add:${kind}`) rows.push(this.nameInput(`group-new-${kind}`));

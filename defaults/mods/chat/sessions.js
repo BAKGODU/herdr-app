@@ -206,6 +206,10 @@ export async function codexSessions(folder, ids = [], limit = 60, cx = null) {
 
 // 이 컴퓨터에 설치됐는지입니다(checkTargets 가 채운 값). 아직 확인 전이면 false 입니다.
 export const installed = kind => Boolean(shared(KNOWN)?.[""]?.some(a => a.key === kind && a.installed));
+// 확인해 보니 설치되지 않은 것입니다. 아직 확인 전이면 false 입니다.
+export const missing = kind => Boolean(shared(KNOWN)?.[""]?.length) && !installed(kind);
+// Antigravity CLI(agy)의 설치 안내 쪽입니다(macOS · 윈도우 · Linux).
+export const ANTIGRAVITY_INSTALL = "https://antigravity.google/docs/install/?tab=cli";
 
 // `agy acp` 를 잠깐 띄워 work(call, updates) 를 돌립니다. call(요청, 값)은 답을, updates 는 그사이 온 session/update 들을 줍니다.
 // 모델을 부르지 않는 요청만 씁니다. ms 가 넘으면 agy 를 끊어, 부르는 쪽이 멈추지 않게 합니다.

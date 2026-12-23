@@ -917,7 +917,7 @@ fn the_chat_list_menu_archives_and_deletes_on_a_second_click(cx: &mut TestAppCon
 }
 
 /// HERDR 한국어 판: 대화 목록은 세 에이전트(Claude · Codex · Antigravity)를 같은 모양으로 보입니다. 머리줄에 새 묶음 단추가 있고,
-/// VS Code 에서 만든 묶음에도 이름 바꾸기 · 지우기 메뉴가 뜨며, 지우기는 한 번 더 눌러야 합니다. Antigravity 는 설치한 컴퓨터에서만 보입니다.
+/// VS Code 에서 만든 묶음에도 이름 바꾸기 · 지우기 메뉴가 뜨며, 지우기는 한 번 더 눌러야 합니다. Antigravity 는 설치하지 않았으면 머리줄에 설치 안내만 둡니다.
 #[gpui::test]
 fn the_chat_list_groups_every_agents_chats(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
@@ -967,11 +967,16 @@ fn the_chat_list_groups_every_agents_chats(cx: &mut TestAppContext) {
     // 기본 묶음은 대화가 없는 에이전트에도 하나씩 있고, 이름을 바꾸거나 지우는 메뉴는 없습니다.
     let tree = show(cx, r#"p.codex.threads = []; p.antigravity = []; p.hovered = "group:codex-ungrouped";"#);
     assert!(["claude", "codex", "antigravity"].iter().all(|k| tree.contains(&format!("group-{k}-ungrouped"))) && !tree.contains("gdots-codex-ungrouped"), "{tree}");
-    // 로그인하지 않았으면 로그인 단추를, 설치하지 않았으면 칸을 두지 않습니다.
+    // 로그인하지 않았으면 로그인 단추를, 설치하지 않았으면 설치 안내 단추만 둡니다. 설치 여부를 확인하기 전에는 설치 안 됨으로 적지 않습니다.
     let tree = show(cx, r#"p.antigravity = []; p.usage.antigravity = []; p.accounts.antigravity = { none: true };"#);
     assert!(tree.contains("login-antigravity") && tree.contains("\"Log in\""), "{tree}");
     let tree = show(cx, r#"herdr.setShared("new-menu.agents", { "": [{ key: "antigravity", installed: false }] });"#);
-    assert!(!tree.contains("Antigravity") && tree.contains("코덱스 대화"), "{tree}");
+    for text in ["\"Antigravity\"", "\"Not installed\"", "install-antigravity", "코덱스 대화"] {
+        assert!(tree.contains(text), "{text}: {tree}");
+    }
+    assert!(!["group-add-antigravity", "login-antigravity", "구글 대화", "18%"].iter().any(|text| tree.contains(text)), "{tree}");
+    let tree = show(cx, r#"herdr.setShared("new-menu.agents", null); p.antigravity = null; p.usage.antigravity = []; p.accounts.antigravity = null;"#);
+    assert!(tree.contains("Loading…") && !tree.contains("Not installed"), "{tree}");
 }
 
 /// HERDR 한국어 판: 계정 메뉴의 "한도에 닿으면 다음 계정으로" 는 켜짐 · 꺼짐이 보이는 스위치입니다(켜지면 동그라미가 오른쪽, 강조색).

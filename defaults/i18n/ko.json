@@ -734,6 +734,8 @@
     "Skipped": "건너뜀",
     "No answer": "답 없음",
     "Not logged in": "로그인 안 됨",
+    "Not installed": "설치 안 됨",
+    "How to install": "설치 방법",
     "API key": "API 키",
     "Switch account": "계정 바꾸기",
     "Effort": "추론 수준",

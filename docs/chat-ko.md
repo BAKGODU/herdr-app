@@ -45,6 +45,7 @@
   - 에이전트 시작 목록과 대화 줄 모두 설치된 것만 보입니다.
   - 설치 여부는 `knownAgents` 로 확인하고, 확인하는 동안에는 대화 줄을 모두 둡니다.
   - Antigravity CLI(`agy`)를 설치하지 않은 컴퓨터에는 Antigravity 대화 줄이 없고, 팔레트로 열면 설치하라고 알립니다.
+  - 왼쪽 대화 목록에는 설치하지 않아도 Antigravity 머리줄이 있고, `설치 방법` 단추가 [설치 안내](https://antigravity.google/docs/install/?tab=cli)를 엽니다.
 - **구글 Gemini 모델은 Antigravity 대화로 씁니다.**
   - 2026-06-18 부터 Gemini CLI 는 무료 · Google AI Pro · Ultra 계정의 요청을 받지 않습니다.([구글 개발자 블로그](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/))
   - macOS 는 `brew install --cask antigravity-cli` 로 설치합니다.
@@ -139,7 +140,8 @@
   - `한도에 닿으면 다음 계정으로` 가 켜져 있으면, 한도에 걸린 대화를 다음 계정으로 바꿔 같은 대화로 다시 열고 이어 보냅니다.
   - 옮기기 전 모델이 계정에 묶인 생각을 쓰면(Fable 5.2 · Opus 5.6 · Sonnet 5.6 · Sonnet 5.5 · Haiku 5.5) 앞 계정의 생각은 이어지지 않는다고 대화에 알립니다.(`defaults/mods/chat/preserved.js`)
   - 이미 떠 있는 다른 Codex(터미널 · hc)는 다시 띄울 때까지 예전 계정 로그인을 씁니다.(`defaults/mods/chat/accounts.js`)
-- **Antigravity 칸은 `agy` 를 설치한 컴퓨터에만 나옵니다.**
+- **Antigravity 칸은 `agy` 를 설치하면 대화가 나옵니다.**
+  - 설치하지 않은 컴퓨터에는 머리줄에 `설치 안 됨` 과 `설치 방법` 단추만 보입니다.
   - 터미널의 `agy` 에서 한 대화도 같은 폴더면 같이 보입니다.
   - 로그인하지 않았으면 머리줄에 `로그인` 단추가 나오고, 누르면 브라우저에서 구글 로그인을 엽니다.(`agy login`)
   - 질문을 한 번도 보내지 않은 대화는 `agy` 가 목록에 넣지 않습니다.
