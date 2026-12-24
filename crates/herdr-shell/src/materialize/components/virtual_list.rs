@@ -111,7 +111,14 @@ pub(in crate::materialize) fn warn_lazy_list_misuse(
     }
 }
 
-struct VirtualItems;
+/// HERDR ko: `failed` 는 행 그리기가 이어서 실패한 횟수입니다.
+struct VirtualItems {
+    failed: u8,
+}
+
+/// HERDR ko: 행 그리기가 실패하면(느린 컴퓨터에서 그리기 시간 제한에 걸릴 때 등) 목록이 빈 채로 남습니다.
+/// 다음 입력을 기다리지 않고 다음 프레임에 다시 그리며, 계속 실패하는 목록이 화면을 붙잡지 않게 이 횟수까지만 합니다.
+const REDRAWS: u8 = 5;
 
 impl Render for VirtualItems {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -143,7 +150,7 @@ pub(in crate::materialize) fn virtual_list(
 
     let identity = ElementId::Name(SharedString::from(spec.id().to_owned()));
     let scroll = scroll_position(runtime, &behavior, &identity, window, cx);
-    let host = window.use_keyed_state((identity.clone(), "virtual-list"), cx, |_, _| VirtualItems);
+    let host = window.use_keyed_state((identity.clone(), "virtual-list"), cx, |_, _| VirtualItems { failed: 0 });
 
     // Weak, so an element outliving its runtime renders nothing rather than
     // keeping the VM alive for the length of a frame.
@@ -154,11 +161,19 @@ pub(in crate::materialize) fn virtual_list(
         click: behavior.on_item_click,
         secondary_click: behavior.on_item_secondary_click,
     };
-    let describe = move |_: &mut VirtualItems,
+    let describe = move |items: &mut VirtualItems,
                          range: Range<usize>,
                          window: &mut Window,
                          cx: &mut Context<VirtualItems>| {
-        render_range(&weak, get_key, render_items, handlers, range, window, cx)
+        let wanted = !range.is_empty();
+        let rows = render_range(&weak, get_key, render_items, handlers, range, window, cx);
+        if !wanted || !rows.is_empty() {
+            items.failed = 0;
+        } else if items.failed < REDRAWS {
+            items.failed += 1;
+            window.on_next_frame(|window, _| window.refresh());
+        }
+        rows
     };
 
     let sizes = spec.sizes().clone();

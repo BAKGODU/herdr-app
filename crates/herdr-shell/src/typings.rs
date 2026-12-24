@@ -1509,6 +1509,19 @@ const ELEMENT_METHODS: &str = r#"    /**
      */
     on_pinch<Self extends Element>(this: Self, handler: (event: PinchEvent, cx: Context) => void): Self;
     /**
+     * HERDR: paints `color` behind `[start, end)` of this layout element's own
+     * text, UTF-16 offsets into its string child, without moving anything. Chain
+     * once per range; where two overlap the earlier one stays. Marked text is
+     * drawn as written, never translated.
+     */
+    highlight_range<Self extends Element>(this: Self, start: number, end: number, color: Color): Self;
+    /**
+     * HERDR: draws `[start, end)` of this layout element's own text in bold,
+     * offsets as in `highlight_range`. Chain once per range. The text wraps as one
+     * piece, which separate elements per weight would not.
+     */
+    bold_range<Self extends Element>(this: Self, start: number, end: number): Self;
+    /**
      * `handler(event, cx)` when the named action is dispatched to this element
      * or to something inside it.
      *
@@ -2498,7 +2511,15 @@ const BASE: &str = r#"  /** A row. */
      * UTF-16 offsets into the Markdown source, like `selection.range`. Chain once
      * per range; later ones paint over earlier ones. Markdown only.
      */
-    highlight_range(start: number, end: number, color: Color): this;
+    highlight_range<Self extends Element>(this: Self, start: number, end: number, color: Color): Self;
+    /**
+     * HERDR: scrolls to the text rendered from `[start, end)`, offsets as in
+     * `highlight_range`, once per `key`: keep the call in `render()` and change
+     * the key to scroll again. The area that scrolls is the one whose
+     * `ScrollHandle` is given with `track_scroll`. Text already on screen stays
+     * put. Markdown only.
+     */
+    reveal_range(start: number, end: number, key: string): this;
     selectable(value?: boolean): this;
     scrollable(value?: boolean): this;
     /**
@@ -3112,6 +3133,12 @@ const BASE: &str = r#"  /** A row. */
      * `offset().y + viewport_size().height >= content_size().height - 1`.
      */
     viewport_size(): import("gpui-kit").Size;
+    /**
+     * HERDR: scrolls to a place counted as `offset()` counts. An axis left out
+     * stays. Applied by the next layout, which keeps it inside the content: call
+     * `cx.notify()` after it.
+     */
+    set_offset(to: { x?: number | null; y?: number | null }): void;
   }
 
   /** A plain scroll area's position. Create in init() and attach with track_scroll. */
@@ -3310,6 +3337,9 @@ const BASE: &str = r#"  /** A row. */
     on(event: "show_document", handler: (target: { path: string; line: number; character: number; end_line: number; end_character: number }, cx: Context) => void): boolean;
     /** Changes the indent once the file's style is known. `hard_tabs` defaults to false. */
     set_tab_size(tab_size: number, hard_tabs?: boolean): void;
+    /** HERDR ko: paints these ranges (UTF-16 offsets) behind the text, such as what a search found.
+     * Each call replaces all of them; `[]` clears them. They move with edits. Not during render. */
+    set_highlights(ranges: { start: number; end: number; color: Color }[]): void;
     /** Moves the keyboard onto the editor. */
     focus(): void;
     /**
@@ -4178,6 +4208,8 @@ mod tests {
         "drag_paths",
         "on_scroll_wheel",
         "on_pinch",
+        "highlight_range",
+        "bold_range",
         "on_action",
         "key_context",
         "image",

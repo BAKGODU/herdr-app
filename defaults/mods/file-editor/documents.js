@@ -2,6 +2,7 @@
 // hands the source file to the desktop. No package installation or cloud services.
 import { appHome, exec, window as app } from "herdr";
 import { mkdir, writeFile, readdir, readFile } from "fs/promises";
+import { pageOf, trimLine } from "./find.js";
 
 const found = new Map();
 async function find(name, candidates, args) {
@@ -287,8 +288,34 @@ const PDFKIT_TEXT = [
   "}",
 ];
 
+// HERDR ko: 쪽마다 줄의 낱말과 자리([글, x0, y0, x1, y1, 앞 낱말에 붙음], 보이는 쪽 크기의 비율, 위가 0)입니다. 돌린 쪽은 돌린 뒤의 자리로 바꿉니다.
+// PDFKit 의 글은 한 줄이나 낱말 가운데서도 줄바꿈이 들어 있어(글꼴이 바뀌는 자리 등), 줄과 띄어쓰기는 자리로 가립니다. 글자 높이의 0.12 보다 가까우면 붙은 글자입니다.
+const PDFKIT_WORDS = `ObjC.import("PDFKit");
+function run(argv) {
+  const doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));
+  if (!doc || doc.isNil()) throw new Error("unreadable");
+  const out = [];
+  for (let i = 0; i < doc.pageCount; i++) {
+    const page = doc.pageAtIndex(i), box = page.boundsForBox(1), turn = ((page.rotation % 360) + 360) % 360, text = page.string, lines = [];
+    let last = null;
+    for (const m of text && !text.isNil() ? text.js.matchAll(/[^\\s\\u0000-\\u001f]+/g) : []) {
+      const r = page.selectionForRange($.NSMakeRange(m.index, m[0].length)).boundsForPage(page);
+      const now = { x0: r.origin.x, x1: r.origin.x + r.size.width, y0: r.origin.y, y1: r.origin.y + r.size.height }, middle = (now.y0 + now.y1) / 2;
+      const beside = last && middle > last.y0 && middle < last.y1 && now.x0 > last.x0;
+      if (!beside) lines.push([]);
+      const x0 = (now.x0 - box.origin.x) / box.size.width, x1 = (now.x1 - box.origin.x) / box.size.width;
+      const y0 = 1 - (now.y1 - box.origin.y) / box.size.height, y1 = 1 - (now.y0 - box.origin.y) / box.size.height;
+      const at = turn === 90 ? [1 - y1, x0, 1 - y0, x1] : turn === 180 ? [1 - x1, 1 - y1, 1 - x0, 1 - y0] : turn === 270 ? [y0, 1 - x1, y1, 1 - x0] : [x0, y0, x1, y1];
+      lines[lines.length - 1].push([m[0], ...at.map(v => Math.round(v * 1e5) / 1e5), Boolean(beside && now.x0 - last.x1 < r.size.height * 0.12)]);
+      last = now;
+    }
+    out.push(lines);
+  }
+  return JSON.stringify(out);
+}`;
+
 // 유니코드 표(ToUnicode)가 없는 한중일 CID 글꼴은 vendor/cmaps 의 문자 표(CMap)로 글을 풉니다(맥 Pages 가 내보낸 PDF 의 한글이 그렇습니다).
-async function pdfjsTexts(dir, source) {
+async function pdfjsRead(dir, source, body) {
   const nonce = token();
   // 작업자 모듈이 globalThis.pdfjsWorker 를 두면 pdf.js 는 따로 작업자를 띄우지 않고 이 페이지에서 읽습니다(모듈은 적힌 순서로 돎).
   // 다 읽으면 스크립트를 지워, --dump-dom 이 결과(<pre id="out">)만 내보내게 합니다.
@@ -300,14 +327,26 @@ const doc = await globalThis.pdfjsLib.getDocument({ url: "${fileUrl(source)}", i
   cMapUrl: "${vendorUrl()}/cmaps/", cMapPacked: true, useWorkerFetch: false }).promise;
 const pages = [];
 for (let i = 1; i <= doc.numPages; i++) {
-  const content = await (await doc.getPage(i)).getTextContent();
-  pages.push(content.items.map(item => (item.str ?? "") + (item.hasEOL ? "\\n" : "")).join(""));
+  const page = await doc.getPage(i), content = await page.getTextContent();
+${body}
 }
 document.querySelectorAll("script").forEach(el => el.remove());
 document.getElementById("out").textContent = JSON.stringify(pages);
 </script></body></html>`;
   return pageJson(dir, html);
 }
+const pdfjsTexts = (dir, source) => pdfjsRead(dir, source, `  pages.push(content.items.map(item => (item.str ?? "") + (item.hasEOL ? "\\n" : "")).join(""));`);
+// HERDR ko: 쪽마다 줄의 글 조각과 자리입니다. 조각의 자리는 글 기준선의 왼쪽 끝이라, 글꼴의 오름 · 내림(ascent · descent)으로 위 · 아래를 셉니다.
+const pdfjsPages = (dir, source) => pdfjsRead(dir, source, `  const view = page.getViewport({ scale: 1 }), lines = [[]], at = n => Math.round(n * 1e5) / 1e5;
+  for (const item of content.items) {
+    if (item.str) {
+      const m = globalThis.pdfjsLib.Util.transform(view.transform, item.transform), high = Math.hypot(m[2], m[3]), font = content.styles[item.fontName] ?? {};
+      const up = high * Math.min(font.ascent > 0 ? font.ascent : 0.85, 0.92), down = high * Math.min(font.descent < 0 ? -font.descent : 0.2, 0.25);
+      lines.at(-1).push([item.str, at(m[4] / view.width), at((m[5] - up) / view.height), at((m[4] + item.width) / view.width), at((m[5] + down) / view.height)]);
+    }
+    if (item.hasEOL) lines.push([]);
+  }
+  pages.push(lines);`);
 
 // 읽은 글의 제어 문자(줄바꿈 · 탭 빼고)는 띄어쓰기로 바꿉니다. Chromium 이 인쇄한 PDF 는 띄어쓰기를 \u0001 로 읽힙니다.
 const cleanText = text => String(text).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, " ");
@@ -327,6 +366,45 @@ async function readPageTexts(media) {
   }
   if (app()?.platform === "windows") return pdfjsTexts(media.dir, media.source);
   throw new Error("No reader for page text");
+}
+
+// HERDR ko: 쪽 그림 문서에서 찾기가 쓰는 쪽마다의 글과 그 자리입니다(find.js 의 pageOf 모양). 읽는 대로 got(쪽들) 을 부르고, got 이 false 를 돌려주면 멈춥니다.
+// 자리가 쪽 그림과 맞게, 쪽 그림을 그린 도구와 같은 쪽 크기를 보는 도구로 읽습니다: Poppler 로 그렸으면 pdftotext(MediaBox), 아니면 맥은 PDFKit, 윈도우는 pdf.js(둘 다 CropBox).
+const WORDS_AT_ONCE = 20;
+export async function pageWords(media, got) {
+  if (media.renderer === "poppler") {
+    let given = false;
+    try {
+      let ok = true;
+      for (let from = 1; from <= media.pages && ok; from += WORDS_AT_ONCE) {
+        const to = Math.min(media.pages, from + WORDS_AT_ONCE - 1);
+        const pages = bboxPages(await run("pdftotext", ["-enc", "UTF-8", "-bbox-layout", "-f", String(from), "-l", String(to), media.source, "-"], 60000));
+        if (pages.length !== to - from + 1) throw new Error("Conversion failed");
+        given = true;
+        ok = got(pages) !== false;
+      }
+      return;
+    } catch (error) { if (given) throw error; /* no Poppler */ }
+  }
+  if (app()?.platform === "macos") {
+    const pages = JSON.parse(await run("/usr/bin/osascript", ["-l", "JavaScript", "-e", PDFKIT_WORDS, media.source], 120000));
+    return void got(pages.map(lines => pageOf(lines)));
+  }
+  if (app()?.platform === "windows") return void got((await pdfjsPages(media.dir, media.source)).map(lines => pageOf(lines.map(line => line.map(([text, ...box]) => [cleanText(text), ...box])), "")));
+  throw new Error("No reader for page text");
+}
+
+// pdftotext -bbox-layout 의 쪽 · 줄 · 낱말입니다. 돌린 쪽(Rotate)은 자리는 돌린 뒤의 것이고 쪽 크기는 돌리기 전의 것이라, 자리가 쪽을 넘으면 크기를 바꿔 봅니다.
+export function bboxPages(html) {
+  const unescape = text => text.replace(/&(?:lt|gt|quot|apos|amp|#(\d+));/g, (all, code) => code ? String.fromCodePoint(Number(code)) : { "&lt;": "<", "&gt;": ">", "&quot;": '"', "&apos;": "'", "&amp;": "&" }[all]);
+  return html.split(/<page /).slice(1).map(part => {
+    let [, width, height] = /^width="([\d.]+)" height="([\d.]+)"/.exec(part).map(Number);
+    const lines = part.split(/<line /).slice(1).map(line => [...line.matchAll(/<word xMin="(-?[\d.]+)" yMin="(-?[\d.]+)" xMax="(-?[\d.]+)" yMax="(-?[\d.]+)">([^<]*)<\/word>/g)]
+      .map(([, x0, y0, x1, y1, text]) => [cleanText(unescape(text)), Number(x0), Number(y0), Number(x1), Number(y1)]));
+    const reach = at => lines.reduce((most, line) => line.reduce((most, word) => Math.max(most, word[at]), most), 0);
+    if ((reach(3) > width + 1 && width < height) || (reach(4) > height + 1 && height < width)) [width, height] = [height, width];
+    return pageOf(lines.map(line => trimLine(line).map(([text, x0, y0, x1, y1]) => [text, x0 / width, y0 / height, x1 / width, y1 / height])));
+  });
 }
 
 export async function renderPage(media, page, prefix, edge) {

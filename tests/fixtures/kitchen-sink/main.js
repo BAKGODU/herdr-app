@@ -269,6 +269,8 @@ export default class KitchenSink extends View {
     this.vListHandle.scroll_to_item(1, "top");
     this.vListHandle.scroll_to_bottom();
     this.scrollHandle.scroll_to_item(0);
+    this.scrollHandle.set_offset({ x: 0, y: 0 });
+    this.vListHandle.set_offset({ y: 0 });
 
     // Retained input states
     this.input = InputState.new({ placeholder: "Type here", value: "hello" });
@@ -340,6 +342,7 @@ export default class KitchenSink extends View {
     this.editor.set_soft_wrap(true);
     this.editor.set_selected_range({ start: 0, end: 0 });
     this.editor.selected_range();
+    this.editor.set_highlights([{ start: 0, end: 5, color: "#334155" }]);
     this.editor.replace("// ");
     this.editor.set_value("const x = 1;\n");
     this.editor.value();
@@ -556,7 +559,7 @@ export default class KitchenSink extends View {
       void clipboardFiles();
       void clipboardText();
       void writeClipboardHtml("a", "<b>a</b>");
-      void textRows([["a b", 40, 13, "Geist", false]]);
+      void textRows([["a b", 40, 13, "Geist", false], ["a b", 40, 13, "Geist", [[2, 3]]]]);
       void droppedFiles([]);
       await localStorage.flush();
       this.events.push("async-done");
@@ -992,10 +995,12 @@ export default class KitchenSink extends View {
               .scrollable(false)
               .raw_html(false)
               .highlight_range(0, 8, "#334155")
+              .reveal_range(0, 8, "first")
               .on_link_click((_url, cx) => cx.notify())
               .on_selection_change((_sel, cx) => cx.notify()),
           )
-          .child(TextView.html("ks-html", "<span>html</span>").scrollable(false)),
+          .child(TextView.html("ks-html", "<span>html</span>").scrollable(false))
+          .child(div().highlight_range(0, 2, "#334155").bold_range(1, 3).child("part")),
       )
       // Accordion, Collapsible, Popover, HoverCard, Select, Combobox, DatePicker
       .child(

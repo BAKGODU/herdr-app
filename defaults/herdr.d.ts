@@ -643,8 +643,9 @@ export function clipboardText(): string;
 export function writeClipboardHtml(text: string, html: string): boolean;
 
 /** How many rows each text takes when wrapped, counted without drawing it: `[text, width, font size, font
- *  family, bold]` in window px, the same wrapping the screen uses. Null when it can't be counted. */
-export function textRows(texts: [string, number, number, string, boolean][]): number[] | null;
+ *  family, bold]` in window px, the same wrapping the screen uses. `bold` is whether all of it is, or the
+ *  `[start, end]` parts that are. Null when it can't be counted. */
+export function textRows(texts: [string, number, number, string, boolean | [number, number][]][]): number[] | null;
 
 /** The files copied to the clipboard (Finder) other than images, up to 20, folders included.
  *  [] when the clipboard holds none. Images come from `clipboardImages`. */

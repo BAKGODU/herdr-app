@@ -233,3 +233,9 @@ Copy the selected cells (Ctrl+C)
 12 pages
 Copy the text of this page (⌘C)
 Copied the text of page 3
+
+# Power Tools 편집기의 미리보기 찾기(file-editor/main.js 의 finder). 찾는 중이면 수 뒤에 + 가 붙습니다
+3 of 120
+3 of 120+
+120 found
+120+ found

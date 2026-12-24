@@ -1461,6 +1461,8 @@ in init, `.track_focus(this.h).on_key_down((e, cx) => …)`, `this.h.focus()`.
 in `init`, attach `.track_scroll(this.scroll)`, then call
 `this.scroll.scroll_to_item(index)` to reveal a zero-based direct child with
 only the movement needed. Requests run once after layout; visible children stay put.
+`set_offset({ x, y })` goes to an exact place, counted as `offset()` counts it; leave
+out the axis that should stay.
 It also says where the area is, as does a virtual list's `VirtualListScrollHandle`:
 `offset()` (`{x, y}`, counted up from 0 at the start), `content_size()` and
 `viewport_size()` (`{width, height}`). They are in the px you write, whatever the
@@ -1513,6 +1515,11 @@ text in that view gives you. When `s.range` is present, use
 `markdown.slice(s.range.start, s.range.end)` to get the original Markdown.
 `.highlight_range(start, end, color)` paints behind the text rendered from any
 Markdown source range, including offsets found with `markdown.indexOf(query)`.
+`.reveal_range(start, end, key)` scrolls to one, once per `key`, in the area whose
+`ScrollHandle` is given with `.track_scroll(handle)`.
+On a layout element with a string child, `.highlight_range(start, end, color)` paints
+behind part of that string and `.bold_range(start, end)` draws part of it in bold;
+both count UTF-16 offsets, and the text still wraps as one piece.
 When `s.position` is present, place a popup with
 `openOverlay({ mod: "selection-actions", kind: "popup", at: s.position })`.
 `EditorState.new({
@@ -1525,6 +1532,8 @@ source, set `language: "markdown"` or `"md"`. The `syntax` keys are `heading`,
 dark-editor palette. Call
 `state.set_soft_wrap(wrap)` from a view callback to switch between wrapping
 long lines and scrolling sideways while keeping the editor's text and selection.
+`state.set_highlights([{ start, end, color }, …])` paints behind parts of the text (search
+matches) and replaces the ones set before; call it from a callback, not in `render()`.
 Tab indents by 2 spaces. Set `tab_size` (1 to 16) for the number of spaces per
 indent and the spacing of the indent guides. Set `hard_tabs: true` to insert
 literal tabs. The text renderer chooses the displayed width of tab characters.

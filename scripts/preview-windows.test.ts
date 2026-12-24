@@ -37,7 +37,7 @@ async function exec(command: string, args: string[]) {
   return { code: 9009, stdout: "", stderr: "not found" };
 }
 mock.module("herdr", () => ({ appHome: () => home, home: () => home, exec, window: () => ({ platform: "windows" }), settings: () => ({}) }));
-const { documentPreview } = await import("../defaults/mods/file-editor/documents.js");
+const { documentPreview, pageWords, pageTexts } = await import("../defaults/mods/file-editor/documents.js");
 const previews = await import("../defaults/mods/file-editor/preview.js");
 const JSZip = (await import("../defaults/mods/file-editor/vendor/jszip.min.js")).default as any;
 
@@ -237,3 +237,20 @@ for (const path of (process.env.PREVIEW_FILES ?? "").split(",").filter(Boolean))
     expect(await read(path, /\.(xlsx|ods)$/.test(path) ? "sheet" : "document")).toEqual(python(path));
   }, 120000);
 }
+
+test.skipIf(!browser)("Windows reads where the words of a page are, for finding in it", async () => {
+  const dir = folder(), html = join(dir, "page.html"), source = join(dir, "file.pdf");
+  writeFileSync(html, `<meta charset="utf-8"><style>@page{size:600px 800px;margin:0}body{margin:0;font:20px/30px sans-serif}p{position:absolute;left:60px;margin:0;white-space:nowrap}</style><p style="top:100px">침투 테스트는 High 로</p><p style="top:400px">둘째 줄</p>`);
+  spawnSync(browser!, ["--headless=new", "--disable-gpu", "--no-pdf-header-footer", `--print-to-pdf=${source}`, "file://" + html], { timeout: 60000 });
+  const media = { dir, source, pages: 1, renderer: "windows" }, got: any[] = [];
+  await pageWords(media, (list: any[]) => { got.push(...list); });
+  expect(got).toHaveLength(1);
+  expect(got[0].text.replace(/\s+/g, " ").trim()).toBe("침투 테스트는 High 로 둘째 줄");
+  const { boxes, findPages, scan } = await import("../defaults/mods/file-editor/find.js");
+  const s = scan((add: any) => findPages(got, () => true, "둘째", {}, add));
+  s.run(Infinity);
+  const [box] = boxes(got[0], s.matches[0]);
+  expect(box.x0).toBeCloseTo(0.1, 2);
+  expect(box.y0 * 800).toBeGreaterThan(395); expect(box.y1 * 800).toBeLessThan(435);
+  expect((await pageTexts(media))[0]).toContain("침투");
+});

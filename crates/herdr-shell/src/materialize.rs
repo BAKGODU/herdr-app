@@ -319,9 +319,13 @@ struct Behavior {
     on_link_click: Option<CallbackId>,
     /// HERDR: `on_selection_change(handler)` on a TextView.
     on_selection_change: Option<CallbackId>,
-    /// HERDR: `highlight_range(start, end, color)` on a TextView, in UTF-16
-    /// offsets of its Markdown source.
+    /// HERDR: `highlight_range(start, end, color)`: on a TextView in UTF-16
+    /// offsets of its Markdown source, on a layout element in those of its text.
     text_highlights: Vec<(usize, usize, gpui::Hsla)>,
+    /// HERDR: `bold_range(start, end)` on a layout element, offsets of its text.
+    text_bold: Vec<(usize, usize)>,
+    /// HERDR: `reveal_range(start, end, key)` on a TextView.
+    text_reveal: Option<(usize, usize, SharedString)>,
 
     /// Whether a `NumberInput` stacks both step buttons to the right of the
     /// text, rather than putting one on each side of it.
@@ -833,7 +837,16 @@ fn materialize_node(
     } else {
         node.children()
             .iter()
-            .map(|child| materialize_node(runtime, snapshot, arena, *child, inherited, window, cx))
+            .map(|child| {
+                // HERDR: `highlight_range` and `bold_range` on a layout element are about its own text.
+                if !(behavior.text_highlights.is_empty() && behavior.text_bold.is_empty())
+                    && matches!(component, Component::Div | Component::HFlex | Component::VFlex)
+                    && let Some(Component::Text(text)) = arena.node(*child).and_then(SpecNode::component)
+                {
+                    return highlighted_text(text, &behavior.text_highlights, &behavior.text_bold);
+                }
+                materialize_node(runtime, snapshot, arena, *child, inherited, window, cx)
+            })
             .collect()
     };
 
@@ -1263,6 +1276,25 @@ fn materialize_text_view(
             view = view.highlight_source_range(range, color);
         }
     }
+    // HERDR: scroll the area named by `track_scroll` to a source range.
+    if let Some((start, end, key)) = behavior.text_reveal.clone()
+        && let Some(range) = utf16_range_to_bytes(&source_text, start..end)
+    {
+        view = view.reveal_source_range(range, key);
+        if let Some(scroll) = behavior.virtual_scroll.and_then(|handle| runtime.entities().scroll(handle)) {
+            view = view.on_reveal(move |line, window, _| {
+                let (area, seen) = (scroll.handle.clone(), scroll.handle.bounds());
+                let mut offset = area.offset();
+                offset.y = (offset.y + seen.center().y - line.center().y).clamp(-area.max_offset().y, gpui::px(0.));
+                if offset != area.offset() {
+                    window.on_next_frame(move |window, _| {
+                        area.set_offset(offset);
+                        window.refresh();
+                    });
+                }
+            });
+        }
+    }
     if let Some(callback) = behavior.on_selection_change {
         let route = crate::script_callback::ScriptCallbackRoute::new(
             Rc::downgrade(runtime),
@@ -1302,6 +1334,61 @@ fn materialize_text_view(
     text_view::with_policy(view, spec.policy).into_any_element()
 }
 
+/// HERDR: what a script puts before text that is not to be translated.
+const VERBATIM: char = '\u{2060}';
+
+/// HERDR: a string child of an element with `highlight_range`s or `bold_range`s:
+/// the same run of text, with a color behind each marked range and the bold ones
+/// in bold. Offsets are UTF-16 ones of the string the script gave. Such text is
+/// someone's own, so it is never translated.
+fn highlighted_text(
+    value: &str,
+    highlights: &[(usize, usize, gpui::Hsla)],
+    bold: &[(usize, usize)],
+) -> AnyElement {
+    let own = value.strip_prefix(VERBATIM).unwrap_or(value);
+    let mark = value.len() - own.len();
+    // Ranges in order, each starting where the one before it ends at the earliest.
+    let apart = |ranges: Vec<(usize, usize, gpui::HighlightStyle)>| {
+        let mut ranges: Vec<_> = ranges
+            .into_iter()
+            .filter_map(|(start, end, style)| {
+                let range = utf16_range_to_bytes(value, start..end)?;
+                Some((range.start.saturating_sub(mark)..range.end.saturating_sub(mark), style))
+            })
+            .collect();
+        ranges.sort_by_key(|(range, _)| range.start);
+        let mut from = 0;
+        ranges
+            .into_iter()
+            .filter_map(|(range, style)| {
+                let range = range.start.max(from)..range.end;
+                (!range.is_empty()).then(|| {
+                    from = range.end;
+                    (range, style)
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let marks = apart(
+        highlights
+            .iter()
+            .map(|&(start, end, color)| {
+                (start, end, gpui::HighlightStyle { background_color: Some(color), ..Default::default() })
+            })
+            .collect(),
+    );
+    let heavy = apart(
+        bold.iter()
+            .map(|&(start, end)| {
+                (start, end, gpui::HighlightStyle { font_weight: Some(gpui::FontWeight::BOLD), ..Default::default() })
+            })
+            .collect(),
+    );
+    let styles: Vec<_> = gpui::combine_highlights(marks, heavy).filter(|(range, _)| !range.is_empty()).collect();
+    gpui::StyledText::new(own.to_owned()).with_highlights(styles).into_any_element()
+}
+
 #[inline(never)]
 fn materialize_text_run(value: String, parts: Box<MaterializeParts>) -> AnyElement {
     let MaterializeParts {
@@ -1323,7 +1410,12 @@ fn materialize_text_run(value: String, parts: Box<MaterializeParts>) -> AnyEleme
     // holding it.
     warn_unhonoured_a11y(&behavior, "text", &[]);
     warn_without_surface("text", &refinement, &states, &children);
-    SharedString::from(crate::translate_text(&value)).into_any_element()
+    // HERDR: a leading word joiner marks text that is not the app's own (a file
+    // name, a cell): it is drawn as written, without the mark.
+    match value.strip_prefix(VERBATIM) {
+        Some(own) => SharedString::from(own.to_owned()).into_any_element(),
+        None => SharedString::from(crate::translate_text(&value)).into_any_element(),
+    }
 }
 
 #[inline(never)]
@@ -3864,6 +3956,20 @@ fn apply_behavior(behavior: &mut Behavior, name: &str, args: &[Bridged]) {
                 }
             }
             _ => tracing::warn!("highlight_range(start, end, color) ignored: bad offsets"),
+        },
+        "bold_range" => match (args.first(), args.get(1)) {
+            (Some(Bridged::Number(start)), Some(Bridged::Number(end))) if *start >= 0.0 && start <= end => {
+                behavior.text_bold.push((*start as usize, *end as usize));
+            }
+            _ => tracing::warn!("bold_range(start, end) ignored: bad offsets"),
+        },
+        "reveal_range" => match (args.first(), args.get(1), args.get(2).and_then(|key| key.as_str().ok())) {
+            (Some(Bridged::Number(start)), Some(Bridged::Number(end)), Some(key))
+                if *start >= 0.0 && start <= end =>
+            {
+                behavior.text_reveal = Some((*start as usize, *end as usize, key.to_owned().into()));
+            }
+            _ => tracing::warn!("reveal_range(start, end, key) ignored: bad offsets or key"),
         },
         "scrollable" => behavior.text_scrollable = Some(flag.unwrap_or(true)),
         "raw_html" => behavior.raw_html = Some(flag.unwrap_or(true)),

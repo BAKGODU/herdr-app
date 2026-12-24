@@ -348,20 +348,29 @@ export function nextSame(text, sel) {
 }
 
 // Finding. `o`: { cs: match case, regex: the query is a regular expression }.
-const MOST = 20000;
+export const MOST = 20000;
 const pattern = (query, o, flags) => new RegExp(o.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags + (o.cs ? "" : "i"));
+
+// HERDR ko: finds one query in many texts: { all(text) → [{ start, end }], error }. `make` builds the pattern.
+export function matcher(query, o, make = pattern) {
+  if (!query) return { all: () => [] };
+  let re;
+  try { re = make(query, o, "gm"); } catch (e) { return { all: () => [], error: String(e.message ?? e).replace(/^Invalid regular expression: /, "") }; }
+  return { all(text) {
+    const matches = [];
+    re.lastIndex = 0;
+    for (let m; matches.length < MOST && (m = re.exec(text)); ) {
+      if (m[0].length) matches.push({ start: m.index, end: m.index + m[0].length });
+      else re.lastIndex++;
+    }
+    return matches;
+  } };
+}
 
 // Every place the query is found: { matches: [{ start, end }], error }.
 export function find(text, query, o) {
-  if (!query) return { matches: [] };
-  let re;
-  try { re = pattern(query, o, "gm"); } catch (e) { return { matches: [], error: String(e.message ?? e).replace(/^Invalid regular expression: /, "") }; }
-  const matches = [];
-  for (let m; matches.length < MOST && (m = re.exec(text)); ) {
-    if (m[0].length) matches.push({ start: m.index, end: m.index + m[0].length });
-    else re.lastIndex++;
-  }
-  return { matches };
+  const { all, error } = matcher(query, o);
+  return error ? { matches: [], error } : { matches: all(text) };
 }
 
 // Both the blocks and the non-overlapping matches are in source order. Walk each once.

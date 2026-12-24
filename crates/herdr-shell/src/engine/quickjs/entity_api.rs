@@ -582,6 +582,46 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
         ),
     )?;
 
+    // HERDR 한국어 판: 찾은 글자처럼 글 뒤에 칠할 범위들([시작, 끝, 색], UTF-16 자리)을 통째로 바꿉니다.
+    let highlight_editor = runtime.clone();
+    globals.set(
+        "__editor_set_highlights",
+        Func::from(
+            move |ctx: Ctx<'_>, handle: EntityHandle, json: String| -> JsResult<()> {
+                refuse_mutation_in_render(&ctx, "set_highlights")?;
+                let throw = |error: String| Exception::throw_type(&ctx, &error);
+                let list: Vec<(usize, usize, String)> =
+                    serde_json::from_str(&json).map_err(|error| throw(error.to_string()))?;
+                let mut colors = std::collections::HashMap::new();
+                for (_, _, color) in &list {
+                    if !colors.contains_key(color) {
+                        let value = crate::value::Bridged::Str(color.clone())
+                            .as_color()
+                            .map_err(|error| throw(error.to_string()))?;
+                        colors.insert(color.clone(), value);
+                    }
+                }
+                let state = live_editor(&ctx, &highlight_editor, handle)?;
+                let store = alive(&ctx, &highlight_editor)?;
+                scope::with_current_app(|cx| {
+                    let text = state.read(cx).value().to_string();
+                    let at = utf8_offsets(&text, list.iter().flat_map(|(start, end, _)| [*start, *end]));
+                    let ranges = list
+                        .iter()
+                        .filter(|(start, end, _)| start < end)
+                        .map(|(start, end, color)| {
+                            gpui_base::input::RangeDecoration::new(at[start]..at[end])
+                                .with_style(gpui_base::input::RangeDecorationStyle::Fill)
+                                .with_color(colors[color])
+                        })
+                        .collect();
+                    store.entities().highlight_editor(handle, ranges, cx);
+                })
+                .ok_or_else(|| needs_call(&ctx, "set_highlights()"))
+            },
+        ),
+    )?;
+
     // HERDR: toggle wrapping on a live editor; it re-wraps lines without re-highlighting.
     let wrap_editor = runtime.clone();
     globals.set(
@@ -1400,6 +1440,21 @@ pub fn install(ctx: &Ctx<'_>, module: &Object<'_>, runtime: Weak<ShellRuntime>) 
         }),
     )?;
 
+    // The other way round: a negative axis stays where it is. The next layout
+    // keeps it inside the content, whose size may change until then.
+    let set_offset = runtime.clone();
+    globals.set(
+        "__scroll_set_offset",
+        Func::from(move |ctx: Ctx<'_>, handle: EntityHandle, x: f64, y: f64| -> JsResult<()> {
+            read_scroll(&ctx, &set_offset, handle, |scroll, scale| {
+                let mut offset = scroll.offset();
+                if x >= 0. { offset.x = gpui::px(-x as f32 * scale); }
+                if y >= 0. { offset.y = gpui::px(-y as f32 * scale); }
+                scroll.set_offset(offset);
+            })
+        }),
+    )?;
+
     let discard_virtual_scroll = runtime.clone();
     globals.set(
         "__virtual_scroll_release",
@@ -1469,6 +1524,27 @@ fn live(
 
 // HERDR: an editor's indent width: a whole number of columns, at most 16.
 const MAX_TAB_SIZE: f64 = 16.;
+
+/// HERDR 한국어 판: 자바스크립트의 자리(UTF-16)마다 글의 바이트 자리입니다. 글을 한 번만 훑고, 글보다 뒤인 자리는 글 끝입니다.
+fn utf8_offsets(
+    text: &str,
+    offsets: impl Iterator<Item = usize>,
+) -> std::collections::HashMap<usize, usize> {
+    let mut wanted: Vec<usize> = offsets.collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    let mut found = std::collections::HashMap::with_capacity(wanted.len());
+    let (mut chars, mut utf16) = (text.char_indices(), 0);
+    let mut here = chars.next();
+    for want in wanted {
+        while let Some((_, ch)) = here.filter(|_| utf16 < want) {
+            utf16 += ch.len_utf16();
+            here = chars.next();
+        }
+        found.insert(want, here.map_or(text.len(), |(at, _)| at));
+    }
+    found
+}
 
 fn editor_tab_size(
     ctx: &Ctx<'_>,

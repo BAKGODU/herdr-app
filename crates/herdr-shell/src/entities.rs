@@ -28,7 +28,8 @@ use gpui::{App, AppContext as _, Entity, EntityId, FocusHandle, Subscription, Wi
 use gpui_base::{ScrollbarHandle, VirtualListScrollHandle};
 use gpui_base::dock::{DockArea, DockEvent};
 use gpui_base::input::{
-    EditorState, InputBaseState, InputEditorStyle, InputEvent, InputModeKind, InputState, TabSize,
+    EditorState, InputBaseState, InputEditorStyle, InputEvent, InputModeKind, InputState,
+    RangeDecoration, RangeDecorationCollection, TabSize,
     TextareaState,
 };
 use gpui_base::slider::{SliderEvent, SliderScale, SliderState, SliderValue};
@@ -97,6 +98,8 @@ enum Record {
         // HERDR: 경로를 받아 언어 서버를 붙인 편집기의 문서와, 다른 파일로 가는 정의를 받는 스크립트 처리기.
         lsp: Option<Rc<crate::lsp::Document>>,
         show_document: Option<crate::lsp::ShowDocumentListener>,
+        // HERDR 한국어 판: 스크립트가 칠한 범위(set_highlights)입니다. 처음 칠할 때 만듭니다.
+        highlights: Option<RangeDecorationCollection>,
     },
     /// A calendar's month, view and selected date.
     ///
@@ -520,6 +523,7 @@ impl EntityStore {
             subscriptions,
             lsp,
             show_document: None,
+            highlights: None,
         })
     }
 
@@ -538,6 +542,25 @@ impl EntityStore {
                 Some(true)
             }
             _ => None,
+        }
+    }
+
+    // HERDR 한국어 판: 스크립트가 칠한 범위를 통째로 바꿉니다(글 뒤에 칠하고, 글을 고치면 따라 움직임).
+    pub(crate) fn highlight_editor(
+        &mut self,
+        handle: EntityHandle,
+        ranges: Vec<RangeDecoration>,
+        cx: &mut App,
+    ) {
+        if let Some(Record::Editor { state, highlights, .. }) = self.record_mut(handle) {
+            match highlights {
+                Some(collection) => collection.set(ranges, cx),
+                None => {
+                    *highlights = Some(state.update(cx, |state, cx| {
+                        state.create_range_decorations_collection(ranges, cx)
+                    }))
+                }
+            }
         }
     }
 
@@ -1255,6 +1278,18 @@ impl EntityStore {
                 Record::Calendar { state, .. } => Some(state.clone()),
                 _ => None,
             })
+    }
+
+    /// HERDR 한국어 판: 첫 편집기에 스크립트가 칠한 범위(바이트 자리)입니다.
+    #[cfg(test)]
+    pub(crate) fn first_editor_highlights(&self, cx: &App) -> Vec<std::ops::Range<usize>> {
+        self.records
+            .values()
+            .find_map(|stored| match &stored.record {
+                Record::Editor { highlights, .. } => Some(highlights.as_ref()?.get_ranges(cx)),
+                _ => None,
+            })
+            .unwrap_or_default()
     }
 
     // HERDR: test the native editing/readonly behavior behind script handles.

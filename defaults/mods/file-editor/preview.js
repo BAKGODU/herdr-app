@@ -513,60 +513,84 @@ export function fileSize(size) {
 // HERDR ko: CSV_CELL 은 칸 하나에서 읽는 글자 수입니다(엑셀 칸의 최대 글자 수, document-preview.py 의 CELL_LIMIT 와 같음).
 export const CSV_ROWS = 50, CSV_COLS = 24, CSV_CELL = 32767;
 
+// 따옴표 밖에서 본 첫 줄에 가장 많이 나오는 구분자입니다.
 function delimiter(text) {
-  let quoted = false;
-  const counts = new Map([[",", 0], [";", 0], ["\t", 0]]);
-  for (const ch of text) {
-    if (ch === '"') quoted = !quoted;
-    if (quoted) continue;
-    if (ch === "\n" || ch === "\r") break;
-    if (counts.has(ch)) counts.set(ch, counts.get(ch) + 1);
+  let head = "";
+  for (let at = 0; ;) {
+    const quote = text.indexOf('"', at), part = text.slice(at, quote < 0 ? undefined : quote), end = part.search(/[\r\n]/);
+    head += end < 0 ? part : part.slice(0, end);
+    if (end >= 0 || quote < 0) break;
+    at = text.indexOf('"', quote + 1) + 1;
+    if (!at) break;
   }
-  return [...counts].sort((a, b) => b[1] - a[1])[0][0];
+  return [",", ";", "\t"].map(ch => [ch, head.split(ch).length]).sort((a, b) => b[1] - a[1])[0][0];
 }
 
-// HERDR ko: pageRows 는 한 번에 담을 행 수입니다. grid 는 Infinity 로 한 번만 읽어 모든 행을 담습니다.
-export function csv(text, page, columnPage = 0, fixedSeparator, pageRows = CSV_ROWS) {
-  const rows = [];
-  const start = page ? page * pageRows : 0, firstColumn = columnPage * CSV_COLS;
-  const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0, separator = fixedSeparator ?? delimiter(text.slice(bom));
-  let cells = [], rowCount = 0, columns = 0, col = 0, from = bom;
-  let quoted = false, clipped = false, open = false;
-  const visible = () => rowCount >= start && rowCount < start + pageRows;
-  const endCell = end => {
-    if (visible() && col >= firstColumn && col < firstColumn + CSV_COLS) {
-      // At most twice the display length is needed even if every quote was escaped.
-      const sample = csvValue(text.slice(from, Math.min(end, from + CSV_CELL * 2 + 4)));
-      if (sample.length > CSV_CELL) clipped = true;
-      cells.push({ start: from, end, display: sample.slice(0, CSV_CELL).replace(/[\uD800-\uDBFF]$/, "") });
-    }
-    col++;
+// from 부터 뒤로 ch 가 처음 나오는 자리를 찾는 함수입니다(없으면 글 끝). 앞으로만 가며 부릅니다.
+const seeker = (text, ch) => {
+  let at = -1;
+  return from => {
+    if (at < from) { at = text.indexOf(ch, from); if (at < 0) at = text.length; }
+    return at;
   };
-  const endRow = end => {
-    endCell(end);
-    if (visible()) rows.push({ cells, end, columns: col });
-    columns = Math.max(columns, col);
-    rowCount++; col = 0; cells = []; open = false;
-  };
-  for (let i = bom; i < text.length; i++) {
-    const ch = text[i];
-    if (quoted) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') i++;
-        else quoted = false;
+};
+
+// HERDR ko: CSV 글을 한 번 훑어 행마다의 시작 · 끝 자리만 적습니다. 셀은 그 행을 볼 때 csvCells 가 만듭니다.
+// 글자를 하나씩 보지 않고 다음 구분자 · 줄바꿈 · 따옴표로 건너뜁니다. 셀까지 한 번에 만들면 느린 컴퓨터에서 앱의 한 번 실행 제한(0.5초)을 넘어 파일이 열리지 않습니다.
+// tall 은 셀 안에 줄바꿈이 있는 행들입니다.
+export function csvIndex(text, fixedSeparator) {
+  const size = text.length, bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0, separator = fixedSeparator ?? delimiter(bom ? text.slice(1) : text);
+  const [cell, lf, cr, quote] = [separator, "\n", "\r", '"'].map(ch => seeker(text, ch));
+  const line = from => Math.min(lf(from), cr(from));
+  const starts = [], ends = [], counts = [], tall = new Set();
+  let columns = 0, unclosed = false;
+  for (let at = bom; at < size;) {
+    let end = line(at), count = 0;
+    if (quote(at) >= end) count = text.slice(at, end).split(separator).length;
+    else {
+      const first = end;
+      for (let from = at; ; from = cell(from) + 1) {
+        // 따옴표로 시작한 셀은 닫는 따옴표 뒤에서 끝을 찾습니다. 두 개 이어진 따옴표는 글자입니다.
+        if (text[from] === '"') {
+          let close = quote(from + 1);
+          while (close < size && text[close + 1] === '"') close = quote(close + 2);
+          unclosed = close >= size;
+          from = Math.min(size, close + 1);
+        }
+        count++;
+        end = line(from);
+        if (cell(from) >= end) break;
       }
-    } else if (ch === '"' && i === from) {
-      quoted = true; open = true;
-    } else if (ch === separator) {
-      endCell(i); from = i + 1; open = true;
-    } else if (ch === "\n" || ch === "\r") {
-      endRow(i);
-      if (ch === "\r" && text[i + 1] === "\n") i++;
-      from = i + 1;
-    } else open = true;
+      if (end !== first) tall.add(starts.length);
+    }
+    starts.push(at); ends.push(end); counts.push(count);
+    columns = Math.max(columns, count);
+    at = end + (text[end] === "\r" && text[end + 1] === "\n" ? 2 : 1);
   }
-  if (open) endRow(text.length);
-  return { rows, rowCount, columns, clipped, unclosed: quoted, separator };
+  return { text, separator, starts, ends, counts, tall, columns, unclosed };
+}
+
+// 한 행의 셀 가운데 firstColumn 부터 most 개입니다. start · end 는 글 전체에서의 자리입니다.
+function csvCells({ text, separator, starts, ends }, i, firstColumn, most = CSV_COLS) {
+  const row = text.slice(starts[i], ends[i]), cells = [], last = firstColumn + most;
+  for (let from = 0, col = 0; col < last; col++) {
+    let past = from;
+    if (row[from] === '"') {
+      past = row.indexOf('"', from + 1);
+      while (past >= 0 && row[past + 1] === '"') past = row.indexOf('"', past + 2);
+      past = past < 0 ? row.length : past + 1;
+    }
+    let end = row.indexOf(separator, past);
+    if (end < 0) end = row.length;
+    if (col >= firstColumn) {
+      // At most twice the display length is needed even if every quote was escaped.
+      const value = csvValue(row.slice(from, Math.min(end, from + CSV_CELL * 2 + 4))), cut = value.length > CSV_CELL;
+      cells.push({ start: starts[i] + from, end: starts[i] + end, display: cut ? value.slice(0, CSV_CELL).replace(/[\uD800-\uDBFF]$/, "") : value, long: cut });
+    }
+    if (end >= row.length) break;
+    from = end + 1;
+  }
+  return cells;
 }
 
 export function csvValue(raw) {
@@ -600,9 +624,8 @@ function reach(merged, r, col, shown) {
 }
 
 // Reuse the CSV grid without ever creating an editable document. LibreOffice
-// exports comma-delimited CSV. The two Python readers return positional cells.
+// exports comma-delimited CSV (grid reads it). The two Python readers return positional cells.
 export function sheetPage(sheet, page, columnPage, xfs = null) {
-  if (sheet.csv != null) return csv(sheet.csv, page, columnPage, ",");
   const first = page * CSV_ROWS, col = columnPage * CSV_COLS;
   // HERDR ko: 읽기가 넘긴 굵은 칸(sheet.bold)과 일부만 굵은 글(sheet.rich)을 칸에 붙입니다. 행 · 열은 시트 전체 기준입니다.
   sheet.boldCells ??= new Set((sheet.bold ?? []).map(([r, c]) => `${r}:${c}`));
@@ -643,25 +666,50 @@ export function sheetPage(sheet, page, columnPage, xfs = null) {
   return { rows, rowCount: sheet.rows.length, columns, colWidths: (sheet.cols ?? []).length ? colWidths : null, styled: Boolean(xfs?.length) };
 }
 
-// HERDR ko: 표 전체를 한 번에 스크롤할 때 쓰는 표입니다. 행은 CSV_ROWS 씩 묶어(chunk) 처음 보일 때 한 번만 읽습니다.
-// source 는 엑셀 시트({ sheet, xfs })나 CSV 글({ text })이고, prepare 는 새로 읽은 묶음을 그리기 전에 부르는 함수입니다.
-export function grid({ sheet = null, xfs = null, text = "" }, columnPage = 0, prepare = null) {
-  // CSV 는 행의 자리를 알려면 글 전체를 읽어야 해서, 한 번에 모두 읽어 둡니다.
-  const flat = sheet && sheet.csv == null ? null : csv(sheet?.csv ?? text, 0, columnPage, sheet ? "," : undefined, Infinity);
-  const head = flat ?? sheetPage(sheet, 0, columnPage, xfs);
-  const chunks = new Map();
-  const chunk = n => {
-    let rows = chunks.get(n);
-    if (!rows) {
-      rows = flat ? flat.rows.slice(n * CSV_ROWS, (n + 1) * CSV_ROWS) : n ? sheetPage(sheet, n, columnPage, xfs).rows : head.rows;
-      chunks.set(n, rows);
-      prepare?.(rows, n);
-    }
-    return rows;
+// HERDR ko: 표 전체를 한 번에 스크롤할 때 쓰는 표입니다. 행은 처음 보일 때 한 번만 읽습니다(엑셀 시트는 CSV_ROWS 행씩 묶어서).
+// source 는 엑셀 시트({ sheet, xfs })나 CSV 글({ text })이고, prepare(행, 번호) 는 그 행을 처음 쓸 때(row) 한 번 부르는 함수입니다.
+// 앱은 그리기가 길어지면 어디서든 끊습니다. 준비를 행마다 하고 다 한 뒤에 ready 로 적어, 끊긴 행은 다음에 다시 준비합니다.
+// CSV 글은 행의 자리(csvIndex)를 먼저 셉니다. 같은 글을 이미 셌으면 그때의 index 를 받아 다시 세지 않습니다.
+export function grid({ sheet = null, xfs = null, text = "", index = null }, columnPage = 0, prepare = null) {
+  const own = sheet && sheet.csv == null, firstColumn = columnPage * CSV_COLS;
+  const flat = own ? null : sheet ? sheet.index ??= csvIndex(sheet.csv, ",") : index?.text === text ? index : csvIndex(text);
+  const head = own ? sheetPage(sheet, 0, columnPage, xfs) : { rowCount: flat.starts.length, columns: flat.columns, separator: flat.separator, unclosed: flat.unclosed, clipped: false, index: flat };
+  const read = i => ({ cells: csvCells(flat, i, firstColumn), end: flat.ends[i], columns: flat.counts[i] });
+  // 엑셀 시트는 묶음마다, CSV 는 행마다 읽어 둡니다.
+  const chunks = new Map(), rows = new Map();
+  const sheetRow = i => {
+    const n = Math.floor(i / CSV_ROWS);
+    if (!chunks.has(n)) chunks.set(n, n ? sheetPage(sheet, n, columnPage, xfs).rows : head.rows);
+    return chunks.get(n)[i % CSV_ROWS];
   };
-  const row = i => i < 0 || i >= head.rowCount ? undefined : chunk(Math.floor(i / CSV_ROWS))[i % CSV_ROWS];
-  // 행의 칸 글들입니다(읽지 않은 묶음도 그 묶음을 만들지 않고 봄).
-  const texts = i => flat ? flat.rows[i].cells.map(cell => cell.display) : sheet.rows[i].slice(columnPage * CSV_COLS, (columnPage + 1) * CSV_COLS);
+  const row = i => {
+    if (i < 0 || i >= head.rowCount) return undefined;
+    let one = own ? sheetRow(i) : rows.get(i);
+    if (!one) {
+      one = read(i);
+      if (one.cells.some(cell => cell.long)) table.clipped = true;
+      rows.set(i, one);
+    }
+    if (prepare && !one.ready) { prepare(one, i); one.ready = true; }
+    return one;
+  };
   const { rows: _rows, ...rest } = head;
-  return { ...rest, chunk, row, texts, raw: i => flat ? flat.rows[i] : row(i), height: i => sheet?.rowHeights?.get(i) ?? null };
+  const table = {
+    ...rest, row,
+    // 행의 칸 글들입니다(읽지 않은 행은 읽어 두지 않고 봄). all 은 열 묶음과 관계없이 모든 열입니다.
+    texts: i => flat ? (rows.get(i) ?? read(i)).cells.map(cell => cell.display) : sheet.rows[i].slice(firstColumn, firstColumn + CSV_COLS),
+    all: i => own ? sheet.rows[i] : csvCells(flat, i, 0, Infinity).map(cell => cell.display),
+    raw: i => own ? row(i) : rows.get(i) ?? (i < 0 || i >= head.rowCount ? undefined : read(i)),
+    // 여러 줄인 칸이 있을 수 있는 행인지입니다.
+    tall: i => !flat || flat.tall.has(i),
+    // n 번째 묶음에 여러 줄인 칸이 없고 글자가 모두 chars 이하인지입니다(칸을 보지 않고 압니다). 모르면 false 입니다.
+    small(n, chars) {
+      const first = n * CSV_ROWS, last = Math.min(head.rowCount, first + CSV_ROWS) - 1;
+      if (!flat || flat.ends[last] - flat.starts[first] > chars) return false;
+      for (let i = first; i <= last; i++) if (flat.tall.has(i)) return false;
+      return true;
+    },
+    height: i => sheet?.rowHeights?.get(i) ?? null,
+  };
+  return table;
 }

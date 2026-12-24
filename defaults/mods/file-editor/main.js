@@ -47,7 +47,8 @@ import * as diff from "./diff.js";
 import * as remote from "./remote.js";
 import * as fieldKeys from "./fieldkeys.js";
 import * as previews from "./preview.js";
-import { pageTexts } from "./documents.js";
+import * as finding from "./find.js";
+import { pageTexts, pageWords } from "./documents.js";
 import * as mediaZoom from "./media-zoom.mjs";
 import { formatShortcut } from "./shortcut.js";
 import { scanMarkdownImages } from "./markdown-images.mjs";
@@ -121,10 +122,10 @@ const cellCap = texts => {
   const sizes = texts.flatMap(row => row.map(text => [text.length, lineCount(text)]));
   return CELL_CAPS.find(cap => [PAGE_CHARS, PAGE_LINES].every((max, i) => sizes.reduce((sum, size) => sum + Math.min(size[i], cap[i]), 0) <= max)) ?? CELL_CAPS.at(-1);
 };
-// HERDR ko: 표는 쪽을 나누지 않고 끝까지 이어서 스크롤합니다. 처음 열 폭은 앞쪽 FIT_CHUNKS 묶음(묶음은 preview.js 의 CSV_ROWS 행)의 글에 맞춥니다.
+// HERDR ko: 표는 쪽을 나누지 않고 끝까지 이어서 스크롤합니다. 처음 열 폭은 앞쪽 FIT_ROWS 행의 글에 맞춥니다(길어도 FIRST_FIT_FOR 밀리초까지 봄).
 // 원본 모양의 행 높이는 HEIGHT_ROWS 행씩, 그리기 한 번에 HEIGHTS_SLICE 밀리초까지 재고 나머지는 틈틈이 잽니다(sheetHeights).
 // 앱은 그리기 한 번이 50ms 를 넘으면 멈추고 오류 화면을 보입니다.
-const FIT_CHUNKS = 4, FIT_FOR = 200, HEIGHT_ROWS = 10, HEIGHTS_SLICE = 12;
+const FIT_ROWS = 200, FIRST_FIT_FOR = 80, FIT_FOR = 200, HEIGHT_ROWS = 10, HEIGHTS_SLICE = 12;
 // 위에서 y 픽셀 아래에 있는 행입니다(표보다 아래면 마지막 행).
 const rowIn = (sizes, y) => { let i = 0; while (i < sizes.length - 1 && y >= sizes[i]) y -= sizes[i++]; return i; };
 // HERDR ko: 앱 글꼴(Geist 가변 글꼴)은 굵기를 바꿔도 두께가 같아, 표 글자는 굵은 판이 있는 시스템 글꼴로 그립니다.
@@ -162,6 +163,11 @@ const htmlCell = v => v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/
 const htmlTable = rows => `<meta charset="utf-8"><table border="1" style="border-collapse:collapse"><tbody>${rows.map(row => `<tr>${row.map(v => `<td>${htmlCell(v)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 // HERDR ko: 칸 글을 줄마다 [글, 굵게] 조각으로 나눕니다(엑셀의 칸 전체 굵게 · 일부만 굵은 글). cap 은 보일 [글자, 줄] 입니다.
 const cellLines = (cell, [maxChars, maxLines]) => {
+  // 거의 모든 칸이 여기서 끝납니다: 한 줄이고 자르지 않는 보통 글.
+  if (!cell.runs && cell.display.length <= maxChars && !/[\r\n]/.test(cell.display)) {
+    cell.cut = false;
+    return [cell.display ? [[cell.display, Boolean(cell.bold)]] : []];
+  }
   const lines = [[]];
   let left = maxChars;
   for (const [text, bold] of cell.runs ?? [[cell.display, false]]) {
@@ -178,17 +184,26 @@ const cellLines = (cell, [maxChars, maxLines]) => {
   shown.at(-1).push(["…", false]);
   return shown;
 };
-// HERDR ko: 줄바꿈 서식이 있는 칸에 그릴 덩어리입니다. 굵기가 같은 줄은 한 덩어리로 묶어, 줄이 많은 칸도 요소 몇 개로 그립니다.
-// 줄 안 일부만 굵은 글은 줄 전체가 굵을 때만 굵게 하고, 빈 줄은 앞 덩어리에 붙입니다.
-const cellBlocks = lines => {
-  const blocks = [];
-  for (const line of lines) {
-    const last = blocks.at(-1), text = line.map(([part]) => part).join("");
-    const bold = line.length ? line.every(([, strong]) => strong) : last?.bold ?? false;
-    if (last?.bold === bold) last.text += `\n${text}`;
-    else blocks.push({ text, bold });
+// HERDR ko: 줄바꿈 서식이 있는 칸의 글입니다. 열 폭에서 이어 접히게 칸 전체를 글 하나로 그립니다.
+// bold 는 모두 굵으면 true, 일부면 굵은 [시작, 끝] 들입니다. 줄이 바뀌어도 이어지는 굵은 글은 하나로 잇습니다.
+// lines 는 줄마다의 [시작, 글자 수] 입니다(찾은 글자를 칠할 때 씀).
+const cellFlow = cellLines => {
+  const bold = [], lines = [];
+  let text = "";
+  for (const [n, line] of cellLines.entries()) {
+    if (n) text += "\n";
+    const from = text.length;
+    for (const [part, strong] of line) {
+      const at = text.length, last = bold.at(-1);
+      text += part;
+      if (!strong) continue;
+      if (last && !/[^\n]/.test(text.slice(last[1], at))) last[1] = text.length;
+      else bold.push([at, text.length]);
+    }
+    lines.push([from, text.length - from]);
   }
-  return blocks;
+  const all = bold.length === 1 && !/[^\n]/.test(text.slice(0, bold[0][0]) + text.slice(bold[0][1]));
+  return { text, bold: all || (bold.length ? bold : false), lines };
 };
 const linesWidth = lines => Math.ceil(Math.max(0, ...lines.map(line => line.reduce((w, [text, bold]) => w + textWidth(text) * (bold ? 1.06 : 1), 0))));
 const zoomable = d => d?.media && !d.mediaError && (d.kind === "image" || d.media.pages || (d.kind === "svg" && d.preview));
@@ -211,6 +226,9 @@ function openWeb(url, cx) {
 }
 // At most this many of the find bar's matches are lit in the preview: each is a call in render().
 const LIT_MOST = 300;
+// HERDR ko: 표 · 쪽 그림 · 글만 보이는 문서에서 찾은 것의 색입니다. 흰 바탕(엑셀 원본 모양 · 쪽 그림)에는 노랑과 주황, 테마 색의 표 · 글에는 테마의 노랑(ansi3)을 씁니다.
+// 찾기는 한 번에 FIND_SLICE 밀리초씩 나눠 합니다(큰 표 · 긴 문서에서도 화면이 멈추지 않게).
+const FOUND = { cell: "#FFF6CC", mark: "#FFDD33", now: "#FF9A2E" }, FOUND_PAGE = { mark: "#FFD60066", now: "#FF8A0078" }, FIND_SLICE = 15, LIT_TEXT = 1000;
 // HERDR ko: 앱의 언어 묶음(two-face)이 TypeScript · TOML · Vue · Svelte 를 알아 그 별칭은 뺐습니다.
 const LANG = { jsx: "js", mjs: "js", cjs: "js", jsonc: "json", markdown: "md", mdx: "md" };
 // HERDR ko: 줄을 접어 보여 주는 글 파일. 그 밖의 코드 파일은 VS Code 처럼 긴 줄을 옆으로 밀어 봅니다.
@@ -360,8 +378,8 @@ export default class FileEditor extends View {
       query: InputState.new({ placeholder: "Find" }), to: InputState.new({ placeholder: "Replace" }),
       scroll: ScrollHandle.new(), // how far its strip of tabs is scrolled (overStrip())
     };
-    side.query.on("change", (_e, cx) => { this.search(true, side); cx.notify(); });
-    side.query.on("submit", (e, cx) => { if (e.secondary) this.goTo(cx, side); else this.step(e.shift ? -1 : 1, side); cx.notify(); });
+    side.query.on("change", (_e, cx) => { this.search(true, side, cx); cx.notify(); });
+    side.query.on("submit", (e, cx) => { if (e.secondary) this.goTo(cx, side); else this.step(e.shift ? -1 : 1, side, cx); cx.notify(); });
     side.to.on("submit", (_e, cx) => { this.replaceOne(side); cx.notify(); });
     for (const [name, input] of [["query", side.query], ["to", side.to]]) {
       input.on("focus", (_e, cx) => { side.find.focused = name; this.enter(side); cx.notify(); });
@@ -514,6 +532,8 @@ export default class FileEditor extends View {
       pinned: Boolean(o.pinned),
       temporary: o.temporary === true && !o.pinned && draft === null,
       place: null, picked: "", // the preview's last selection: its range in the text, and what it says
+      scroll: ScrollHandle.new(), // HERDR ko: md · 글만 보이는 문서의 스크롤 자리(찾은 곳으로 옮김)
+      spot: null, // HERDR ko: 표 · 쪽 그림 · 글만 보이는 문서에서 마지막으로 간 찾은 자리(find.js)
       notice: null, // "changed": on disk under unsaved text (`disk` has it); "gone": deleted on disk
       disk: null, saving: false, looking: false,
       head: null, oid: null, // the file as the last commit has it, and git's name for that. null: git has none
@@ -846,12 +866,12 @@ export default class FileEditor extends View {
     if (d.readonly || (d.csv && d.csv.text === d.text && d.csv.columnPage === d.csvColumnPage)) return;
     d.csvScroll ??= VirtualListScrollHandle.new();
     d.csvXScroll ??= ScrollHandle.new(); // HERDR ko: 표 본문과 아래 가로 막대 줄이 함께 쓰는 가로 스크롤 위치
-    const source = d.kind === "sheet" ? { sheet: d.media.sheets[d.sheet], xfs: d.media.xfs } : { text: d.text };
+    const source = d.kind === "sheet" ? { sheet: d.media.sheets[d.sheet], xfs: d.media.xfs } : { text: d.text, index: d.csv?.index };
     const read = () => {
-      const table = previews.grid(source, d.csvColumnPage, (rows, n) => this.prepareCsv(d, table, rows, n));
+      const table = previews.grid(source, d.csvColumnPage, (row, i) => this.prepareCsv(d, table, row, i));
       const caps = [];
       // 묶음마다 칸에 보일 글자 · 줄의 한도입니다(cellCap).
-      table.cap = n => caps[n] ??= cellCap(Array.from({ length: Math.min(previews.CSV_ROWS, table.rowCount - n * previews.CSV_ROWS) }, (_, i) => table.texts(n * previews.CSV_ROWS + i)));
+      table.cap = n => caps[n] ??= table.small(n, PAGE_CHARS) ? CELL_CAPS[0] : cellCap(Array.from({ length: Math.min(previews.CSV_ROWS, table.rowCount - n * previews.CSV_ROWS) }, (_, i) => table.texts(n * previews.CSV_ROWS + i)));
       return table;
     };
     let result = read();
@@ -861,15 +881,15 @@ export default class FileEditor extends View {
       result = read();
     }
     // HERDR ko: 열마다 앞쪽 칸 글 가운데 가장 넓은 폭입니다(csvTable 의 처음 폭).
-    d.csv = Object.assign(result, { fit: this.csvFits(result, FIT_CHUNKS), text: d.text, columnPage: d.csvColumnPage });
+    d.csv = Object.assign(result, { fit: this.csvFits(result, FIT_ROWS, FIRST_FIT_FOR), text: d.text, columnPage: d.csvColumnPage });
     if (!result.styled || d.csvThemeLook) this.csvRowLines(result);
   }
 
-  // HERDR ko: 열마다 칸 글 가운데 가장 넓은 폭입니다. 앞에서 chunks 묶음까지, 길어도 FIT_FOR 밀리초까지 봅니다.
-  csvFits(result, chunks = Infinity) {
-    const fit = [], until = Date.now() + FIT_FOR;
-    for (let n = 0; n < chunks && n * previews.CSV_ROWS < result.rowCount && Date.now() < until; n++) {
-      for (const row of result.chunk(n)) row.cells.forEach((cell, i) => {
+  // HERDR ko: 열마다 칸 글 가운데 가장 넓은 폭입니다. 앞에서 rows 행까지, 길어도 most 밀리초까지 봅니다.
+  csvFits(result, rows = Infinity, most = FIT_FOR) {
+    const fit = [], until = Date.now() + most;
+    for (let r = 0; r < rows && r < result.rowCount && Date.now() < until; r++) {
+      result.row(r).cells.forEach((cell, i) => {
         if (cell.merge?.span > 1) return; // 여러 열에 걸친 글은 한 열의 폭에 넣지 않습니다.
         fit[i] = Math.max(fit[i] ?? 0, Math.ceil(linesWidth(cell.lines) * Math.max(1, cellScale(cell.style))));
       });
@@ -877,13 +897,13 @@ export default class FileEditor extends View {
     return fit;
   }
 
-  // HERDR ko: 새로 읽은 묶음(rows)의 칸마다 그릴 줄을 만듭니다.
-  prepareCsv(d, table, rows, n) {
-    const cap = table.cap(n);
-    for (const row of rows) for (const cell of row.cells) {
-      cell.link = d.kind === "csv" && Boolean(edit.firstUrl(cell.display));
+  // HERDR ko: i 번째 행(row)의 칸마다 그릴 줄을 만듭니다.
+  prepareCsv(d, table, row, i) {
+    const cap = table.cap(Math.floor(i / previews.CSV_ROWS));
+    for (const cell of row.cells) {
+      cell.link = d.kind === "csv" && cell.display.includes("://") && Boolean(edit.firstUrl(cell.display));
       cell.lines = cellLines(cell, cap);
-      if (cell.style?.wrap) cell.blocks = cellBlocks(cell.lines);
+      if (cell.style?.wrap) cell.flow = cellFlow(cell.lines);
       if (cell.cut) table.clipped = true;
     }
   }
@@ -893,6 +913,7 @@ export default class FileEditor extends View {
     if (result.rowLines !== undefined) return result.rowLines;
     let lines = null;
     for (let i = 0; i < result.rowCount; i++) {
+      if (!result.tall(i)) continue;
       let most = 1;
       for (const text of result.texts(i)) most = Math.max(most, lineCount(text));
       if (most > 1) (lines ??= Array(result.rowCount).fill(1))[i] = Math.min(most, result.cap(Math.floor(i / previews.CSV_ROWS))[1]);
@@ -1275,7 +1296,7 @@ export default class FileEditor extends View {
       id: pageOf(d.id), side, n: ++this.serial, of: d, path: d.path, on: d.on, name: d.name, kind: null, markdown: false,
       state: null, base: null, text: "", prev: "", dirty: false, readonly: null, preview: false, error: null,
       info: null, stats: null, media: null, mediaError: null, wrap: true, pinned: false, temporary: false,
-      notice: null, disk: null, saving: false, looking: false, head: null, oid: null, diff: NO_MARKS,
+      notice: null, disk: null, saving: false, looking: false, head: null, oid: null, diff: NO_MARKS, scroll: ScrollHandle.new(),
     };
   }
 
@@ -1315,6 +1336,7 @@ export default class FileEditor extends View {
     d.state?.release();
     d.csvScroll?.release();
     d.csvXScroll?.release();
+    d.scroll?.release();
     previews.discard(d.media?.dir);
   }
 
@@ -1376,6 +1398,18 @@ export default class FileEditor extends View {
     if (range) cx.timer.after(REFOCUS_SOON, cx => { if (this.docs.includes(d) && this.shown(d) && !d.preview && d.state) this.bring(d, range, cx); });
   }
 
+  // HERDR ko: 이 탭에서 찾기가 보는 것입니다. 글(text) · 표(table) · 쪽 그림(pages) · 글만 보이는 문서(plain).
+  // 불러오는 중이면 loading, 찾을 글이 없으면(그림 · HTML 과 SVG 의 미리보기) null 입니다.
+  findIn(d) {
+    if (!d || d.of) return null;
+    if (csvGrid(d)) return "table";
+    if (previews.binary(d.kind) && d.kind !== "image") {
+      if (d.mediaError) return null;
+      return !d.media ? "loading" : d.media.pages ? "pages" : d.media.plain != null ? "plain" : null;
+    }
+    return d.state && (!d.preview || d.markdown) ? "text" : null;
+  }
+
   // Where finding goes on from: the text's selection, or in the preview the place there (the
   // reader's last selection, or the match the find bar is at). The preview doesn't move the
   // text's selection: going back to the text goes to that place (command("preview")).
@@ -1385,13 +1419,17 @@ export default class FileEditor extends View {
 
   // The current match `m` becomes where the reader is.
   at(d, m) {
-    if (d.preview) d.place = { start: m.start, end: m.end };
+    if (d.preview) { d.place = { start: m.start, end: m.end }; d.side.find.go = (d.side.find.go ?? 0) + 1; }
     else d.state.set_selected_range(m);
   }
 
   // Finds the query again in the file `side` shows. `reveal`: go to the first match from the cursor on.
-  search(reveal, side = this.cur) {
-    const f = side.find, d = this.doc(side);
+  search(reveal, side = this.cur, cx = null) {
+    const f = side.find, d = this.doc(side), kind = this.findIn(d);
+    f.of = this.findKey(d);
+    f.scan = null;
+    if (f.wait !== d) f.wait = null;
+    if (kind && kind !== "text") return this.searchPreview(reveal, side, d, kind, cx);
     const r = d?.state ? edit.find(d.text, side.query.value(), f) : { matches: [] };
     f.matches = r.matches; f.error = r.error ?? null;
     const sel = d?.state ? this.cursor(d) : { start: 0, end: 0 };
@@ -1402,6 +1440,226 @@ export default class FileEditor extends View {
       this.at(d, f.matches[f.at]);
     }
     this.indexPreviewMatches(d);
+  }
+
+  // HERDR ko: 찾은 것이 어느 화면의 것인지입니다. 다른 파일을 보이거나 미리보기를 켜고 끄거나 다 불러오면 바뀌어, 그릴 때 다시 찾습니다.
+  findKey(d) { return d ? `${d.n}|${this.findIn(d)}|${d.media?.key ?? ""}` : null; }
+
+  // HERDR ko: 표 · 쪽 그림 · 글만 보이는 문서에서 찾습니다. 바로 끝나지 않으면 나머지는 그린 뒤에 이어서 찾습니다(keepFinding).
+  searchPreview(reveal, side, d, kind, cx) {
+    const f = side.find, query = side.query.value(), o = { cs: f.cs, regex: f.regex };
+    Object.assign(f, { matches: [], at: -1, error: query ? edit.matcher(query, o).error ?? null : null, highlights: null });
+    // 불러오는 동안 찾는 말을 쳤으면 적어 두었다가(wait), 다 불러온 뒤에 첫 자리로 갑니다(keepFinding).
+    if (!query || f.error) f.wait = null;
+    else if (kind === "loading" && reveal) f.wait = d;
+    if (!query || f.error || kind === "loading") return;
+    f.scan = finding.scan(kind === "table" ? add => finding.findCells(this.findTables(d), query, o, add)
+      : kind === "pages" ? add => finding.findPages(this.pageWords(d).pages, () => this.pageWords(d).done, query, o, add)
+      : add => finding.findParts(this.plainParts(d), query, o, add));
+    f.scan.reveal = reveal;
+    this.scanOn(side, d, Date.now() + FIND_SLICE, cx);
+  }
+
+  // 이어서 찾고, 처음 갈 곳이 정해지면 그리로 갑니다. 갈 곳은 지금 자리에서 뒤로 첫 번째, 없으면 맨 처음입니다.
+  scanOn(side, d, until, cx) {
+    const f = side.find, s = f.scan;
+    s.run(until);
+    f.matches = s.matches;
+    if (f.at >= 0) return;
+    const from = this.origin(d), at = finding.firstFrom(s.matches, from);
+    if (s.reveal) {
+      if (at < s.matches.length || (s.done && s.matches.length)) this.arrive(side, d, at < s.matches.length ? at : 0, cx);
+    } else if (d.spot && s.matches[at] && !finding.order(s.matches[at], from) && s.matches[at].end === d.spot.end) f.at = at;
+  }
+
+  // 다음 찾기가 시작하는 자리입니다: 마지막으로 간 찾은 자리, 없으면 고른 칸이나 지금 보이는 맨 위 행 · 쪽입니다.
+  origin(d) {
+    const kind = this.findIn(d), spot = d.spot;
+    if (kind === "table") {
+      const sheet = d.sheet ?? 0, sel = d.csvSel?.key === (d.sheet ?? null) ? d.csvSel : null;
+      if (spot?.sheet === sheet) return spot;
+      return { sheet, row: sel ? Math.min(sel.r0, sel.r1) : this.csvRowAt(d, d.csvScroll.offset().y) ?? 0, col: sel ? Math.min(sel.c0, sel.c1) : 0, start: 0 };
+    }
+    if (kind === "pages") return spot?.page === d.media.page || d.pageGo ? spot : { page: d.media.page, start: 0 };
+    return spot ?? { part: 0, start: 0 };
+  }
+
+  // 찾은 것 가운데 at 번째로 가서 보이게 합니다. 표는 그 칸을 고르고, 다른 시트 · 다른 열 묶음이면 그리로 옮깁니다.
+  arrive(side, d, at, cx) {
+    const f = side.find, m = f.matches[at], kind = this.findIn(d);
+    f.at = at;
+    d.spot = m;
+    if (kind === "table") {
+      if (cx) this.finishCsv(d, cx);
+      if (d.kind === "sheet" && d.sheet !== m.sheet) this.selectSheet(d, m.sheet);
+      const page = Math.floor(m.col / previews.CSV_COLS);
+      if (d.csvColumnPage !== page) { d.csvColumnPage = page; this.loadCsv(d); }
+      d.csvSel = { key: d.sheet ?? null, r0: m.row, c0: m.col, r1: m.row, c1: m.col };
+      d.csvCopied = false;
+      d.csvGo = m;
+    } else if (kind === "pages") d.pageGo = m;
+    else d.scroll.scroll_to_item(m.part);
+  }
+
+  // 찾을 표들입니다(엑셀은 시트마다). CSV 글로 받은 표는 행의 자리를 먼저 세고, 행은 볼 차례에 읽습니다.
+  findTables(d) {
+    const table = source => {
+      const { sheet } = source;
+      if (sheet && sheet.csv == null) return { count: () => sheet.rows.length, texts: row => sheet.rows[row] };
+      let grid;
+      return { *prepare() { grid = previews.grid(source); yield; }, count: () => grid.rowCount, texts: row => grid.all(row) };
+    };
+    return d.kind === "sheet" ? d.media.sheets.map(sheet => table({ sheet })) : [table({ text: d.text, index: d.csv?.index })];
+  }
+
+  // 쪽마다의 글과 자리입니다. 파일마다 한 번, 처음 찾을 때 읽습니다(readWords 가 채움).
+  pageWords(d) {
+    const key = `${d.media.key}|${d.media.source}`;
+    if (d.words?.key !== key) d.words = { key, pages: [], done: false, error: false, reading: false };
+    return d.words;
+  }
+
+  readWords(d, cx) {
+    const words = this.pageWords(d), media = d.media;
+    if (words.reading || words.done) return;
+    words.reading = true;
+    cx.spawn(async cx => {
+      await step(cx);
+      try { await pageWords(media, pages => { words.pages.push(...pages); return this.docs.includes(d) && d.words === words; }); }
+      catch { words.error = true; }
+      words.done = true;
+      cx.notify();
+    });
+  }
+
+  plainParts(d) { return d.media.parts ??= finding.parts(d.media.plain); }
+
+  // 그릴 때마다 봅니다: 보이는 것이 바뀌었으면 다시 찾고, 남은 찾기를 이어서 하고, 찾은 자리로 옮깁니다.
+  keepFinding(side, cx) {
+    const f = side.find, d = this.doc(side);
+    if (!d || d.of) return;
+    if (f.open && f.of !== this.findKey(d)) this.search(false, side);
+    if (f.open && f.wait === d && this.findIn(d) !== "loading") {
+      f.wait = null;
+      cx.spawn(async cx => {
+        await step(cx); // 그리는 동안에는 옮길 수 없습니다
+        if (!f.open || this.doc(side) !== d) return;
+        this.search(true, side, cx);
+        cx.notify();
+      });
+    }
+    if (f.open && this.findIn(d) === "pages" && f.scan) this.readWords(d, cx);
+    const s = f.open ? f.scan : null;
+    if (s && !s.done && !s.going) {
+      s.going = true;
+      cx.spawn(async cx => {
+        await step(cx);
+        while (f.open && f.scan === s && !s.done && this.doc(side) === d) {
+          const before = s.matches.length, was = f.at;
+          this.scanOn(side, d, Date.now() + FIND_SLICE, cx);
+          if (s.done || f.at !== was || s.matches.length !== before) cx.notify();
+          await cx.sleep(s.waiting ? 50 : 1);
+        }
+        s.going = false;
+      });
+    }
+    this.lightText(d, cx);
+    if (d.pageGo) this.showPageMatch(d, cx);
+    if (d.csvGo && d.csvGo !== d.csvGoing) this.showCellMatch(d, cx);
+  }
+
+  // 글 편집기에서 찾은 글자를 모두 칠합니다(지금 서 있는 것은 진하게). 찾기를 닫으면 지웁니다.
+  // 아주 많으면 지금 자리 앞뒤 LIT_TEXT 개씩만 칠합니다.
+  lightText(d, cx) {
+    const f = d.side.find, on = f.open && Boolean(d.state) && !d.preview && f.matches.length > 0;
+    if (!d.state || (on ? d.lit?.matches === f.matches && d.lit.at === f.at : !d.lit)) return;
+    const t = theme(), lit = d.lit = on ? { matches: f.matches, at: f.at } : null;
+    const from = Math.max(0, f.at - LIT_TEXT), color = tint(t.ansi3, "3D"), now = tint(t.ansi3, "8C");
+    const list = !on ? [] : f.matches.slice(from, Math.max(0, f.at) + LIT_TEXT).map((m, i) => ({ start: m.start, end: m.end, color: from + i === f.at ? now : color }));
+    cx.spawn(async cx => {
+      await step(cx); // 그리는 동안에는 칠할 수 없습니다
+      if (d.lit === lit && this.docs.includes(d)) d.state.set_highlights(list);
+    });
+  }
+
+  // 찾은 글이 있는 쪽으로 가서, 그 줄이 보이지 않으면 화면 가운데에 둡니다.
+  showPageMatch(d, cx) {
+    const m = d.pageGo;
+    if (!d.media?.pages || d.previewJob) return;
+    if (d.media.page !== m.page) {
+      if (d.pageGone === m) { d.pageGo = null; return; } // 불러오지 못한 쪽
+      d.pageGone = m;
+      d.page = m.page;
+      return void this.refreshPreview(d, cx);
+    }
+    d.pageGo = null;
+    const [box] = finding.boxes(this.pageWords(d).pages[m.page - 1], m), at = mediaLayout(d);
+    if (!box) return;
+    const top = at.top + box.y0 * at.height, bottom = at.top + box.y1 * at.height;
+    const left = at.left + box.x0 * at.width, right = at.left + box.x1 * at.width;
+    let { panX, panY } = at;
+    if (top < 8 || bottom > at.vh - 8) panY += at.vh / 2 - (top + bottom) / 2;
+    if (left < 8 || right > at.vw - 8) panX += at.vw / 2 - (left + right) / 2;
+    panY = d.media.cache ? mediaZoom.clampPanY(at, panY) : mediaZoom.clamp(panY, -at.maxPanY, at.maxPanY);
+    d.pendingScroll = null;
+    d.thumbY = null;
+    if (d.media.cache) d.flowY = panY;
+    if (at.mode === "custom") d.mediaView = { mode: "custom", scale: at.scale, panX: mediaZoom.clamp(panX, -at.maxPanX, at.maxPanX), panY };
+  }
+
+  // 찾은 칸이 보이게 스크롤합니다. 원본 모양의 행 높이는 보인 뒤에 재서 바뀌므로(sheetHeights), 자리가 잡힐 때까지 다시 맞춥니다.
+  showCellMatch(d, cx) {
+    const m = d.csvGoing = d.csvGo;
+    cx.spawn(async cx => {
+      await step(cx);
+      for (let turn = 0, still = 0; turn < 60 && still < 4 && d.csvGo === m && this.docs.includes(d) && csvGrid(d); turn++) {
+        still = this.cellInView(d, m) ? still + 1 : 0;
+        if (!still) cx.notify();
+        await cx.sleep(16);
+      }
+      if (d.csvGo === m) d.csvGo = null;
+      if (d.csvGoing === m) d.csvGoing = null;
+    });
+  }
+
+  // 찾은 글이 있는 줄이 화면 안이면 true 이고, 아니면 가운데로 스크롤합니다.
+  cellInView(d, m) {
+    const { width, height } = d.csvXScroll.viewport_size(), view = d.csvScroll.viewport_size().height, look = d.csvLook, sizes = d.csvSizes;
+    if (!view || !width || !look || sizes == null || look.table !== d.csv) return false;
+    const size = row => typeof sizes === "number" ? sizes : sizes[row];
+    let top = 0;
+    for (let row = 0; row < m.row; row++) top += size(row);
+    // 화면보다 높은 행은 칸 안에서 찾은 줄을, 아니면 행 전체를 봅니다.
+    const row = size(m.row), line = row > view * 0.6 ? this.matchLine(d, m, look, row) : { top: 0, high: row };
+    const from = top + line.top, to = from + line.high, y = d.csvScroll.offset().y;
+    const col = m.col - d.csv.columnPage * previews.CSV_COLS, left = look.gut + look.widths.slice(0, col).reduce((sum, one) => sum + one, 0), right = left + (look.widths[col] ?? 0);
+    const x = d.csvXScroll.offset().x, all = look.gut + look.widths.reduce((sum, one) => sum + one, 0);
+    let seen = true;
+    if (from < y - 1 || to > y + view + 1) {
+      const went = this.csvScrollTo(d, (from + to - view) / 2);
+      if (Math.abs(went - y) > 1) seen = false;
+    }
+    if (left < x || (right > x + width && left - x > width * 0.4)) {
+      const want = Math.max(0, Math.min(all - width, right - left > width * 0.8 ? left - 24 : (left + right - width) / 2));
+      if (Math.abs(want - x) > 1) { d.csvXScroll.set_offset({ x: want }); seen = false; }
+    }
+    return seen;
+  }
+
+  // 칸 안에서 찾은 글이 놓인 줄입니다(행 위에서의 자리와 높이). 줄바꿈 서식이 있는 칸은 그 앞의 글을 열 폭에서 접은 줄 수로 셉니다.
+  matchLine(d, m, { widths, z, original, font, lineH, rowH }, row) {
+    const value = d.csv.row(m.row)?.cells[m.col - d.csv.columnPage * previews.CSV_COLS], text = String(value?.display ?? "");
+    const plain = part => part.split(/\r\n|\r|\n/).length, before = text.slice(0, m.start + 1);
+    if (!original) return { top: Math.max(0, (row - plain(text) * lineH) / 2) + (plain(before) - 1) * lineH, high: lineH };
+    const style = value?.style, scale = cellScale(style), each = Math.max(8, Math.round(lineH * scale)), pad = Math.round(4 * z), zoom = settings().zoom || 1;
+    let at = plain(before), all = plain(text);
+    if (style?.wrap) {
+      const col = m.col - d.csv.columnPage * previews.CSV_COLS, room = widths.slice(col, col + (value.merge?.span || 1)).reduce((sum, one) => sum + one, 0) - 17;
+      const ask = part => [part.replace(/\r\n?/g, "\n"), (room - 0.5) * zoom, Math.round(CSV_TEXT * z * scale) * zoom, cellFont(style.font) ?? font ?? "", value.flow?.bold ?? Boolean(value.bold)];
+      [at, all] = herdrHost.textRows?.([ask(before), ask(text)]) ?? [at, all];
+    }
+    const top = style?.valign === "top" ? pad : style?.valign === "center" ? (row - all * each) / 2 : row - pad - all * each;
+    return { top: Math.max(0, top + (at - 1) * each), high: each };
   }
 
   indexPreviewMatches(d) {
@@ -1421,9 +1679,20 @@ export default class FileEditor extends View {
   }
 
   // To the next match (`by` 1) or the one before (-1), from the cursor, going round. In the
-  // preview the match is lit, and the page stays where it is: it can't be scrolled to it.
-  step(by, side = this.cur) {
-    const f = side.find, d = this.doc(side), n = f.matches.length;
+  // preview the match is lit, and the page scrolls to it (markdownText()).
+  step(by, side = this.cur, cx = null) {
+    const f = side.find, d = this.doc(side), n = f.matches.length, kind = this.findIn(d);
+    // HERDR ko: 표 · 쪽 그림 · 글만 보이는 문서입니다. 칸을 새로 골랐거나 다른 쪽을 보고 있으면 거기서부터 갑니다.
+    if (!n && kind && kind !== "text") {
+      // 아직 찾지 못했으면 찾는 대로 그리로 갑니다.
+      if (kind === "loading") { if (side.query.value()) f.wait = d; }
+      else if (f.scan) f.scan.reveal = true;
+      return;
+    }
+    if (n && kind && kind !== "text") {
+      const from = this.origin(d), next = finding.firstFrom(f.matches, from), on = f.matches[next] && !finding.order(f.matches[next], from) && d.spot === from;
+      return this.arrive(side, d, (by > 0 ? next + (on ? 1 : 0) : next - 1 + n) % n, cx);
+    }
     if (!d?.state || !n) return;
     const sel = this.cursor(d);
     let at = f.matches.findIndex(m => same(m, sel));
@@ -1438,7 +1707,13 @@ export default class FileEditor extends View {
   // The keyboard goes to the text, with the current match selected: there it shows. From the
   // preview too, which can't be scrolled to it.
   goTo(cx, side = this.cur) {
-    const f = side.find, d = this.doc(side);
+    const f = side.find, d = this.doc(side), kind = this.findIn(d);
+    // HERDR ko: 글 편집기가 아닌 미리보기에서는 미리보기로 키보드를 옮기고 찾은 자리를 다시 보입니다.
+    if (kind && kind !== "text") {
+      if (f.at >= 0) this.arrive(side, d, f.at, cx);
+      this.enter(side);
+      return this.handle.focus();
+    }
     if (!d?.state) return;
     const m = f.at >= 0 ? f.matches[f.at] : null;
     if (d.preview) return this.unpreview(d, m, cx);
@@ -1473,7 +1748,7 @@ export default class FileEditor extends View {
   openFind(replacing, side = this.cur) {
     const f = side.find, d = this.doc(side);
     f.open = true;
-    if (replacing && !d?.preview) f.replacing = true;
+    if (!d?.state || d.preview) f.replacing = false; else if (replacing) f.replacing = true;
     // What is selected, on one line, is what is looked for: in the preview, what its selection says.
     const sel = d?.state && !d.preview ? d.state.selected_range() : null;
     const picked = d?.preview ? d.picked ?? "" : sel && sel.end > sel.start ? d.text.slice(sel.start, sel.end) : "";
@@ -1486,6 +1761,7 @@ export default class FileEditor extends View {
   closeFind(side = this.cur) {
     side.find.open = false;
     side.find.replacing = false;
+    side.find.scan = side.find.highlights = null;
     this.enter(side);
     this.focus();
   }
@@ -1522,9 +1798,13 @@ export default class FileEditor extends View {
     }
     if (name === "reveal") return this.revealInFiles(d);
     if (name === "save") return this.save(d, cx);
-    if ((name === "find" || name === "replace") && d?.state) {
-      if (d.preview && !d.markdown) this.unpreview(d, null, cx);
-      return this.openFind(name === "replace");
+    if (name === "find" || name === "replace") {
+      // HERDR ko: 표 · 쪽 그림 · 글만 보이는 문서는 미리보기에서 찾습니다. 바꾸기와, 그림으로 그리는 HTML · SVG 는 글로 바꿔서 합니다.
+      // 옆에 띄운 미리보기(d.of)에서는 그 글의 찾기를 엽니다.
+      if (d?.of) { this.enter(d.of.side); this.cur.active = d.of.id; return this.openFind(false); }
+      if (d?.state && d.preview && !d.markdown && (name === "replace" || !csvGrid(d))) this.unpreview(d, null, cx);
+      if (this.findIn(d)) this.openFind(name === "replace");
+      return;
     }
     if (name === "open-browser" && d?.kind === "html") {
       const { path, on } = d;
@@ -1548,8 +1828,8 @@ export default class FileEditor extends View {
       return this.zoomCommand(d, name);
     }
     if (name === "page-next" || name === "page-prev") return this.previewPage(d, name === "page-next" ? 1 : -1, cx);
-    if (name === "find-next") return this.step(1);
-    if (name === "find-prev") return this.step(-1);
+    if (name === "find-next") return this.step(1, side, cx);
+    if (name === "find-prev") return this.step(-1, side, cx);
     if (name === "escape") {
       if (this.mediaDrag) {
         const { doc, panX, panY } = this.mediaDrag;
@@ -1577,7 +1857,7 @@ export default class FileEditor extends View {
       if (d.preview) return this.unpreview(d, d.place, cx);
       d.preview = true; d.place = null; d.picked = "";
       f.replacing = false;
-      if (!d.markdown) f.open = false;
+      if (!d.markdown && d.kind !== "csv") f.open = false; // HERDR ko: CSV 는 표에서 이어서 찾습니다
       this.refreshPreview(d, cx, d.kind === "html");
       this.store();
       return this.focus();
@@ -1929,16 +2209,18 @@ export default class FileEditor extends View {
 
   finder(t, side, d) {
     const f = side.find, k = side.k, n = f.matches.length, has = Boolean(side.query.value());
-    const count = f.error ? "Not a pattern" : !has ? "" : !n ? "No results" : f.at >= 0 ? `${f.at + 1} of ${n}` : `${n} found`;
+    // HERDR ko: 표 · 쪽 그림 · 글만 보이는 문서에서 찾는 중이면 찾은 수 뒤에 + 를 붙입니다. 그때는 찾은 글과 행 · 열이나 쪽을 보입니다.
+    const kind = this.findIn(d), text = kind === "text", busy = kind === "loading" || Boolean(f.scan && !f.scan.done), some = `${n}${busy ? "+" : ""}`;
+    const unread = kind === "pages" && d.words?.error && !d.words.pages.length;
+    const count = f.error ? "Not a pattern" : !has ? "" : unread ? "Can't read" : !n ? (busy ? "Searching…" : "No results") : f.at >= 0 ? `${f.at + 1} of ${some}` : `${some} found`;
     const field = (state, name) => Input.new(state).h(26).flex_1().min_w(60).px(8).rounded(6).border_1()
-      .border_color(name === "query" && (f.error || (has && !n)) ? t.blocked : f.focused === name ? t.accent : t.input).bg(t.background).text_size(12.5).text_color(t.foreground);
-    const can = !d.readonly && !d.preview;
-    // Where the match is: the text shows a selection only while it has the keyboard, and here
-    // the field has it. So the bar says the line, and shows the match in it.
+      .border_color(name === "query" && (f.error || (has && !n && !busy)) ? t.blocked : f.focused === name ? t.accent : t.input).bg(t.background).text_size(12.5).text_color(t.foreground);
+    const can = Boolean(d.state) && !d.readonly && !d.preview;
+    // Where the match is: the bar says the line, and shows the match in it.
     const m = f.at >= 0 ? f.matches[f.at] : null;
-    const at = m ? edit.position(d.text, m.start) : null;
-    const lineEnd = m ? (d.text.indexOf("\n", m.end) < 0 ? d.text.length : d.text.indexOf("\n", m.end)) : 0;
-    const part = m ? {
+    const at = m && text ? edit.position(d.text, m.start) : null;
+    const lineEnd = at ? (d.text.indexOf("\n", m.end) < 0 ? d.text.length : d.text.indexOf("\n", m.end)) : 0;
+    const part = m && !text ? finding.around(this.matchText(d, m), m) : m ? {
       before: d.text.slice(Math.max(m.start - at.column + 1, m.start - 32), m.start).trimStart(),
       hit: d.text.slice(m.start, Math.min(m.end, m.start + 80)).split("\n")[0],
       after: d.text.slice(m.end, Math.max(m.end, Math.min(lineEnd, m.end + 80))),
@@ -1947,25 +2229,35 @@ export default class FileEditor extends View {
       .child(h_flex().gap(4).items_center()
         .child(this.button(t, `fe-find-more-${k}`, f.replacing ? "▾" : "▸", hint("Replace", "replace"), () => { f.replacing = !f.replacing; }, { off: !can }))
         .child(field(side.query, "query"))
-        .child(div().w(74).flex_none().text_right().text_size(11.5).text_color(f.error || (has && !n) ? t.blocked : t.dim).child(count))
-        .child(this.button(t, `fe-find-cs-${k}`, "Aa", "Match case", () => { f.cs = !f.cs; this.search(true, side); }, { on: f.cs }))
-        .child(this.button(t, `fe-find-re-${k}`, ".*", "Regular expression", () => { f.regex = !f.regex; this.search(true, side); }, { on: f.regex }))
-        .child(this.button(t, `fe-find-prev-${k}`, "↑", hint("Previous match", "find-prev"), () => this.step(-1, side), { off: !n }))
-        .child(this.button(t, `fe-find-next-${k}`, "↓", hint("Next match", "find-next"), () => this.step(1, side), { off: !n }))
+        .child(div().w(74).flex_none().text_right().text_size(11.5).text_color(f.error || (has && !n && !busy) ? t.blocked : t.dim).child(count))
+        .child(this.button(t, `fe-find-cs-${k}`, "Aa", "Match case", cx => { f.cs = !f.cs; this.search(true, side, cx); }, { on: f.cs }))
+        .child(this.button(t, `fe-find-re-${k}`, ".*", "Regular expression", cx => { f.regex = !f.regex; this.search(true, side, cx); }, { on: f.regex }))
+        .child(this.button(t, `fe-find-prev-${k}`, "↑", hint("Previous match", "find-prev"), cx => this.step(-1, side, cx), { off: !n }))
+        .child(this.button(t, `fe-find-next-${k}`, "↓", hint("Next match", "find-next"), cx => this.step(1, side, cx), { off: !n }))
         .child(this.button(t, `fe-find-shut-${k}`, "×", hint("Close", "escape"), () => this.closeFind(side))))
       .when(Boolean(part), el => el.child(h_flex().id(`fe-find-line-${k}`).ml(26).pl(4).pr(4).h(22).gap(10).items_center().rounded(5).cursor_pointer().text_size(11.5)
         .hover(s => s.bg(t.hover))
-        .tooltip(`${d.preview ? "Go to this line in the text, with the keyboard there" : "Go to this line, with the keyboard in the text"} (${keyLabel("secondary-enter")})`)
+        .tooltip(`${!text ? "Go back to this match, with the keyboard in the preview" : d.preview ? "Go to this line in the text, with the keyboard there" : "Go to this line, with the keyboard in the text"} (${keyLabel("secondary-enter")})`)
         .on_click((_e, cx) => { this.goTo(cx, side); cx.notify(); })
-        .child(div().flex_none().text_color(t.accent).child(`Go to line ${at.line}`))
+        .when(!text && m.sheet != null && d.media?.sheets?.length > 1, el => el.child(div().flex_none().max_w(160).truncate().text_color(t.accent).child("\u2060" + d.media.sheets[m.sheet].name)))
+        .child(div().flex_none().text_color(t.accent).child(text ? `Go to line ${at.line}` : m.page != null ? `Page ${m.page}` : m.row != null ? `Row ${m.row + 1}, column ${m.col + 1}` : "Match"))
         .child(h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().text_color(t.muted)
-          .child(div().flex_none().child(part.before))
-          .child(div().flex_none().px(1).rounded(3).bg(t.selection).text_color(t.foreground).child(part.hit))
-          .child(div().flex_1().min_w(0).truncate().child(part.after)))))
+          // 앞의 \u2060 은 파일 글이라 번역하지 않는다는 표시입니다.
+          .child(div().flex_none().child("\u2060" + part.before))
+          .child(div().flex_none().px(1).rounded(3).bg(t.selection).text_color(t.foreground).child("\u2060" + part.hit))
+          .child(div().flex_1().min_w(0).truncate().child("\u2060" + part.after)))))
       .when(f.replacing && can, el => el.child(h_flex().gap(4).items_center().pl(28)
         .child(field(side.to, "to"))
         .child(this.button(t, `fe-find-one-${k}`, "Replace", `Replace this match, and go to the next (${keyLabel("enter")})`, () => this.replaceOne(side), { off: !n }))
         .child(this.button(t, `fe-find-all-${k}`, "Replace all", "Replace every match", () => this.replaceAll(side), { off: !n }))));
+  }
+
+  // HERDR ko: 찾은 것이 든 글 전체입니다(칸 · 쪽 · 덩어리).
+  matchText(d, m) {
+    if (m.page != null) return this.pageWords(d).pages[m.page - 1]?.text ?? "";
+    if (m.part != null) return this.plainParts(d)[m.part] ?? "";
+    if (d.kind === "sheet" && this.sheetRows(d)) return String(d.media.sheets[m.sheet]?.rows?.[m.row]?.[m.col] ?? "");
+    return String(d.csv?.row(m.row)?.cells[m.col - d.csv.columnPage * previews.CSV_COLS]?.display ?? "");
   }
 
   // The strip beside the text: the file from top to bottom, with a mark where its lines differ
@@ -2039,8 +2331,11 @@ export default class FileEditor extends View {
       d.place = s?.range ? { start: original(s.range.start), end: original(s.range.end) } : null;
       d.picked = s?.text ?? "";
     });
-    if (d.side.find.open && this.shown(d)) for (const mark of d.side.find.highlights?.get(start) ?? []) {
+    const f = d.side.find;
+    if (f.open && this.shown(d)) for (const mark of f.highlights?.get(start) ?? []) {
       const color = mark.active ? tint(t.ansi3, "66") : t.selection;
+      // HERDR ko: 찾기로 옮겨 갈 때마다(go) 그 자리로 한 번 스크롤합니다.
+      if (mark.active && f.go) view = view.reveal_range(prefixLength + mark.start - start, prefixLength + mark.end - start, String(f.go)).track_scroll(tab.scroll);
       view = view.highlight_range(prefixLength + mark.start - start, prefixLength + mark.end - start, color);
     }
     return view;
@@ -2102,32 +2397,62 @@ export default class FileEditor extends View {
     const sizes = original ? this.sheetHeights(d, { z, rowH, lineH, widths, font: gridFont }, cx)
       : editing || rowLines ? this.csvLineHeights(result, `${rowH}|${lineH}|${editing?.rowIndex}`, heightOf) : null;
     d.csvSizes = sizes ?? rowH;
+    d.csvLook = { table: result, gut, widths, z, original, font: gridFont, lineH, rowH };
+    // HERDR ko: 찾은 칸은 옅게, 찾은 글자는 진하게 칠합니다. 지금 서 있는 것은 다른 색입니다. 줄(칸 글의 줄 번호)마다의 자리를 셉니다.
+    const f = d.side.find, places = f.open && this.shown(d) ? f.scan?.byPlace : null, current = f.at >= 0 ? f.matches[f.at] : null;
+    const found = original ? FOUND : { cell: tint(t.ansi3, "26"), mark: tint(t.ansi3, "66"), now: tint(t.ansi3, "CC") };
+    const hitsAt = (index, i) => {
+      const hits = places?.get(`${d.sheet ?? 0}:${index}:${firstCol + i}`);
+      if (!hits) return null;
+      const text = result.row(index).cells[i]?.display ?? "", spans = finding.lineSpans(text);
+      return line => spans[line] ? finding.within(hits, ...spans[line], current).slice(0, LIT_MOST) : [];
+    };
+    // 글 조각(줄 안의 from 부터 length 글자)에 칠합니다. 조각 앞의 \u2060(번역하지 않는다는 표시) 하나만큼 밉니다.
+    const lit = (marks, from, length, shift = 1) => el => {
+      for (const m of marks) if (m.start < from + length && m.end > from) el = el.highlight_range(Math.max(0, m.start - from) + shift, Math.min(length, m.end - from) + shift, m.now ? found.now : found.mark);
+      return el;
+    };
     const line = original ? SHEET_LINE : t.border;
     // 원본 모양의 칸은 서식의 배경(없으면 흰색) · 가로 정렬 · 세로 정렬(없으면 엑셀처럼 아래)을 씁니다.
     // edge 는 오른쪽 · 아래 선의 색입니다. 요소 하나의 선은 한 색이라, 두 색이 다르면 오른쪽 선만 칸 안쪽에 따로 긋습니다.
     const cell = (width, style = null, edge = null) => {
-      const v = original ? style?.valign ?? "bottom" : "center";
-      return div().w(width).when(!original, el => el.h_full()).flex_none().flex().px(8).border_r(1).border_color(edge?.b ?? line)
+      if (!original) return div().w(width).h_full().flex_none().flex().items_center().px(8).border_r(1).border_color(line);
+      const v = style?.valign ?? "bottom";
+      return div().w(width).flex_none().flex().px(8).border_r(1).border_color(edge?.b ?? line)
         .when(Boolean(edge), el => el.border_b(1))
         .when(Boolean(edge) && edge.r !== edge.b, el => el.relative().child(div().absolute().right(0).top(0).bottom(0).w(1).bg(edge.r)))
         .when(v === "center", el => el.items_center()).when(v === "top", el => el.items_start().pt(Math.round(4 * z)))
         .when(v === "bottom", el => el.items_end().pb(Math.round(4 * z)))
-        .when(original, el => el.bg(style?.bg ?? "#FFFFFF"))
-        .when(original && style?.align === "center", el => el.justify_center())
-        .when(original && style?.align === "right", el => el.justify_end());
+        .bg(style?.bg ?? "#FFFFFF")
+        .when(style?.align === "center", el => el.justify_center())
+        .when(style?.align === "right", el => el.justify_end());
     };
     const label = (value, color) => div().min_w(0).truncate().text_color(color).child(value);
     // HERDR ko: 칸 글을 줄마다 그리고 굵은 조각은 굵은 글꼴로 그립니다. 조각이 하나인 줄은 넘치면 … 로 줄입니다.
     const strong = el => el.font_weight(700);
-    // 줄바꿈 서식이 있는 칸은 줄을 열 폭에서 접어 그립니다(줄 안 일부만 굵은 글은 줄 전체가 굵을 때만 굵게).
-    const wrapped = (value, color, align, high = lineH) => v_flex().w_full().min_w(0).text_color(color)
-      .when(align === "center", el => el.text_center()).when(align === "right", el => el.text_right())
-      .children((value?.blocks ?? []).map(block => div().w_full().min_w(0).min_h(high).line_height(`${high}px`).whitespace_normal()
-        .when(block.bold, strong).child(block.text)));
-    const lines = (value, color, high = lineH) => v_flex().min_w(0).text_color(color).children((value?.lines ?? [[]]).map(line =>
-      line.length === 1 ? div().h(high).line_height(`${high}px`).min_w(0).truncate().when(line[0][1], strong).child(line[0][0])
-        : h_flex().h(high).items_baseline().min_w(0).overflow_hidden().whitespace_nowrap()
-          .children(line.map(([text, bold]) => div().flex_none().line_height(`${high}px`).when(bold, strong).child(text)))));
+    // 줄바꿈 서식이 있는 칸은 줄을 열 폭에서 접어 그립니다. 일부만 굵은 글은 그 글자만 굵게 합니다(bold_range).
+    // 앞의 \u2060 은 칸 글이라 번역하지 않는다는 표시입니다(칸에 Name · Open 만 있어도 그대로 보임).
+    const wrapped = (value, color, align, high = lineH, hits = null) => {
+      const flow = value?.flow;
+      let el = div().w_full().min_w(0).min_h(high).line_height(`${high}px`).whitespace_normal().text_color(color)
+        .when(align === "center", el => el.text_center()).when(align === "right", el => el.text_right());
+      if (!flow) return el;
+      if (flow.bold === true) el = strong(el);
+      else for (const [from, to] of flow.bold || []) el = el.bold_range(from + 1, to + 1);
+      if (hits) flow.lines.forEach(([at, length], line) => { el = lit(hits(line), 0, length, at + 1)(el); });
+      return el.child("\u2060" + flow.text);
+    };
+    const lines = (value, color, high = lineH, hits = null) => v_flex().min_w(0).text_color(color).children((value?.lines ?? [[]]).map((line, n) => {
+      const marks = hits?.(n) ?? [];
+      if (line.length === 1) return div().h(high).line_height(`${high}px`).min_w(0).truncate().when(line[0][1], strong).map(lit(marks, 0, line[0][0].length)).child("\u2060" + line[0][0]);
+      let from = 0;
+      return h_flex().h(high).items_baseline().min_w(0).overflow_hidden().whitespace_nowrap()
+        .children(line.map(([text, bold]) => {
+          const at = from;
+          from += text.length;
+          return div().flex_none().line_height(`${high}px`).when(bold, strong).map(lit(marks, at, text.length)).child("\u2060" + text);
+        }));
+    }));
     // 원본 모양의 글꼴 · 크기 · 기울임 · 밑줄 · 취소선입니다. 표의 보통 글자와 같은 것은 넣지 않습니다.
     const lettering = style => el => {
       const font = cellFont(style?.font), scale = cellScale(style);
@@ -2159,15 +2484,17 @@ export default class FileEditor extends View {
           return cell(width).px(3).child(Textarea.new(editing.state).w_full().h(editH - 8).p(4).rounded(4)
             .bg(t.background).border(1).border_color(t.accent).text_size(12));
         }
+        const hits = hitsAt(index, i);
         if (original) {
           const style = value?.style, color = style?.color ?? "#000000";
           const high = Math.max(8, Math.round(lineH * cellScale(style)));
           return cell(width, style, edges(index, i, value, span)).map(lettering(style))
+            .when(Boolean(hits), el => el.bg(mixHex(style?.bg ?? "#FFFFFF", found.cell, 0.6)))
             .when(on, el => el.bg(mixHex(style?.bg ?? "#FFFFFF", t.accent, 0.22)))
-            .child(style?.wrap ? wrapped(value, color, style?.align, high) : lines(value, color, high));
+            .child(style?.wrap ? wrapped(value, color, style?.align, high, hits) : lines(value, color, high, hits));
         }
-        return cell(width).when(on, el => el.bg(t.selection))
-          .child(lines(value, value?.link ? t.accent : t.foreground));
+        return cell(width).when(Boolean(hits), el => el.bg(found.cell)).when(on, el => el.bg(t.selection))
+          .child(lines(value, value?.link ? t.accent : t.foreground, lineH, hits));
       }));
     const header = h_flex().h(rowH).flex_none().items_center().border_b(1).border_color(line).bg(original ? SHEET_HEAD : t.raised)
       .child(gutter("#").cursor_pointer().map(pickAt(span.r0, span.c0, span.r1, span.c1))).children(widths.map((width, i) => {
@@ -2331,7 +2658,6 @@ export default class FileEditor extends View {
     // 잰 높이는 exact 에 적습니다. 그리는 중(now)이면 바로 쓰고, 틈틈이 잴 때는 모았다가 한꺼번에 바꿉니다.
     const measure = (n, now) => {
       if (h.known.has(n)) return;
-      h.known.add(n);
       const asks = [], owners = [], cells = [];
       for (let index = n * HEIGHT_ROWS; index < Math.min(r.rowCount, (n + 1) * HEIGHT_ROWS); index++) {
         const record = r.row(index);
@@ -2346,12 +2672,11 @@ export default class FileEditor extends View {
           if (!style?.wrap) { cell.lines = value.lines.length; continue; }
           // 좌우 여백 8px 씩과 오른쪽 선 1px 을 뺀 폭입니다(csvTable 의 cell).
           const room = widths.slice(at, at + span).reduce((sum, one) => sum + one, 0) - 17, size = Math.round(CSV_TEXT * z * scale);
-          for (const block of value.blocks) {
-            // 넉넉히 들어가는 짧은 글은 묻지 않습니다.
-            if (block.text.length * 13 * scale * z < room && !block.text.includes("\n")) { cell.lines++; continue; }
-            asks.push([block.text, (room - 0.5) * zoom, size * zoom, cellFont(style.font) ?? font ?? "", block.bold]);
-            owners.push(cell);
-          }
+          const { text, bold } = value.flow;
+          // 넉넉히 들어가는 짧은 글은 묻지 않습니다.
+          if (text.length * 13 * scale * z < room && !text.includes("\n")) { cell.lines = 1; continue; }
+          asks.push([text, (room - 0.5) * zoom, size * zoom, cellFont(style.font) ?? font ?? "", bold]);
+          owners.push(cell);
         }
       }
       const rows = asks.length && font ? herdrHost.textRows?.(asks) : null;
@@ -2359,6 +2684,7 @@ export default class FileEditor extends View {
         ?? text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(textWidth(line) * size / CSV_TEXT / room)), 0));
       for (const cell of cells) h.exact[cell.index] = Math.max(h.exact[cell.index], cell.lines * cell.each + cell.pad);
       if (now) for (let i = n * HEIGHT_ROWS; i < Math.min(r.rowCount, (n + 1) * HEIGHT_ROWS); i++) h.sizes[i] = h.exact[i];
+      h.known.add(n); // 다 잰 뒤에 적습니다(중간에 끊기면 다음에 다시 잼).
     };
     // 보이는 행을 잽니다. 재면 높이가 바뀌어 보이는 행도 바뀌므로 두 번 봅니다. 시간 안에 다 쟀으면 true 입니다.
     const seen = (until, now) => {
@@ -2407,10 +2733,10 @@ export default class FileEditor extends View {
     return h.sizes;
   }
 
-  // HERDR ko: 표 위에서 y 픽셀 아래에 있는 행입니다. 표 밖이면 null 입니다.
+  // HERDR ko: 표 위에서 y 픽셀 아래에 있는 행입니다. 표 밖이거나 표를 아직 그리지 않아 행 높이를 모르면 null 입니다.
   csvRowAt(d, y) {
     const sizes = d.csvSizes, count = d.csv.rowCount;
-    if (y < 0) return null;
+    if (y < 0 || sizes == null) return null;
     let index = 0;
     if (typeof sizes === "number") index = Math.floor(y / sizes);
     else while (index < count && y >= sizes[index]) y -= sizes[index++];
@@ -2418,19 +2744,13 @@ export default class FileEditor extends View {
   }
 
   // HERDR ko: 표의 top 픽셀이 화면 맨 위에 오게 스크롤하고, 실제로 갈 자리를 돌려줍니다.
-  // 목록은 행을 화면 가운데에 두는 것만 정확히 할 수 있어, 그때 가운데에 가장 가까이 올 행을 가운데에 둡니다(반 행쯤 어긋날 수 있음).
   csvScrollTo(d, top, sizes = d.csvSizes) {
-    const count = d.csv.rowCount, view = d.csvScroll.viewport_size().height || 900, size = i => typeof sizes === "number" ? sizes : sizes[i];
-    let all = 0, best = 0, bestTo = 0;
-    for (let i = 0; i < count; i++) all += size(i);
-    const end = Math.max(0, all - view), want = Math.min(Math.max(0, top), end);
-    for (let i = 0, from = 0; i < count; from += size(i++)) {
-      const to = Math.min(Math.max(0, from + size(i) / 2 - view / 2), end);
-      if (i && Math.abs(to - want) >= Math.abs(bestTo - want)) { if (to > want) break; continue; }
-      best = i; bestTo = to;
-    }
-    if (count) d.csvScroll.scroll_to_item(best, "center");
-    return bestTo;
+    const count = d.csv.rowCount, view = d.csvScroll.viewport_size().height || 900;
+    let all = typeof sizes === "number" ? sizes * count : 0;
+    if (typeof sizes !== "number") for (let i = 0; i < count; i++) all += sizes[i];
+    const to = Math.round(Math.min(Math.max(0, top), Math.max(0, all - view)));
+    d.csvScroll.set_offset({ y: to });
+    return to;
   }
 
   // HERDR ko: 한 화면 위(step -1)나 아래(1)로 스크롤합니다. 이어 보이게 한 줄은 겹칩니다.
@@ -2458,6 +2778,7 @@ export default class FileEditor extends View {
     const key = d.sheet ?? null, old = d.csvSel?.key === key ? d.csvSel : null;
     d.csvSel = e?.modifiers?.shift && old ? { ...old, r1, c1 } : { key, r0, c0, r1, c1 };
     d.csvCopied = false;
+    d.spot = null; // HERDR ko: 다음 찾기는 고른 칸부터입니다
     this.csvSelecting = drag ? d : null;
     cx.notify();
   }
@@ -2591,7 +2912,7 @@ export default class FileEditor extends View {
 
   previewKey(e, cx) {
     const d = this.doc(), m = e.modifiers ?? {};
-    if ((!zoomable(d) && !csvGrid(d)) || this.closing || d.csvEdit || (d.state && (d.side.find.open || d.side.find.focused))) return;
+    if ((!zoomable(d) && !csvGrid(d)) || this.closing || d.csvEdit || d.side.find.focused) return;
     const command = (app()?.platform === "macos" ? m.platform : m.control) && !m.alt && !m.shift;
     const pressed = String(e.key || "").toLowerCase();
     // HERDR ko: 쪽 그림으로 보이는 문서에서 ⌘C(윈도우 Ctrl+C)는 지금 쪽의 글을 복사합니다.
@@ -2605,7 +2926,7 @@ export default class FileEditor extends View {
         cx.stop_propagation();
         return;
       }
-      if (pressed === "escape" && d.csvSel) { d.csvSel = null; cx.stop_propagation(); cx.notify(); return; }
+      if (pressed === "escape" && d.csvSel && !d.side.find.open) { d.csvSel = null; cx.stop_propagation(); cx.notify(); return; }
     }
     // HERDR ko: 표에서 Page Up · Page Down 은 한 화면씩, Home · End 는 처음과 끝으로 갑니다(맥 노트북은 fn+화살표라 function 이 같이 옵니다).
     if (csvGrid(d) && !m.control && !m.alt && !m.platform && !m.shift && ["pageup", "pagedown", "home", "end"].includes(pressed)) {
@@ -2728,7 +3049,18 @@ export default class FileEditor extends View {
       });
     if (!shown) return interactive;
     return interactive.child(div().absolute().left(current.left).top(current.top).w(current.width).h(current.height).flex_none()
-        .child(shown.w(current.width).h(current.height)));
+        .child(shown.w(current.width).h(current.height)))
+      .when(Boolean(d.media.pages), el => el.children(this.pageMarks(d, d.media.page, current)));
+  }
+
+  // HERDR ko: 쪽 그림 위에 찾은 글자를 칠합니다. at 은 쪽이 놓인 자리와 크기입니다.
+  pageMarks(d, page, { left, top, width, height }) {
+    const f = d.side.find, hits = f.open && this.shown(d) ? f.scan?.byPlace.get(String(page)) : null, words = hits && d.words?.pages[page - 1];
+    if (!words) return [];
+    const current = f.at >= 0 ? f.matches[f.at] : null, shown = hits.length > LIT_MOST ? hits.slice(0, LIT_MOST) : hits;
+    return (shown.includes(current) || !hits.includes(current) ? shown : [...shown, current]).flatMap(m => (m.boxes ??= finding.boxes(words, m)).map(box => div().absolute().rounded(2)
+      .left(left + box.x0 * width).top(top + box.y0 * height).w((box.x1 - box.x0) * width).h((box.y1 - box.y0) * height)
+      .bg(m === current ? FOUND_PAGE.now : FOUND_PAGE.mark)));
   }
 
   // Only render the visible strip and its immediate neighbours. Re-evaluate the
@@ -2777,6 +3109,7 @@ export default class FileEditor extends View {
       canvas.child(tile?.asset ? box.child(image(tile.asset).w(at.width).h(at.height))
         : box.bg(t.raised).flex().items_center().justify_center().text_color(t.muted)
           .child(tile?.failed ? "Page unavailable" : String(item.page)));
+      canvas.children(this.pageMarks(d, item.page, { left: at.left, top: item.top, width: at.width, height: at.height }));
     }
     const row = h_flex().flex_1().min_h(0).min_w(0).items_stretch();
     if (!d.hideThumbs) {
@@ -2830,12 +3163,13 @@ export default class FileEditor extends View {
       .child(h_flex().px(12).py(4).gap(8).items_center().text_color(t.muted).bg(t.surface)
         .child(div().flex_1().min_w(0).truncate().child("Text-only preview · open externally to see the original layout"))
         .child(this.button(t, `fe-original-${d.n}`, "Open externally", "Open in the default application", cx => this.openOriginal(d, cx))))
-      .child(div().id(`fe-plain-${d.n}`).flex_1().min_h(0).overflow_y_scrollbar().p(18)
-        .child(div().w_full().child(media.plain)));
+      // HERDR ko: 덩어리(find.js 의 parts)마다 한 요소로 그려, 찾은 덩어리로 스크롤합니다.
+      .child(div().id(`fe-plain-${d.n}`).flex_1().min_h(0).overflow_y_scrollbar().track_scroll(d.scroll).p(18)
+        .children(this.plainParts(d).map((text, i) => div().w_full().map(this.plainMarks(t, d, i)).child("\u2060" + (text || " ")))));
     if (media.sheets) return v_flex().flex_1().min_h(0)
       .child(this.csvTable(t, d, empty, cx))
       .child(h_flex().id(`fe-sheets-${d.n}`).h(32).flex_none().items_center().overflow_x_scroll().px(6).gap(4)
-        .children(media.sheets.map((sheet, i) => this.button(t, `fe-sheet-${d.n}-${i}`, sheet.name, sheet.name, () => {
+        .children(media.sheets.map((sheet, i) => this.button(t, `fe-sheet-${d.n}-${i}`, "\u2060" + sheet.name, "\u2060" + sheet.name, () => {
           this.selectSheet(d, i);
         }, { on: i === d.sheet }))));
     const shown = image(media.asset);
@@ -2877,6 +3211,11 @@ export default class FileEditor extends View {
           .text_color(t.accent).cursor_pointer().tooltip(url)
           .on_click((_e, cx) => openWeb(d.kind === "html" ? url.replace(/&amp;/gi, "&") : url, cx)).child(url)))))
       .child(body);
+  }
+
+  plainMarks(t, d, part) {
+    const f = d.side.find, hits = f.open && this.shown(d) ? f.scan?.byPlace.get(String(part)) : null, current = f.at >= 0 ? f.matches[f.at] : null;
+    return el => (hits ?? []).slice(0, LIT_MOST).reduce((el, m) => el.highlight_range(m.start + 1, m.end + 1, tint(t.ansi3, m === current ? "CC" : "55")), el);
   }
 
   statusBar(t, d, n = d.n) {
@@ -3140,17 +3479,17 @@ export default class FileEditor extends View {
       .when(narrow && acts.length > 0, el => el.child(h_flex().id(`fe-acts-${k}`).h(30).flex_none().px(6).gap(2).items_center().justify_end()
         .border_b(1).border_color(t.border).overflow_hidden().children(acts)))
       .when(Boolean(d?.state && d.markdown && !d.preview && !d.readonly), el => el.child(this.tools(t, side)))
-      .when(Boolean(d?.state && side.find.open), el => el.child(this.finder(t, side, d)))
+      .when(Boolean(side.find.open && this.findIn(d)), el => el.child(this.finder(t, side, d)))
       .when(Boolean(d?.state && d.notice), el => el.child(this.notice(t, d)))
       .when(Boolean(d && this.closing?.files[0] === d), el => el.child(this.notice(t, d, true)))
       .when(Boolean(d?.state && d.readonly), el => el.child(div().flex_none().px(12).py(5).border_b(1).border_color(t.border).text_size(11.5).text_color(t.dim).child(d.readonly)))
       .child(!d ? empty("Click a file in the Files panel to open it here")
-        : d.of ? div().id(`fe-view-${d.n}`).flex_1().min_h(0).overflow_y_scrollbar().px(28).py(20)
+        : d.of ? div().id(`fe-view-${d.n}`).flex_1().min_h(0).overflow_y_scrollbar().track_scroll(d.scroll).px(28).py(20)
             .on_mouse_down("left", () => this.handle.focus())
             .child(div().w_full().max_w(820).child(this.page(t, d.of, d)))
         : previews.binary(d.kind) || (d.preview && d.state && d.kind !== "markdown") ? this.previewContent(t, d, empty, cx)
         : !d.state ? empty(d.error ?? "Loading…")
-        : d.preview ? div().id(`fe-view-${d.n}`).flex_1().min_h(0).overflow_y_scrollbar().px(28).py(20)
+        : d.preview ? div().id(`fe-view-${d.n}`).flex_1().min_h(0).overflow_y_scrollbar().track_scroll(d.scroll).px(28).py(20)
             .on_mouse_down("left", () => this.handle.focus())
             .child(div().w_full().max_w(820).child(this.page(t, d)))
         : h_flex().flex_1().min_h(0).items_stretch()
@@ -3182,6 +3521,7 @@ export default class FileEditor extends View {
     this.requests(cx);
     this.arrived(cx);
     this.tell(cx);
+    for (const side of this.sides) this.keepFinding(side, cx);
     const t = theme(), g = this.csvDrag?.doc;
     if (g && !(this.docs.includes(g) && this.shown(g) && (g.kind === "sheet" || (g.kind === "csv" && g.preview)))) this.csvDrag = null;
     const panning = this.mediaDrag?.doc;

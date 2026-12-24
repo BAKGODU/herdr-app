@@ -5696,6 +5696,58 @@ export default class Notes extends View {
     assert!(tree.contains("picked=6-11 after=15-15"), "{tree}");
 }
 
+// HERDR 한국어 판: a script paints ranges behind an editor's text; each call replaces them, and they move with edits.
+#[gpui::test]
+fn a_script_editor_paints_the_ranges_a_search_found(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::init(cx));
+    let runtime = ShellRuntime::new_isolated().expect("runtime");
+    cx.update(|cx| runtime.set_global(cx));
+    let source = r##"
+import { View } from "gpui-kit";
+import { v_flex, Button, Editor, EditorState } from "gpui-base";
+export default class Code extends View {
+  init() {
+    this.step = 0;
+    this.code = EditorState.new({ value: "한글 😀 찾기 찾기" });
+  }
+  render(cx) {
+    return v_flex().w(300).h(240)
+      .child(Button.new("next").h(40).on_click((_event, cx) => {
+        this.step++;
+        const color = "#FFDD3366";
+        if (this.step === 1) this.code.set_highlights([{ start: 6, end: 8, color }, { start: 9, end: 99, color: "#FF7A00" }, { start: 3, end: 3, color }]);
+        if (this.step === 2) { this.code.set_selected_range({ start: 0, end: 0 }); this.code.replace("앞"); }
+        if (this.step === 3) this.code.set_highlights([]);
+        cx.notify();
+      }))
+      .child(Editor.new(this.code).h(200));
+  }
+}
+"##;
+    let view_type = runtime.load_source("highlights", source).expect("load");
+    let runtime_for_view = runtime.clone();
+    let (_root, context) = cx.add_window_view(move |window, cx| {
+        let object = runtime_for_view
+            .instantiate(&view_type, window, cx)
+            .expect("instantiate");
+        let view = cx.new(|_| ScriptView::new(runtime_for_view, object));
+        crate::root::ShellRoot::new(view.into(), window, cx)
+    });
+    context.update(|window, cx| window.draw(cx).clear(cx));
+    let step = |context: &mut VisualTestContext| {
+        context.simulate_click(point(px(20.), px(20.)), Modifiers::default());
+        context.run_until_parked();
+        context.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            runtime.entities().first_editor_highlights(cx)
+        })
+    };
+    // "한글 😀 " is 12 bytes; each "찾기" is 6, with a space between.
+    assert_eq!(step(context), vec![12..18, 19..25]);
+    assert_eq!(step(context), vec![15..21, 22..28]);
+    assert!(step(context).is_empty());
+}
+
 // HERDR: a live editor switches wrapping both ways and keeps its text and selection.
 #[gpui::test]
 fn a_script_editor_toggles_soft_wrap_in_place(cx: &mut TestAppContext) {
@@ -10638,6 +10690,23 @@ fn scroll_by(context: &mut VisualTestContext, dy: f32) {
         ..Default::default()
     });
     context.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+/// HERDR ko: 행 그리기가 실패한 목록은 입력이 없어도 다음 프레임에 다시 그리고, 계속 실패하면 멈춥니다.
+#[gpui::test]
+fn a_virtual_list_whose_rows_failed_is_drawn_again(cx: &mut TestAppContext) {
+    for (failures, redraws) in [(2, 2), (1000, 5)] {
+        let failing = format!(
+            "if (index === range.start && (this.tries = (this.tries ?? 0) + 1) <= {failures}) throw new Error('cut');"
+        );
+        let (_runtime, _window, _view, mut context) = mount_virtual_list(cx, &failing);
+        let mut requested = 0;
+        for _ in 0..12 {
+            requested += context.update(|window, cx| window.simulate_next_frame(cx));
+            context.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        assert_eq!(requested, redraws, "{failures} failures in a row");
+    }
 }
 
 #[gpui::test]

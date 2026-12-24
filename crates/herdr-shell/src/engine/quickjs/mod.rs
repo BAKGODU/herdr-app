@@ -6833,6 +6833,16 @@ globalThis.__gpui = (() => {
       const [width, height] = __scroll_viewport_size(handle);
       return { width, height };
     },
+    set_offset: (to) => {
+      const at = (value) => {
+        if (value === undefined || value === null) return -1;
+        if (typeof value !== "number" || Number.isNaN(value)) {
+          throw new TypeError("set_offset({ x, y }) needs numbers");
+        }
+        return Math.min(Math.max(value, 0), 1e9);
+      };
+      __scroll_set_offset(handle, at(to?.x), at(to?.y));
+    },
   });
 
   const scrollHandle = (handle) => ({
@@ -7384,6 +7394,9 @@ globalThis.__gpui = (() => {
             __editor_set_tab_size(handle, Number(tab_size), Boolean(hard_tabs)),
           focus: () => __editor_focus(handle),
           blur: () => __editor_blur(handle),
+          // HERDR 한국어 판: 글 뒤에 칠할 범위들입니다. 부를 때마다 통째로 바뀝니다.
+          set_highlights: (list) => __editor_set_highlights(handle, JSON.stringify(
+            Array.from(list, ({ start, end, color }) => [start, end, String(color)]))),
           set_soft_wrap: (wrap) => __editor_set_soft_wrap(handle, Boolean(wrap)),
           release: () => __editor_release(handle),
         };
@@ -7557,6 +7570,8 @@ impl ShellRuntime {
                 "disabled",
                 "selectable",
                 "highlight_range",
+                "bold_range",
+                "reveal_range",
                 "scrollable",
                 "raw_html",
                 "selected",
@@ -8602,6 +8617,8 @@ impl ShellRuntime {
             "disabled"
             | "selectable"
             | "highlight_range"
+            | "bold_range"
+            | "reveal_range"
             | "scrollable"
             | "raw_html"
             | "selected"
@@ -8662,6 +8679,8 @@ impl ShellRuntime {
                     "disabled" => "disabled",
                     "selectable" => "selectable",
                     "highlight_range" => "highlight_range",
+                    "bold_range" => "bold_range",
+                    "reveal_range" => "reveal_range",
                     "scrollable" => "scrollable",
                     "raw_html" => "raw_html",
                     "selected" => "selected",

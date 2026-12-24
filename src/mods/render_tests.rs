@@ -1754,6 +1754,102 @@ export default class Demo extends View {
     assert!(painted(&mut context).is_empty());
 }
 
+/// HERDR 한국어 판: 요소 안 글자의 일부만 칠합니다(엑셀 칸 · 글 미리보기의 찾은 글자). 글자 자리는 그대로이고, 칠한 글은 번역하지 않습니다.
+#[gpui::test]
+fn a_mod_marks_part_of_its_own_text(cx: &mut TestAppContext) {
+    use gpui::VisualTestContext;
+
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    std::fs::write(staged.0.join("main.js"), r##"
+import { View, div } from "gpui-kit";
+import { v_flex } from "gpui-base";
+const text = "가나 café 가나", start = text.indexOf("café");
+export default class Demo extends View {
+  render() {
+    return v_flex().w(400)
+      .child(div().h(40).highlight_range(start, start + 4, "#be3784").child(text))
+      .child(div().h(40).highlight_range(start + 1, start + 5, "#be3784").child("\u2060" + text))
+      // 겹치면 앞의 것이 남고, 글보다 긴 범위와 빈 범위는 칠하지 않습니다.
+      .child(div().h(40).highlight_range(0, 2, "#be3784").highlight_range(1, 3, "#37be84").highlight_range(5, 5, "#be3784").highlight_range(5, 900, "#be3784").child(text))
+      .child(div().w(60).truncate().highlight_range(start, start + 4, "#8437be").child(text))
+      // 굵은 글자는 칠한 자리와 겹쳐도 되고, 번역하지 않는다는 표시(\u2060) 뒤의 글에서 셉니다.
+      .child(div().h(40).bold_range(0, 2).bold_range(start + 1, start + 5).highlight_range(start + 1, start + 5, "#84be37").child("\u2060" + text));
+  }
+}
+"##).unwrap();
+    let runtime = ShellRuntime::new_isolated().unwrap();
+    let window = cx.add_window(|window, cx| RootedView(runtime.try_load(&staged.0, window, cx).unwrap()));
+    let mut context = VisualTestContext::from_window(window.into(), cx);
+    context.run_until_parked();
+    let quads = |context: &mut VisualTestContext, color: u32| context.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let color: gpui::Background = gpui::rgb(color).into();
+        window.painted_quads().into_iter().filter_map(|quad| (quad.background == color).then_some(quad.bounds)).collect::<Vec<_>>()
+    });
+    let red = quads(&mut context, 0xbe3784);
+    let [first, second, third] = red.as_slice() else { panic!("one mark per row: {red:?}") };
+    assert!(first.left().as_f32() > 0. && first.size.width.as_f32() > 0.);
+    assert_eq!((first.left(), first.size.width), (second.left(), second.size.width), "the mark before the text takes no room");
+    assert_eq!(third.left().as_f32(), 0.);
+    let [rest] = quads(&mut context, 0x37be84)[..] else { panic!("the part the first mark left") };
+    assert_eq!(rest.left(), third.right());
+    let [bold] = quads(&mut context, 0x84be37)[..] else { panic!("one mark over the bold part") };
+    assert!(bold.left().as_f32() > 0. && bold.size.width.as_f32() > 0.);
+}
+
+/// HERDR 한국어 판: md 미리보기를 찾은 자리로 스크롤합니다. 열쇠(key)가 같으면 다시 옮기지 않습니다.
+#[gpui::test]
+fn a_mod_scrolls_to_a_markdown_source_range(cx: &mut TestAppContext) {
+    use gpui::VisualTestContext;
+
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    std::fs::write(staged.0.join("main.js"), r##"
+import { View, div } from "gpui-kit";
+import { TextView, ScrollHandle } from "gpui-base";
+const source = Array.from({ length: 200 }, (_, i) => `문단 **w${i}** 끝`).join("\n\n");
+export default class Demo extends View {
+  init(_, cx) { this.at = 150; this.go = 0; this.scroll = ScrollHandle.new(); this.focus = cx.focus_handle(); this.focus.focus(); }
+  render() {
+    const word = `**w${this.at}**`, start = source.indexOf(word), end = start + word.length;
+    return div().size_full().track_focus(this.focus)
+      .on_key_down((e, cx) => {
+        if (e.key === "a") { this.at = 3; this.go++; }
+        if (e.key === "b") this.at = 180;
+        if (e.key === "c") this.scroll.set_offset({ y: 0 });
+        cx.notify();
+      })
+      .child(div().w(300).h(200).overflow_y_scrollbar().track_scroll(this.scroll)
+        .child(TextView.markdown("text", source).scrollable(false).highlight_range(start, end, "#be3784")
+          .reveal_range(start, end, String(this.go)).track_scroll(this.scroll)));
+  }
+}
+"##).unwrap();
+    let runtime = ShellRuntime::new_isolated().unwrap();
+    let window = cx.add_window(|window, cx| RootedView(runtime.try_load(&staged.0, window, cx).unwrap()));
+    let mut context = VisualTestContext::from_window(window.into(), cx);
+    let shown = |context: &mut VisualTestContext| {
+        for _ in 0..6 {
+            context.run_until_parked();
+            context.update(|window, cx| { window.simulate_next_frame(cx); window.draw(cx).clear(cx); });
+        }
+        context.update(|window, _| {
+            // 칠한 자리는 화면 배율이 곱해진 값입니다.
+            let (color, end): (gpui::Background, _) = (gpui::rgb(0xbe3784).into(), 200. * window.scale_factor());
+            window.painted_quads().into_iter().any(|quad| quad.background == color && quad.bounds.top().as_f32() >= 0. && quad.bounds.bottom().as_f32() <= end)
+        })
+    };
+    assert!(shown(&mut context), "the first draw scrolls to the match");
+    context.simulate_keystrokes("a");
+    assert!(shown(&mut context), "a new key scrolls back up");
+    context.simulate_keystrokes("b");
+    assert!(!shown(&mut context), "the same key leaves the page where it is");
+    context.simulate_keystrokes("c");
+    context.simulate_keystrokes("a");
+    assert!(shown(&mut context), "and set_offset puts it at the start");
+}
+
 #[gpui::test]
 fn theme_tiles_show_the_full_name_on_hover(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
