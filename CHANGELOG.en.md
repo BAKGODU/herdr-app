@@ -2,6 +2,27 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.16] - 2026-12-24
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Changed
+- **A tab in its own window has the same tab bar as the main window, and you drag it back.**
+  - Drag its tab onto the main tab bar: a line shows where it goes, and it lands there.
+  - Drop it on the edge of a pane in the main window to split beside that pane.
+  - Tabs in that window can be reordered by dragging too.
+- The marker for such tabs (`↗ … ⤶`) is gone from the main tab bar.
+- **In a narrow tab bar, tab names shrink, and tabs that still don't fit are counted as `‹ 2` and `3 ›`.**
+  - A click lists the hidden tabs.
+  - The tab you are looking at stays wider than the others.
+
+### Fixed
+- Moving a tab back to the main window now shows that tab, not the one shown before.
+- The `+` in a window of its own now opens the terminal or chat in that window and shows it, instead of adding it to the main one.
+- In a window of its own with several tabs, clicking another tab no longer jumps back to the one you were on.
+- A dialog that opens in a window of its own (renaming, searching) takes your typing right away.
+- After closing a window of its own, menus and commands no longer stop now and then until you restart the app.
+
 ## [0.1.21-ko.0.1.15] - 2026-12-24
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
