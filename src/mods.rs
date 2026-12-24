@@ -1898,6 +1898,12 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
             let html = a.string(1)?.to_owned();
             Ok(HostValue::Bool(crate::clipboard_html::write(&text, &html).is_ok()))
         })
+        // HERDR 한국어 판: 글마다 정한 폭에서 접었을 때의 줄 수입니다(src/text_rows.rs). 읽을 수 없는 항목이 있으면 null 입니다.
+        .function("textRows", |a| {
+            let asks: Option<Vec<_>> = a.get(0).and_then(HostValue::as_array).and_then(|list| list.iter().map(crate::text_rows::ask).collect());
+            let rows = asks.and_then(|asks| herdr_shell::with_current_app(|cx| crate::text_rows::count(&asks, cx)));
+            Ok(rows.into())
+        })
         // HERDR 한국어 판: 클립보드의 글입니다(없으면 ""). 대화 탭이 붙여 넣은 표(paste_tables)를 읽습니다.
         .function("clipboardText", |_| {
             let text = herdr_shell::with_current_app(|cx| cx.read_from_clipboard()).flatten().and_then(|item| item.text()).unwrap_or_default();

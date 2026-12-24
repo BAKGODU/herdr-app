@@ -110,6 +110,7 @@ The linked docs under `docs/` are in Korean.
 - The editor ships with the app. Click a file to open it beside the current pane, or in a new tab when the space has none.
 - Markdown, PDF, images, HTML, Word, Excel and PowerPoint files open as previews.
 - The Files panel has an Open folder button that opens the folder as a new space.
+- CSV and Excel tables scroll to the last row without pages.
 - CSV and Excel tables open with each column fitted to its text, and double-clicking a column edge fits the whole text.
 - Line breaks inside a cell show as real lines, and bold cells or bold parts of a cell in Excel files show in bold.
 - Excel sheets keep their look: cell and font colors, fonts and sizes, borders, merged cells, row heights and column widths, on a white background (Theme colors switches to the app's colors).

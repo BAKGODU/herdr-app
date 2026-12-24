@@ -112,14 +112,21 @@ const CSV_ZOOMS = [0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2], CSV_TEXT = 1
 const csvGrid = d => Boolean(d?.csv) && (d.kind === "sheet" || (d.kind === "csv" && d.preview));
 const copyKey = () => app()?.platform === "macos" ? "⌘C" : "Ctrl+C";
 // HERDR ko: 칸 안 줄바꿈은 실제 줄로 그립니다. 줄 하나는 CSV_LINE 픽셀입니다.
-// 칸마다 CELL_CAPS 의 [글자, 줄] 까지 보이고 넘으면 끝에 … 를 붙입니다. 한 쪽(50행 × 24열)의 합이 PAGE_CHARS · PAGE_LINES 안에 드는 첫 단계를 써서,
-// 보통 표는 칸이 잘리지 않고 긴 칸이 아주 많은 쪽만 줄여 그립니다(화면이 멈추지 않게). 복사는 줄이지 않은 글을 씁니다.
+// 칸마다 CELL_CAPS 의 [글자, 줄] 까지 보이고 넘으면 끝에 … 를 붙입니다. 한 묶음(50행 × 24열)의 합이 PAGE_CHARS · PAGE_LINES 안에 드는 첫 단계를 써서,
+// 보통 표는 칸이 잘리지 않고 긴 칸이 아주 많은 묶음만 줄여 그립니다(화면이 멈추지 않게). 복사는 줄이지 않은 글을 씁니다.
 const CSV_LINE = 18, PAGE_CHARS = 200000, PAGE_LINES = 6000;
 const CELL_CAPS = [[32767, 300], [5000, 100], [2000, 40], [500, 12]];
-const cellCap = rows => {
-  const sizes = rows.flatMap(row => row.cells.map(({ display }) => [display.length, display.split(/\r\n|\r|\n/).length]));
+const lineCount = text => /[\r\n]/.test(text) ? text.split(/\r\n|\r|\n/).length : 1;
+const cellCap = texts => {
+  const sizes = texts.flatMap(row => row.map(text => [text.length, lineCount(text)]));
   return CELL_CAPS.find(cap => [PAGE_CHARS, PAGE_LINES].every((max, i) => sizes.reduce((sum, size) => sum + Math.min(size[i], cap[i]), 0) <= max)) ?? CELL_CAPS.at(-1);
 };
+// HERDR ko: 표는 쪽을 나누지 않고 끝까지 이어서 스크롤합니다. 처음 열 폭은 앞쪽 FIT_CHUNKS 묶음(묶음은 preview.js 의 CSV_ROWS 행)의 글에 맞춥니다.
+// 원본 모양의 행 높이는 HEIGHT_ROWS 행씩, 그리기 한 번에 HEIGHTS_SLICE 밀리초까지 재고 나머지는 틈틈이 잽니다(sheetHeights).
+// 앱은 그리기 한 번이 50ms 를 넘으면 멈추고 오류 화면을 보입니다.
+const FIT_CHUNKS = 4, FIT_FOR = 200, HEIGHT_ROWS = 10, HEIGHTS_SLICE = 12;
+// 위에서 y 픽셀 아래에 있는 행입니다(표보다 아래면 마지막 행).
+const rowIn = (sizes, y) => { let i = 0; while (i < sizes.length - 1 && y >= sizes[i]) y -= sizes[i++]; return i; };
 // HERDR ko: 앱 글꼴(Geist 가변 글꼴)은 굵기를 바꿔도 두께가 같아, 표 글자는 굵은 판이 있는 시스템 글꼴로 그립니다.
 // 굵은 조각과 보통 조각이 같은 글꼴이라 높이가 맞습니다. 한글은 원래 이 글꼴로 대신 그려집니다.
 const GRID_FONTS = { macos: "Apple SD Gothic Neo", windows: "Malgun Gothic" };
@@ -499,7 +506,7 @@ export default class FileEditor extends View {
       dirty: draft !== null && draft !== (o.base ?? null), readonly: null, // or why, as the pane says it
       // HERDR ko: md 는 미리보기로 엽니다. 특정 줄로 가는 열기(검색 결과 · 정의 이동)는 글 그대로 엽니다.
       preview: typeof o.preview === "boolean" ? o.preview : previews.format(o.path) === "markdown" && !o.select, error: null,
-      info: null, stats: null, media: null, mediaError: null, page: 1, csvPage: 0, csvColumnPage: 0,
+      info: null, stats: null, media: null, mediaError: null, page: 1, csvColumnPage: 0,
       csvWidths: o.csvWidths && typeof o.csvWidths === "object" ? o.csvWidths : null,
       csvZoom: CSV_ZOOMS.includes(o.csvZoom) ? o.csvZoom : undefined,
       csvThemeLook: o.csvThemeLook === true,
@@ -830,48 +837,74 @@ export default class FileEditor extends View {
   selectSheet(d, index) {
     d.sheet = index;
     d.csv = null;
-    d.csvPage = d.csvColumnPage = 0;
+    d.csvColumnPage = 0;
     this.loadCsv(d);
     d.csvScroll.scroll_to_item(0);
   }
 
   loadCsv(d) {
-    if (d.readonly || (d.csv && d.csv.text === d.text && d.csv.page === d.csvPage && d.csv.columnPage === d.csvColumnPage)) return;
+    if (d.readonly || (d.csv && d.csv.text === d.text && d.csv.columnPage === d.csvColumnPage)) return;
     d.csvScroll ??= VirtualListScrollHandle.new();
     d.csvXScroll ??= ScrollHandle.new(); // HERDR ko: 표 본문과 아래 가로 막대 줄이 함께 쓰는 가로 스크롤 위치
-    const read = () => d.kind === "sheet" ? previews.sheetPage(d.media.sheets[d.sheet], d.csvPage, d.csvColumnPage, d.media.xfs)
-      : previews.csv(d.text, d.csvPage, d.csvColumnPage);
+    const source = d.kind === "sheet" ? { sheet: d.media.sheets[d.sheet], xfs: d.media.xfs } : { text: d.text };
+    const read = () => {
+      const table = previews.grid(source, d.csvColumnPage, (rows, n) => this.prepareCsv(d, table, rows, n));
+      const caps = [];
+      // 묶음마다 칸에 보일 글자 · 줄의 한도입니다(cellCap).
+      table.cap = n => caps[n] ??= cellCap(Array.from({ length: Math.min(previews.CSV_ROWS, table.rowCount - n * previews.CSV_ROWS) }, (_, i) => table.texts(n * previews.CSV_ROWS + i)));
+      return table;
+    };
     let result = read();
-    const lastRowPage = Math.max(0, Math.ceil(result.rowCount / previews.CSV_ROWS) - 1);
     const lastColumnPage = Math.max(0, Math.ceil(result.columns / previews.CSV_COLS) - 1);
-    if (d.csvPage > lastRowPage || d.csvColumnPage > lastColumnPage) {
-      d.csvPage = Math.min(d.csvPage, lastRowPage);
-      d.csvColumnPage = Math.min(d.csvColumnPage, lastColumnPage);
+    if (d.csvColumnPage > lastColumnPage) {
+      d.csvColumnPage = lastColumnPage;
       result = read();
     }
-    const cap = cellCap(result.rows);
-    for (const row of result.rows) for (const cell of row.cells) {
+    // HERDR ko: 열마다 앞쪽 칸 글 가운데 가장 넓은 폭입니다(csvTable 의 처음 폭).
+    d.csv = Object.assign(result, { fit: this.csvFits(result, FIT_CHUNKS), text: d.text, columnPage: d.csvColumnPage });
+    if (!result.styled || d.csvThemeLook) this.csvRowLines(result);
+  }
+
+  // HERDR ko: 열마다 칸 글 가운데 가장 넓은 폭입니다. 앞에서 chunks 묶음까지, 길어도 FIT_FOR 밀리초까지 봅니다.
+  csvFits(result, chunks = Infinity) {
+    const fit = [], until = Date.now() + FIT_FOR;
+    for (let n = 0; n < chunks && n * previews.CSV_ROWS < result.rowCount && Date.now() < until; n++) {
+      for (const row of result.chunk(n)) row.cells.forEach((cell, i) => {
+        if (cell.merge?.span > 1) return; // 여러 열에 걸친 글은 한 열의 폭에 넣지 않습니다.
+        fit[i] = Math.max(fit[i] ?? 0, Math.ceil(linesWidth(cell.lines) * Math.max(1, cellScale(cell.style))));
+      });
+    }
+    return fit;
+  }
+
+  // HERDR ko: 새로 읽은 묶음(rows)의 칸마다 그릴 줄을 만듭니다.
+  prepareCsv(d, table, rows, n) {
+    const cap = table.cap(n);
+    for (const row of rows) for (const cell of row.cells) {
       cell.link = d.kind === "csv" && Boolean(edit.firstUrl(cell.display));
-      cell.label = cell.display.replace(/\r\n|\r|\n/g, " ↵ ");
       cell.lines = cellLines(cell, cap);
       if (cell.style?.wrap) cell.blocks = cellBlocks(cell.lines);
-      if (cell.cut) result.clipped = true;
+      if (cell.cut) table.clipped = true;
     }
-    for (const row of result.rows) row.lines = Math.max(1, ...row.cells.map(cell => cell.lines.length));
-    // HERDR ko: 열마다 이 쪽 칸 글 가운데 가장 넓은 폭입니다(csvTable 의 처음 폭 · 두 번 누르기).
-    const fit = [];
-    for (const row of result.rows) row.cells.forEach((cell, i) => {
-      if (cell.merge?.span > 1) return; // 여러 열에 걸친 글은 한 열의 폭에 넣지 않습니다.
-      fit[i] = Math.max(fit[i] ?? 0, Math.ceil(linesWidth(cell.lines) * Math.max(1, cellScale(cell.style))));
-    });
-    d.csv = { ...result, fit, text: d.text, page: d.csvPage, columnPage: d.csvColumnPage };
+  }
+
+  // HERDR ko: 테마 색 · CSV 모양(가상 목록)이 쓰는 행마다의 줄 수입니다. 모든 행이 한 줄이면 null 입니다(높이를 하나로 씀).
+  csvRowLines(result) {
+    if (result.rowLines !== undefined) return result.rowLines;
+    let lines = null;
+    for (let i = 0; i < result.rowCount; i++) {
+      let most = 1;
+      for (const text of result.texts(i)) most = Math.max(most, lineCount(text));
+      if (most > 1) (lines ??= Array(result.rowCount).fill(1))[i] = Math.min(most, result.cap(Math.floor(i / previews.CSV_ROWS))[1]);
+    }
+    return result.rowLines = lines;
   }
 
   startCsv(d, rowIndex, column, cx) {
     if (!this.shown(d) || !d.preview || d.readonly || d.csv?.unclosed || this.closing) return;
     if (d.csvEdit?.rowIndex === rowIndex && d.csvEdit.column === column) return;
     this.finishCsv(d, cx);
-    const result = d.csv, row = result.rows[rowIndex], cell = row?.cells[column - result.columnPage * previews.CSV_COLS];
+    const result = d.csv, row = result.row(rowIndex), cell = row?.cells[column - result.columnPage * previews.CSV_COLS];
     if (!row || column >= result.columns) return;
     const value = cell ? previews.csvValue(d.text.slice(cell.start, cell.end)) : "";
     const state = TextareaState.new({ value, rows: 2 });
@@ -925,8 +958,8 @@ export default class FileEditor extends View {
     }
     if (((d.kind === "csv" && d.preview) || d.kind === "sheet") && d.csv) {
       this.finishCsv(d, cx);
-      d.csvPage = Math.max(0, Math.min(Math.ceil(d.csv.rowCount / previews.CSV_ROWS) - 1, d.csvPage + step));
-      this.loadCsv(d);
+      this.csvScreen(d, step);
+      cx.notify();
     }
   }
 
@@ -1281,6 +1314,7 @@ export default class FileEditor extends View {
     if (!d.of || !source.preview) this.clearMarkdown(source);
     d.state?.release();
     d.csvScroll?.release();
+    d.csvXScroll?.release();
     previews.discard(d.media?.dir);
   }
 
@@ -2018,22 +2052,18 @@ export default class FileEditor extends View {
       this.button(t, `fe-next-page-${d.n}`, "›", "Next page", cx => this.previewPage(d, 1, cx), { off: !after })];
   }
 
-  pager(t, d, label, before, after) {
-    return h_flex().h(32).flex_none().gap(8).items_center().justify_center()
-      .border_b(1).border_color(t.border).bg(t.surface).text_size(12).text_color(t.muted)
-      .children(this.pageButtons(t, d, label, before, after));
-  }
-
-  csvTable(t, d, empty) {
+  csvTable(t, d, empty, cx) {
     if (d.readonly) return empty(d.readonly);
     const result = d.csv;
     const sheet = d.kind === "sheet";
     if (!result?.rowCount) return empty(sheet ? "This sheet is empty" : "This CSV file is empty");
     const firstCol = result.columnPage * previews.CSV_COLS;
     const cols = Math.min(result.columns - firstCol, previews.CSV_COLS);
-    const id = `fe-csv-${d.n}-${d.sheet ?? "csv"}-${result.page}-${result.columnPage}`, first = result.page * previews.CSV_ROWS;
+    const id = `fe-csv-${d.n}-${d.sheet ?? "csv"}-${result.columnPage}`, count = result.rowCount;
     // HERDR ko: 표 확대(d.csvZoom)는 칸 폭 · 줄 높이 · 글자 크기를 같이 곱합니다. 저장하는 열 폭(csvWidths)은 100% 기준입니다.
-    const z = d.csvZoom ?? 1, rowH = Math.round(CSV_ROW * z), editH = Math.round(CSV_EDIT_ROW * z), gut = Math.round(CSV_GUTTER * z);
+    const z = d.csvZoom ?? 1, rowH = Math.round(CSV_ROW * z), editH = Math.round(CSV_EDIT_ROW * z);
+    // 행 번호 칸은 가장 긴 번호가 들어가는 폭입니다(글자는 확대에 맞춰 반올림한 크기라, 줄이면 칸보다 덜 줄어듭니다).
+    const gut = Math.max(Math.round(CSV_GUTTER * z), Math.ceil(String(count).length * Math.round(CSV_TEXT * z) * 0.64) + 18);
     // HERDR ko: 엑셀 표는 원본 서식(흰 바탕 · 칸 배경 · 글자색 · 정렬 · 줄바꿈 · 열 폭)으로 그리고, 아래 줄 단추로 테마 색으로 바꿉니다.
     const original = sheet && Boolean(result.styled) && !d.csvThemeLook;
     const bases = Array.from({ length: cols }, (_, i) => {
@@ -2061,17 +2091,17 @@ export default class FileEditor extends View {
     const span = this.csvSpan(d);
     const rowOn = r => r >= selR0 && r <= selR1, colOn = c => c >= selC0 && c <= selC1;
     const headOn = original ? mixHex(SHEET_HEAD, t.accent, 0.3) : t.selection;
-    // 가상 목록의 행 안에서는 처리기를 달 수 없어(그리기마다 다시 만들어짐), 칸마다 다는 것은 보통 줄로 그리는 원본 모양과 머리줄뿐입니다.
-    // 테마 색 · CSV 모양은 본문(hitCell)이 누른 위치로 칸을 찾습니다.
-    const pickAt = (r0, c0, r1, c1, drag, always = false) => el => !original && !always ? el
-      : el.on_mouse_down("left", (e, cx) => this.csvPick(d, r0, c0, r1, c1, drag, e, cx))
-        .when(drag, x => x.on_mouse_move((e, cx) => this.csvDragTo(d, r0, c0, e, cx)));
+    // 가상 목록의 행 안에서는 처리기를 달 수 없어(그리기마다 다시 만들어짐), 칸마다 다는 것은 머리줄뿐입니다.
+    // 본문은 누른 위치로 칸을 찾습니다(locate).
+    const pickAt = (r0, c0, r1, c1) => el => el.on_mouse_down("left", (e, cx) => this.csvPick(d, r0, c0, r1, c1, false, e, cx));
     // HERDR ko: 여러 줄인 칸이 있는 행은 줄 수만큼 높습니다.
     const lineH = Math.round(CSV_LINE * z);
-    // 원본 모양은 행 높이를 그릴 때 재므로(아래 row) 이 값을 쓰지 않습니다.
-    const rowLines = result.rows.map(record => record.lines ?? 1);
-    const heightOf = (record, i) => editing?.rowIndex === i ? editH : rowH + (rowLines[i] - 1) * lineH;
-    const sizes = editing || rowLines.some(n => n > 1) ? result.rows.map(heightOf) : null;
+    const rowLines = original ? null : this.csvRowLines(result);
+    const heightOf = i => editing?.rowIndex === i ? editH : rowH + ((rowLines?.[i] ?? 1) - 1) * lineH;
+    const gridFont = GRID_FONTS[app()?.platform];
+    const sizes = original ? this.sheetHeights(d, { z, rowH, lineH, widths, font: gridFont }, cx)
+      : editing || rowLines ? this.csvLineHeights(result, `${rowH}|${lineH}|${editing?.rowIndex}`, heightOf) : null;
+    d.csvSizes = sizes ?? rowH;
     const line = original ? SHEET_LINE : t.border;
     // 원본 모양의 칸은 서식의 배경(없으면 흰색) · 가로 정렬 · 세로 정렬(없으면 엑셀처럼 아래)을 씁니다.
     // edge 는 오른쪽 · 아래 선의 색입니다. 요소 하나의 선은 한 색이라, 두 색이 다르면 오른쪽 선만 칸 안쪽에 따로 긋습니다.
@@ -2088,7 +2118,6 @@ export default class FileEditor extends View {
     };
     const label = (value, color) => div().min_w(0).truncate().text_color(color).child(value);
     // HERDR ko: 칸 글을 줄마다 그리고 굵은 조각은 굵은 글꼴로 그립니다. 조각이 하나인 줄은 넘치면 … 로 줄입니다.
-    const gridFont = GRID_FONTS[app()?.platform];
     const strong = el => el.font_weight(700);
     // 줄바꿈 서식이 있는 칸은 줄을 열 폭에서 접어 그립니다(줄 안 일부만 굵은 글은 줄 전체가 굵을 때만 굵게).
     const wrapped = (value, color, align, high = lineH) => v_flex().w_full().min_w(0).text_color(color)
@@ -2107,26 +2136,25 @@ export default class FileEditor extends View {
     };
     // 칸의 오른쪽 · 아래 선입니다. 자기 테두리가 없으면 옆 칸의 왼쪽 · 아래 칸의 위 테두리를 쓰고, 아래로 합친 칸 사이는 배경색으로 이어 칠합니다.
     const edges = (index, i, value, span) => {
-      const next = result.rows[index].cells[i + span]?.style?.border, below = result.rows[index + 1]?.cells[i]?.style?.border;
-      const last = result.rows[index].cells[i + span - 1]?.style?.border, own = value?.style?.border;
+      const cells = result.row(index).cells, next = cells[i + span]?.style?.border, below = result.row(index + 1)?.cells[i]?.style?.border;
+      const last = cells[i + span - 1]?.style?.border, own = value?.style?.border;
       return { r: last?.r ?? next?.l ?? line, b: value?.merge?.joined ? value.style?.bg ?? "#FFFFFF" : own?.b ?? below?.t ?? line };
     };
     const gutter = (value, on = false, edge = null) => cell(gut, null, edge).when(original, el => el.bg(SHEET_HEAD).items_center().pb(0)).when(on, el => el.bg(headOn))
       .child(label(value, original ? SHEET_HEAD_TEXT : t.dim));
-    // 원본 모양은 행 높이를 정하지 않고 그릴 때 잽니다(보통 세로 줄). 칸은 가장 높은 칸에 맞춰 늘어나 배경이 끝까지 칠해집니다.
+    // 원본 모양의 칸은 행 높이까지 늘어나 배경이 끝까지 칠해집니다.
     const row = (record, index, skip = 0) => (original
-      ? h_flex().flex_none().min_h(record.height ? Math.max(12, Math.round(record.height * 96 / 72 * z)) : rowH).items_stretch()
-      : h_flex().h(heightOf(record, index)).items_center().border_b(1).border_color(line))
+      ? h_flex().h(sizes[index]).overflow_hidden().items_stretch()
+      : h_flex().h(heightOf(index)).items_center().border_b(1).border_color(line))
       .bg(original ? "#FFFFFF" : index % 2 ? t.surface : t.background)
-      .child(gutter(String(first + index + 1), rowOn(first + index), original ? { r: line, b: line } : null).cursor_pointer()
-        .map(pickAt(first + index, span.c0, first + index, span.c1, false)))
+      .child(gutter(String(index + 1), rowOn(index), original ? { r: line, b: line } : null).cursor_pointer())
       .children(widths.flatMap((width, i) => {
         const value = record.cells[i];
         if (skip > 0) { skip--; return []; } // 왼쪽 칸에 합쳐진 칸
         const span = original ? value?.merge?.span || 1 : 1;
         skip = span - 1;
         if (span > 1) width = widths.slice(i, i + span).reduce((sum, one) => sum + one, 0);
-        const at = [first + index, firstCol + i], on = rowOn(at[0]) && colOn(at[1]);
+        const at = [index, firstCol + i], on = rowOn(at[0]) && colOn(at[1]);
         if (editing?.rowIndex === index && editing.column === firstCol + i) {
           return cell(width).px(3).child(Textarea.new(editing.state).w_full().h(editH - 8).p(4).rounded(4)
             .bg(t.background).border(1).border_color(t.accent).text_size(12));
@@ -2135,17 +2163,17 @@ export default class FileEditor extends View {
           const style = value?.style, color = style?.color ?? "#000000";
           const high = Math.max(8, Math.round(lineH * cellScale(style)));
           return cell(width, style, edges(index, i, value, span)).map(lettering(style))
-            .when(on, el => el.bg(mixHex(style?.bg ?? "#FFFFFF", t.accent, 0.22))).map(pickAt(...at, at[0], at[1] + span - 1, true))
+            .when(on, el => el.bg(mixHex(style?.bg ?? "#FFFFFF", t.accent, 0.22)))
             .child(style?.wrap ? wrapped(value, color, style?.align, high) : lines(value, color, high));
         }
-        return cell(width).when(on, el => el.bg(t.selection)).map(pickAt(...at, ...at, true))
+        return cell(width).when(on, el => el.bg(t.selection))
           .child(lines(value, value?.link ? t.accent : t.foreground));
       }));
     const header = h_flex().h(rowH).flex_none().items_center().border_b(1).border_color(line).bg(original ? SHEET_HEAD : t.raised)
-      .child(gutter("#").cursor_pointer().map(pickAt(span.r0, span.c0, span.r1, span.c1, false, true))).children(widths.map((width, i) => {
+      .child(gutter("#").cursor_pointer().map(pickAt(span.r0, span.c0, span.r1, span.c1))).children(widths.map((width, i) => {
         const col = firstCol + i;
         return cell(width).when(original, el => el.bg(SHEET_HEAD).items_center().pb(0)).when(sel && colOn(col) && selR0 <= span.r0 && selR1 >= span.r1, el => el.bg(headOn))
-          .cursor_pointer().map(pickAt(span.r0, col, span.r1, col, false, true)).relative().child(label(String(col + 1), original ? SHEET_HEAD_TEXT : t.dim))
+          .cursor_pointer().map(pickAt(span.r0, col, span.r1, col)).relative().child(label(String(col + 1), original ? SHEET_HEAD_TEXT : t.dim))
           .child(div().id(`fe-csv-grip-${d.n}-${col}`).absolute().right(0).top(0).bottom(0).w(8).cursor_col_resize()
             .when(this.csvDrag?.doc === d && this.csvDrag.col === col, el => el.bg(t.accent))
             .hover(s => s.bg(t.accent)).tooltip("Drag to resize, double-click to fit")
@@ -2154,7 +2182,7 @@ export default class FileEditor extends View {
               bake();
               if (e.click_count === 2) {
                 // HERDR ko: 글 전체 폭으로 맞추고, 이미 맞춰져 있으면 처음 폭으로 돌립니다.
-                const full = csvFit(result.fit?.[i]);
+                const full = csvFit((result.full ??= this.csvFits(result))[i]);
                 if (d.csvWidths?.[col] === full) delete d.csvWidths[col];
                 else (d.csvWidths ??= {})[col] = full;
                 this.csvDrag = null;
@@ -2163,31 +2191,29 @@ export default class FileEditor extends View {
               cx.notify();
             }));
       }));
-    // HERDR ko: 테마 색 · CSV 모양에서 누른(끈) 자리의 행 · 열입니다. 행 번호 칸이면 col 이 null 입니다.
+    // HERDR ko: 누른(끈) 자리의 행 · 열입니다. 행 번호 칸이면 col 이 null 입니다. 원본 모양에서 합친 칸이면 그 첫 열(col)과 마지막 열(end)입니다.
     const locate = e => {
       if (!e.local_position) return null;
       const zoom = settings().zoom || 1;
       let x = e.local_position.x / zoom - gut;
-      let y = e.local_position.y / zoom + d.csvScroll.offset().y;
-      let index = 0;
-      while (index < result.rows.length && y >= (sizes?.[index] ?? rowH)) {
-        y -= sizes?.[index] ?? rowH;
-        index++;
-      }
-      if (y < 0 || index >= result.rows.length) return null;
-      if (x < 0) return { row: first + index, col: null };
+      const index = this.csvRowAt(d, e.local_position.y / zoom + d.csvScroll.offset().y);
+      if (index === null) return null;
+      if (x < 0) return { row: index, col: null };
       let col = 0;
       while (col < cols && x >= widths[col]) x -= widths[col++];
-      return col < cols ? { row: first + index, col: firstCol + col } : null;
+      if (col >= cols) return null;
+      const cells = original ? result.row(index).cells : [];
+      while (col > 0 && cells[col]?.merge?.covered) col--;
+      return { row: index, col: firstCol + col, end: firstCol + col + (cells[col]?.merge?.span || 1) - 1 };
     };
     const pickHere = (e, cx) => {
-      const at = !original && !editing ? locate(e) : null;
+      const at = !editing ? locate(e) : null;
       if (!at) return;
       if (at.col == null) this.csvPick(d, at.row, span.c0, at.row, span.c1, false, e, cx);
-      else this.csvPick(d, at.row, at.col, at.row, at.col, true, e, cx);
+      else this.csvPick(d, at.row, at.col, at.row, at.end, true, e, cx);
     };
     const dragHere = (e, cx) => {
-      const at = this.csvSelecting === d && !original ? locate(e) : null;
+      const at = this.csvSelecting === d ? locate(e) : null;
       if (at?.col != null) this.csvDragTo(d, at.row, at.col, e, cx);
     };
     const hitCell = (e, cx) => {
@@ -2196,18 +2222,13 @@ export default class FileEditor extends View {
       const zoom = settings().zoom || 1;
       let x = e.local_position.x / zoom - gut;
       if (x < 0) return;
-      let y = e.local_position.y / zoom + d.csvScroll.offset().y;
-      let index = 0;
-      while (index < result.rows.length && y >= (sizes?.[index] ?? rowH)) {
-        y -= sizes?.[index] ?? rowH;
-        index++;
-      }
-      if (y < 0 || index >= result.rows.length) return;
+      const index = this.csvRowAt(d, e.local_position.y / zoom + d.csvScroll.offset().y);
+      if (index === null) return;
       let col = 0;
       while (col < cols && x >= widths[col]) x -= widths[col++];
       if (col >= cols || (editing?.rowIndex === index && editing.column === firstCol + col)) return;
       if (linkModifier(e)) {
-        const field = result.rows[index].cells[col];
+        const field = result.raw(index).cells[col];
         const url = field && edit.firstUrl(previews.csvValue(d.text.slice(field.start, field.end)));
         if (url) { cx.stop_propagation(); openWeb(url, cx); }
       } else {
@@ -2233,8 +2254,9 @@ export default class FileEditor extends View {
         this.store();
         cx.notify();
       })
-      .child(this.pager(t, d, `Rows ${first + 1}–${first + result.rows.length} of ${result.rowCount}`,
-        first > 0, first + result.rows.length < result.rowCount))
+      // HERDR ko: 읽기 한도(document-preview.py 의 행 · 열 · 시트 · 칸 수)를 넘어 덜 읽은 문서는 여기서 알립니다.
+      .when(Boolean(sheet && d.media?.clipped), el => el.child(div().px(8).py(4).flex_none().text_size(11).text_color(t.muted)
+        .child("This workbook is too large to show in full. Open it externally to see the rest.")))
       .when(result.columns > previews.CSV_COLS, el => el.child(h_flex().h(30).flex_none().gap(6).items_center().justify_center()
         .text_size(11).text_color(t.muted).border_b(1).border_color(t.border)
         .child(this.button(t, `fe-prev-col-${d.n}`, "‹", "Previous columns", cx => this.csvColumns(d, -1, cx), { off: !firstCol }))
@@ -2255,13 +2277,10 @@ export default class FileEditor extends View {
           .child(v_flex().w(gut + widths.reduce((sum, width) => sum + width, 0)).h_full().min_h(0).text_size(Math.round(CSV_TEXT * z)).when(Boolean(gridFont), el => el.font_family(gridFont))
             .child(header)
             .child(v_flex().id(`${id}-body`).relative().flex_1().min_h(0).on_mouse_down("left", hitCell).on_mouse_move(dragHere)
-              // HERDR ko: 원본 모양은 한 쪽(CSV_ROWS 행)을 보통 세로 줄로 그려, 칸마다 누르기 · 끌기를 받습니다.
-              .child((original
-                ? v_flex().id(id).overflow_y_scroll().children(result.rows.map((record, i) => row(record, i)))
-                : v_virtual_list(id, result.rows.length, sizes ?? rowH,
-                  i => String(first + i),
-                  range => result.rows.slice(range.start, range.end).map((record, i) => row(record, i + range.start)))
-                  .track_scroll(d.csvScroll)).flex_1().min_h(0)))))
+              // HERDR ko: 모든 행을 한 목록으로 두고, 앱이 보이는 행만 그립니다.
+              .child(v_virtual_list(id, count, sizes ?? rowH, i => String(i),
+                range => Array.from({ length: range.end - range.start }, (_, i) => row(result.row(range.start + i), range.start + i)))
+                .track_scroll(d.csvScroll).flex_1().min_h(0)))))
         .child(Scrollbar.vertical(id).viewport_from_layout().absolute().top(rowH).left(0).right(0).bottom(0)))
       .child(h_flex().id(`fe-csv-x-${d.n}`).w_full().h(12).flex_none().overflow_x_scrollbar().mode("always").track_scroll(d.csvXScroll)
         .child(div().w(gut + widths.reduce((sum, width) => sum + width, 0)).h(1).flex_none()))
@@ -2269,6 +2288,7 @@ export default class FileEditor extends View {
         .when(Boolean(sheet && result.styled), el => el.child(this.button(t, `fe-csv-look-${d.n}`, d.csvThemeLook ? "Original colors" : "Theme colors",
           d.csvThemeLook ? "Show the sheet with its own colors and column widths" : "Show the sheet in the app's colors", cx => {
             d.csvThemeLook = !d.csvThemeLook;
+            if (d.csvThemeLook) this.csvRowLines(d.csv);
             this.store();
             cx.notify();
           })))
@@ -2281,11 +2301,148 @@ export default class FileEditor extends View {
           .child(this.button(t, `fe-csv-cancel-${d.n}`, "Cancel", "Discard typing in this cell", cx => this.finishCsv(d, cx, true)))
           .child(this.button(t, `fe-csv-apply-${d.n}`, "Apply cell", "Apply to the unsaved CSV draft", cx => this.finishCsv(d, cx), { on: true }))));
   }
-  // HERDR ko: 행 · 열 전체를 고를 때의 범위입니다. 엑셀은 시트 전체 글이 있어 전체 행 · 열을, CSV 는 지금 쪽만 씁니다.
+  // HERDR ko: 테마 색 · CSV 모양의 행 높이들입니다. key(확대 · 고치는 행)가 같으면 앞서 만든 것을 씁니다.
+  csvLineHeights(result, key, heightOf) {
+    if (result.lineHeights?.key !== key) result.lineHeights = { key, sizes: Array.from({ length: result.rowCount }, (_, i) => heightOf(i)) };
+    return result.lineHeights.sizes;
+  }
+
+  // HERDR ko: 원본 모양의 행 높이들입니다. 줄바꿈 서식이 있는 칸은 열 폭에서 접은 줄 수를 앱에 물어(textRows) 셉니다.
+  // 보이는 행을 먼저 재고 나머지는 틈틈이 잽니다. 그때까지는 파일에 적힌 행 높이, 없으면 앞서 잰 높이나 잰 행들의 평균을 씁니다.
+  sheetHeights(d, { z, rowH, lineH, widths, font }, cx) {
+    const r = d.csv, zoom = settings().zoom || 1, look = `${z}|${zoom}|${widths}`, old = d.csvHeights?.table === r ? d.csvHeights : null;
+    const written = i => { const high = r.height(i); return high ? Math.max(12, Math.round(high * 96 / 72 * z)) : null; };
+    const fresh = old?.look !== look;
+    // 맨 위에 보이는 행입니다. 높이가 바뀌면 이 행이 그대로 맨 위에 오게 옮깁니다(hold).
+    // 옮기라고 한 뒤 아직 그리기 전(waiting)이거나 옮긴 자리(to)에서 거의 스크롤하지 않았으면, 다시 세지 않고 지키던 행(keep)을 씁니다.
+    // 다시 세면 확대 · 축소를 거듭할 때 옮긴 자리의 오차가 쌓입니다.
+    const offset = d.csvScroll.offset().y, view = d.csvScroll.viewport_size().height || 900;
+    const waiting = (h, y) => h.keep !== null && h.from === y;
+    const topRow = (h, y) => waiting(h, y) || (h.keep !== null && Math.abs(h.to - y) < CSV_ROW / 2) ? h.keep : rowIn(h.sizes, y);
+    const above = (sizes, row) => { let sum = 0; for (let i = 0; i < row; i++) sum += sizes[i]; return sum; };
+    const hold = (h, row, y) => {
+      h.keep = row; h.from = y;
+      h.to = this.csvScrollTo(d, above(h.sizes, row), h.sizes);
+    };
+    const at = fresh && old && offset > 0 ? topRow(old, offset) : 0;
+    const h = !fresh ? old : d.csvHeights = { table: r, look, z, known: new Set(), exact: [], next: 0, filling: false, keep: at || null, from: offset, to: 0,
+      sizes: Array.from({ length: r.rowCount }, (_, i) => old ? Math.round(old.sizes[i] * z / old.z) : written(i) ?? rowH) };
+    const parts = Math.ceil(r.rowCount / HEIGHT_ROWS);
+    // 잰 높이는 exact 에 적습니다. 그리는 중(now)이면 바로 쓰고, 틈틈이 잴 때는 모았다가 한꺼번에 바꿉니다.
+    const measure = (n, now) => {
+      if (h.known.has(n)) return;
+      h.known.add(n);
+      const asks = [], owners = [], cells = [];
+      for (let index = n * HEIGHT_ROWS; index < Math.min(r.rowCount, (n + 1) * HEIGHT_ROWS); index++) {
+        const record = r.row(index);
+        h.exact[index] = written(index) ?? rowH;
+        for (let i = 0; i < widths.length; i++) {
+          const value = record.cells[i], span = value?.merge?.span || 1, at = i;
+          i += span - 1;
+          if (!value?.display) continue;
+          const style = value.style, scale = cellScale(style);
+          const cell = { index, each: Math.max(8, Math.round(lineH * scale)), pad: (style?.valign === "center" ? 0 : Math.round(4 * z)) + 1, lines: 0 };
+          cells.push(cell);
+          if (!style?.wrap) { cell.lines = value.lines.length; continue; }
+          // 좌우 여백 8px 씩과 오른쪽 선 1px 을 뺀 폭입니다(csvTable 의 cell).
+          const room = widths.slice(at, at + span).reduce((sum, one) => sum + one, 0) - 17, size = Math.round(CSV_TEXT * z * scale);
+          for (const block of value.blocks) {
+            // 넉넉히 들어가는 짧은 글은 묻지 않습니다.
+            if (block.text.length * 13 * scale * z < room && !block.text.includes("\n")) { cell.lines++; continue; }
+            asks.push([block.text, (room - 0.5) * zoom, size * zoom, cellFont(style.font) ?? font ?? "", block.bold]);
+            owners.push(cell);
+          }
+        }
+      }
+      const rows = asks.length && font ? herdrHost.textRows?.(asks) : null;
+      asks.forEach(([text, room, size], i) => owners[i].lines += rows?.[i]
+        ?? text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(textWidth(line) * size / CSV_TEXT / room)), 0));
+      for (const cell of cells) h.exact[cell.index] = Math.max(h.exact[cell.index], cell.lines * cell.each + cell.pad);
+      if (now) for (let i = n * HEIGHT_ROWS; i < Math.min(r.rowCount, (n + 1) * HEIGHT_ROWS); i++) h.sizes[i] = h.exact[i];
+    };
+    // 보이는 행을 잽니다. 재면 높이가 바뀌어 보이는 행도 바뀌므로 두 번 봅니다. 시간 안에 다 쟀으면 true 입니다.
+    const seen = (until, now) => {
+      const y = d.csvScroll.offset().y, top = waiting(h, y) ? above(h.sizes, h.keep) : y;
+      for (let turn = 0; turn < 2; turn++) for (let i = 0, from = 0; i < r.rowCount && from < top + view; from += h.sizes[i++]) {
+        const n = Math.floor(i / HEIGHT_ROWS);
+        if (from + h.sizes[i] <= top || h.known.has(n)) continue;
+        if (Date.now() >= until) return false;
+        measure(n, now);
+      }
+      return true;
+    };
+    const rest = (until, now) => {
+      while (h.next < parts && Date.now() < until) measure(h.next++, now);
+      return h.next >= parts;
+    };
+    const until = Date.now() + HEIGHTS_SLICE;
+    const shown = seen(until, true);
+    if (waiting(h, offset)) hold(h, h.keep, offset); // 보이는 행의 높이를 잰 뒤에 옮깁니다.
+    if (fresh && !old && h.known.size) {
+      let sum = 0, many = 0;
+      for (const n of h.known) for (let i = n * HEIGHT_ROWS; i < Math.min(r.rowCount, (n + 1) * HEIGHT_ROWS); i++) if (written(i) === null) { sum += h.sizes[i]; many++; }
+      if (many) for (let i = 0; i < r.rowCount; i++) if (!h.known.has(Math.floor(i / HEIGHT_ROWS)) && written(i) === null) h.sizes[i] = Math.round(sum / many);
+    }
+    // 스크롤한 뒤에는 위쪽 행의 높이가 바뀌면 보이던 곳이 밀리므로, 나머지는 아래에서 자리를 지키며 잽니다.
+    if ((!shown || h.next < parts && (offset > 0 || !rest(until, true))) && !h.filling && !checking()) {
+      h.filling = true;
+      cx.spawn(async cx => {
+        // 확대 · 열 폭을 바꾸는 중이면 손을 멈춘 뒤에 나머지를 잽니다.
+        await cx.sleep(shown && old ? 150 : 0);
+        for (let turn = 1; d.csvHeights === h && this.docs.includes(d); turn++) {
+          const until = Date.now() + HEIGHTS_SLICE, before = h.known.size;
+          const caught = seen(until, false), found = h.known.size !== before, done = caught && rest(until, false);
+          if (done || found || !(turn % 10)) {
+            const y = d.csvScroll.offset().y, at = topRow(h, y), sizes = h.sizes.map((size, i) => h.exact[i] ?? size);
+            const moved = y > 0 && above(sizes, at) !== above(h.sizes, at);
+            h.sizes = sizes;
+            if (moved || waiting(h, y)) hold(h, at, y);
+            cx.notify();
+          }
+          if (done) return;
+          await cx.sleep(16);
+        }
+      });
+    }
+    return h.sizes;
+  }
+
+  // HERDR ko: 표 위에서 y 픽셀 아래에 있는 행입니다. 표 밖이면 null 입니다.
+  csvRowAt(d, y) {
+    const sizes = d.csvSizes, count = d.csv.rowCount;
+    if (y < 0) return null;
+    let index = 0;
+    if (typeof sizes === "number") index = Math.floor(y / sizes);
+    else while (index < count && y >= sizes[index]) y -= sizes[index++];
+    return index < count ? index : null;
+  }
+
+  // HERDR ko: 표의 top 픽셀이 화면 맨 위에 오게 스크롤하고, 실제로 갈 자리를 돌려줍니다.
+  // 목록은 행을 화면 가운데에 두는 것만 정확히 할 수 있어, 그때 가운데에 가장 가까이 올 행을 가운데에 둡니다(반 행쯤 어긋날 수 있음).
+  csvScrollTo(d, top, sizes = d.csvSizes) {
+    const count = d.csv.rowCount, view = d.csvScroll.viewport_size().height || 900, size = i => typeof sizes === "number" ? sizes : sizes[i];
+    let all = 0, best = 0, bestTo = 0;
+    for (let i = 0; i < count; i++) all += size(i);
+    const end = Math.max(0, all - view), want = Math.min(Math.max(0, top), end);
+    for (let i = 0, from = 0; i < count; from += size(i++)) {
+      const to = Math.min(Math.max(0, from + size(i) / 2 - view / 2), end);
+      if (i && Math.abs(to - want) >= Math.abs(bestTo - want)) { if (to > want) break; continue; }
+      best = i; bestTo = to;
+    }
+    if (count) d.csvScroll.scroll_to_item(best, "center");
+    return bestTo;
+  }
+
+  // HERDR ko: 한 화면 위(step -1)나 아래(1)로 스크롤합니다. 이어 보이게 한 줄은 겹칩니다.
+  csvScreen(d, step) {
+    this.csvScrollTo(d, d.csvScroll.offset().y + step * Math.max(CSV_ROW, d.csvScroll.viewport_size().height - CSV_ROW));
+  }
+
+  // HERDR ko: 행 · 열 전체를 고를 때의 범위입니다. 엑셀은 시트 전체 글이 있어 전체 열을, CSV 는 지금 보이는 열만 씁니다.
   csvSpan(d) {
-    const r = d.csv, first = r.page * previews.CSV_ROWS, firstCol = r.columnPage * previews.CSV_COLS;
+    const r = d.csv, firstCol = r.columnPage * previews.CSV_COLS;
     if (this.sheetRows(d)) return { r0: 0, r1: r.rowCount - 1, c0: 0, c1: r.columns - 1 };
-    return { r0: first, r1: first + r.rows.length - 1, c0: firstCol, c1: firstCol + Math.min(r.columns - firstCol, previews.CSV_COLS) - 1 };
+    return { r0: 0, r1: r.rowCount - 1, c0: firstCol, c1: firstCol + Math.min(r.columns - firstCol, previews.CSV_COLS) - 1 };
   }
 
   sheetRows(d) {
@@ -2319,7 +2476,7 @@ export default class FileEditor extends View {
     return n === 1 ? "1 cell selected" : `${n} cells selected`;
   }
 
-  // 엑셀은 시트 전체 글에서, CSV 는 지금 쪽의 칸 원문에서 읽습니다(그리기용으로 줄인 글이 아님).
+  // 엑셀은 시트 전체 글에서, CSV 는 칸 원문에서 읽습니다(그리기용으로 줄인 글이 아님).
   csvCopyText(d) {
     const s = d.csvSel, r = d.csv;
     if (!s || !r || s.key !== (d.sheet ?? null)) return "";
@@ -2327,10 +2484,10 @@ export default class FileEditor extends View {
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
     const r0 = clamp(Math.min(s.r0, s.r1), span.r0, span.r1), r1 = clamp(Math.max(s.r0, s.r1), span.r0, span.r1);
     const c0 = clamp(Math.min(s.c0, s.c1), span.c0, span.c1), c1 = clamp(Math.max(s.c0, s.c1), span.c0, span.c1);
-    const first = r.page * previews.CSV_ROWS, firstCol = r.columnPage * previews.CSV_COLS;
+    const firstCol = r.columnPage * previews.CSV_COLS;
     const value = (row, col) => {
       if (rows) return String(rows[row]?.[col] ?? "");
-      const cell = r.rows[row - first]?.cells[col - firstCol];
+      const cell = r.raw(row)?.cells[col - firstCol];
       if (!cell) return "";
       return d.kind === "csv" && cell.start != null ? previews.csvValue(r.text.slice(cell.start, cell.end)) : String(cell.display ?? "");
     };
@@ -2348,10 +2505,10 @@ export default class FileEditor extends View {
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
     const r0 = clamp(Math.min(s.r0, s.r1), span.r0, span.r1), r1 = clamp(Math.max(s.r0, s.r1), span.r0, span.r1);
     const c0 = clamp(Math.min(s.c0, s.c1), span.c0, span.c1), c1 = clamp(Math.max(s.c0, s.c1), span.c0, span.c1);
-    const first = r.page * previews.CSV_ROWS, firstCol = r.columnPage * previews.CSV_COLS;
+    const firstCol = r.columnPage * previews.CSV_COLS;
     const value = (row, col) => {
       if (rows) return String(rows[row]?.[col] ?? "");
-      const cell = r.rows[row - first]?.cells[col - firstCol];
+      const cell = r.raw(row)?.cells[col - firstCol];
       if (!cell) return "";
       return d.kind === "csv" && cell.start != null ? previews.csvValue(r.text.slice(cell.start, cell.end)) : String(cell.display ?? "");
     };
@@ -2449,6 +2606,14 @@ export default class FileEditor extends View {
         return;
       }
       if (pressed === "escape" && d.csvSel) { d.csvSel = null; cx.stop_propagation(); cx.notify(); return; }
+    }
+    // HERDR ko: 표에서 Page Up · Page Down 은 한 화면씩, Home · End 는 처음과 끝으로 갑니다(맥 노트북은 fn+화살표라 function 이 같이 옵니다).
+    if (csvGrid(d) && !m.control && !m.alt && !m.platform && !m.shift && ["pageup", "pagedown", "home", "end"].includes(pressed)) {
+      if (pressed === "home" || pressed === "end") this.csvScrollTo(d, pressed === "home" ? 0 : Infinity);
+      else this.csvScreen(d, pressed === "pagedown" ? 1 : -1);
+      cx.stop_propagation();
+      cx.notify();
+      return;
     }
     if (m.control || m.alt || m.platform || m.function) return;
     // A reported character already accounts for the keyboard layout and Shift.
@@ -2650,7 +2815,7 @@ export default class FileEditor extends View {
   }
 
   previewContent(t, d, empty, cx) {
-    if (d.kind === "csv") return this.csvTable(t, d, empty);
+    if (d.kind === "csv") return this.csvTable(t, d, empty, cx);
     const media = d.media;
     const message = d.mediaError ?? "Loading preview…";
     if (!media || d.mediaError) return v_flex().flex_1().min_h(0)
@@ -2668,7 +2833,7 @@ export default class FileEditor extends View {
       .child(div().id(`fe-plain-${d.n}`).flex_1().min_h(0).overflow_y_scrollbar().p(18)
         .child(div().w_full().child(media.plain)));
     if (media.sheets) return v_flex().flex_1().min_h(0)
-      .child(this.csvTable(t, d, empty))
+      .child(this.csvTable(t, d, empty, cx))
       .child(h_flex().id(`fe-sheets-${d.n}`).h(32).flex_none().items_center().overflow_x_scroll().px(6).gap(4)
         .children(media.sheets.map((sheet, i) => this.button(t, `fe-sheet-${d.n}-${i}`, sheet.name, sheet.name, () => {
           this.selectSheet(d, i);

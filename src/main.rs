@@ -46,6 +46,7 @@ mod sprites;
 mod telemetry;
 mod feedback;
 mod terminal;
+mod text_rows;
 mod update;
 mod update_notes;
 mod vt;

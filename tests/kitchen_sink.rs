@@ -305,6 +305,7 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ("clipboardFiles", json!([])),
         ("clipboardText", json!("")),
         ("writeClipboardHtml", json!(true)),
+        ("textRows", Value::Null),
         ("droppedFiles", json!({"images": [], "files": []})),
         ("writeProcess", json!(true)),
         ("processErrors", json!("")),

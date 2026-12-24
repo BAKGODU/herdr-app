@@ -168,6 +168,7 @@ import {
   clipboardFiles,
   clipboardText,
   writeClipboardHtml,
+  textRows,
   droppedFiles,
   writeProcess,
   readProcess,
@@ -555,6 +556,7 @@ export default class KitchenSink extends View {
       void clipboardFiles();
       void clipboardText();
       void writeClipboardHtml("a", "<b>a</b>");
+      void textRows([["a b", 40, 13, "Geist", false]]);
       void droppedFiles([]);
       await localStorage.flush();
       this.events.push("async-done");

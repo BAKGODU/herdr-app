@@ -525,13 +525,14 @@ function delimiter(text) {
   return [...counts].sort((a, b) => b[1] - a[1])[0][0];
 }
 
-export function csv(text, page, columnPage = 0, fixedSeparator) {
+// HERDR ko: pageRows 는 한 번에 담을 행 수입니다. grid 는 Infinity 로 한 번만 읽어 모든 행을 담습니다.
+export function csv(text, page, columnPage = 0, fixedSeparator, pageRows = CSV_ROWS) {
   const rows = [];
-  const start = page * CSV_ROWS, firstColumn = columnPage * CSV_COLS;
+  const start = page ? page * pageRows : 0, firstColumn = columnPage * CSV_COLS;
   const bom = text.charCodeAt(0) === 0xFEFF ? 1 : 0, separator = fixedSeparator ?? delimiter(text.slice(bom));
   let cells = [], rowCount = 0, columns = 0, col = 0, from = bom;
   let quoted = false, clipped = false, open = false;
-  const visible = () => rowCount >= start && rowCount < start + CSV_ROWS;
+  const visible = () => rowCount >= start && rowCount < start + pageRows;
   const endCell = end => {
     if (visible() && col >= firstColumn && col < firstColumn + CSV_COLS) {
       // At most twice the display length is needed even if every quote was escaped.
@@ -621,7 +622,7 @@ export function sheetPage(sheet, page, columnPage, xfs = null) {
       for (let c = left; c <= right; c++) merged.set(`${r}:${c}`, { span: c === left ? right - left + 1 : 0, covered: c !== left, joined: r < r1, from: `${r0}:${c0}` });
     }
   }
-  const columns = sheet.rows.reduce((max, row) => Math.max(max, row.length), 0), shown = Math.min(CSV_COLS, columns - col);
+  const columns = sheet.columnCount ??= sheet.rows.reduce((max, row) => Math.max(max, row.length), 0), shown = Math.min(CSV_COLS, columns - col);
   sheet.rowHeights ??= new Map(sheet.heights ?? []);
   const rows = sheet.rows.slice(first, first + CSV_ROWS).map((row, r) => ({
     height: sheet.rowHeights.get(first + r) ?? null,
@@ -640,4 +641,27 @@ export function sheetPage(sheet, page, columnPage, xfs = null) {
     return span ? Math.round(span[2] * 7 + 5) : null;
   });
   return { rows, rowCount: sheet.rows.length, columns, colWidths: (sheet.cols ?? []).length ? colWidths : null, styled: Boolean(xfs?.length) };
+}
+
+// HERDR ko: 표 전체를 한 번에 스크롤할 때 쓰는 표입니다. 행은 CSV_ROWS 씩 묶어(chunk) 처음 보일 때 한 번만 읽습니다.
+// source 는 엑셀 시트({ sheet, xfs })나 CSV 글({ text })이고, prepare 는 새로 읽은 묶음을 그리기 전에 부르는 함수입니다.
+export function grid({ sheet = null, xfs = null, text = "" }, columnPage = 0, prepare = null) {
+  // CSV 는 행의 자리를 알려면 글 전체를 읽어야 해서, 한 번에 모두 읽어 둡니다.
+  const flat = sheet && sheet.csv == null ? null : csv(sheet?.csv ?? text, 0, columnPage, sheet ? "," : undefined, Infinity);
+  const head = flat ?? sheetPage(sheet, 0, columnPage, xfs);
+  const chunks = new Map();
+  const chunk = n => {
+    let rows = chunks.get(n);
+    if (!rows) {
+      rows = flat ? flat.rows.slice(n * CSV_ROWS, (n + 1) * CSV_ROWS) : n ? sheetPage(sheet, n, columnPage, xfs).rows : head.rows;
+      chunks.set(n, rows);
+      prepare?.(rows, n);
+    }
+    return rows;
+  };
+  const row = i => i < 0 || i >= head.rowCount ? undefined : chunk(Math.floor(i / CSV_ROWS))[i % CSV_ROWS];
+  // 행의 칸 글들입니다(읽지 않은 묶음도 그 묶음을 만들지 않고 봄).
+  const texts = i => flat ? flat.rows[i].cells.map(cell => cell.display) : sheet.rows[i].slice(columnPage * CSV_COLS, (columnPage + 1) * CSV_COLS);
+  const { rows: _rows, ...rest } = head;
+  return { ...rest, chunk, row, texts, raw: i => flat ? flat.rows[i] : row(i), height: i => sheet?.rowHeights?.get(i) ?? null };
 }
