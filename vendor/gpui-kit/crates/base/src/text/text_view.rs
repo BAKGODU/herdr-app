@@ -298,6 +298,7 @@ pub struct TextView {
     motion: Option<TextViewMotion>,
     // HERDR: source-range highlights and settled selection reporting.
     source_highlights: Vec<(std::ops::Range<usize>, gpui::Hsla)>,
+    source_reveal: Option<(std::ops::Range<usize>, SharedString)>,
     selection_change_handler: Option<Rc<SelectionChangeHandlerFn>>,
 }
 
@@ -353,6 +354,7 @@ impl TextView {
             markdown_extensions: Arc::default(),
             motion: None,
             source_highlights: Vec::new(),
+            source_reveal: None,
             selection_change_handler: None,
         }
     }
@@ -385,6 +387,7 @@ impl TextView {
             markdown_extensions: Arc::default(),
             motion: None,
             source_highlights: Vec::new(),
+            source_reveal: None,
             selection_change_handler: None,
         }
     }
@@ -417,6 +420,7 @@ impl TextView {
             markdown_extensions: Arc::default(),
             motion: None,
             source_highlights: Vec::new(),
+            source_reveal: None,
             selection_change_handler: None,
         }
     }
@@ -495,6 +499,19 @@ impl TextView {
         background: impl Into<gpui::Hsla>,
     ) -> Self {
         self.source_highlights.push((range, background.into()));
+        self
+    }
+
+    /// HERDR: scrolls the text rendered from `range`, a byte range of the
+    /// Markdown source, into view through [`TextViewState::reveal_range`],
+    /// once per `key`: the same key again does nothing, so an element rebuilt
+    /// every frame can keep it. HTML views ignore it.
+    pub fn reveal_source_range(
+        mut self,
+        range: std::ops::Range<usize>,
+        key: impl Into<SharedString>,
+    ) -> Self {
+        self.source_reveal = Some((range, key.into()));
         self
     }
 
@@ -1023,6 +1040,8 @@ impl Element for TextView {
             }
             // HERDR: apply Markdown source-range highlights.
             state.apply_source_highlights(&self.source_highlights, cx);
+            // HERDR: scroll to a Markdown source range, once per key.
+            state.apply_source_reveal(self.source_reveal.as_ref(), cx);
         });
 
         let focus_handle = state.read(cx).focus_handle.clone();

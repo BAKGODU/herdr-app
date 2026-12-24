@@ -144,6 +144,8 @@ pub struct TextViewState {
     reported_selection: bool,
     /// HERDR: the source highlights last applied, and the revision they were mapped at.
     applied_source_highlights: Option<(usize, Vec<(Range<usize>, gpui::Hsla)>)>,
+    /// HERDR: the key of the last source-range reveal asked for.
+    applied_source_reveal: Option<SharedString>,
     pub(super) link_hook: Option<std::sync::Arc<LinkFn>>,
     pub(super) link_tooltip: Option<std::sync::Arc<super::text_view::LinkTooltipFn>>,
     pub(super) hovered_link_tooltip: Option<(SharedString, gpui::AnyView)>,
@@ -266,6 +268,7 @@ impl TextViewState {
             selection_report_pending: false,
             reported_selection: false,
             applied_source_highlights: None,
+            applied_source_reveal: None,
             link_hook: None,
             link_tooltip: None,
             hovered_link_tooltip: None,
@@ -782,6 +785,36 @@ impl TextViewState {
             .collect();
         if let Err(error) = self.set_range_highlights(ranges, cx) {
             tracing::warn!("text view source highlights rejected: {error:?}");
+        }
+    }
+
+    /// HERDR: maps a Markdown source range onto the rendered text and reveals
+    /// it, once per key. Waits for the text it belongs to to be parsed.
+    pub(super) fn apply_source_reveal(
+        &mut self,
+        reveal: Option<&(Range<usize>, SharedString)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((source, key)) = reveal else {
+            self.applied_source_reveal = None;
+            return;
+        };
+        if self.format != TextViewFormat::Markdown
+            || self.committed_revision < self.full_update_revision
+            || self.applied_source_reveal.as_ref() == Some(key)
+        {
+            return;
+        }
+        self.applied_source_reveal = Some(key.clone());
+        let Some(range) = self
+            .rendered_text()
+            .range_for_source(source.clone())
+            .filter(|range| !range.is_empty())
+        else {
+            return;
+        };
+        if let Err(error) = self.reveal_range(range, cx) {
+            tracing::warn!("text view source reveal rejected: {error:?}");
         }
     }
 
