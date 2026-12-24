@@ -2,6 +2,24 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.17] - 2026-12-24
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Changed
+- **Excel and CSV previews scroll to the last row instead of splitting into pages.**
+  - They used to stop every 50 rows behind a small `‹ ›`, which looked as if the rest was missing.
+  - Page Up and Page Down move one screen; Home and End go to the first and last row.
+  - Zooming keeps the row you were reading in place.
+  - A note above the table says when a workbook was too large to read in full.
+- Dragging a tab from its own window onto the main tab bar shows a slot with its name where it will land.
+  - When a space has several tabs, drop it between any two of them and it comes back there as a tab of its own.
+
+### Fixed
+- With two or more displays, a tab in a window on another display can be dragged back: the main tab bar shows where it goes and takes it.
+- A tab's own window that was moved to another display opens there again after a restart.
+- A file link in a chat reply opens in the editor beside the chat, not in the system's default app.
+
 ## [0.1.21-ko.0.1.16] - 2026-12-24
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
