@@ -2,6 +2,21 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.19] - 2026-12-24
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Changed
+- **The find shortcut (⌘F, Ctrl+F on Windows) opens find in the pane you are using, ready to type.**
+  - It opens the editor's, chat's or terminal's find even while the keyboard is in the Files panel.
+  - What you type while a file is still loading is searched for once it has loaded.
+- On Windows and Linux, Ctrl+F outside a terminal opens find everywhere. Inside a terminal it still goes to the shell.
+- In the browser view (phone), a long list of running tasks shows three and a half rows and scrolls, leaving more room for the chat.
+- With the patch `scripts/powertools/open-in-pane.patch`, the Files, Search and Git panels of a separately installed Power Tools also open files as a tab in the pane you are using.
+
+### Fixed
+- After a single click on a file in the Files panel, ⌘F no longer fails with "terminal.search failed".
+
 ## [0.1.21-ko.0.1.18] - 2026-12-24
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
