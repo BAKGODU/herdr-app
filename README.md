@@ -68,6 +68,14 @@ The linked docs under `docs/` are in Korean.
 - Pair comparisons (giving the same review to two models) and the share of right findings tell models apart more finely.
 - Short jobs such as searches and summaries go to a one-shot run (`codex exec` or `claude -p`) without a terminal.
 - When a delegated job waits for approval or finishes, the chat gets a `↳` line, and Read result shows its last output.
+- **Pass work from one open chat to another**
+  - Below, the left chat checks the docs and finds a bug in code that the right chat is working on.
+  - It asks before passing it on, and your answer is just `yes`.
+  - Its agent finds the other chat with `hc ls` and sends the cause and the fix with `hc send`, so you copy nothing.
+  - The message shows which chat sent it, and it waits in the queue while that chat is working.
+  - Every command is in [docs/chat-ko.md](docs/chat-ko.md#다른-에이전트와-주고받기) (Korean).
+
+  ![The left chat asks whether to pass on a bug, gets yes, and the right chat receives it and fixes the code](docs/images/handoff-en.png)
 - Sub-agents that run inside a chat (Claude's Agent tool, Codex `spawn_agent`) appear under that chat with their model.
 - Role templates (`claude-review`, `codex-work` and others) are used on macOS, and Windows starts the commands directly.
 - Settings › Models picks which company to try first on each axis.
@@ -107,8 +115,9 @@ The linked docs under `docs/` are in Korean.
 
 - About 200 languages get syntax colors, and Markdown files open as a rendered preview.
 - With a language server installed (22 languages), you get error underlines, go to definition, hover and completion.
-- The editor ships with the app. Click a file to open it beside the current pane, or in a new tab when the space has none.
+- The editor ships with the app. Click a file to open it as a tab in the pane you are using, without splitting the screen; the next file opens in the same editor.
 - Markdown, PDF, images, HTML, Word, Excel and PowerPoint files open as previews.
+- ⌘F (Ctrl+F on Windows) finds text in files and in previews: every sheet of a workbook, every page of a PDF, Word or PowerPoint file, and rendered Markdown.
 - The Files panel has an Open folder button that opens the folder as a new space.
 - CSV and Excel tables scroll to the last row without pages.
 - CSV and Excel tables open with each column fitted to its text, and double-clicking a column edge fits the whole text.
@@ -143,7 +152,8 @@ The linked docs under `docs/` are in Korean.
   - The only tab in a space can't be dragged out.
   - The new window has the same tab bar as the main one, and its + opens tabs there.
   - Drag its tab back onto the main tab bar to put it where the line shows, or onto a pane to join or split it.
-  - Closing the window, or Move back to the main window in the tab's menu, returns it too.
+  - Move back to the main window in the tab's menu returns it too.
+  - Closing the window closes its tab, after asking in that window when something still runs there.
   - Detached windows reopen at the same place and size after a restart.
 - **Moving around**
   - Ctrl+Tab lists panes in the order you last used them.
