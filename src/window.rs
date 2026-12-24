@@ -567,6 +567,8 @@ pub struct AppWindow {
     pane_drag: Option<pane_drag::PaneDrag>,
     /// HERDR 한국어 판: 끄는 동안 창 머리(그룹 탭 줄)가 알려 준 놓을 자리입니다: (그룹 탭 창, 그 뒤인지).
     pane_drop_at: Option<(String, bool)>,
+    /// HERDR 한국어 판: 떼어 낸 창에서 끄는 동안 맨 위 탭 줄이 알려 준 놓을 자리입니다: (탭, 그 뒤인지). 탭이 여럿인 스페이스의 탭 줄입니다.
+    pane_drop_tab: Option<(String, bool)>,
     /// HERDR 한국어 판: 끄는 동안 맨 위 탭 줄의 `새 탭으로` 칸이 놓을 자리로 알렸는지입니다. 놓으면 그 창을 떼어 새 탭으로 엽니다.
     pane_drop_new: bool,
     /// HERDR 한국어 판: 스페이스 · 알림 종류마다 마지막으로 울린 때입니다(같은 알림이 몰릴 때 거름).
@@ -580,7 +582,7 @@ pub struct AppWindow {
     /// HERDR 한국어 판: 이 AppWindow 의 메인 OS 창입니다. 떼어 낸 창에서 온 일을 메인 창에서 하려고 둡니다(`on_main`).
     main_window: AnyWindowHandle,
     /// HERDR 한국어 판: 메인 창 내용의 화면 위치와 크기입니다(떼어 낸 창에서 끄는 탭이 메인 창 위인지 볼 때, 그릴 때마다 맞춤).
-    main_origin: Point<Pixels>,
+    main_spot: detached::Spot,
     main_size: Size<Pixels>,
     /// HERDR 한국어 판: 스페이스마다 메인 창이 마지막으로 보인(떼어 내지 않은) 탭입니다. 떼어 낸 탭이 골라지면 메인 창은 이것으로 돌아갑니다.
     main_tabs: HashMap<String, String>,
@@ -588,8 +590,8 @@ pub struct AppWindow {
     active_detached: Option<String>,
     /// HERDR 한국어 판: 떼어 낸 창에서 마지막으로 누른 자리(그 창 좌표)입니다. 그 창의 메뉴가 여기서 열립니다.
     detached_pointer: Point<Pixels>,
-    /// HERDR 한국어 판: 떼어 낸 창마다 마지막 자리 · 크기입니다. detached.json 에 적어 다시 켤 때 같은 자리에 엽니다.
-    detached_bounds: HashMap<String, Bounds<Pixels>>,
+    /// HERDR 한국어 판: 떼어 낸 창마다 마지막 자리 · 크기와 그 모니터입니다. detached.json 에 적어 다시 켤 때 같은 자리에 엽니다.
+    detached_bounds: HashMap<String, detached::Place>,
     /// HERDR 한국어 판: 떼어 낸 창마다 spaces() 에 알린 상태(최대화 · 전체 화면 · 앞에 있는지 · 초점 창)와, 맞춰 둔 제목 줄입니다.
     detached_state: HashMap<String, Value>,
     detached_titlebars: HashMap<String, (crate::layout::Titlebar, Option<[f32; 2]>)>,
@@ -757,13 +759,14 @@ impl AppWindow {
             float_drag: None,
             pane_drag: None,
             pane_drop_at: None,
+            pane_drop_tab: None,
             pane_drop_new: false,
             alert_burst: HashMap::new(),
             closed: Vec::new(),
             reopen_rest: HashMap::new(),
             detached: HashMap::new(),
             main_window: window.window_handle(),
-            main_origin: Point::default(),
+            main_spot: detached::Spot::default(),
             main_size: Size::default(),
             main_tabs: HashMap::new(),
             active_detached: None,
@@ -4627,6 +4630,8 @@ impl AppWindow {
                     // new_tab 이면 그 창을 떼어 새 탭으로 엽니다(탭 줄의 `새 탭으로` 칸).
                     self.pane_drop_new = a.get("new_tab").and_then(Value::as_bool).unwrap_or(false);
                     self.pane_drop_at = if self.pane_drop_new { None } else { Self::owned(a, "pane").map(|pane| (pane, after)) };
+                    // tab 이면 떼어 낸 창에서 끌어 온 탭이 그 탭의 앞 · 뒤에 따로 들어갑니다(탭이 여럿인 탭 줄).
+                    self.pane_drop_tab = if self.pane_drop_new { None } else { Self::owned(a, "tab").map(|tab| (tab, after)) };
                 }
             }
             "pane.zoom" => {
@@ -7529,7 +7534,7 @@ impl Render for AppWindow {
         if self.model.tabs().any(|t| t.detached) {
             self.keep_detached_out_of_main(false, cx);
         }
-        self.main_origin = Self::content_origin(window);
+        self.main_spot = detached::Spot::of(window);
         self.main_size = window.viewport_size();
         crate::terminal::next_frame();
         window.set_rem_size(px(settings::ui_font_size()));
@@ -8726,7 +8731,7 @@ export default class Bar extends View {
         let windows = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| cx.windows().len());
         assert_eq!(windows(cx), 4);
         // 메인 창의 x1 오른쪽 가장자리 위치에 해당하는 화면 자리로, 떼어 낸 창(c2) 밖 왼쪽에서 끕니다.
-        let (main_origin, x1) = view.update(cx, |this, _| (this.main_origin, *this.bounds.borrow().get("x1").expect("x1 drawn")));
+        let (main_origin, x1) = view.update(cx, |this, _| (this.main_spot.at(gpui::Point::default()), *this.bounds.borrow().get("x1").expect("x1 drawn")));
         let over = gpui::point(x1.origin.x + x1.size.width - gpui::px(6.), x1.origin.y + x1.size.height / 2.);
         let at = gpui::point(gpui::px(-50.), gpui::px(100.));
         let origin = main_origin + over - at;
@@ -8962,7 +8967,7 @@ export default class Row extends View {
         let bar = view.update(cx, |this, _| this.bounds.borrow().get("bar").copied()).expect("the main row is drawn").origin + at(75., 15.);
         view.update(cx, |this, cx| this.pane_press("y1", at(20., 10.), cx));
         for _ in 0..3 {
-            view.update(cx, |this, cx| { let origin = this.main_origin + bar - out; this.drag_in_detached("c2", out, origin, size, true, cx); });
+            view.update(cx, |this, cx| { let origin = this.main_spot.at(bar) - out; this.drag_in_detached("c2", out, origin, size, true, cx); });
             draw(&mut away, cx);
         }
         assert_eq!(view.update(cx, |this, _| this.pane_drop_at.clone()), Some(("x1".to_owned(), true)), "the main row knows the place");
@@ -9049,6 +9054,99 @@ export default class Row extends View {
         away.simulate_click(gpui::point(gpui::px(300.), gpui::px(8.)), gpui::Modifiers::default());
         assert_eq!(state(&mut away), both("a"), "a click beside the tabs");
         assert_eq!(view.update(cx, |this, _| this.model.active_tab().map(|t| t.id.clone())).as_deref(), Some("c1"), "the main window keeps its tab");
+    }
+
+    // HERDR 한국어 판: 탭이 여럿인 스페이스의 탭 줄에 떼어 낸 탭을 놓으면, 보이던 탭의 그룹에 들어가지 않고 놓은 자리에 따로 탭으로 돌아옵니다.
+    #[test]
+    fn a_detached_tab_comes_back_between_the_tabs() {
+        in_own_process("detached_between_tabs");
+    }
+
+    #[gpui::test]
+    fn detached_between_tabs(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("detached_between_tabs") { return; }
+        let row = crate::mods::app_dir().join("mods/tabs-probe");
+        std::fs::create_dir_all(&row).unwrap();
+        std::fs::write(row.join("mod.json"), r#"{ "place": "none", "detached": true }"#).unwrap();
+        std::fs::write(row.join("main.js"), r#"
+import { View, div } from "gpui-kit";
+import { panes, spaces, run } from "herdr";
+export default class Row extends View {
+  render() {
+    const tabs = spaces().find(s => s.active)?.tabs.filter(t => !t.detached) ?? [];
+    return div().id("row").flex().w_full().h(30).children(tabs.map(t => div().id(`row-${t.id}`).w(100).h(30).flex_none()
+      .on_mouse_move(e => { if (panes().some(o => o.dragging)) run("pane.drop_at", { tab: t.id, after: e.local_position.x > 50 }); })
+      .child(t.id)));
+  }
+}
+"#).unwrap();
+        let (view, cx) = open_window(cx, "body-probe", "export default () => null;", json!({"id":"test","type":"column","children":[
+            {"id":"bar","type":"block","size":{"px":30},"content":{"mod":"tabs-probe"}},
+            {"id":"tabs","type":"block","content":{"tab":"active","pane":{"lone":true,"header":{"height":20,"content":{"mod":"body-probe"},"hide_alone":true,"lift_to":"bar"}}}}
+        ]}));
+        cx.simulate_resize(gpui::size(gpui::px(400.), gpui::px(300.)));
+        view.update_in(cx, |this, window, cx| {
+            let block = |id: &str| crate::layout::Node::block(id, crate::layout::Content::Mod { name: "body-probe".into(), props: json!({ "p": id }) });
+            this.model.add_space("s", "s", "/", crate::model::Tab::with_pane("c1", "one", block("x1")));
+            for (tab, pane) in [("c2", "x2"), ("c3", "x3")] {
+                this.model.add_tab_unselected("s", crate::model::Tab::with_pane(tab, tab, block(pane)));
+            }
+            this.documents.entry(String::new()).or_default().available = true;
+            this.sync(window, cx);
+        });
+        let tabs = |view: &gpui::Entity<super::AppWindow>, cx: &mut gpui::VisualTestContext| view.update(cx, |this, _| {
+            this.model.space_of("x1").unwrap().tabs.iter().map(|t| (t.id.clone(), t.root.panes().len(), t.detached)).collect::<Vec<_>>()
+        });
+        let own = |id: &str| (id.to_owned(), 1, false);
+        let out = gpui::point(gpui::px(-50.), gpui::px(100.));
+        let size = gpui::size(gpui::px(560.), gpui::px(380.));
+        // (놓는 가로 자리, 돌아온 뒤의 순서): c3 를 뗀 줄은 c1 · c2 입니다.
+        for (x, expected) in [(75., ["c1", "c3", "c2"]), (25., ["c3", "c1", "c2"]), (175., ["c1", "c2", "c3"])] {
+            view.update_in(cx, |this, window, cx| {
+                this.dispatch("tab.select", &json!({ "id": "c1" }), true, window, cx);
+                this.dispatch("tab.detach", &json!({ "id": "c3" }), true, window, cx);
+            });
+            cx.run_until_parked();
+            let handle = view.update(cx, |this, _| this.detached.get("c3").copied()).expect("a window for c3");
+            let mut away = gpui::VisualTestContext::from_window(handle, cx);
+            let draw = |away: &mut gpui::VisualTestContext, cx: &mut gpui::VisualTestContext| {
+                for _ in 0..2 {
+                    away.update(|window, cx| window.draw(cx).clear(cx));
+                    cx.update(|window, cx| window.draw(cx).clear(cx));
+                    cx.run_until_parked();
+                }
+            };
+            draw(&mut away, cx);
+            let to = view.update(cx, |this, _| this.bounds.borrow().get("bar").copied()).expect("the main row is drawn").origin + gpui::point(gpui::px(x), gpui::px(15.));
+            view.update(cx, |this, cx| this.pane_press("x3", gpui::point(gpui::px(20.), gpui::px(10.)), cx));
+            for _ in 0..3 {
+                view.update(cx, |this, cx| { let origin = this.main_spot.at(to) - out; this.drag_in_detached("c3", out, origin, size, true, cx); });
+                draw(&mut away, cx);
+            }
+            assert!(view.update(cx, |this, _| this.pane_drop_tab.is_some() && this.pane_drop_at.is_none()), "the row knows the place at {x}");
+            away.update(|window, cx| view.update(cx, |this, cx| assert!(this.release_in_detached("c3", out, window, cx))));
+            cx.run_until_parked();
+            assert_eq!(tabs(&view, cx), expected.map(own), "dropped at {x}");
+            assert_eq!(view.update(cx, |this, _| (this.model.active_tab().map(|t| t.id.clone()), this.pane_drop_tab.clone())), (Some("c3".to_owned()), None));
+            assert_eq!(cx.update(|_, cx| cx.windows().len()), 1, "c3's window closed");
+        }
+        // 탭 줄이 아닌 본문에 놓으면 지금처럼 보이던 탭의 그룹에 들어갑니다.
+        view.update_in(cx, |this, window, cx| {
+            this.dispatch("tab.select", &json!({ "id": "c1" }), true, window, cx);
+            this.dispatch("tab.detach", &json!({ "id": "c3" }), true, window, cx);
+        });
+        cx.run_until_parked();
+        let handle = view.update(cx, |this, _| this.detached.get("c3").copied()).expect("a window for c3");
+        let mut away = gpui::VisualTestContext::from_window(handle, cx);
+        view.update(cx, |this, cx| {
+            this.pane_press("x3", gpui::point(gpui::px(20.), gpui::px(10.)), cx);
+            let origin = this.main_spot.at(gpui::point(gpui::px(200.), gpui::px(160.))) - out;
+            this.drag_in_detached("c3", out, origin, size, true, cx);
+        });
+        away.update(|window, cx| view.update(cx, |this, cx| assert!(this.release_in_detached("c3", out, window, cx))));
+        cx.run_until_parked();
+        assert_eq!(tabs(&view, cx).len(), 2, "joined the shown tab");
     }
 
     // HERDR 한국어 판: 떼어 낸 창이 마지막에 그려진 채 닫혀도 앱은 메인 창에서 계속 일합니다.

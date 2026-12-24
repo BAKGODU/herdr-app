@@ -13,6 +13,75 @@
 use super::*;
 use crate::layout::Titlebar;
 
+/// 떼어 낸 창의 자리 · 크기(그 모니터 안의 좌표)와 그 모니터(uuid)입니다. 메인 창의 window.json 과 같은 방식입니다.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Place {
+    pub(super) bounds: Bounds<Pixels>,
+    display: Option<String>,
+}
+
+impl Place {
+    fn of(window: &Window, cx: &App) -> Self {
+        Self { bounds: window.bounds(), display: window.display(cx).and_then(|d| display_name(d.as_ref())) }
+    }
+}
+
+fn display_name(display: &dyn PlatformDisplay) -> Option<String> {
+    display.uuid().ok().map(|uuid| uuid.to_string())
+}
+
+/// 창 틀의 왼쪽 위입니다. 새 창을 열 때 쓰는 좌표(모니터를 정하지 않은 `WindowOptions::window_bounds`)와 같습니다.
+/// macOS 의 `Window::bounds` 는 그 창이 있는 모니터 안의 좌표라, 다른 모니터에 있는 창과 견줄 수 없습니다.
+#[cfg(target_os = "macos")]
+pub(super) fn frame_origin(window: &Window) -> Point<Pixels> {
+    window.global_origin()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn frame_origin(window: &Window) -> Point<Pixels> {
+    window.bounds().origin
+}
+
+/// 창 내용(제목 줄 아래)의 왼쪽 위가 화면 어디에 있는지입니다. 한 창에서 끄는 포인터가 다른 창의 어디인지 셀 때 씁니다.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Spot {
+    /// 새 창을 여는 좌표입니다.
+    open: Point<Pixels>,
+    /// 모든 모니터가 함께 쓰는 좌표입니다. 윈도우는 모니터마다 배율이 달라 물리 픽셀이고, 그 밖은 `open` 과 같습니다.
+    shared: Point<Pixels>,
+    /// 창 안 좌표 1 이 `shared` 에서 차지하는 길이입니다(윈도우의 배율, 그 밖은 1).
+    scale: f32,
+}
+
+impl From<Point<Pixels>> for Spot {
+    fn from(open: Point<Pixels>) -> Self {
+        Self { open, shared: open, scale: 1. }
+    }
+}
+
+impl Spot {
+    pub(super) fn of(window: &Window) -> Self {
+        // 창 틀 위치에 제목 줄 높이(틀 높이 - 내용 높이)를 더합니다.
+        let open = frame_origin(window) + point(px(0.), (window.bounds().size.height - window.viewport_size().height).max(px(0.)));
+        #[cfg(windows)]
+        if let Some(shared) = titlebar::win::content_corner(window) {
+            return Self { open, shared, scale: window.scale_factor() };
+        }
+        open.into()
+    }
+
+    /// 창 안 좌표를 새 창을 여는 화면 좌표로 바꿉니다.
+    pub(super) fn at(&self, p: Point<Pixels>) -> Point<Pixels> {
+        self.open + p
+    }
+
+    /// 이 창 안의 좌표를 `other` 창 안의 좌표로 바꿉니다.
+    pub(super) fn to(&self, other: &Spot, p: Point<Pixels>) -> Point<Pixels> {
+        let shared = self.shared + p * self.scale - other.shared;
+        if other.scale > 0. { shared / other.scale } else { shared }
+    }
+}
+
 /// 떼어 낸 창에 그리는 레이아웃 칸의 id 입니다. 메인 창의 같은 칸과 자리(`bounds`) · mod 화면이 섞이지 않게 탭 id 를 붙입니다.
 fn slot(id: &str, tab: &str) -> String {
     format!("{id}@{tab}")
@@ -76,8 +145,13 @@ impl DetachedView {
         }).detach();
         // 옮기거나 크기를 바꾸면 그 자리를 적어 두어, 다시 켤 때 같은 자리에 엽니다.
         cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
-            let (tab, bounds) = (this.tab.clone(), window.bounds());
-            let _ = this.app.update(cx, |app, _| app.remember_detached_bounds(&tab, bounds));
+            let (tab, place) = (this.tab.clone(), Place::of(window, cx));
+            let _ = this.app.update(cx, |app, _| app.remember_detached_bounds(&tab, place));
+        }).detach();
+        // 다른 모니터로 옮기면 자리(좌표)가 먼저 바뀌고 모니터는 그다음에 바뀌므로, 모니터가 바뀐 뒤 한 번 더 적습니다.
+        cx.observe_window_display(window, |this: &mut Self, window, cx| {
+            let (tab, place) = (this.tab.clone(), Place::of(window, cx));
+            let _ = this.app.update(cx, |app, _| app.remember_detached_bounds(&tab, place));
         }).detach();
         // 창을 닫으면 탭을 메인 창으로 되돌립니다(터미널 · 대화는 끝내지 않음).
         let (back, id) = (app.clone(), tab.clone());
@@ -274,22 +348,22 @@ impl AppWindow {
     /// 탭을 새 OS 창으로 떼어 냅니다. `at` 은 새 창의 화면 위치(없으면 메인 창 옆)입니다.
     /// 이미 떼어 낸 탭이면 그 창을 앞으로 가져옵니다.
     pub(super) fn detach_tab(&mut self, tab: &str, at: Option<Point<Pixels>>, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
-        self.detach_tab_sized(tab, at, None, window, cx)
+        self.detach_tab_sized(tab, at, None, None, window, cx)
     }
 
-    /// `size` 를 주면 그 크기로 엽니다(다시 켤 때 적어 둔 크기).
-    pub(super) fn detach_tab_sized(&mut self, tab: &str, at: Option<Point<Pixels>>, sized: Option<Size<Pixels>>, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+    /// `sized` 를 주면 그 크기로 엽니다(다시 켤 때 적어 둔 크기). `display` 를 주면 `at` 은 그 모니터 안의 자리입니다.
+    fn detach_tab_sized(&mut self, tab: &str, at: Option<Point<Pixels>>, sized: Option<Size<Pixels>>, display: Option<DisplayId>, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         let Some(t) = self.model.tab(tab) else { return Err(format!("no tab {tab:?}")) };
         if t.detached {
             self.wake_detached(tab, cx);
             return Ok(());
         }
         let title = self.model.space_of(tab).map(|s| Model::tab_name(s, t)).unwrap_or_default();
-        let main = window.bounds();
-        let size = sized.unwrap_or_else(|| Self::new_window_size(main.size));
-        let origin = at.unwrap_or(main.origin + point(px(48.0), px(48.0)));
+        let size = sized.unwrap_or_else(|| Self::new_window_size(window.bounds().size));
+        let origin = at.unwrap_or_else(|| Self::screen_point(point(px(48.0), px(48.0)), window));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size })),
+            display_id: display,
             // 메인 창과 같습니다(src/main.rs 의 open_main): 제목 줄은 앱이 그립니다.
             titlebar: Some(TitlebarOptions {
                 title: Some(title.into()),
@@ -329,10 +403,11 @@ impl AppWindow {
                 }
                 view
             });
+            let place = opened.as_ref().ok().and_then(|handle| handle.update(cx, |_, window, cx| Place::of(window, cx)).ok());
             let _ = app.update(cx, |this, cx| {
                 match opened {
                     Ok(handle) => {
-                        this.detached_bounds.insert(id.clone(), Bounds { origin, size });
+                        this.detached_bounds.insert(id.clone(), place.unwrap_or(Place { bounds: Bounds { origin, size }, display: None }));
                         this.detached.insert(id, handle.into());
                         this.save_detached();
                     }
@@ -362,6 +437,11 @@ impl AppWindow {
     /// 떼어 낸 탭을 메인 창으로 되돌리고 그 탭을 보입니다. 그 OS 창은 닫힙니다(닫는 중이 아니면 닫음).
     /// HERDR 한국어 판: 한 줄 탭 레이아웃이면 따로 탭으로 두지 않고 메인 창이 보이던 탭의 초점 창 그룹에 넣습니다(탭 줄이 두 줄이 되지 않게).
     pub(super) fn attach_tab(&mut self, tab: &str, cx: &mut Context<Self>) {
+        self.reattach(tab, true, cx);
+    }
+
+    /// `join` 이면 한 줄 탭 레이아웃에서 보이던 탭의 그룹에 넣고, 아니면 스페이스의 그 자리에 따로 탭으로 둡니다(탭 줄의 탭 사이에 놓았을 때).
+    pub(super) fn reattach(&mut self, tab: &str, join: bool, cx: &mut Context<Self>) {
         let handle = self.detached.remove(tab);
         // 그 창에 떠 있던 메뉴 · 확인 창은 메인 창으로 옮깁니다.
         for o in self.overlays.iter_mut().filter(|o| o.host.as_deref() == Some(tab)) {
@@ -377,7 +457,7 @@ impl AppWindow {
         self.save_detached();
         if let Some(t) = self.model.tab_mut(tab) {
             t.detached = false;
-            let _ = match self.one_row_target(tab) {
+            let _ = match self.one_row_target(tab).filter(|_| join) {
                 Some((main, pane)) if self.model.join_tab(tab, &pane, true) => self.model.select_tab(&main),
                 _ => self.model.select_tab(tab),
             };
@@ -577,12 +657,21 @@ impl AppWindow {
             .children(hint)
             // 이 창에서 시작한 끌기를 따라가고, 놓으면 받습니다(창 밖에 놓으면 메인 창으로 돌려보냄).
             .child(canvas(|_, _, _| {}, move |_, _, window, _| {
-                let (size, origin) = (window.viewport_size(), Self::content_origin(window));
                 let (moving, tab) = (app.clone(), release_tab.clone());
-                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture {
-                        let _ = moving.update(cx, |this, cx| this.drag_in_detached(&tab, ev.position, origin, size, ev.pressed_button == Some(MouseButton::Left), cx));
+                window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
                     }
+                    // 끄는 동안에는 메인 창의 자리를 그때마다 다시 봅니다. 메인 창을 옮긴 뒤 아직 그리지 않았으면 적어 둔 자리가 낡았습니다.
+                    let main = moving.read_with(cx, |this, _| this.pane_drag.is_some().then_some(this.main_window)).ok().flatten()
+                        .and_then(|main| main.update(cx, |_, window, _| (Spot::of(window), window.viewport_size())).ok());
+                    let (spot, size) = (Spot::of(window), window.viewport_size());
+                    let _ = moving.update(cx, |this, cx| {
+                        if let Some((spot, size)) = main {
+                            (this.main_spot, this.main_size) = (spot, size);
+                        }
+                        this.drag_in_detached(&tab, ev.position, spot, size, ev.pressed_button == Some(MouseButton::Left), cx);
+                    });
                 });
                 let (app, tab) = (app.clone(), release_tab.clone());
                 window.on_mouse_event(move |ev: &MouseUpEvent, phase, window, cx| {
@@ -594,17 +683,17 @@ impl AppWindow {
             .into_any_element()
     }
 
-    fn remember_detached_bounds(&mut self, tab: &str, bounds: Bounds<Pixels>) {
+    fn remember_detached_bounds(&mut self, tab: &str, place: Place) {
         if self.detached.contains_key(tab) {
-            self.detached_bounds.insert(tab.to_owned(), bounds);
+            self.detached_bounds.insert(tab.to_owned(), place);
             self.save_detached();
         }
     }
 
     /// 떼어 낸 탭과 그 창의 자리 · 크기를 앱 폴더의 detached.json 에 적습니다.
     fn save_detached(&self) {
-        let list: Vec<Value> = self.detached_bounds.iter().map(|(tab, b)| json!({
-            "tab": tab, "x": f32::from(b.origin.x), "y": f32::from(b.origin.y), "width": f32::from(b.size.width), "height": f32::from(b.size.height),
+        let list: Vec<Value> = self.detached_bounds.iter().map(|(tab, Place { bounds: b, display })| json!({
+            "tab": tab, "x": f32::from(b.origin.x), "y": f32::from(b.origin.y), "width": f32::from(b.size.width), "height": f32::from(b.size.height), "display": display,
         })).collect();
         let text = serde_json::to_string_pretty(&list).unwrap_or_default() + "\n";
         if std::fs::read_to_string(file("detached.json")).ok().as_deref() != Some(text.as_str()) {
@@ -676,9 +765,15 @@ impl AppWindow {
         for e in list {
             let Some(tab) = e["tab"].as_str().filter(|t| self.model.tab(t).is_some_and(|t| !t.detached)) else { continue };
             let n = |k: &str| e[k].as_f64().map(|v| px(v as f32));
-            let at = n("x").zip(n("y")).map(|(x, y)| point(x, y));
             let sized = n("width").zip(n("height")).map(|(w, h)| size(w, h));
-            if let Err(error) = self.detach_tab_sized(&tab.to_owned(), at, sized, window, cx) {
+            // 자리는 그 모니터 안의 좌표입니다. 그 모니터가 없거나 자리가 그 밖이면 메인 창 옆에 엽니다(화면 밖에 열리지 않게).
+            let display = match e["display"].as_str() {
+                Some(want) => cx.displays().into_iter().find(|d| display_name(d.as_ref()).as_deref() == Some(want)),
+                None => cx.primary_display(),
+            };
+            let at = n("x").zip(n("y")).map(|(x, y)| point(x, y)).filter(|at| display.as_ref().is_some_and(|d| d.bounds().contains(at)));
+            let display = at.and(display).map(|d| d.id());
+            if let Err(error) = self.detach_tab_sized(&tab.to_owned(), at, sized, display, window, cx) {
                 tracing::warn!("cannot reopen the window of tab {tab}: {error}");
             }
         }
@@ -691,14 +786,29 @@ impl AppWindow {
         at.x < -m || at.y < -m || at.x > size.width + m || at.y > size.height + m
     }
 
-    /// 창 내용(제목 줄 아래)의 화면 위치입니다. 창 틀 위치에 제목 줄 높이(틀 높이 - 내용 높이)를 더합니다.
-    pub(super) fn content_origin(window: &Window) -> Point<Pixels> {
-        let b = window.bounds();
-        b.origin + point(px(0.), (b.size.height - window.viewport_size().height).max(px(0.)))
-    }
-
-    /// 창 안 좌표를 화면 좌표로 바꿉니다(새 창을 놓은 자리에 열 때).
+    /// 창 안 좌표를 새 창을 여는 화면 좌표로 바꿉니다(새 창을 놓은 자리에 열 때).
     pub(super) fn screen_point(at: Point<Pixels>, window: &Window) -> Point<Pixels> {
-        window.bounds().origin + at
+        frame_origin(window) + at
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // gpui 의 test 매크로가 #[test] 를 가리지 않게 쓰는 것만 가져옵니다.
+    use super::{Point, Spot, point, px};
+
+    #[test]
+    fn a_point_in_one_window_is_found_in_a_window_on_another_monitor() {
+        // 맥은 모든 모니터가 좌표 하나를 씁니다. 꺼낸 창은 왼쪽 모니터에, 메인 창은 주 모니터에 있습니다.
+        let away: Spot = point(px(-1000.), px(400.)).into();
+        let main: Spot = point(px(300.), px(100.)).into();
+        assert_eq!(away.to(&main, point(px(1350.), px(-280.))), point(px(50.), px(20.)));
+        assert_eq!(main.to(&away, point(px(50.), px(20.))), point(px(1350.), px(-280.)));
+        assert_eq!(away.at(point(px(10.), px(20.))), point(px(-990.), px(420.)));
+        // 윈도우는 모니터마다 배율이 다릅니다. shared 는 물리 픽셀입니다.
+        let away = Spot { open: Point::default(), shared: point(px(1920.), px(0.)), scale: 1.5 };
+        let main = Spot { open: Point::default(), shared: point(px(100.), px(60.)), scale: 1. };
+        assert_eq!(away.to(&main, point(px(-1000.), px(40.))), point(px(320.), px(0.)));
+        assert_eq!(main.to(&away, point(px(320.), px(0.))), point(px(-1000.), px(40.)));
     }
 }

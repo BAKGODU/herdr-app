@@ -160,6 +160,7 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
         ("clipboardImages".into(), json!([])),
         ("clipboardFiles".into(), json!([])),
         ("writeClipboardHtml".into(), json!(false)),
+        ("textRows".into(), Value::Null),
         ("clipboardText".into(), json!("")),
         ("droppedFiles".into(), json!({"images": [], "files": []})),
         ("checking".into(), json!(false)),
@@ -1290,6 +1291,36 @@ fn herdr_tabs_draw_a_detached_tab_only_in_its_own_window(cx: &mut TestAppContext
     let has = |tree: &str, id: &str| tree.contains(&format!("{id:?}"));
     let main = describe_with_values(cx, &staged, "mods/sheet-tabs", values.clone(), Some("this.rowWidth = 1132;")).unwrap();
     assert!(has(&main, "gtab-p1") && has(&main, "tab-new") && !has(&main, "gtab-p9") && !main.contains("Away"), "{main}");
+    // 떼어 낸 탭을 메인 창 탭 줄로 끌고 있으면(incoming) 들어갈 자리에 그 이름을 단 칸을 끼웁니다. 끄는 동안에는 이름 풍선을 띄우지 않습니다.
+    let mut dragged = values.clone();
+    dragged.get_mut("panes").unwrap().as_array_mut().unwrap().last_mut().unwrap()["dragging"] = json!(true);
+    let drop = |after| format!("this.rowWidth = 1132; this.paneDrop = {{ pane: 'p1', after: {after} }};");
+    let at = |tree: &str, id: &str| tree.find(&format!("{id:?}")).unwrap_or_else(|| panic!("{id}: {tree}"));
+    let after = describe_with_values(cx, &staged, "mods/sheet-tabs", dragged.clone(), Some(&drop(true))).unwrap();
+    assert!(at(&after, "gtab-p1") < at(&after, "tab-incoming") && at(&after, "tab-incoming") < at(&after, "tab-new"), "{after}");
+    let before = describe_with_values(cx, &staged, "mods/sheet-tabs", dragged, Some(&drop(false))).unwrap();
+    assert!(at(&before, "tab-incoming") < at(&before, "gtab-p1"), "{before}");
+    // 탭이 여럿인 스페이스면 탭 줄이 그 탭들을 그리고, 끌어 온 탭의 칸은 탭과 탭 사이에 끼웁니다(놓으면 따로 탭으로 돌아옴).
+    let mut several = values.clone();
+    let tabs = several.get_mut("spaces").unwrap()[0]["tabs"].as_array_mut().unwrap();
+    let mut second = tabs[0].clone();
+    for (key, value) in [("id", json!("tab2")), ("name", json!("Second")), ("active", json!(false))] {
+        second[key] = value;
+    }
+    tabs.insert(1, second);
+    let first = tabs[0]["id"].as_str().unwrap().to_owned();
+    several.get_mut("panes").unwrap().as_array_mut().unwrap().last_mut().unwrap()["dragging"] = json!(true);
+    for pane in several.get_mut("panes").unwrap().as_array_mut().unwrap() {
+        pane["alone"] = json!(false);
+    }
+    let place = |tab: &str, after| format!("this.rowWidth = 1132; this.paneDrop = {{ tab: '{tab}', after: {after} }};");
+    let between = describe_with_values(cx, &staged, "mods/sheet-tabs", several.clone(), Some(&place("tab2", false))).unwrap();
+    let slot = |id: &str| format!("tab-slot-{id}");
+    assert!(at(&between, &slot(&first)) < at(&between, "tab-incoming") && at(&between, "tab-incoming") < at(&between, "tab-tab2"), "{between}");
+    let end = describe_with_values(cx, &staged, "mods/sheet-tabs", several.clone(), Some(&place("tab2", true))).unwrap();
+    assert!(at(&end, "tab-tab2") < at(&end, "tab-incoming") && at(&end, "tab-incoming") < at(&end, "tab-new"), "{end}");
+    let tip = r#":tooltip[Str("New tab")]"#;
+    assert!(main.contains(tip) && !after.contains(tip), "{after}");
     values.insert("props".into(), json!({"detached": "tab9"}));
     let own = describe_with_values(cx, &staged, "mods/sheet-tabs", values, Some("this.rowWidth = 700;")).unwrap();
     assert!(has(&own, "gtab-p9") && has(&own, "tab-new") && !has(&own, "gtab-p1"), "{own}");

@@ -221,6 +221,17 @@ impl Model {
         true
     }
 
+    /// HERDR 한국어 판: 탭 `id` 를 같은 스페이스의 탭 `next` 바로 앞 · 뒤로 옮깁니다. 스페이스가 다르면 그대로 두고 false 입니다.
+    pub fn place_tab(&mut self, id: &str, next: &str, after: bool) -> bool {
+        let Some(p) = self.spaces.iter_mut().find(|p| p.tabs.iter().any(|c| c.id == id)) else { return false };
+        if id == next || !p.tabs.iter().any(|c| c.id == next) { return false; }
+        let from = p.tabs.iter().position(|c| c.id == id).unwrap();
+        let tab = p.tabs.remove(from);
+        let to = p.tabs.iter().position(|c| c.id == next).unwrap() + usize::from(after);
+        p.tabs.insert(to, tab);
+        true
+    }
+
     /// Moves a tab `by` places, skipping settled tabs as `tab.next` does, wrapping at
     /// either end.
     pub fn shift_tab(&mut self, id: &str, by: i64) -> bool {
@@ -1005,6 +1016,18 @@ mod tests {
         for id in ["x1", "x3", container.as_str(), "s1", "nope"] {
             assert!(!m.move_tab(id, 2), "{id}");
             assert_eq!(tabs(&m), ["c1", "c2"], "{id}");
+        }
+        // HERDR 한국어 판: 탭 바로 앞 · 뒤로 옮깁니다. 자기 옆이나 없는 탭 옆으로는 옮기지 않습니다.
+        let ids = |m: &Model| m.space_of("c2").unwrap().tabs.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        let was = ids(&m);
+        let other = was.iter().find(|id| *id != "c2").unwrap().clone();
+        assert!(!m.place_tab("c2", "c2", true) && !m.place_tab("c2", "nope", true) && !m.place_tab("nope", "c2", true));
+        assert_eq!(ids(&m), was);
+        for after in [true, false] {
+            assert!(m.place_tab("c2", &other, after));
+            let now = ids(&m);
+            let at = |id: &str| now.iter().position(|x| x == id).unwrap();
+            assert_eq!(at("c2") as i32 - at(&other) as i32, if after { 1 } else { -1 }, "{now:?}");
         }
         assert!(m.move_tab("c2", 1));
         assert_eq!(tabs(&m), ["c2", "c1"]);

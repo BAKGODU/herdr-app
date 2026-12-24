@@ -320,6 +320,12 @@ pub(super) mod win {
         }).detach();
     }
 
+    /// HERDR 한국어 판: 창 내용의 왼쪽 위(물리 픽셀, 모든 모니터가 함께 쓰는 좌표)입니다.
+    pub(in crate::window) fn content_corner(window: &Window) -> Option<Point<Pixels>> {
+        let mut corner: POINT = unsafe { std::mem::zeroed() };
+        (unsafe { ClientToScreen(hwnd(window)?, &mut corner) } != 0).then(|| point(px(corner.x as f32), px(corner.y as f32)))
+    }
+
     /// HERDR 한국어 판: 포인터가 이 창을 지나 아래 창에 닿고, 눌러도 앞으로 나오지 않게 합니다.
     pub(in crate::window) fn pass_through(window: &Window) {
         let Some(h) = hwnd(window) else { return };
