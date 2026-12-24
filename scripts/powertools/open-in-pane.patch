@@ -1,0 +1,71 @@
+--- a/editor-links/link.js
++++ b/editor-links/link.js
+@@ -75,6 +75,7 @@
+   const select = line ? { line, start: at, end: at } : null;
+   setShared(`${EDITOR}.open`, { tab, path, on, at: Date.now(), select });
+   if (editor) run("pane.focus", { pane: editor.pane });
+-  else run("pane.split", { pane: beside.pane, direction: "right", mod: EDITOR, props: { tab } });
++  // HERDR ko: 화면을 나누지 않고 지금 쓰는 칸에 탭으로 엽니다.
++  else run("tab.new", { pane: beside.pane, mod: EDITOR, props: { tab } });
+   return "handled";
+ }
+--- a/file-explorer/ops.js
++++ b/file-explorer/ops.js
+@@ -70,7 +70,8 @@
+   if (!beside) return;
+   setShared(`${mod}.open`, { ...request, tab, at: Date.now() });
+   if (existing) run("pane.focus", { pane: existing.pane });
+-  else run("pane.split", { pane: beside.pane, direction: "right", mod, props: { tab } });
++  // HERDR ko: 화면을 나누지 않고 지금 쓰는 칸에 탭으로 엽니다.
++  else run("tab.new", { pane: beside.pane, mod, props: { tab } });
+ }
+ 
+ export function request(r) {
+--- a/git-diff/main.js
++++ b/git-diff/main.js
+@@ -911,7 +911,8 @@
+     const path = r.source.kind === "history" ? r.source.path : f.path;
+     setShared(`${EDITOR}.open`, { tab: this.tab, path: `${r.root}/${path}`, on: r.on ?? null, at: Date.now(), ...(line && r.source.kind === "work" ? { select: { line, start: 0, end: 0 } } : {}) });
+     if (editor) run("pane.focus", { pane: editor.pane });
+-    else run("pane.split", { pane: me.pane, direction: "down", mod: EDITOR, props: { tab: this.tab } });
++    // HERDR ko: 화면을 나누지 않고 지금 쓰는 칸에 탭으로 엽니다.
++    else run("tab.new", { pane: me.pane, mod: EDITOR, props: { tab: this.tab } });
+   }
+ 
+   // Names the pane TITLE, once, when it has no name: a name someone gave it stays. From render(),
+--- a/git-panel/main.js
++++ b/git-panel/main.js
+@@ -1040,7 +1040,8 @@
+     if (!there && !beside) return;
+     setShared(`${mod}.open`, { tab, on: this.on ?? null, at: Date.now(), ...ask });
+     if (there) run("pane.focus", { pane: there.pane });
+-    else run("pane.split", { pane: beside.pane, direction: "right", mod, props: { tab } });
++    // HERDR ko: 화면을 나누지 않고 지금 쓰는 칸에 탭으로 엽니다.
++    else run("tab.new", { pane: beside.pane, mod, props: { tab } });
+   }
+ 
+   // Shows a file's diff: of what is not committed (`group`: "staged" or "unstaged"), of a
+--- a/go-to-file/main.js
++++ b/go-to-file/main.js
+@@ -249,7 +249,8 @@
+       select: q.line ? { line: q.line, start: column, end: column } : null,
+     });
+     if (editor) run("pane.focus", { pane: editor.pane });
+-    else run("pane.split", { pane: beside.pane, direction: "right", mod: EDITOR, props: { tab } });
++    // HERDR ko: 화면을 나누지 않고 지금 쓰는 칸에 탭으로 엽니다.
++    else run("tab.new", { pane: beside.pane, mod: EDITOR, props: { tab } });
+   }
+ 
+   // What the line under the list says.
+--- a/project-search/main.js
++++ b/project-search/main.js
+@@ -511,7 +511,8 @@
+     const select = m ? { line: m.line, start: Math.max(0, m.start), end: Math.max(0, m.end) } : null;
+     setShared(`${EDITOR}.open`, { tab, path: ops.under(r.root, f.path), on: r.on ?? null, at: Date.now(), select });
+     if (editor) run("pane.focus", { pane: editor.pane });
+-    else run("pane.split", { pane: beside.pane, direction: "right", mod: EDITOR, props: { tab } });
++    // HERDR ko: 화면을 나누지 않고 지금 쓰는 칸에 탭으로 엽니다.
++    else run("tab.new", { pane: beside.pane, mod: EDITOR, props: { tab } });
+   }
+ 
+   // To the next match (`by` 1) or the one before (-1), from the cursor and going round: it

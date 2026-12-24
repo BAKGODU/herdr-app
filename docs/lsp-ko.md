@@ -118,7 +118,7 @@
 | `crates/herdr-shell/src/syntax.rs` | 색을 칠할 언어 고르기 |
 | `defaults/mods/files/main.js` | 기본 파일 패널의 폴더 열기 단추 |
 | `defaults/mods/file-editor/` | 편집기 · 미리보기 |
-| `scripts/powertools/` | Power Tools 탐색기 패치 |
+| `scripts/powertools/` | Power Tools 패치 |
 
 <br>
 
@@ -285,16 +285,20 @@
 <br>
 <br>
 
-## Power Tools 탐색기 패치
+## Power Tools 패치
 
 기본 파일 패널 대신 Power Tools 탐색기를 따로 설치한 사람만 씁니다.
 
 - **`scripts/powertools/file-explorer.patch`**
   - 머리와 빈 패널에 폴더 열기 단추를 둡니다.
+- **`scripts/powertools/open-in-pane.patch`**
+  - 연 파일을 화면을 나누지 않고 지금 쓰는 칸에 탭으로 엽니다.(기본 파일 패널과 같음)
+  - `file-explorer` · `project-search` · `go-to-file` · `git-panel` · `git-diff` · `editor-links` 를 고칩니다.
 - **설치한 mod 에 적용**
   ```bash
   cd <레포 폴더>
   patch -p1 -d ~/.config/herdr-app/mods/file-explorer < scripts/powertools/file-explorer.patch
+  patch -p1 -d ~/.config/herdr-app/mods < scripts/powertools/open-in-pane.patch
   ~/.local/bin/herdr-app check ~/.config/herdr-app/mods/file-explorer
   ```
 - **화면 번역**
