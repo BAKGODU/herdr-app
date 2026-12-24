@@ -638,7 +638,17 @@ impl AppWindow {
                     return;
                 }
                 let id = a.id().to_owned();
-                this.in_detached(&on_shell, w, cx, |this, w, cx| this.run_action(&id, w, cx));
+                // 이 창의 초점 창에 찾기가 없으면 키를 받은 mod 가 직접 처리하게 넘깁니다(메인 창의 render 와 같음).
+                let mut pass = false;
+                this.in_detached(&on_shell, w, cx, |this, w, cx| {
+                    pass = id == "terminal.search" && !this.can_find(w, cx);
+                    if !pass {
+                        this.run_action(&id, w, cx);
+                    }
+                });
+                if pass {
+                    cx.propagate();
+                }
             }))
             .on_action(cx.listener(move |this, a: &crate::keys::CommandBinding, w, cx| match a.command() {
                 Ok((name, args)) => this.in_detached(&on_command, w, cx, |this, w, cx| this.run_key(&name, args, w, cx)),

@@ -62,6 +62,7 @@
     "ctrl-p": "mod.open:picker",
     "ctrl-d": "pane.split:right",
     "ctrl-b": "layout.toggle:sidebar",
+    "ctrl-f": "terminal.search",
     "ctrl-shift-z": "pane.zoom",
     "ctrl-shift-l": "layout.switch",
     "f2": "tab.rename",
@@ -82,7 +83,11 @@
     "ctrl-n": "terminal",
     "ctrl-p": "terminal",
     "ctrl-d": "terminal",
-    "ctrl-b": "terminal"
+    "ctrl-b": "terminal",
+    "ctrl-f": "terminal"
+  },
+  "mod:chat": {
+    "ctrl-f": "terminal"
   },
   "mod:tab-switcher": {
     "ctrl-tab": "tab-switcher.next",

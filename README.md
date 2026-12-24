@@ -117,7 +117,7 @@ The linked docs under `docs/` are in Korean.
 - With a language server installed (22 languages), you get error underlines, go to definition, hover and completion.
 - The editor ships with the app. Click a file to open it as a tab in the pane you are using, without splitting the screen; the next file opens in the same editor.
 - Markdown, PDF, images, HTML, Word, Excel and PowerPoint files open as previews.
-- ⌘F (Ctrl+F on Windows) finds text in files and in previews: every sheet of a workbook, every page of a PDF, Word or PowerPoint file, and rendered Markdown.
+- ⌘F (Ctrl+F on Windows) finds text in files and in previews: every sheet of a workbook, every page of a PDF, Word or PowerPoint file, and rendered Markdown. It opens in the pane you are using, ready to type, even while the keyboard is in the Files panel.
 - The Files panel has an Open folder button that opens the folder as a new space.
 - CSV and Excel tables scroll to the last row without pages.
 - CSV and Excel tables open with each column fitted to its text, and double-clicking a column edge fits the whole text.

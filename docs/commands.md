@@ -508,7 +508,7 @@ No arguments.
 
 ## `terminal.search`
 
-Search the focused terminal's screen and scrollback; the find bar and query stay with that terminal.
+Search the focused terminal's screen and scrollback; the find bar and query stay with that terminal. With a focused mod pane that can find (an editor), its own find opens.
 
 No arguments.
 

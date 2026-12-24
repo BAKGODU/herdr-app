@@ -24,7 +24,7 @@
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, Context, EntityId, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
+use gpui::{AnyElement, App, Context, Entity, EntityId, IntoElement, ParentElement as _, Render, Styled as _, Window, div};
 
 use crate::{
     engine::{ShellRuntime, ViewObject},
@@ -210,6 +210,15 @@ impl ScriptView {
 
     pub fn is_dirty(&self) -> bool {
         !self.retired && self.dirty
+    }
+
+    /// HERDR ko: 지금 처리하는 입력 안에서 스크립트의 메서드 `name(cx)` 를 바로 부릅니다. 그런 메서드가 없으면 false 입니다.
+    pub fn call(view: &Entity<Self>, name: &str, window: &mut Window, cx: &mut App) -> bool {
+        if view.read(cx).retired {
+            return false;
+        }
+        let runtime = view.read(cx).runtime();
+        runtime.call_view_method(view.clone(), name, window, cx)
     }
 
     /// Makes a retained entity inert before its store handle is removed.

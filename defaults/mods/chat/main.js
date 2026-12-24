@@ -4,7 +4,7 @@
 // 이 파일은 항목을 그립니다. 탭을 닫으면 중계를 끝내고, 앱을 끄면 중계를 두었다가 다시 켤 때 다시 붙습니다.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle, InputState, Input, NumberInput } from "gpui-base";
-import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, clipboardText, droppedFiles, translate, listDir, readTextFile, appHome } from "herdr";
+import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, nextCommand, paneId, quitting, clipboardImages, clipboardFiles, clipboardText, droppedFiles, translate, listDir, readTextFile, appHome } from "herdr";
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { Antigravity } from "./antigravity.js";
@@ -72,6 +72,10 @@ export default class Chat extends View {
       cx.timer.every(60000, cx => cx.notify());
       return;
     }
+    // HERDR 한국어 판: 스크립트가 부른 찾기(terminal.search)입니다. 사람이 누른 단축키는 onFind 로 옵니다.
+    if (!checking()) cx.spawn(async cx => {
+      for (;;) if (await nextCommand() === "find") this.openFind(cx);
+    });
     // 작업 목록이 펼쳐져 있는 동안 1초마다 다시 그려 걸린 시간을 늘립니다.
     cx.spawn(async cx => {
       for (;;) {
@@ -1396,6 +1400,11 @@ export default class Chat extends View {
   }
 
   // HERDR 한국어 판: 대화 안 찾기입니다. 질문 · 답 · 도구 이름 · 내용 · 출력에서 찾고(대소문자 무시), 지금 일치 항목의 앞뒤를 보입니다.
+  // HERDR 한국어 판: 찾기 단축키(terminal.search)는 키보드가 다른 자리에 있어도 이 창의 찾기를 엽니다. 앱이 누른 그 자리에서 불러, 바로 친 글자도 찾기 칸에 들어갑니다(src/window.rs).
+  onFind(cx) {
+    if (!this.panel && !this.stats) this.openFind(cx);
+  }
+
   openFind(cx) {
     if (!this.finding) {
       const state = InputState.new({ placeholder: "Find in chat" });

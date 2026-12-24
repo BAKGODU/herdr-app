@@ -97,6 +97,10 @@ const AROUND = 3, MOVE_AFTER = 40;
 const GOAL_FOR = 3000;
 const STORE = "state";
 const REFOCUS = 300, REFOCUS_SOON = 60, KEEP_FOR = 1000;
+// HERDR ko: 파일을 연 뒤 얼마 동안은 파일 패널(Power Tools 의 file-explorer 는 250ms 까지)과 칸 초점이 키보드를 되가져갑니다. 그동안 연 찾기 칸은 이만큼 지킵니다(holdFind).
+const HOLD_FIND = 400;
+// HERDR ko: 연 찾기 칸에 초점이 갔다는 알림은 화면을 다시 그린 뒤에 옵니다. 큰 파일을 여느라 늦어도 이만큼은 간 것으로 봅니다(finding).
+const FIND_FOCUS_IN = 1500;
 const CSV_WIDTH = 150, CSV_MIN_WIDTH = 64, CSV_MAX_WIDTH = 800, CSV_GUTTER = 52;
 const CSV_ROW = 27, CSV_EDIT_ROW = 76;
 const csvWidth = width => Math.max(CSV_MIN_WIDTH, Math.min(CSV_MAX_WIDTH, width));
@@ -489,14 +493,14 @@ export default class FileEditor extends View {
     const grab = show && o.keep !== true;
     // What the last request wants (`want`): the delayed focus below and the one when the text is
     // read follow it, not the request that began them, which may have been overtaken.
-    if (show) { this.keptAt = grab ? 0 : Date.now(); this.want = { id, grab }; }
+    if (show) { this.openedAt = Date.now(); this.keptAt = grab ? 0 : this.openedAt; this.want = { id, grab }; }
     const want = this.want;
     // Herdr focuses the pane after the click that asked for the file, which can take the
     // keyboard from the text again: so it is taken once more, a moment later.
     if (grab) cx.timer.after(REFOCUS, () => {
       if (this.want !== want) return;
       const d = this.docs.find(d => d.id === id);
-      if (d && this.shown(d) && d.side === this.cur && !d.side.find.focused) this.focus();
+      if (d && this.shown(d) && d.side === this.cur && !this.finding(d.side)) this.focus();
     });
     // What a search found is gone to a moment later: once the text is drawn, and after
     // Herdr has focused the pane, which takes the keyboard (and so the selection) from it.
@@ -614,7 +618,7 @@ export default class FileEditor extends View {
           });
         } catch {}
         if (this.shown(d)) this.found(d.side);
-        if (show && this.want?.id === id && this.want.grab && this.shown(d) && d.side === this.cur) this.focus();
+        if (show && this.want?.id === id && this.want.grab && this.shown(d) && d.side === this.cur && !this.finding(d.side)) this.focus();
         reveal(d);
         this.head(d, cx);
         if (d.preview && this.shown(d)) this.refreshPreview(d, cx);
@@ -1403,11 +1407,12 @@ export default class FileEditor extends View {
   findIn(d) {
     if (!d || d.of) return null;
     if (csvGrid(d)) return "table";
-    if (previews.binary(d.kind) && d.kind !== "image") {
-      if (d.mediaError) return null;
+    if (previews.binary(d.kind)) {
+      if (d.kind === "image" || d.mediaError) return null;
       return !d.media ? "loading" : d.media.pages ? "pages" : d.media.plain != null ? "plain" : null;
     }
-    return d.state && (!d.preview || d.markdown) ? "text" : null;
+    if (!d.state) return d.error ? null : "loading"; // 글을 아직 읽는 중입니다
+    return !d.preview || d.markdown ? "text" : null;
   }
 
   // Where finding goes on from: the text's selection, or in the preview the place there (the
@@ -1748,6 +1753,7 @@ export default class FileEditor extends View {
   openFind(replacing, side = this.cur) {
     const f = side.find, d = this.doc(side);
     f.open = true;
+    f.openedAt = Date.now();
     if (!d?.state || d.preview) f.replacing = false; else if (replacing) f.replacing = true;
     // What is selected, on one line, is what is looked for: in the preview, what its selection says.
     const sel = d?.state && !d.preview ? d.state.selected_range() : null;
@@ -1756,6 +1762,26 @@ export default class FileEditor extends View {
     side.query.set_selected_range({ start: 0, end: side.query.value().length });
     side.query.focus();
     this.search(false, side);
+  }
+
+  // HERDR ko: 찾기 칸에 키보드가 있거나, 방금 열어 곧 갑니다. 그동안은 파일을 다 읽어도 본문이 키보드를 가져가지 않습니다.
+  // 초점이 갔다는 알림(focused)은 화면을 다시 그린 뒤에 오므로, 그것만 보면 그사이 친 글이 파일에 들어갑니다.
+  finding(side) {
+    return Boolean(side.find.focused) || side.find.open && Date.now() - (side.find.openedAt ?? 0) < FIND_FOCUS_IN;
+  }
+
+  // HERDR ko: 파일을 한 번 눌러 열자마자 찾기를 열면, 파일 패널이 키보드를 되가져가 친 글이 찾기 칸에 들어가지 않습니다. 그동안 다시 잡습니다.
+  // 그사이 다른 파일을 열거나(want) 찾기를 닫으면 멈춥니다.
+  holdFind(side, cx) {
+    const until = (this.openedAt ?? 0) + HOLD_FIND, want = this.want;
+    if (Date.now() >= until) return;
+    cx.spawn(async cx => {
+      while (Date.now() < until) {
+        await cx.sleep(15);
+        if (!side.find.open || this.want !== want) return;
+        if (!side.find.focused) side.query.focus();
+      }
+    });
   }
 
   closeFind(side = this.cur) {
@@ -1785,8 +1811,14 @@ export default class FileEditor extends View {
     }
   }
 
-  // A key command (keys.json), or a button here.
-  command(name, cx) {
+  // HERDR ko: 찾기 단축키입니다. 앱이 누른 그 자리에서 부릅니다(src/window.rs 의 terminal.search). nextCommand 로 받으면 그사이 친 글자가 본문에 들어갑니다.
+  onFind(cx) {
+    this.command("find", cx);
+    cx.notify();
+  }
+
+  // A key command (keys.json), or a button here. `late`: HERDR ko: 파일을 열기 전에 누른 찾기를, 연 다음에 잇습니다.
+  command(name, cx, late = false) {
     const side = this.cur, d = this.doc(), f = side.find;
     if (name === "focus") return this.focus();
     if (name === "split-right" || name === "split-down") return d ? this.tabAction(name, d, cx) : undefined;
@@ -1799,11 +1831,24 @@ export default class FileEditor extends View {
     if (name === "reveal") return this.revealInFiles(d);
     if (name === "save") return this.save(d, cx);
     if (name === "find" || name === "replace") {
+      // HERDR ko: 열라고 한 파일을 아직 열지 않았으면 찾기 칸만 먼저 엽니다. 친 글자는 그 칸에 모이고, 파일을 연 다음에 그 파일에서 찾습니다.
+      const o = shared(OPEN);
+      if (o?.tab === this.tab && typeof o.path === "string" && Date.now() - o.at < FRESH) {
+        this.findNext = name;
+        if (d) { this.openFind(false); f.asked = side.query.value(); }
+        return;
+      }
       // HERDR ko: 표 · 쪽 그림 · 글만 보이는 문서는 미리보기에서 찾습니다. 바꾸기와, 그림으로 그리는 HTML · SVG 는 글로 바꿔서 합니다.
       // 옆에 띄운 미리보기(d.of)에서는 그 글의 찾기를 엽니다.
       if (d?.of) { this.enter(d.of.side); this.cur.active = d.of.id; return this.openFind(false); }
       if (d?.state && d.preview && !d.markdown && (name === "replace" || !csvGrid(d))) this.unpreview(d, null, cx);
-      if (this.findIn(d)) this.openFind(name === "replace");
+      // 아직 읽는 중인 HTML · SVG 는 그릴 미리보기가 없으므로, 다 읽으면 글로 보이게만 바꿉니다.
+      else if (d && !d.state && d.preview && !d.markdown && d.kind !== "csv") d.preview = false;
+      if (!this.findIn(d)) { if (late && f.open) this.closeFind(side); return; }
+      // 이어서 여는 찾기는 그사이 친 글자를 남깁니다. openFind 는 칸의 글을 모두 골라 다음 글자가 덮습니다.
+      if (late && f.open && name === "find") { f.openedAt = Date.now(); this.search(side.query.value() !== f.asked, side, cx); if (!f.focused) side.query.focus(); }
+      else this.openFind(name === "replace");
+      this.holdFind(side, cx);
       return;
     }
     if (name === "open-browser" && d?.kind === "html") {
@@ -1904,6 +1949,10 @@ export default class FileEditor extends View {
         await step(cx);
         if (shared(OPEN)?.at === o.at) setShared(OPEN, null);
         if (Date.now() - o.at < FRESH) this.load({ path: o.path, on: o.on ?? null, select: o.select ?? null, temporary: o.temporary === true, aside: o.aside === true, keep: o.keep === true }, cx);
+        // HERDR ko: 이 파일을 열기 전에 누른 찾기입니다(command).
+        const find = this.findNext;
+        this.findNext = null;
+        if (find) this.command(find, cx, true);
         cx.notify();
       });
     }
@@ -3283,7 +3332,7 @@ export default class FileEditor extends View {
     const focused = Boolean(me?.focused);
     // Not just after a file asked for with `keep` (load()): Files keeps the keyboard then.
     const kept = () => Date.now() - (this.keptAt ?? 0) < KEEP_FOR;
-    if (focused && !this.wasFocused && !kept()) cx.timer.after(REFOCUS_SOON, () => { if (!this.cur.find.focused && !kept()) this.focus(); });
+    if (focused && !this.wasFocused && !kept()) cx.timer.after(REFOCUS_SOON, () => { if (!this.finding(this.cur) && !kept()) this.focus(); });
     this.wasFocused = focused;
   }
 

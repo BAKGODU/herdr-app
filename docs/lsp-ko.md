@@ -272,6 +272,7 @@
   | 글만 뽑은 문서(odt 등) | 뽑은 글 | 그 줄로 스크롤 |
   | 코드 · HTML · SVG | 원문 | 편집기의 그 줄 |
   - 지금 자리는 주황, 나머지는 노랑으로 칠하고, Enter · Shift+Enter 로 다음 · 이전을 봅니다.
+  - 키보드가 파일 패널에 있거나 파일을 불러오는 중이어도 찾기 칸이 열리고, 바로 친 글이 들어갑니다.(`src/window.rs` 의 `terminal.search`)
   - 찾기 칸 아래 줄에는 시트 · 행 · 열이나 페이지와 앞뒤 글이 나옵니다.
   - 찾기는 한 번에 15ms 씩 나눠 해서, 긴 문서에서도 화면이 멈추지 않습니다.(`find.js`, `main.js` 의 `scanOn`)
   - 글자 자리는 페이지 그림을 그린 도구에 맞춰 Poppler(`pdftotext -bbox-layout`) · PDFKit · pdf.js 가 읽습니다.(`documents.js` 의 `pageWords`)

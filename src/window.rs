@@ -4789,8 +4789,20 @@ impl AppWindow {
                 return;
             }
             "terminal.search" => {
-                let Some(t) = self.focused_terminal(window, cx) else { return self.fail("no focused terminal to search") };
-                t.view.update(cx, |view, cx| view.open_search(window, cx));
+                if let Some(t) = self.focused_terminal(window, cx) {
+                    t.view.update(cx, |view, cx| view.open_search(window, cx));
+                } else if let Some((copy, view)) = self.finding_copy(cx) {
+                    // HERDR 한국어 판: 사람이 누른 찾기는 mod 의 onFind(cx) 를 바로 부릅니다. nextCommand 로 알리면 그사이 친 글자가 열린 파일에 들어갑니다.
+                    // 이 창(AppWindow)을 고치는 중이라, 끝난 직후 · 다음 키를 받기 전에 부릅니다. 스크립트가 부르거나 onFind 가 없으면 명령으로 알립니다.
+                    window.defer(cx, move |window, cx| {
+                        if !(person && view.is_some_and(|view| herdr_shell::ScriptView::call(&view, "onFind", window, cx))) {
+                            mods::send_command_to(copy, "find");
+                        }
+                    });
+                } else if !person {
+                    // HERDR 한국어 판: 찾을 것이 없는 창(대화 등)에서 누른 사람에게는 오류를 띄우지 않습니다.
+                    self.fail("no focused terminal to search");
+                }
                 return;
             }
             "terminal.copy" | "terminal.paste" | "terminal.paste_image" | "terminal.clear" | "terminal.reset" => {
@@ -5272,6 +5284,23 @@ impl AppWindow {
         if let Some(copy) = self.focused_block.as_ref().and_then(|b| self.copies.get(b)) {
             mods::send_command_to(copy.id, "focus");
         }
+    }
+
+    /// HERDR 한국어 판: 초점 창이 찾기가 있는 mod(mod.json 의 `"find": true`, 편집기 · 대화)면 그 사본의 번호와 뷰입니다.
+    /// 키보드가 파일 패널처럼 다른 자리에 있어도 찾기 단축키는 보고 있는 창에서 찾습니다.
+    fn finding_copy(&self, cx: &App) -> Option<(u64, Option<Entity<herdr_shell::ScriptView>>)> {
+        let pane = self.focused_pane.clone().or_else(|| self.model.focused_pane())?;
+        let copy = self.copies.get(&pane)?;
+        let view = copy.root.as_ref().and_then(|root| root.read(cx).content().clone().downcast().ok());
+        self.view_mod(&copy.inst.name).is_some_and(|f| f.hint.find).then_some((copy.id, view))
+    }
+
+    /// HERDR 한국어 판: 찾기 단축키를 받을 창이 있는지입니다: 키보드를 가진 터미널, 아니면 초점 창(터미널이거나 찾기가 있는 mod).
+    /// 대화상자 · 팝업(빠른 열기 등)이 키보드를 가진 동안에는 그 뒤의 창에서 찾기를 열지 않습니다.
+    fn can_find(&self, window: &Window, cx: &App) -> bool {
+        self.terms.values().any(|t| t.view.read(cx).owns_keyboard_focus(window, cx))
+            || (!self.overlays.iter().any(|o| o.kind.modal_keys())
+                && (self.focused_terminal(window, cx).is_some() || self.finding_copy(cx).is_some()))
     }
 
     /// A mod block on screen: in the layout, or a mod pane of the shown tab.
@@ -7622,6 +7651,11 @@ impl Render for AppWindow {
                     if !this.copy_key(w, cx) {
                         cx.propagate();
                     }
+                    return;
+                }
+                // HERDR 한국어 판: 초점 창에 찾기가 없으면 키를 받은 mod 가 직접 처리하게 넘깁니다.
+                if a.id() == "terminal.search" && !this.can_find(w, cx) {
+                    cx.propagate();
                     return;
                 }
                 this.run_action(a.id(), w, cx);
@@ -11492,6 +11526,121 @@ export default class Probe extends View {
             let this = view.read(cx);
             assert!(this.terms["pa"].focus.is_focused(window));
         });
+    }
+
+    // HERDR 한국어 판: 키보드가 파일 패널 같은 다른 자리에 있어도, 찾기 단축키는 초점 창(편집기)의 찾기를 열고 바로 이어 친 글이 거기로 갑니다.
+    // 자기 찾기가 있는 대화에 키보드가 있으면 그 대화가, 대화상자가 떠 있으면 그 대화상자가 키를 받습니다.
+    // 찾기가 없는 창에서는 사람에게 오류를 띄우지 않고, 스크립트에는 까닭을 답합니다.
+    #[test]
+    fn find_opens_in_the_focused_mod_wherever_the_keyboard_is() {
+        in_own_process("find_in_focused_mod");
+    }
+
+    #[gpui::test]
+    fn find_in_focused_mod(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("find_in_focused_mod") {
+            return;
+        }
+        let code = |name: &str| format!(r#"import {{ View, div }} from "gpui-kit";
+import {{ Input, InputState }} from "gpui-base";
+import {{ nextCommand, setShared }} from "herdr";
+
+export default class Probe extends View {{
+  init(_, cx) {{
+    this.keys = 0;
+    this.field = InputState.new({{ value: "" }});
+    this.field.on("change", () => setShared("{name}.typed", this.field.value()));
+    cx.spawn(async () => {{
+      for (;;) if (["focus", "find"].includes(await nextCommand())) this.field.focus();
+    }});
+  }}
+  {on_find}
+  render() {{
+    return div().size_full().on_key_down(e => {{ if (e.key === "f" && e.modifiers.control) setShared("{name}.keys", ++this.keys); }})
+      .child(Input.new(this.field));
+  }}
+}}
+"#, on_find = if name == "finder" { "onFind() { this.field.focus(); }" } else { "" });
+        for name in ["finder", "talker"] {
+            let folder = crate::mods::app_dir().join("mods").join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("mod.json"), r#"{ "place": "none", "find": true }"#).unwrap();
+            std::fs::write(folder.join("main.js"), code(name)).unwrap();
+        }
+        cx.update(gpui_base::init);
+        let (view, cx) = open_window(cx, "side", &code("side"), json!({
+            "id": "root", "type": "row", "children": [
+                { "id": "main", "type": "block", "content": { "tab": "active" } },
+                { "id": "side", "type": "block", "content": { "mod": "side" } },
+                { "id": "talk", "type": "block", "content": { "mod": "talker" } }
+            ]
+        }));
+        let pane = |id: &str, name: &str| crate::layout::Node::block(id, crate::layout::Content::Mod { name: name.into(), props: json!({}) });
+        cx.update(|window, cx| {
+            window.activate_window();
+            view.update(cx, |this, cx| {
+                this.model.add_space("s1", "one", "", crate::model::Tab::new("a", "a", "pa", "t1"));
+                assert!(this.model.add_to_group("pa", pane("plain", "side"), false));
+                assert!(this.model.add_to_group("plain", pane("editor", "finder"), true));
+                this.sync(window, cx);
+            });
+        });
+        let settle = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..3 {
+                cx.update(|window, cx| {
+                    window.simulate_next_frame(cx);
+                    window.draw(cx).clear(cx);
+                });
+                cx.run_until_parked();
+            }
+        };
+        settle(cx);
+        cx.update(|window, cx| view.update(cx, |this, cx| this.focus_block("side", window, cx)));
+        settle(cx);
+        cx.simulate_input("a");
+        settle(cx);
+        assert_eq!(crate::mods::shared("side.typed"), Some(json!("a")), "the keyboard is in the panel");
+
+        // 윈도우 · 리눅스 기본 단축키의 Ctrl+F 입니다. 맥의 ⌘F 는 메뉴(macos.rs)가 같은 동작을 부릅니다.
+        // 기본 대화(chat)는 앱이 덮어쓰므로, 그 구역의 규칙을 시험용 mod(talker)에 겁니다.
+        let keys = include_str!("../defaults/keys.json").replace("\"mod:chat\"", "\"mod:talker\"");
+        assert!(keys.contains("mod:talker"));
+        let bindings = cx.read(|app| crate::keys::parse(&keys, app)).expect("shipped keys parse");
+        cx.update(|_, app| crate::keys::install(bindings, app));
+        // 찾기를 누르고 곧바로 칩니다. 사이에 기다리던 일(약속 · 타이머)이 하나도 돌지 않아도 글자는 찾기 칸에 들어갑니다.
+        for key in ["ctrl-f", "b", "c"] {
+            cx.update(|window, cx| window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx));
+        }
+        settle(cx);
+        assert_eq!(crate::mods::shared("finder.typed"), Some(json!("bc")), "typing goes to the find field");
+        assert_eq!(crate::mods::shared("side.typed"), Some(json!("a")));
+        assert_eq!(crate::mods::shared("side.keys"), None);
+
+        cx.update(|window, cx| view.update(cx, |this, cx| this.focus_block("talk", window, cx)));
+        settle(cx);
+        cx.simulate_keystrokes("ctrl-f");
+        settle(cx);
+        cx.simulate_input("d");
+        settle(cx);
+        assert_eq!(crate::mods::shared("talker.keys"), Some(json!(1)), "a chat with the keyboard finds in itself");
+        assert_eq!((crate::mods::shared("talker.typed"), crate::mods::shared("finder.typed")), (Some(json!("d")), Some(json!("bc"))));
+
+        let spec = json!({ "mod": "side", "kind": "dialog", "width": 200, "props": {} });
+        cx.update(|window, cx| view.update(cx, |this, cx| {
+            this.open_overlay("ask".into(), spec, window, cx);
+            assert!(!this.can_find(window, cx), "not behind a dialog");
+            this.close_overlay("ask", window, cx);
+            assert!(this.can_find(window, cx));
+        }));
+
+        let reply = cx.update(|window, cx| view.update(cx, |this, cx| {
+            this.dispatch("pane.focus", &json!({ "pane": "plain" }), true, window, cx);
+            this.run("terminal.search", json!({}), window, cx);
+            assert!(this.overlays.is_empty(), "no error for the person");
+            this.run_as("terminal.search", json!({}), false, window, cx)
+        }));
+        assert_eq!(reply["error"], json!("no focused terminal to search"));
     }
 
     #[test]

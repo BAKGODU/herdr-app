@@ -4067,6 +4067,55 @@ impl ShellRuntime {
         scheduler::drain_runtime_jobs(self, window, cx);
     }
 
+    /// HERDR ko: 지금 처리하는 입력 안에서 뷰의 메서드 `name(cx)` 를 바로 부릅니다. 그런 메서드가 없으면 false 입니다.
+    ///
+    /// 스크립트가 기다리던 약속(promise)으로 알리면 다음에 친 글자가 먼저 처리됩니다. 여기서 옮긴 초점은 바로 다음 키부터 맞습니다.
+    pub(crate) fn call_view_method(
+        self: &Rc<Self>,
+        view: Entity<ScriptView>,
+        name: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let (object, policy) = {
+            let view = view.read(cx);
+            (view.object().clone(), view.policy())
+        };
+        let application = object.application_generation();
+        if application
+            .as_ref()
+            .is_some_and(|application| !application.is_active())
+        {
+            return false;
+        }
+        let (_guard, generation) = scope::enter_with_application(
+            self,
+            window,
+            cx,
+            ScopePhase::Event,
+            Some(view),
+            policy,
+            application,
+        );
+        let called = self.with_js(|ctx| {
+            let instance = object.value.clone().restore(ctx)?;
+            let method: Value = instance.get(name)?;
+            let Some(method) = method.into_function() else {
+                return Ok(false);
+            };
+            method.call::<_, ()>((
+                This(instance),
+                context_object(ctx, ContextBinding::Call(generation))?,
+            ))?;
+            Ok(true)
+        });
+        scheduler::drain_runtime_jobs(self, window, cx);
+        called.unwrap_or_else(|error| {
+            tracing::error!("error in {name}: {error}");
+            true
+        })
+    }
+
     /// Delivers a slider event to a long-lived script subscription.
     ///
     /// The value is the whole payload rather than a field of an object,

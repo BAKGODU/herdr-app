@@ -47,6 +47,8 @@ const SHIPPED_KEYS: &[&str] = &[
     include_str!("keys/shipped/v0.1.21-ko.0.1.9-keys.json"),
     // HERDR 한국어 판: 편집기(file-editor) 구역을 더하기 전의 기본값입니다(0.1.10 · 0.1.11).
     include_str!("keys/shipped/v0.1.21-ko.0.1.11-keys.json"),
+    // HERDR 한국어 판: 터미널 밖의 Ctrl+F(찾기)를 더하기 전의 기본값입니다(0.1.12 ~ 0.1.18).
+    include_str!("keys/shipped/v0.1.21-ko.0.1.18-keys.json"),
 ];
 #[cfg(any(target_os = "macos", test))]
 const SHIPPED_MACOS_KEYS: &[&str] = &[

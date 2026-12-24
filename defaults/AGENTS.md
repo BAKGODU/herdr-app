@@ -903,7 +903,8 @@ The main ones:
   `terminal.keep {terminal, place?}`, `terminal.park {terminal}`,
   `terminal.peek {terminal}` (peek over the tab, with keep-as-tab and close),
   `terminal.show {terminal?, pane?}`, `terminal.search` (screen and scrollback;
-  find bar state stays with that terminal), `terminal.select_all {terminal?}` (selects the whole
+  find bar state stays with that terminal; a focused mod pane with `"find": true` opens
+  its own find), `terminal.select_all {terminal?}` (selects the whole
   screen and scrollback for copying; only the alternate screen in vim and similar apps;
   Cmd+A on macOS, no default on Linux/Windows), `terminal.clear {terminal?}` (clears the
   screen and scrollback, then Ctrl+L redraws), `terminal.reset {terminal?}` (a full
@@ -1244,6 +1245,13 @@ has 124 programs (agents, editors, runtimes, tools, databases, infra);
   (`this.handle.focus()`) and handle keys with `on_key_down`. The copy gets `"focus"`
   again after a popup over it closes. Leave with `run("pane.go", {direction})`.
   Without this opt-in, navigation and clicks stay unchanged.
+
+- `"find": true` in `mod.json` says a mod pane has its own find (the editor, a chat).
+  With that pane focused, `terminal.search` (Cmd+F on macOS, Ctrl+F outside a terminal
+  elsewhere) calls the view's `onFind(cx)`, wherever the keyboard is: open the find field and
+  focus it there and then, so what is typed next goes to it. A script's `terminal.search`, and
+  a view without `onFind`, get `"find"` from `nextCommand()` instead. Without `"find": true`
+  the key goes on to the mod's own key handlers.
 
 - `"permissions"` in a mod you add (not a shipped one) limits it to what it lists:
   `"exec"` (`exec`, `hc` and starting processes), `"network"` (`fetch` and sockets),

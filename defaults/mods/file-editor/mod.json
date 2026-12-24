@@ -2,6 +2,7 @@
   "place": "none",
   "title": "Editor",
   "focusable": true,
+  "find": true,
   "palette": [
     {
       "title": "Editor: Toggle Preview",
