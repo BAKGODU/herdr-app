@@ -269,7 +269,8 @@
   body.watching #bar { display: flex; }
   body.kb #bar { padding-bottom: 6px; }
   /* 백그라운드 Task(PC Chats 탭의 Task List과 같음): 종류 · 설명 · 걸린 시간 · Stop task */
-  #tasks { display: flex; flex-direction: column; gap: 4px; max-height: calc(var(--vvh, 100dvh) * .3); overflow-y: auto; }
+  /* 대화가 넓게 보이도록 세 줄 반까지만 보입니다. 반만 보이는 줄이 더 있다는 표시이고, 나머지는 밀어서 봅니다. */
+  #tasks { display: flex; flex-direction: column; gap: 4px; max-height: min(162px, calc(var(--vvh, 100dvh) * .3)); overflow-y: auto; }
   #tasks:empty { display: none; }
   .task { display: flex; gap: 8px; align-items: center; padding: 6px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 13px; }
   .task .kind { flex: none; font-size: 11px; padding: 0 6px; border: 1px solid var(--line); border-radius: 5px; color: var(--muted); }
