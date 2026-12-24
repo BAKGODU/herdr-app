@@ -2,6 +2,28 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.18] - 2026-12-24
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Added
+- **⌘F (Ctrl+F on Windows) now finds text in previews too.**
+  - It looks through every sheet of a workbook, every page of a PDF, Word or PowerPoint file, and rendered Markdown.
+  - It goes to the match and marks it; Enter and Shift+Enter go to the next and previous one.
+  - The code editor marks every match as well.
+
+### Changed
+- Opening a file from the Files panel or a chat adds a tab to the pane you are using instead of splitting the screen.
+- Closing a tab's own window closes the tab.
+  - It used to come back to the main window, where you had to close it again.
+  - When something still runs there, that window asks first.
+
+### Fixed
+- On a slow computer, a CSV file with many rows no longer stays at "Loading file…".
+- On a slow computer, scrolling quickly through an Excel or CSV table no longer leaves some rows blank.
+- In Excel cells that wrap, text that is only partly bold now shows in bold where it should.
+- In a translated interface, cell text and sheet names that match a word of the app (such as `Name` or `Task`) are no longer translated.
+
 ## [0.1.21-ko.0.1.17] - 2026-12-24
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
