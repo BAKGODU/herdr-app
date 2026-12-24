@@ -8660,7 +8660,6 @@ export default class Bar extends View {
         });
     }
 
-    // HERDR 한국어 판: 탭을 새 OS 창으로 떼어 내면 메인 창은 다른 탭을 보이고, 그 창을 닫으면(되돌리기) 탭이 메인으로 돌아옵니다.
     // HERDR 한국어 판: 안 연 탭의 mod 는 pane.start 로 보이지 않은 채 켜고, 두 번 불러도 한 번만 켭니다. 떼어 낸 탭 · 없는 창은 켜지 않습니다.
     #[test]
     fn a_hidden_tabs_mod_starts_without_being_shown() {
@@ -8982,10 +8981,11 @@ export default class Row extends View {
         });
         cx.run_until_parked();
         assert_eq!((order(&view, cx, "c1").len(), order(&view, cx, "c2").len()), (3, 3));
-        // 그 창의 닫기 단추: 탭은 끝나지 않고 메인 창의 그룹으로 돌아옵니다.
+        // 그 창의 닫기 단추(윈도우 · 한 줄 탭은 앱이 그림): 그 탭이 닫히고 창도 사라집니다. 메인 창의 그룹은 그대로입니다.
         view.update_in(cx, |this, window, cx| this.dispatch("window.close", &json!({ "tab": "c2" }), true, window, cx));
         cx.run_until_parked();
-        assert_eq!(order(&view, cx, "c1").len(), 6);
+        assert_eq!(order(&view, cx, "c1").len(), 3);
+        assert!(view.update(cx, |this, _| this.model.tab("c2").is_none() && !this.detached.contains_key("c2")));
         assert!(view.update(cx, |this, _| !this.copies.contains_key("bar@c2")), "its row is gone");
         assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
     }
@@ -9179,6 +9179,51 @@ export default class Row extends View {
         assert_eq!(on_main(cx), Some(true), "work runs in the main window even when the other one drew last");
         away.update(|window, cx| { window.draw(cx).clear(cx); window.remove_window(); });
         assert_eq!(on_main(cx), Some(true), "the app still answers once that window is gone");
+    }
+
+    // HERDR 한국어 판: 떼어 낸 창을 닫으면 메인 창으로 돌아오지 않고 그 탭이 닫힙니다. 돌고 있는 일이 있으면 그 창에서 먼저 묻고, 그동안 창은 남습니다.
+    #[test]
+    fn closing_a_detached_window_closes_its_tab() {
+        in_own_process("detached_close_tab");
+    }
+
+    #[gpui::test]
+    fn detached_close_tab(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("detached_close_tab") { return; }
+        let (view, cx) = open_window(cx, "close-tab-probe", "export default () => null;", json!({"id":"test","type":"column","children":[
+            {"id":"tabs","type":"block","content":{"tab":"active"}}
+        ]}));
+        view.update_in(cx, |this, window, cx| {
+            this.model.add_space("s", "s", "/", super::Tab::new("c1", "one", "m", "term-m"));
+            this.model.add_tab_unselected("s", super::Tab::new("c2", "two", "a", "term-a"));
+            this.documents.entry(String::new()).or_default().available = true;
+            this.live.insert("term-a".into(), json!({ "argv": ["vim"] }));
+            this.sync(window, cx);
+            this.dispatch("tab.detach", &json!({ "id": "c2" }), true, window, cx);
+        });
+        cx.run_until_parked();
+        let handle = view.update(cx, |this, _| this.detached.get("c2").copied()).expect("a window for c2");
+        let mut away = gpui::VisualTestContext::from_window(handle, cx);
+        assert!(!away.simulate_close(), "vim is running there: the window stays and asks");
+        away.run_until_parked();
+        let state = |cx: &mut gpui::VisualTestContext| view.update(cx, |this, _| {
+            (this.model.tab("c2").map(|t| t.detached), this.detached.contains_key("c2"), this.model.active_tab().map(|t| t.id.clone()))
+        });
+        assert_eq!(state(cx), (Some(true), true, Some("c1".into())));
+        assert_eq!(view.update(cx, |this, _| this.overlays.last().and_then(|o| o.host.clone())).as_deref(), Some("c2"), "it asks in that window");
+        // 앱이 그린 닫기 단추로 닫아도 같습니다: 묻는 동안 탭 · 창이 남고, 확인 창은 하나뿐입니다.
+        view.update_in(cx, |this, window, cx| this.dispatch("window.close", &json!({ "tab": "c2" }), true, window, cx));
+        cx.run_until_parked();
+        assert_eq!(view.update(cx, |this, _| this.overlays.iter().filter(|o| o.host.as_deref() == Some("c2")).count()), 1);
+        assert_eq!(state(cx), (Some(true), true, Some("c1".into())));
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), 2);
+        view.update(cx, |this, _| { this.live.remove("term-a"); });
+        // `simulate_close` 는 창이 닫힌 뒤에도 그 창을 다시 읽으므로, 두 번째는 같은 처리를 직접 부릅니다.
+        assert!(away.update(|window, cx| view.update(cx, |this, cx| this.close_detached("c2", window, cx))), "nothing would stop: the window closes");
+        cx.run_until_parked();
+        assert_eq!(state(cx), (None, false, Some("c1".into())), "its tab is closed, not back in the main window");
+        view.update(cx, |this, _| assert!(this.closed.last().is_some_and(|c| c.tab_name == "two"), "it can be reopened"));
     }
 
     // HERDR 한국어 판: 떼어 낸 창에서 연 터미널은 뜬 뒤 그 창에 보입니다. 뜨는 동안 두 창이 번갈아 그려져 초점 창이 오가도

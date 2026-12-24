@@ -125,7 +125,7 @@ Start dragging a tab, as a tab bar does on a press: released on a pane of the sh
 
 ## `pane.detach`
 
-Move a pane (default: the focused pane) into a new OS window of its own (VS Code's drag out of the window): first into a new tab when its tab has other panes. x, y: the new window's position on the screen; default beside the main window. Closing that window brings the tab back to the main window; terminals and chats keep running. Not kept across restarts.
+Move a pane (default: the focused pane) into a new OS window of its own (VS Code's drag out of the window): first into a new tab when its tab has other panes. x, y: the new window's position on the screen; default beside the main window. Closing that window closes the tab, as tab.close does (asking first when something would stop); drag the tab onto the main window or run tab.attach to bring it back. Not kept across restarts.
 
 | Argument | Required |
 |---|---|
@@ -797,7 +797,7 @@ No arguments.
 
 ## `window.close`
 
-Close the window (on Linux, quits). tab: the window that tab was moved into; the tab comes back to the main window.
+Close the window (on Linux, quits). tab: the window that tab was moved into; closes that tab too, as tab.close does.
 
 | Argument | Required |
 |---|---|

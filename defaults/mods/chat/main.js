@@ -2093,7 +2093,7 @@ export default class Chat extends View {
     exec(cmd, args).catch(() => {});
   }
 
-  // HERDR 한국어 판: 파일을 엽니다. 이 탭 옆의 편집기(file-editor)에서 열고, 편집기가 없으면 시스템 기본 앱으로 엽니다.
+  // HERDR 한국어 판: 파일을 편집기(file-editor)에서 엽니다. 열어 둔 편집기가 없으면 화면을 나누지 않고 이 대화의 칸에 탭으로 열고, 편집기 모드가 없으면 시스템 기본 앱으로 엽니다.
   // 상대 경로는 이 대화의 폴더 기준입니다. 편집기는 경로를 / 로 나눠 읽으므로 윈도우 경로는 / 로 바꿔 넘깁니다.
   // 편집기가 있는지는 모드 파일로 봅니다. commands() 는 모드의 명령(file-editor.*)을 알려 주지 않습니다.
   async openPath(path) {
@@ -2105,7 +2105,7 @@ export default class Chat extends View {
       const open = here.find(x => x.mod === "file-editor");
       setShared("file-editor.open", { tab: this.tab, path: window()?.platform === "windows" ? abs.replace(/\\/g, "/") : abs, on: null, at: Date.now(), select: null });
       if (open) run("pane.focus", { pane: open.pane });
-      else run("pane.split", { pane: this.pane, direction: "right", mod: "file-editor", props: { tab: this.tab } });
+      else run("tab.new", { pane: this.pane, mod: "file-editor", props: { tab: this.tab } });
       return;
     }
     const platform = window()?.platform;

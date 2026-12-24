@@ -42,7 +42,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("tab.reopen", &[], "Reopen the tab or pane a person closed last (up to 20 are kept): into its tab's group when that tab is still there, else as a new tab of its space. Terminals come back as new shells in their folders; mod panes come back with the same pane id and props, so a chat tab resumes its conversation."),
     cmd("tab.rename", &[opt("id"), opt("name")], "Rename a tab (asks the person when no name; an empty name: called by its number again)."),
     cmd("tab.drag", &[req("id")], "Start dragging a tab, as a tab bar does on a press: released on a pane of the shown tab, the tab's panes join it at that pane's nearest edge and the tab goes; released anywhere else, nothing changes."),
-    cmd("pane.detach", &[opt("pane"), opt("x"), opt("y")], "Move a pane (default: the focused pane) into a new OS window of its own (VS Code's drag out of the window): first into a new tab when its tab has other panes. x, y: the new window's position on the screen; default beside the main window. Closing that window brings the tab back to the main window; terminals and chats keep running. Not kept across restarts."),
+    cmd("pane.detach", &[opt("pane"), opt("x"), opt("y")], "Move a pane (default: the focused pane) into a new OS window of its own (VS Code's drag out of the window): first into a new tab when its tab has other panes. x, y: the new window's position on the screen; default beside the main window. Closing that window closes the tab, as tab.close does (asking first when something would stop); drag the tab onto the main window or run tab.attach to bring it back. Not kept across restarts."),
     cmd("tab.detach", &[opt("id"), opt("x"), opt("y")], "Move a tab (default: the shown one) into a new OS window, as pane.detach does; a tab already in another window comes to the front."),
     // HERDR 한국어 판: 앱을 켠 뒤 한 번도 안 연 탭의 mod 를 켭니다(브라우저로 보기가 그 대화를 열 때).
     cmd("pane.start", &[req("pane")], "Start the mod in a pane whose tab hasn't been shown since the app started, without showing it (a chat tab reattaches to its running agent). A pane that already runs stays as it is."),
@@ -130,7 +130,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("app.hide", &[], "Hide the app (macOS)."),
     cmd("app.hide_others", &[], "Hide other apps (macOS)."),
     cmd("app.show_all", &[], "Show all apps (macOS)."),
-    cmd("window.close", &[opt("tab")], "Close the window (on Linux, quits). tab: the window that tab was moved into; the tab comes back to the main window."),
+    cmd("window.close", &[opt("tab")], "Close the window (on Linux, quits). tab: the window that tab was moved into; closes that tab too, as tab.close does."),
     cmd("window.minimize", &[opt("tab")], "Minimize the window (tab: the window that tab was moved into)."),
     cmd("window.maximize", &[opt("tab")], "Maximize the window, or back (tab: the window that tab was moved into)."),
 ];

@@ -225,12 +225,21 @@ impl AppWindow {
         }
     }
 
-    /// HERDR 한국어 판: `tab` 이 떼어 낸 탭이면 그 탭의 창에 합니다. 그 창을 닫으면 탭이 메인 창으로 돌아옵니다.
+    /// HERDR 한국어 판: `tab` 이 떼어 낸 탭이면 그 탭의 창에 합니다. 그 창을 닫으면 탭도 닫습니다(윈도우 · 한 줄 탭은 닫기 단추를 앱이 그려 여기로 옴).
     pub(super) fn window_command(&mut self, name: &str, tab: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = tab {
             let Some(handle) = self.detached.get(tab).copied() else { return self.fail(format!("tab {tab:?} is not in another window")) };
             match name {
-                "window.close" => self.attach_tab(tab, cx),
+                "window.close" => {
+                    let (app, tab) = (cx.entity(), tab.to_owned());
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            if app.update(cx, |this, cx| this.close_detached(&tab, window, cx)) {
+                                window.remove_window();
+                            }
+                        });
+                    });
+                }
                 _ => {
                     let minimize = name == "window.minimize";
                     cx.defer(move |cx| {

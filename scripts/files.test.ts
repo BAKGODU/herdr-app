@@ -55,9 +55,9 @@ const openFile = (o: { panes: any[]; focused: any; root: string; on?: string; pa
 };
 const shell = { tab: "t1", pane: "p1", mod: null };
 
-test("Files opens a file beside the focused pane", () => {
+test("Files opens a file as a tab of the pane in use, without splitting", () => {
   const { calls, asked, shown } = openFile({ panes: [{ tab: "t2", pane: "p9" }, shell], focused: { tab: "t1", pane: "p1" }, root: "/w" });
-  expect(calls).toEqual([["pane.split", { pane: "p1", direction: "right", mod: "file-editor", props: { tab: "t1" } }]]);
+  expect(calls).toEqual([["tab.new", { pane: "p1", mod: "file-editor", props: { tab: "t1" } }]]);
   expect(asked).toMatchObject({ tab: "t1", path: "/w/sub/a.md", on: null, temporary: true });
   expect(shown).toEqual([]);
 });

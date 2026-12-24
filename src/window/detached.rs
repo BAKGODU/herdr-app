@@ -4,7 +4,7 @@
 //! 그 탭을 그려 줍니다. 터미널은 코어에서 그대로 돌고 화면만 옮겨 그립니다.
 //! 한 줄 탭 레이아웃(창 머리의 `lift_to`)이면 그 창에도 메인 창과 같은 탭 줄 · 내용 칸을 그립니다(`detached_chrome`).
 //! 그 탭을 끌어 메인 창에 놓으면 돌아옵니다(pane_drag.rs).
-//! 창을 닫으면 탭이 메인 창으로 돌아옵니다. 앱을 다시 켜면 `detached.json`(앱 폴더)에 적어 둔 탭을 그 자리 · 크기의 창으로 다시 엽니다.
+//! 창을 닫으면 그 탭을 닫습니다. 앱을 다시 켜면 `detached.json`(앱 폴더)에 적어 둔 탭을 그 자리 · 크기의 창으로 다시 엽니다.
 //!
 //! 메인 창은 떼어 낸 탭을 그리지 않습니다. 그 탭이 골라지면(목록에서 고름 · 그 창에서 초점) 메인 창은
 //! 보이던 탭을 그대로 두고 그 OS 창을 앞으로 가져옵니다(`keep_detached_out_of_main`).
@@ -153,11 +153,10 @@ impl DetachedView {
             let (tab, place) = (this.tab.clone(), Place::of(window, cx));
             let _ = this.app.update(cx, |app, _| app.remember_detached_bounds(&tab, place));
         }).detach();
-        // 창을 닫으면 탭을 메인 창으로 되돌립니다(터미널 · 대화는 끝내지 않음).
+        // 창을 닫으면 그 탭을 닫습니다(탭의 × 와 같음). 끝나는 일이 있으면 이 창에서 먼저 묻고, 닫지 않으면 창도 남습니다.
         let (back, id) = (app.clone(), tab.clone());
-        window.on_window_should_close(cx, move |_, cx| {
-            let _ = back.update(cx, |this, cx| this.attach_tab(&id, cx));
-            true
+        window.on_window_should_close(cx, move |window, cx| {
+            back.update(cx, |this, cx| this.close_detached(&id, window, cx)).unwrap_or(true)
         });
         Self { app, tab }
     }
@@ -475,6 +474,25 @@ impl AppWindow {
         }
         self.publish(cx);
         cx.notify();
+    }
+
+    /// 떼어 낸 창을 닫으려 할 때입니다. 그 탭을 닫고, 닫혔으면 true 를 돌려줍니다(창도 닫힘).
+    pub(super) fn close_detached(&mut self, tab: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // 뒤에 있던 창의 닫기 단추를 눌러도 확인 창이 메인 창이 아니라 그 창에 뜨게 합니다.
+        self.active_detached = Some(tab.to_owned());
+        // 닫기 단추를 거듭 눌러도 확인 창이 쌓이지 않게, 그 창에 떠 있던 대화 상자는 먼저 닫습니다.
+        let open: Vec<_> = self.overlays.iter().filter(|o| o.host.as_deref() == Some(tab) && o.kind.modal_keys()).map(|o| o.id.clone()).collect();
+        for id in open {
+            self.close_overlay(&id, window, cx);
+        }
+        self.in_detached(tab, window, cx, |this, window, cx| {
+            this.dispatch("tab.close", &json!({ "id": tab }), true, window, cx);
+        });
+        let closed = self.model.tab(tab).is_none();
+        if !closed {
+            window.activate_window();
+        }
+        closed
     }
 
     fn wake_detached(&self, tab: &str, cx: &mut Context<Self>) {

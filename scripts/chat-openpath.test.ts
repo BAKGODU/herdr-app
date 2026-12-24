@@ -22,10 +22,10 @@ async function click(url: string, o: { editor?: boolean; panes?: any[]; platform
   return { calls, reads, asked: shared["file-editor.open"] };
 }
 
-test("a file link opens in the editor beside the chat", async () => {
+test("a file link opens in an editor tab of the chat's pane, without splitting", async () => {
   const { calls, reads, asked } = await click("/w/회의 자료/표.xlsx");
   expect(reads).toEqual(["/app/mods/file-editor/mod.json"]);
-  expect(calls).toEqual([["pane.split", { pane: "p1", direction: "right", mod: "file-editor", props: { tab: "t1" } }]]);
+  expect(calls).toEqual([["tab.new", { pane: "p1", mod: "file-editor", props: { tab: "t1" } }]]);
   expect(asked).toMatchObject({ tab: "t1", path: "/w/회의 자료/표.xlsx", on: null });
 });
 

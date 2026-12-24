@@ -311,7 +311,7 @@ export default class Files extends View {
     cx.notify();
   }
 
-  // HERDR ko: 파일을 이 탭의 편집기 창에서 엽니다. 창이 없으면 지금 창의 오른쪽에 만듭니다(대화 탭의 링크 열기와 같은 방식).
+  // HERDR ko: 파일을 이 탭의 편집기에서 엽니다. 편집기가 없으면 화면을 나누지 않고 지금 쓰는 칸에 탭으로 엽니다(대화 탭의 링크 열기와 같은 방식).
   // 탭이 하나도 없는 스페이스면 편집기만 있는 새 탭으로 엽니다.
   // 한 번 누르면 임시 탭(다음 파일이 그 자리를 씀), 두 번 누르면 계속 두는 탭입니다.
   open(path, temporary, cx) {
@@ -330,7 +330,7 @@ export default class Files extends View {
     }
     setShared(`${EDITOR}.open`, { ...file, tab: f.tab });
     if (editor) run("pane.focus", { pane: editor.pane });
-    else run("pane.split", { pane: beside.pane, direction: "right", mod: EDITOR, props: { tab: f.tab } });
+    else run("tab.new", { pane: beside.pane, mod: EDITOR, props: { tab: f.tab } });
   }
 
   // 이 탭의 편집기가 보이는 파일의, 지금 폴더 기준 경로입니다. 없거나 폴더 밖이면 null 입니다.
