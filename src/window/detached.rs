@@ -2,6 +2,8 @@
 //!
 //! 떼어 낸 탭은 스페이스의 탭 목록에 그대로 있고(`Tab::detached`), 그 OS 창은 메인 `AppWindow` 가
 //! 그 탭을 그려 줍니다. 터미널은 코어에서 그대로 돌고 화면만 옮겨 그립니다.
+//! 한 줄 탭 레이아웃(창 머리의 `lift_to`)이면 그 창에도 메인 창과 같은 탭 줄 · 내용 칸을 그립니다(`detached_chrome`).
+//! 그 탭을 끌어 메인 창에 놓으면 돌아옵니다(pane_drag.rs).
 //! 창을 닫으면 탭이 메인 창으로 돌아옵니다. 앱을 다시 켜면 `detached.json`(앱 폴더)에 적어 둔 탭을 그 자리 · 크기의 창으로 다시 엽니다.
 //!
 //! 메인 창은 떼어 낸 탭을 그리지 않습니다. 그 탭이 골라지면(목록에서 고름 · 그 창에서 초점) 메인 창은
@@ -9,9 +11,50 @@
 //! 그 창에서 누른 단축키는 그 탭을 잠시 고른 탭으로 두고 메인 창의 명령으로 돌립니다(`in_detached`).
 
 use super::*;
+use crate::layout::Titlebar;
+
+/// 떼어 낸 창에 그리는 레이아웃 칸의 id 입니다. 메인 창의 같은 칸과 자리(`bounds`) · mod 화면이 섞이지 않게 탭 id 를 붙입니다.
+fn slot(id: &str, tab: &str) -> String {
+    format!("{id}@{tab}")
+}
+
+/// 레이아웃에서 탭 줄(`bar`)과 탭 자리, 그 둘레의 여백만 남긴 배치입니다. 탭 자리는 `tab` 을 보입니다.
+/// 둘 중 하나라도 담은 칸이면 true 를 같이 줍니다.
+fn only_tab_rows(n: &Node, bar: &str, tab: &str) -> Option<(Node, bool)> {
+    let mut out = Node { id: slot(&n.id, tab), hidden: false, floating: Vec::new(), divider: None, options: None, ..n.clone() };
+    match &mut out.kind {
+        Kind::Block { content: Content::Context { tab: shown, .. } } => *shown = tab.to_owned(),
+        Kind::Block { content: Content::Mod { props, .. } } if n.id == bar => {
+            if !props.is_object() {
+                *props = json!({});
+            }
+            props["detached"] = json!(tab);
+        }
+        Kind::Block { .. } => return None,
+        // 겹친 칸은 탭 줄이나 탭 자리를 담은 갈래만 씁니다.
+        Kind::Stack { children, .. } => return children.iter().filter_map(|c| only_tab_rows(c, bar, tab)).find(|(_, holds)| *holds),
+        Kind::Row { children } | Kind::Column { children } => {
+            if children.is_empty() {
+                return matches!(out.size, Some(Span::Px { .. })).then_some((out, false));
+            }
+            let kept: Vec<_> = children.iter().filter_map(|c| only_tab_rows(c, bar, tab)).collect();
+            if !kept.iter().any(|(_, holds)| *holds) {
+                return None;
+            }
+            *children = kept.into_iter().map(|(n, _)| n).collect();
+        }
+    }
+    Some((out, true))
+}
 
 /// 창 밖으로 이만큼 더 나가서 놓아야 떼어 냅니다. 가장자리 바로 밖에서 놓은 것은 실수로 봅니다(Orca 와 같은 36px).
 pub(super) const DETACH_MARGIN: f32 = 36.0;
+
+/// 떼어 낸 창의 키보드입니다. `frame` 은 초점 창이 터미널이 아닐 때 키보드를 맡는 그 창의 틀이고, `pane` 은 키보드를 넘겨 둔 초점 창입니다.
+pub(super) struct Keys {
+    frame: FocusHandle,
+    pane: Option<String>,
+}
 
 pub(crate) struct DetachedView {
     app: WeakEntity<AppWindow>,
@@ -26,6 +69,11 @@ impl DetachedView {
         }
         // 앞에 오거나 뒤로 가면 다시 그려, 메뉴 · 확인 창을 띄울 창(active_detached)을 맞춥니다.
         cx.observe_window_activation(window, |_, _, cx| cx.notify()).detach();
+        // 키보드를 가진 것이 화면에서 사라지면(닫은 대화의 입력 칸 등) 그 탭의 초점 창에 돌려줍니다(메인 창의 restore_focus 와 같음).
+        cx.on_focus_lost(window, |this: &mut Self, window, cx| {
+            let tab = this.tab.clone();
+            let _ = this.app.update(cx, |app, cx| app.restore_detached_focus(&tab, true, window, cx));
+        }).detach();
         // 옮기거나 크기를 바꾸면 그 자리를 적어 두어, 다시 켤 때 같은 자리에 엽니다.
         cx.observe_window_bounds(window, |this: &mut Self, window, cx| {
             let (tab, bounds) = (this.tab.clone(), window.bounds());
@@ -71,11 +119,156 @@ impl AppWindow {
         });
     }
 
-    /// 떼어 낸 탭에서 키보드를 받을 터미널(그 탭의 초점 창)입니다.
-    pub(super) fn detached_focus(&self, tab: &str) -> Option<FocusHandle> {
-        let t = self.model.tab(tab)?;
-        let pane = t.focused_pane().or_else(|| t.root.panes().first().map(|n| n.id.clone()))?;
-        self.terms.get(&pane).map(|t| t.focus.clone())
+    /// 지금 일이 끝난 뒤 이 창(메인 창이나 떼어 낸 창)의 키보드를 제자리에 돌려줍니다. `defer_in` 은 늘 메인 창에서 돕니다.
+    pub(super) fn restore_focus_later(&self, window: &Window, cx: &mut Context<Self>) {
+        let (handle, app) = (window.window_handle(), cx.entity().downgrade());
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = app.update(cx, |this, cx| this.restore_focus(window, cx));
+            });
+        });
+    }
+
+    /// 떼어 낸 창에도 그릴 탭 줄입니다: 창 머리의 `lift_to` 가 가리키는 칸의 mod 가 `mod.json` 에 `"detached": true` 를 적었을 때입니다.
+    fn detached_bar(&self) -> Option<&Node> {
+        let bar = self.pane_style()?.header.as_ref()?.lift_to.as_deref()?;
+        let n = self.shown_chrome().find(bar)?;
+        let Some(Content::Mod { name, .. }) = n.content() else { return None };
+        self.view_mod(name).filter(|f| f.hint.detached).map(|_| n)
+    }
+
+    /// 맨 위에 닿은 칸의 머리를 탭 줄이 대신 그리는 탭인지입니다: 메인 창의 하나뿐인 탭이거나, 탭 줄이 있는 떼어 낸 창의 탭입니다.
+    pub(super) fn lone_tab(&self, tab: &Tab) -> bool {
+        if tab.detached { self.detached_bar().is_some() } else { self.model.only_tab(tab) }
+    }
+
+    /// 탭 줄이 칸 자리를 그대로 따라 그리는 탭(나눈 탭)과 그 탭 줄의 칸 id 입니다. 메인 창의 탭과 떼어 낸 탭들입니다.
+    pub(super) fn lifted_tabs(&self) -> Vec<(&Tab, String)> {
+        let Some(bar) = self.pane_style().and_then(|s| s.header.as_ref()).and_then(|h| h.lift_to.as_deref()) else { return Vec::new() };
+        let main = self.model.active_tab().filter(|t| self.shows_tab() && !t.detached).map(|t| (t, bar.to_owned()));
+        let away = self.model.tabs().filter(|t| t.detached).map(|t| (t, slot(bar, &t.id)));
+        main.into_iter().chain(away).filter(|(t, _)| t.zoomed.is_none() && !t.root.single_unit() && self.lone_tab(t)).collect()
+    }
+
+    /// 떼어 낸 창의 탭 줄 mod 와 그 자리입니다.
+    pub(super) fn detached_bar_mod(&self, tab: &str) -> Option<(String, Instance)> {
+        let (n, _) = only_tab_rows(self.detached_bar()?, &self.detached_bar()?.id, tab)?;
+        match n.content()? {
+            Content::Mod { name, props } => Some((n.id.clone(), Instance { name: name.clone(), props: props.clone() })),
+            _ => None,
+        }
+    }
+
+    /// 떼어 낸 창에 그릴 배치입니다. 메인 창 레이아웃에서 탭 줄과 탭 자리를 함께 담은 가장 안쪽 칸을 가져와 그 둘과 여백만 남깁니다.
+    /// 사이드바 · 패널은 메인 창에만 있습니다. 레이아웃에 그런 탭 줄이 없으면 None 입니다(창 머리를 그대로 그림).
+    fn detached_chrome(&self, tab: &str, window: &Window) -> Option<Node> {
+        let bar = self.detached_bar()?.id.clone();
+        let chrome = self.shown_chrome();
+        let context = chrome.visible_blocks().into_iter().find(|n| matches!(n.content(), Some(Content::Context { .. })))?;
+        let (to_bar, to_context) = (chrome.path_to(&bar)?, chrome.path_to(&context.id)?);
+        let shared: Vec<&Node> = to_bar.iter().zip(&to_context).take_while(|(a, b)| a == b).filter_map(|(id, _)| chrome.find(id)).collect();
+        let (mut out, _) = only_tab_rows(shared.last()?, &bar, tab)?;
+        out.size = None;
+        out.background = shared.iter().rev().find_map(|n| n.background.clone());
+        // 내용 칸의 왼쪽 위 모서리: 첫 탭이 내용 칸의 왼쪽 선에서 시작하면 각지게, 창 단추 뒤에서 시작하면(macOS) 오른쪽과 같게 둡니다.
+        let after_lights = cfg!(target_os = "macos") && self.titlebar() == Titlebar::Layout && self.chrome.traffic_lights.is_some() && !window.is_fullscreen();
+        fn corner(n: &mut Node, after_lights: bool) {
+            if let Some(c) = &mut n.corners {
+                c.radii[0] = if after_lights { c.radii[1] } else { 0. };
+            }
+            for child in n.children_mut().into_iter().flatten() {
+                corner(child, after_lights);
+            }
+        }
+        corner(&mut out, after_lights);
+        Some(out)
+    }
+
+    /// 떼어 낸 창의 제목 줄입니다. 메인 창과 같은 탭 줄을 그리면 레이아웃을 따르고, 아니면 앱이 이름만 적은 줄을 그립니다.
+    fn detached_titlebar(&self) -> (Titlebar, Option<[f32; 2]>) {
+        if self.detached_bar().is_some() { (self.titlebar(), self.chrome.traffic_lights) } else { (Titlebar::System, None) }
+    }
+
+    /// 떼어 낸 창의 상태를 spaces() 의 그 탭(`window`)에 알립니다. 그 창의 탭 줄이 창 단추 자리 · 초점을 여기서 봅니다.
+    fn note_detached_state(&mut self, tab: &str, window: &Window, cx: &mut Context<Self>) {
+        let buttons = cfg!(windows) || (!cfg!(target_os = "macos") && matches!(window.window_decorations(), Decorations::Client { .. }));
+        let state = json!({
+            "maximized": window.is_maximized(),
+            "fullscreen": window.is_fullscreen(),
+            "active": window.is_window_active(),
+            "buttons": buttons && self.titlebar() == Titlebar::Layout,
+            "focused": self.model.tab(tab).and_then(Tab::focused_pane),
+        });
+        if self.detached_state.get(tab) != Some(&state) {
+            self.detached_state.insert(tab.to_owned(), state);
+            self.publish(cx);
+        }
+    }
+
+    /// 떼어 낸 탭에서 키보드를 받을 터미널(그 탭의 초점 창)입니다. 초점 창이 mod 면 None 입니다.
+    fn detached_focus(&self, tab: &str, cx: &App) -> Option<FocusHandle> {
+        self.pane_focus(&self.model.tab(tab)?.focused_pane()?, cx)
+    }
+
+    /// 떼어 낸 창에서 키보드를 가진 터미널의 창입니다.
+    fn detached_held(&self, tab: &str, window: &Window) -> Option<String> {
+        let panes = self.model.tab(tab)?.root.panes();
+        panes.iter().map(|n| n.id.clone()).find(|id| self.pane_term(id).is_some_and(|t| t.focus.is_focused(window)))
+    }
+
+    fn detached_frame(&mut self, tab: &str, cx: &mut Context<Self>) -> FocusHandle {
+        self.detached_keys.entry(tab.to_owned()).or_insert_with(|| Keys { frame: cx.focus_handle(), pane: None }).frame.clone()
+    }
+
+    /// 떼어 낸 창의 확인 창 → 초점 창(터미널) → 틀 순서로 키보드를 돌려줍니다.
+    /// 초점 창이 mod 면 그 입력 칸이 키보드를 가졌을 수 있어, 터미널이 가졌거나(`held`) 가진 것이 사라졌을 때(`lost`)만 틀에 줍니다.
+    pub(super) fn restore_detached_focus(&mut self, tab: &str, lost: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let frame = self.detached_frame(tab, cx);
+        let dialog = self.overlays.iter().rev().find(|o| o.kind.modal_keys() && o.host.as_deref() == Some(tab)).map(|o| o.focus.clone());
+        if dialog.as_ref().is_some_and(|d| d.contains_focused(window, cx)) {
+            return;
+        }
+        if let Some(to) = dialog.or_else(|| self.detached_focus(tab, cx)) {
+            to.focus(window, cx);
+        } else if lost || window.focused(cx).is_none() || self.detached_held(tab, window).is_some() {
+            frame.focus(window, cx);
+        }
+    }
+
+    /// 떼어 낸 창의 키보드와 그 탭의 초점 창을 맞춥니다. 탭 줄 · 명령으로 다른 창을 고르거나 새 탭이 열리면 키보드를 그 창에 넘기고,
+    /// 초점 창은 그대로인데 다른 터미널이 키보드를 가졌으면(사람이 누름) 그 터미널을 초점 창으로 둡니다.
+    fn follow_detached_keys(&mut self, tab: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let frame = self.detached_frame(tab, cx);
+        let Some(t) = self.model.tab(tab) else { return };
+        let (pane, held) = (t.focused_pane(), self.detached_held(tab, window));
+        if self.detached_keys.get(tab).is_some_and(|k| k.pane != pane) {
+            if self.overlays.iter().any(|o| o.kind.modal_keys() && o.host.as_deref() == Some(tab)) {
+                return;
+            }
+            self.restore_detached_focus(tab, false, window, cx);
+            // 막 연 터미널이라 화면이 아직 없으면 생긴 뒤 다시 맞춥니다.
+            let starting = pane.as_deref().is_some_and(|p| self.model.address_of(p).is_some() && self.pane_term(p).is_none());
+            if let Some(keys) = self.detached_keys.get_mut(tab).filter(|_| !starting) {
+                keys.pane = pane;
+            }
+        } else if held.is_some() && held != pane {
+            if let (Some(t), Some(id)) = (self.model.tab_mut(tab), held.as_deref()) {
+                t.focus(id);
+            }
+            if let Some(keys) = self.detached_keys.get_mut(tab) {
+                keys.pane = held;
+            }
+            self.publish(cx);
+        } else if frame.is_focused(window) {
+            // 탭 줄 · 여백을 누르면 틀이 키보드를 받습니다. 터미널을 보고 있으면 터미널에 돌려줍니다.
+            self.restore_detached_focus(tab, false, window, cx);
+        }
+        // 앞에 있는 창의 초점 창이 명령이 쓰는 초점 창입니다.
+        let pane = self.model.tab(tab).and_then(Tab::focused_pane);
+        if window.is_window_active() && pane.is_some() && self.focused_pane != pane {
+            self.focused_pane = pane;
+            self.publish(cx);
+        }
     }
 
     /// 탭을 새 OS 창으로 떼어 냅니다. `at` 은 새 창의 화면 위치(없으면 메인 창 옆)입니다.
@@ -97,18 +290,36 @@ impl AppWindow {
         let origin = at.unwrap_or(main.origin + point(px(48.0), px(48.0)));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds { origin, size })),
-            titlebar: Some(TitlebarOptions { title: Some(title.into()), appears_transparent: false, traffic_light_position: None }),
-            window_decorations: Some(WindowDecorations::Server),
+            // 메인 창과 같습니다(src/main.rs 의 open_main): 제목 줄은 앱이 그립니다.
+            titlebar: Some(TitlebarOptions {
+                title: Some(title.into()),
+                appears_transparent: cfg!(any(target_os = "macos", windows)),
+                #[cfg(target_os = "macos")]
+                traffic_light_position: Some(Self::lights_at(self.detached_titlebar())),
+                #[cfg(not(target_os = "macos"))]
+                traffic_light_position: None,
+            }),
+            app_owns_titlebar_drag: cfg!(target_os = "macos"),
+            window_decorations: Some(if self.detached_titlebar().0 == Titlebar::Layout { WindowDecorations::Client } else { WindowDecorations::Server }),
             app_id: Some(std::env::var("HERDR_APP_ID").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "herdr-app".into())),
             ..Default::default()
         };
+        let named_in_row = self.detached_bar().is_some();
         if let Some(t) = self.model.tab_mut(tab) {
             t.detached = true;
+            // 창 하나짜리 탭은 탭 이름이 곧 그 창의 이름입니다. 그 창의 탭 줄은 창 이름을 쓰므로 넘깁니다(Model::join_tab 과 같음).
+            let only = match t.root.panes().as_slice() {
+                [only] if named_in_row && only.title.is_none() && !t.name.trim().is_empty() => Some(only.id.clone()),
+                _ => None,
+            };
+            if let Some(pane) = only.and_then(|id| t.root.find_mut(&id)) {
+                pane.title = Some(t.name.trim().to_owned());
+            }
         }
         // 새 창은 지금 일(메인 창 갱신)이 끝난 뒤 엽니다. 새 창이 그릴 때 메인 창을 빌리기 때문입니다.
         // 그 탭의 초점 창(터미널)이 새 창에서 키보드를 받습니다.
         let app = cx.entity().downgrade();
-        let focus = self.detached_focus(tab);
+        let focus = self.detached_focus(tab, cx);
         let id = tab.to_owned();
         cx.defer(move |cx| {
             let opened = cx.open_window(options, |window, cx| {
@@ -160,6 +371,9 @@ impl AppWindow {
             self.active_detached = None;
         }
         self.detached_bounds.remove(tab);
+        self.detached_state.remove(tab);
+        self.detached_titlebars.remove(tab);
+        self.detached_keys.remove(tab);
         self.save_detached();
         if let Some(t) = self.model.tab_mut(tab) {
             t.detached = false;
@@ -168,6 +382,11 @@ impl AppWindow {
                 _ => self.model.select_tab(tab),
             };
         }
+        // 메인 창의 키보드는 아직 전에 보이던 터미널에 있습니다. 그대로 두면 다음에 그릴 때 그 터미널이 다시 보이는 창이 되므로 돌아온 창에 넘깁니다.
+        self.on_main_later(cx, |this, window, cx| {
+            this.sync(window, cx);
+            this.restore_focus(window, cx);
+        });
         if let Some(handle) = handle {
             // 그 창이 닫히는 중이거나 지금 그리는 중일 수 있어, 이번 일이 끝난 뒤 닫습니다.
             cx.defer(move |cx| {
@@ -219,6 +438,9 @@ impl AppWindow {
                 self.active_detached = None;
             }
             self.detached_bounds.remove(&id);
+            self.detached_state.remove(&id);
+            self.detached_titlebars.remove(&id);
+            self.detached_keys.remove(&id);
             self.save_detached();
             if let Some(handle) = self.detached.remove(&id) {
                 cx.defer(move |cx| {
@@ -245,56 +467,65 @@ impl AppWindow {
         let unchanged = self.model.active.as_deref() == Some(space.as_str())
             && self.model.space(&space).and_then(|s| s.active.as_deref()) == Some(tab);
         if unchanged {
+            // 고른 탭을 잠시 바꿨다가 되돌리는 것은 사람이 옮겨 간 것이 아니므로, 뜨는 중인 터미널(track_launch_view)이 세지 않게 합니다.
+            if !self.pending_launches.is_empty() {
+                self.track_launch_view();
+            }
             self.model.active = before_space;
             if let Some(s) = self.model.space_mut(&space) {
                 s.active = before_tab;
             }
+            self.launch_view = self.launch_view_now();
         }
         self.keep_detached_out_of_main(false, cx);
         cx.notify();
     }
 
-    /// 떼어 낸 탭의 OS 창에 그리는 것입니다. 창 머리(그룹 탭)는 늘 보이고, 맨 위 탭 줄로 올리지 않습니다.
+    /// 떼어 낸 탭의 OS 창에 그리는 것입니다. 메인 창과 같은 탭 줄 · 내용 칸이고, 레이아웃에 그 탭 줄이 없으면 이름 줄 아래에 창 머리(그룹 탭)를 늘 보입니다.
     pub(super) fn render_detached(&mut self, tab: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let background = c("background");
-        let Some(t) = self.model.tab(tab).filter(|t| t.detached) else {
+        if !self.model.tab(tab).is_some_and(|t| t.detached) {
             return div().size_full().bg(background).into_any_element();
-        };
+        }
         // 이 창이 앞에 있으면 그동안 여는 메뉴 · 확인 창은 이 창에 뜹니다.
         if window.is_window_active() {
             self.active_detached = Some(tab.to_owned());
         } else if self.active_detached.as_deref() == Some(tab) {
             self.active_detached = None;
         }
-        // 이 창에서 키보드를 가진 터미널의 창을 초점 창으로 둡니다(메인 창의 render 와 같은 일).
-        let clicked = t.root.panes().iter().map(|n| n.id.clone()).find(|id| self.terms.get(id).is_some_and(|t| t.focus.is_focused(window)));
-        if let Some(id) = clicked
-            && self.focused_pane.as_deref() != Some(id.as_str())
-        {
-            if let Some(t) = self.model.tab_mut(tab) {
-                t.focus(&id);
-            }
-            self.focused_pane = Some(id);
-            self.publish(cx);
+        self.follow_detached_keys(tab, window, cx);
+        self.note_detached_state(tab, window, cx);
+        self.follow_lifts(cx);
+        let titlebar = self.detached_titlebar();
+        if self.detached_titlebars.get(tab) != Some(&titlebar) {
+            self.detached_titlebars.insert(tab.to_owned(), titlebar);
+            Self::set_titlebar(titlebar, window);
         }
         let Some(t) = self.model.tab(tab) else { return div().size_full().bg(background).into_any_element() };
         let mut focused = HashSet::new();
-        if let Some(p) = self.focused_pane.as_ref().filter(|p| t.root.find(p).is_some()) {
-            if let Some(path) = t.root.path_to(p) {
-                focused.extend(path);
-            }
-            focused.insert(p.clone());
+        if let Some(p) = t.focused_pane() {
+            focused.extend(t.root.path_to(&p).into_iter().flatten());
+            focused.insert(p);
         }
-        let frame = self.pane_style().and_then(|style| pane_size::TabFrame::for_tab(style, t, false));
         let scope = corners::Scope::root(false, background);
         let mut rendered_dividers = HashSet::new();
-        let tree = self.render_node(t.shown(), &focused, frame, scope, &mut rendered_dividers, cx);
+        let (tree, title) = match self.detached_chrome(tab, window) {
+            Some(chrome) => (self.render_node(&chrome, &focused, None, scope, &mut rendered_dividers, cx), None),
+            None => {
+                let frame = self.pane_style().and_then(|style| pane_size::TabFrame::for_tab(style, t, false));
+                let name = self.model.space_of(tab).map(|s| Model::tab_name(s, t)).unwrap_or_default();
+                (self.render_node(t.shown(), &focused, frame, scope, &mut rendered_dividers, cx), Some(name))
+            }
+        };
+        let tree = self.window_frame_as(titlebar.0, title, tree, window, cx);
         let overlays = self.render_overlays(Some(tab), window.viewport_size(), &mut rendered_dividers, cx);
         let (on_shell, on_command, on_press, release_tab) = (tab.to_owned(), tab.to_owned(), tab.to_owned(), tab.to_owned());
         let app = cx.entity().downgrade();
         let hint = self.drag_outside_hint(true);
+        let frame = self.detached_frame(tab, cx);
         div()
             .id("herdr-detached")
+            .track_focus(&frame)
             .key_context(key_context("Herdr", "layout", &self.layout_name))
             .size_full()
             .relative()
@@ -319,6 +550,26 @@ impl AppWindow {
             .capture_any_mouse_down(cx.listener(move |this, ev: &MouseDownEvent, _, _| {
                 this.detached_pointer = ev.position;
                 this.active_detached = Some(on_press.clone());
+            }))
+            // 탭 줄의 빈자리를 끌면 창을 옮기고, 나눈 줄을 끌면 칸 크기를 바꿉니다(메인 창의 render 와 같음).
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, window, cx| {
+                this.drag_window(ev, window);
+                if this.drag.is_none() {
+                    return;
+                }
+                if ev.pressed_button != Some(MouseButton::Left) {
+                    this.finish_divider_drag(window, cx);
+                    return;
+                }
+                this.drag_to(ev.position);
+                cx.notify();
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                this.drag_from = None;
+                this.finish_divider_drag(window, cx);
+            }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                this.finish_divider_drag(window, cx);
             }))
             .child(tree)
             .children(overlays)

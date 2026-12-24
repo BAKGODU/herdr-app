@@ -57,17 +57,26 @@ function shortcut(name) {
   return formatShortcut(k?.keys, window()?.platform === "macos");
 }
 
+// HERDR 한국어 판: 새 메뉴로 여는 것은 + 를 누른 창(props 의 pane)의 그룹에 탭으로 들어갑니다. 떼어 낸 창의 + 면 그 창입니다.
+// 창을 받지 않았으면 보이는 탭의 초점 그룹이고, 보이는 탭이 없으면 새 탭입니다.
+function where() {
+  const own = props().pane ? panes().find(p => p.pane === props().pane) : undefined;
+  const at = own ?? panes().find(p => p.focused);
+  const space = (own && spaces().find(s => s.tabs.some(tab => tab.id === own.tab))) ?? spaces().find(s => s.active);
+  return { at, space, into: { space: space?.id, group: true, ...(own ? { pane: own.pane } : {}) } };
+}
+
 export default class NewMenu extends View {
   init(_props, cx) {
-    const machine = spaces().find(s => s.active)?.machine;
-    const where = machine ?? "";
-    this.agents = shared(KNOWN)?.[where] ?? [];
+    const machine = where().space?.machine;
+    const key = machine ?? "";
+    this.agents = shared(KNOWN)?.[key] ?? [];
     this.handle = cx.focus_handle();
     this.handle.focus();
     cx.spawn(async cx => {
       try {
         this.agents = await knownAgents({ on: machine });
-        setShared(KNOWN, { ...shared(KNOWN), [where]: this.agents });
+        setShared(KNOWN, { ...shared(KNOWN), [key]: this.agents });
       }
       catch { this.failed = true; }
       cx.notify();
@@ -82,12 +91,11 @@ export default class NewMenu extends View {
   }
   render() {
     const t = theme();
-    const space = spaces().find(s => s.active);
-    // HERDR 한국어 판: 새 메뉴로 여는 것은 보이는 탭의 초점 그룹에 탭으로 들어갑니다(group). 보이는 탭이 없으면 새 탭입니다.
-    const startAgent = agent => run("tab.new", { space: space?.id, argv: agent.run, group: true });
+    const { at, space, into } = where();
+    const startAgent = agent => run("tab.new", { ...into, argv: agent.run });
     // HERDR 한국어 판: 대화 탭(defaults/mods/chat)은 이 컴퓨터의 스페이스에서만 엽니다.
-    const folder = panes().find(p => p.focused)?.cwd ?? space?.folder;
-    const openChat = agent => run("tab.new", { space: space?.id, mod: "chat", name: { codex: "Codex", antigravity: "Antigravity" }[agent] ?? "Claude", props: { agent, ...(folder ? { folder } : {}) }, group: true });
+    const folder = at?.cwd ?? space?.folder;
+    const openChat = agent => run("tab.new", { ...into, mod: "chat", name: { codex: "Codex", antigravity: "Antigravity" }[agent] ?? "Claude", props: { agent, ...(folder ? { folder } : {}) } });
     // HERDR 한국어 판: 설치되지 않은 에이전트는 시작 목록 · 대화 줄 모두 두지 않습니다. 확인하는 동안에는 대화 줄을 모두 두고, 확인에 실패해 아는 것이 없으면 두지 않습니다.
     const chatShown = key => (this.agents.length === 0 && !this.failed) || this.agents.some(a => a.key === key && a.installed);
     const chats = [["claude", image("icons/claude.svg").size(14), "Claude chat"], ["codex", image("icons/codex.svg").size(14), "Codex chat"],
@@ -103,7 +111,7 @@ export default class NewMenu extends View {
         closeOverlay(props().overlay);
         startAgent(agent);
       })
-      .child(this.row("terminal", svg("icons/shell.svg").size(14), "Terminal", () => run("tab.new", { space: space?.id, group: true }), shortcut("tab.new")))
+      .child(this.row("terminal", svg("icons/shell.svg").size(14), "Terminal", () => run("tab.new", into), shortcut("tab.new")))
       .child(div().px(9).pt(8).pb(4).text_size(11).text_color(t.dim).child("Start an agent"))
       .child(v_flex().flex_1().min_h(0).overflow_y_scrollbar()
         .children(installed.map((a, i) => this.row(a.key, a.tint ? svg(a.icon).size(14).text_color(t.foreground) : image(a.icon).size(14), a.name,
@@ -114,12 +122,10 @@ export default class NewMenu extends View {
       .child(div().h(1).mx(4).my(5).bg(t.border))
       .child(this.row("space", div().w(14).child("+"), "New space", () => run("space.new"), shortcut("space.new")))
       .child(this.row("space-open", svg("mods/workspace-chrome/folder.svg").size(14), "Open folder\u2026", () => run("space.open"), shortcut("space.open")))
-      .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), "New worktree…", () => openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 360, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "new" } }), "", Boolean(space)))
-      .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), "Open worktree\u2026", () => openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: space?.id, folder: panes().find(p => p.focused)?.cwd, action: "open" } }), "", Boolean(space)))
+      .child(this.row("worktree", svg("mods/workspace-chrome/branch.svg").size(14), "New worktree…", () => openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 360, props: { space: space?.id, folder: at?.cwd, action: "new" } }), "", Boolean(space)))
+      .child(this.row("worktree-open", svg("mods/workspace-chrome/branch.svg").size(14), "Open worktree\u2026", () => openOverlay({ mod: "worktree", kind: "dialog", width: 560, height: 480, props: { space: space?.id, folder: at?.cwd, action: "open" } }), "", Boolean(space)))
       // HERDR 한국어 판: 변경 사항(git diff)을 넓은 탭으로 열어 줄마다 메모를 달고 에이전트에게 보냅니다(changes mod).
-      .child(this.row("review", svg("mods/workspace-chrome/git-compare.svg").size(14), "Review changes", () => {
-        const folder = panes().find(p => p.focused)?.cwd ?? space?.folder;
-        run("tab.new", { mod: "changes", name: "Review", group: true, ...(folder ? { props: { folder } } : {}) });
-      }, "", Boolean(space)));
+      .child(this.row("review", svg("mods/workspace-chrome/git-compare.svg").size(14), "Review changes",
+        () => run("tab.new", { ...into, mod: "changes", name: "Review", ...(folder ? { props: { folder } } : {}) }), "", Boolean(space)));
   }
 }

@@ -590,6 +590,11 @@ pub struct AppWindow {
     detached_pointer: Point<Pixels>,
     /// HERDR 한국어 판: 떼어 낸 창마다 마지막 자리 · 크기입니다. detached.json 에 적어 다시 켤 때 같은 자리에 엽니다.
     detached_bounds: HashMap<String, Bounds<Pixels>>,
+    /// HERDR 한국어 판: 떼어 낸 창마다 spaces() 에 알린 상태(최대화 · 전체 화면 · 앞에 있는지 · 초점 창)와, 맞춰 둔 제목 줄입니다.
+    detached_state: HashMap<String, Value>,
+    detached_titlebars: HashMap<String, (crate::layout::Titlebar, Option<[f32; 2]>)>,
+    /// HERDR 한국어 판: 떼어 낸 창마다 키보드를 맡는 틀과, 키보드를 넘겨 둔 초점 창입니다(메인 창의 `focus` · `focused_pane` 과 같은 일).
+    detached_keys: HashMap<String, detached::Keys>,
     /// HERDR 한국어 판: 다시 켠 뒤 떼어 낸 창들을 되살렸는지입니다(한 번만).
     detached_restored: bool,
     /// HERDR 한국어 판: 탭을 창 밖으로 끄는 동안 새 창이 열릴 자리에 보이는 반투명 창입니다(src/window/drag_ghost.rs).
@@ -764,6 +769,9 @@ impl AppWindow {
             active_detached: None,
             detached_pointer: Point::default(),
             detached_bounds: HashMap::new(),
+            detached_state: HashMap::new(),
+            detached_titlebars: HashMap::new(),
+            detached_keys: HashMap::new(),
             detached_restored: false,
             drag_ghost: None,
             lift_seen: Vec::new(),
@@ -861,6 +869,9 @@ impl AppWindow {
             place_write: None,
             _visibility: None,
         };
+        // HERDR 한국어 판: 떼어 낸 창도 이 AppWindow 가 그립니다. 앱의 일(명령 · 파일 변경 · 코어 연결)은 늘 메인 창에서 합니다.
+        let id = cx.entity_id();
+        cx.pin_entity_window(id, window.window_handle());
         w._focus_lost = Some(cx.on_focus_lost(window, |this, window, cx| this.restore_focus(window, cx)));
         w._place = Some(cx.observe_window_bounds(window, |this, window, cx| {
             if let Some(t) = crate::place::changed(window, cx) {
@@ -1722,10 +1733,11 @@ impl AppWindow {
                 }
             }
         }
-        // HERDR 한국어 판: 떼어 낸 탭은 그 OS 창에 보입니다(창 머리는 늘 그림).
+        // HERDR 한국어 판: 떼어 낸 탭은 그 OS 창에 보입니다(그 창의 탭 줄과, 탭 줄이 대신하지 않는 창 머리).
         if let Some(style) = self.pane_style() {
             for c in self.model.tabs().filter(|c| c.detached) {
-                let frame = pane_size::TabFrame::for_tab(style, c, false);
+                mods.extend(self.detached_bar_mod(&c.id));
+                let frame = pane_size::TabFrame::for_tab(style, c, self.lone_tab(c));
                 for n in c.shown().visible_blocks() {
                     if n.is_pane()
                         && let Some(h) = frame.and_then(|f| f.header_for(&n.id))
@@ -1786,6 +1798,9 @@ impl AppWindow {
                 HeaderContent::Builtin(_) => None,
             });
         for c in self.model.tabs() {
+            if c.detached {
+                out.extend(self.detached_bar_mod(&c.id));
+            }
             for n in c.root.walk() {
                 if let Some(Content::Mod { name, props }) = n.content() {
                     out.insert(n.id.clone(), inst(name, props));
@@ -2219,12 +2234,10 @@ impl AppWindow {
     /// reload), it goes to the top dialog, else the shown agent or focused pane,
     /// else the window, where the app's keys work.
     fn restore_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // HERDR 한국어 판: 떼어 낸 창에서는 그 탭의 초점 터미널만 되돌립니다(mod 는 스스로 초점을 잡음).
+        // HERDR 한국어 판: 떼어 낸 창에서는 그 탭의 초점 창에 되돌립니다.
         if !self.on_main(window) {
-            if let Some(tab) = self.detached_tab_of(window)
-                && let Some(f) = self.detached_focus(&tab)
-            {
-                f.focus(window, cx);
+            if let Some(tab) = self.detached_tab_of(window) {
+                self.restore_detached_focus(&tab, false, window, cx);
             }
             return;
         }
@@ -2419,19 +2432,29 @@ impl AppWindow {
     /// HERDR 한국어 판: 맨 위 탭 줄(`lift_to` 블록)이 그릴 칸들의 가로 자리입니다: (창 id, x, 폭), 그 블록 기준 · 줌을 뺀 px.
     /// 스페이스의 하나뿐인 탭을 나눴을 때(확대 안 함) 맨 위에 닿은 칸의 보이는 창만 넣습니다. 나누지 않았으면 `alone` 이 맡습니다.
     fn lift_spans(&self) -> Vec<(String, f32, f32)> {
-        let Some(bar) = self.pane_style().and_then(|s| s.header.as_ref()).and_then(|h| h.lift_to.as_deref()) else { return Vec::new() };
-        let Some(tab) = self.model.active_tab().filter(|t| self.shows_tab() && t.zoomed.is_none() && self.model.only_tab(t) && !t.root.single_unit()) else {
-            return Vec::new();
-        };
         let bounds = self.bounds.borrow();
-        let Some(b) = bounds.get(bar) else { return Vec::new() };
         let z = settings::zoom();
         let round = |v: Pixels| (f32::from(v) / z * 2.).round() / 2.;
-        tab.shown().visible_blocks().into_iter().filter(|n| n.is_pane() && tab.root.touches_top(&n.id)).filter_map(|n| {
-            let unit = tab.root.group_of(&n.id).map_or(n.id.as_str(), |g| g.id.as_str());
-            let u = bounds.get(unit)?;
-            Some((n.id.clone(), round(u.origin.x - b.origin.x), round(u.size.width)))
-        }).collect()
+        let mut out = Vec::new();
+        for (tab, bar) in self.lifted_tabs() {
+            let Some(b) = bounds.get(&bar) else { continue };
+            for n in tab.shown().visible_blocks().into_iter().filter(|n| n.is_pane() && tab.root.touches_top(&n.id)) {
+                let unit = tab.root.group_of(&n.id).map_or(n.id.as_str(), |g| g.id.as_str());
+                let Some(u) = bounds.get(unit) else { continue };
+                out.push((n.id.clone(), round(u.origin.x - b.origin.x), round(u.size.width)));
+            }
+        }
+        out
+    }
+
+    /// 맨 위 탭 줄이 그리는 칸 자리가 바뀌었으면(칸 경계 끌기 · 창 크기) mod 들에 다시 알립니다. 메인 창과 떼어 낸 창이 그릴 때마다 봅니다.
+    fn follow_lifts(&mut self, cx: &mut Context<Self>) {
+        self.lift_watch.set(!self.lifted_tabs().is_empty());
+        let spans = self.lift_spans();
+        if spans != self.lift_seen {
+            self.lift_seen = spans;
+            self.publish(cx);
+        }
     }
 
     fn publish(&mut self, cx: &mut Context<Self>) {
@@ -2456,7 +2479,14 @@ impl AppWindow {
                 // The branch of the terminal the space shows first.
                 let first = p.active_tab().and_then(|c| c.focused_pane()).and_then(|pane| m.address_of(&pane));
                 let branch = first.and_then(|a| m.folder_info.get(&a)).and_then(|f| f.branch.clone());
-                model::space_json(m, p, i, branch.as_deref(), &home)
+                let mut space = model::space_json(m, p, i, branch.as_deref(), &home);
+                // HERDR 한국어 판: 떼어 낸 탭은 그 창의 상태를 같이 알립니다(그 창의 탭 줄이 씀).
+                for tab in space["tabs"].as_array_mut().into_iter().flatten() {
+                    if let Some(state) = tab["id"].as_str().and_then(|id| self.detached_state.get(id)) {
+                        tab["window"] = state.clone();
+                    }
+                }
+                space
             })
             .collect();
         // A window's terminal with the keyboard first, then a layout terminal block.
@@ -2472,7 +2502,7 @@ impl AppWindow {
         for pr in &m.spaces {
             for (ci, ctx) in pr.tabs.iter().enumerate() {
                 let visible: Vec<&str> = ctx.shown().visible_blocks().iter().map(|n| n.id.as_str()).collect();
-                let alone = hide_alone && m.alone(ctx);
+                let alone = hide_alone && self.lone_tab(ctx) && ctx.root.single_unit();
                 for p in ctx.root.panes() {
                     let focused = m.active.as_deref() == Some(pr.id.as_str()) && focused_pane.as_deref() == Some(p.id.as_str());
                     let zoomed = ctx.zoomed.as_deref() == Some(p.id.as_str());
@@ -3303,13 +3333,19 @@ impl AppWindow {
         self.model.space(space).and_then(|p| p.machine.clone())
     }
 
-    fn track_launch_view(&mut self) {
-        let view = LaunchView {
+    fn launch_view_now(&self) -> LaunchView {
+        // HERDR 한국어 판: 떼어 낸 창이 앞에 있는 동안 focused_pane 은 그 창의 것입니다. 메인 창이 보는 자리는 그대로이므로 메인 창의 초점 창으로 셉니다.
+        let away = self.focused_pane.as_deref().is_some_and(|p| self.model.tab_of(p).is_some_and(|t| t.detached));
+        LaunchView {
             space: self.model.active.clone(),
             tab: self.model.active_tab().map(|tab| tab.id.clone()),
-            pane: self.focused_pane.clone(),
+            pane: if away { self.model.focused_pane() } else { self.focused_pane.clone() },
             block: self.focused_block.clone(),
-        };
+        }
+    }
+
+    fn track_launch_view(&mut self) {
+        let view = self.launch_view_now();
         if view != self.launch_view {
             self.launch_view = view;
             self.navigation_revision += 1;
@@ -3327,6 +3363,8 @@ impl AppWindow {
             self.navigation_revision += 1;
         }
         let revision = self.navigation_revision;
+        // HERDR 한국어 판: 떼어 낸 창에 여는 것이면 그 창에서 다른 탭을 골랐는지만 봅니다. 메인 창이 보는 자리와는 따로입니다.
+        let away = self.model.tab(&launch.tab).filter(|t| t.detached).map(Tab::focused_pane);
         let generation = self.core_generation;
         let core = self.core.clone();
         let display = crate::terminal::initial_display(window);
@@ -3367,7 +3405,11 @@ impl AppWindow {
                         Err("the core connection changed during launch".into())
                     } else {
                         this.track_launch_view();
-                        this.commit_launch(launch, &address, cwd, revision == this.navigation_revision)
+                        let same_view = match this.model.tab(&launch.tab).filter(|t| t.detached).map(Tab::focused_pane) {
+                            Some(now) if away.is_some() => away == Some(now),
+                            _ => revision == this.navigation_revision,
+                        };
+                        this.commit_launch(launch, &address, cwd, same_view)
                     };
                     match committed {
                         Ok(value) => {
@@ -3548,6 +3590,10 @@ impl AppWindow {
         if !args.get("group").and_then(Value::as_bool).unwrap_or(true) {
             return None;
         }
+        // 창을 정하면(떼어 낸 창의 + 처럼) 보이는 탭이 아니라 그 창의 그룹입니다. 없는 창이면 넣을 때 오류가 납니다.
+        if let Some(pane) = Self::arg(args, "pane") {
+            return Some(pane.to_owned());
+        }
         let space = match Self::arg(args, "space") {
             Some(id) => self.model.space(id)?,
             None => self.model.active_space()?,
@@ -3562,7 +3608,7 @@ impl AppWindow {
         let (Some(p), Some(c)) = (self.model.space_of(&target), self.model.tab_of(&target)) else { return Err(format!("no pane {target:?}")) };
         let (space, ctx) = (p.id.clone(), c.id.clone());
         let follow = folder.is_none();
-        let folder = folder.unwrap_or_else(|| self.folder_for(&space));
+        let folder = folder.or_else(|| self.model.address_of(&target).and_then(|a| self.cwds.get(&a).cloned())).unwrap_or_else(|| self.folder_for(&space));
         let on = self.machine_of(&space);
         let pane = self.model.fresh_id_on("p", on.as_deref());
         // 새 창은 그룹의 보이는 창과 같은 자리라 크기도 같습니다.
@@ -5146,7 +5192,10 @@ impl AppWindow {
                 }
                 cx.quit();
             }
-            "window.close" | "window.minimize" | "window.maximize" => return self.window_command(name, window, cx),
+            "window.close" | "window.minimize" | "window.maximize" => {
+                let tab = Self::owned(a, "tab");
+                return self.window_command(name, tab.as_deref(), window, cx);
+            }
             // Hiding apps is macOS's (bound natively there).
             "app.hide" | "app.hide_others" | "app.show_all" => return,
             other => {
@@ -5360,6 +5409,16 @@ impl AppWindow {
             Some("window") => OverlayKind::Window,
             _ => OverlayKind::Dialog,
         };
+        // HERDR 한국어 판: 떼어 낸 창을 쓰는 중이면 알림이 아닌 겹창은 그 창에 띄웁니다. 그 창에서 만들어야 스스로 초점을 잡는 입력 칸 · 메뉴가 그 창의 키보드를 받습니다.
+        let host = self.active_detached.clone().filter(|t| kind != OverlayKind::Toast && self.detached.contains_key(t));
+        if let Some(handle) = host.as_ref().and_then(|t| self.detached.get(t)).copied().filter(|h| *h != window.window_handle()) {
+            let app = cx.entity().downgrade();
+            return cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    let _ = app.update(cx, |this, cx| this.open_overlay(id, spec, window, cx));
+                });
+            });
+        }
         // HERDR 한국어 판: macOS 가 알림을 막았으면 시스템 알림은 아무 데도 보이지 않으므로 앱 안 토스트로 보이고, 이번 실행에서 한 번 알립니다.
         let system_blocked = kind == OverlayKind::Toast && self.person.notifications == settings::NotificationDelivery::System && crate::notify_access::denied();
         if system_blocked && !self.notification_blocked_told {
@@ -5434,8 +5493,7 @@ impl AppWindow {
             // No height: as tall as the content, up to most of the window.
             _ => size(num("width", 420.0), num("height", 0.85)),
         };
-        // HERDR 한국어 판: 떼어 낸 창을 쓰는 중이면 알림이 아닌 겹창은 그 창에 띄우고, 그 창에서 누른 자리를 씁니다.
-        let host = self.active_detached.clone().filter(|t| kind != OverlayKind::Toast && self.detached.contains_key(t));
+        // HERDR 한국어 판: 떼어 낸 창이면 그 창에서 누른 자리를 씁니다.
         let at = match spec.get("at") {
             Some(v) if v.get("x").is_some() => point(px(num_in(v, "x")), px(num_in(v, "y"))),
             _ if host.is_some() => self.detached_pointer,
@@ -5454,16 +5512,7 @@ impl AppWindow {
         // The frame takes the keyboard first, so a mod that focuses itself while loading wins.
         let focus = cx.focus_handle();
         if kind.modal_keys() || id == "settings" {
-            match host.as_ref().and_then(|t| self.detached.get(t)).copied() {
-                // 그 창이 키보드를 받게, 그 창에서 초점을 줍니다(지금 일이 끝난 뒤).
-                Some(handle) => {
-                    let focus = focus.clone();
-                    cx.defer(move |cx| {
-                        let _ = handle.update(cx, |_, window, cx| focus.focus(window, cx));
-                    });
-                }
-                None => focus.focus(window, cx),
-            }
+            focus.focus(window, cx);
         }
         if layout.is_none() {
             let copy = self.load(&slot, Instance { name, props }, window, cx);
@@ -5507,7 +5556,19 @@ impl AppWindow {
         }
         if has_layout {
             self.sync(window, cx);
-            if kind.modal_keys()
+            if kind.modal_keys() && !self.on_main(window) {
+                // HERDR 한국어 판: 떼어 낸 창이면 메인 창이 터미널을 만든 뒤(sync 가 미룬 일 다음) 그 창에서 초점을 줍니다.
+                let (handle, app) = (window.window_handle(), cx.entity().downgrade());
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let _ = app.update(cx, |this, cx| {
+                            if let Some(t) = first_term.and_then(|b| this.terms.get(&b)) {
+                                t.focus.focus(window, cx);
+                            }
+                        });
+                    });
+                });
+            } else if kind.modal_keys()
                 && let Some(t) = first_term.and_then(|b| self.terms.get(&b))
             {
                 t.focus.focus(window, cx);
@@ -6098,8 +6159,11 @@ impl AppWindow {
             TerminalView::set_padding_extension(&agent.view, false, cx);
         }
         let mut backgrounds = HashMap::new();
-        if let Some(tab) = self.model.active_tab().filter(|_| self.shows_tab()) {
-            let frame = self.pane_frame();
+        // HERDR 한국어 판: 떼어 낸 창에 메인 창과 같은 탭 줄을 그리면, 그 탭의 터미널도 같은 여백 · 배경으로 그립니다.
+        let main = self.model.active_tab().filter(|_| self.shows_tab()).map(|tab| (tab, self.pane_frame()));
+        let away = self.model.tabs().filter(|tab| tab.detached && self.lone_tab(tab))
+            .map(|tab| (tab, self.pane_style().and_then(|style| pane_size::TabFrame::for_tab(style, tab, true))));
+        for (tab, frame) in main.into_iter().chain(away) {
             let square_frame = frame.is_some_and(|frame| frame.style.radius.unwrap_or(0.) == 0.);
             let paints_header = frame.and_then(|frame| frame.style.header.as_ref()).is_some_and(|header| header.program_background);
             for pane in tab.shown().visible_blocks().into_iter().filter(|pane| pane.terminal().is_some()) {
@@ -6252,7 +6316,8 @@ impl AppWindow {
     /// its selected one, none while it is zoomed.
     fn veil(&self, veil: Option<f32>, pane: &str) -> Option<f32> {
         let v = veil?;
-        let tab = self.model.active_tab()?;
+        // HERDR 한국어 판: 떼어 낸 탭의 창은 자기 탭에서 봅니다(메인 창의 탭으로 보면 늘 흐려짐).
+        let tab = self.model.tab_of(pane).filter(|t| t.detached).or_else(|| self.model.active_tab())?;
         (tab.zoomed.is_none() && tab.focused_pane().as_deref() != Some(pane)).then_some(v.clamp(0., 1.))
     }
 
@@ -6386,11 +6451,13 @@ impl AppWindow {
                     .child(herdr_shell::translate_text("no agents yet. start claude, codex or pi in a terminal"))
                     .into_any_element(),
             },
-            Content::Context { pane, .. } => {
-                let body = match self.model.active_tab() {
+            Content::Context { pane, tab: which } => {
+                // HERDR 한국어 판: 떼어 낸 창의 탭 자리는 그 탭을 보입니다(src/window/detached.rs 의 detached_chrome).
+                let own = self.model.tab(which).filter(|t| t.detached);
+                let style = if own.is_some() { pane.as_ref() } else { self.pane_style() };
+                let body = match own.or_else(|| self.model.active_tab()) {
                     Some(tab) => {
-                        let style = self.pane_style();
-                        let frame = style.and_then(|style| pane_size::TabFrame::for_tab(style, tab, self.model.only_tab(tab)));
+                        let frame = style.and_then(|style| pane_size::TabFrame::for_tab(style, tab, self.lone_tab(tab)));
                         let tab_scope = match (pane.as_ref(), style) {
                             (Some(pane), Some(style)) if std::ptr::eq(pane, style) => scope.for_tab(n, &tab.root, style),
                             _ => scope,
@@ -6423,7 +6490,7 @@ impl AppWindow {
                     }
                 };
                 if let Some(cover) = scope.active()
-                    && let Some(style) = self.pane_style()
+                    && let Some(style) = style
                 {
                     // Check the tab area's content box even when no frame is drawn.
                     cover.with_frame(div().size_full().flex().child(body), style, None).into_any_element()
@@ -6458,8 +6525,11 @@ impl AppWindow {
                 // Bare layout clicks leave the keyboard with the pane, but an input
                 // or other focusable control owns the keyboard once it takes focus.
                 .when(!in_overlay && !in_pane, |d| {
-                    d.capture_any_mouse_down(cx.listener(|_, _, window, cx| {
-                        cx.defer_in(window, |this, window, cx| this.refocus_pane(window, cx));
+                    d.capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                        // HERDR 한국어 판: 떼어 낸 창의 탭 줄이면 그 창이 그릴 때 돌려줍니다(follow_detached_keys).
+                        if this.on_main(window) {
+                            cx.defer_in(window, |this, window, cx| this.refocus_pane(window, cx));
+                        }
                     }))
                 })
                 // Popups size to their content, up to the window: a column, so a mod
@@ -7450,15 +7520,7 @@ fn shadow(el: Div, s: Option<&str>) -> Div {
 impl Render for AppWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.note_focus(cx);
-        // HERDR 한국어 판: 맨 위 탭 줄이 그리는 칸 자리가 바뀌었으면(칸 경계 끌기 · 창 크기) mod 들에 다시 알립니다.
-        let lifting = self.pane_style().and_then(|s| s.header.as_ref()).is_some_and(|h| h.lift_to.is_some())
-            && self.model.active_tab().is_some_and(|t| self.model.only_tab(t) && !t.root.single_unit());
-        self.lift_watch.set(lifting);
-        let spans = self.lift_spans();
-        if spans != self.lift_seen {
-            self.lift_seen = spans;
-            self.publish(cx);
-        }
+        self.follow_lifts(cx);
         crate::bench::count(&crate::bench::WINDOW);
         let _timed = crate::bench::timed(&crate::bench::WINDOW_US);
         crate::bench::frame_start();
@@ -7488,11 +7550,19 @@ impl Render for AppWindow {
         }
         if let Some(id) = clicked
             && self.focused_pane.as_deref() != Some(id.as_str())
+            // HERDR 한국어 판: 떼어 낸 창이 앞에 있는 동안 초점 창은 그 창의 것입니다. 메인 창은 앞에 올 때 다시 맞춥니다.
+            && (self.active_detached.is_none() || window.is_window_active())
             && (self.model.tab_of(&id).is_some() || terminal_block(self.shown_chrome(), Some(&id)).is_some())
         {
             self.model.focus_pane(&id);
             self.focused_pane = Some(id);
             self.synced_model_pane = self.model.focused_pane();
+            self.publish(cx);
+        }
+        // HERDR 한국어 판: 떼어 낸 창을 쓰다가 돌아왔는데 메인 창이 대화 같은 mod 를 보이고 있으면, 초점 창을 메인 창의 것으로 되돌립니다.
+        if window.is_window_active() && self.focused_pane.as_deref().is_some_and(|p| self.model.tab_of(p).is_some_and(|t| t.detached)) {
+            self.focused_pane = self.model.focused_pane();
+            self.synced_model_pane = self.focused_pane.clone();
             self.publish(cx);
         }
         self.publish_focused_selection(window, cx);
@@ -8773,6 +8843,322 @@ export default class Bar extends View {
         assert!(matches!(target, Some((_, None))), "{target:?}");
     }
 
+    // HERDR 한국어 판: 한 줄 탭 레이아웃에서 떼어 낸 터미널을 되돌리면 그 터미널이 보이고 키보드를 받습니다.
+    // 메인 창의 키보드가 전에 보이던 터미널에 남아 있으면 다음에 그릴 때 그 터미널이 다시 보였습니다.
+    #[test]
+    fn a_tab_brought_back_is_shown() {
+        in_own_process("attach_shows");
+    }
+
+    #[gpui::test]
+    fn attach_shows(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("attach_shows") { return; }
+        let (view, cx) = open_window(cx, "attach-probe", "export default () => null;", json!({"id":"test","type":"column","children":[
+            {"id":"tabs","type":"block","content":{"tab":"active","pane":{"lone":true,"header":{"height":20,"content":{"mod":"attach-probe"},"hide_alone":true}}}}
+        ]}));
+        view.update_in(cx, |this, window, cx| {
+            this.model.add_space("s", "s", "/", super::Tab::new("c1", "one", "a", "term-a"));
+            this.model.add_tab_unselected("s", super::Tab::new("c2", "two", "b", "term-b"));
+            this.documents.entry(String::new()).or_default().available = true;
+            this.sync(window, cx);
+            this.dispatch("tab.detach", &json!({ "id": "c2" }), true, window, cx);
+        });
+        cx.run_until_parked();
+        view.update_in(cx, |this, window, cx| this.restore_focus(window, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update_in(cx, |this, window, cx| {
+            assert!(this.terms["a"].focus.is_focused(window), "the main window types into a");
+            // 떼어 낸 창을 쓰고 있었습니다: 초점 창은 그 창의 b 이고, 메인 창의 키보드만 a 에 남아 있습니다.
+            this.focused_pane = Some("b".into());
+            this.dispatch("tab.attach", &json!({ "id": "c2" }), true, window, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update_in(cx, |this, window, _| {
+            assert_eq!(this.model.focused_pane().as_deref(), Some("b"), "b is the shown pane");
+            assert!(this.terms["b"].focus.is_focused(window), "b has the keyboard");
+        });
+    }
+
+    // HERDR 한국어 판: 떼어 낸 창은 메인 창의 탭 줄(창 머리의 lift_to 가 가리키는 mod)을 그 탭만으로 그립니다.
+    // 그 줄의 탭을 메인 창 탭 줄에 놓으면 놓은 자리에 들어가고, 그 줄 안에서 놓으면 순서가 바뀝니다. 새 메뉴는 받은 창의 그룹에 넣고, 창 닫기는 메인 창으로 되돌립니다.
+    #[test]
+    fn a_detached_window_draws_the_tab_row_and_drops_on_the_main_one() {
+        in_own_process("detached_tab_row");
+    }
+
+    #[gpui::test]
+    fn detached_tab_row(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("detached_tab_row") { return; }
+        // 탭마다 폭 100 이고, 누르면 끌기를 시작하고, 끄는 동안 포인터 아래 탭의 앞 · 뒤를 알립니다(sheet-tabs 와 같은 명령).
+        let row = crate::mods::app_dir().join("mods/row-probe");
+        std::fs::create_dir_all(&row).unwrap();
+        std::fs::write(row.join("mod.json"), r#"{ "place": "none", "detached": true }"#).unwrap();
+        std::fs::write(row.join("main.js"), r#"
+import { View, div } from "gpui-kit";
+import { panes, spaces, props, run } from "herdr";
+export default class Row extends View {
+  render() {
+    const tab = props()?.detached ?? spaces().find(s => s.active)?.tabs.find(t => !t.detached)?.id;
+    const members = panes().filter(p => p.tab === tab).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    return div().id("row").flex().w_full().h(30).children(members.map(p => div().id(`row-${p.pane}`).w(100).h(30).flex_none()
+      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); run("pane.drag", { pane: p.pane }); })
+      .on_mouse_move(e => { if (panes().some(o => o.dragging)) run("pane.drop_at", { pane: p.pane, after: e.local_position.x > 50 }); })
+      .child(p.pane)));
+  }
+}
+"#).unwrap();
+        let (view, cx) = open_window(cx, "body-probe", "export default () => null;", json!({"id":"test","type":"column","children":[
+            {"id":"bar","type":"block","size":{"px":30},"content":{"mod":"row-probe"}},
+            {"id":"tabs","type":"block","content":{"tab":"active","pane":{"lone":true,"header":{"height":20,"content":{"mod":"body-probe"},"hide_alone":true,"lift_to":"bar"}}}}
+        ]}));
+        cx.simulate_resize(gpui::size(gpui::px(400.), gpui::px(300.)));
+        view.update_in(cx, |this, window, cx| {
+            let block = |id: &str| crate::layout::Node::block(id, crate::layout::Content::Mod { name: "body-probe".into(), props: json!({ "p": id }) });
+            this.model.add_space("s", "s", "/", crate::model::Tab::with_pane("c1", "one", block("x1")));
+            assert!(this.model.add_to_group("x1", block("x2"), false));
+            this.model.add_tab_unselected("s", crate::model::Tab::with_pane("c2", "two", block("y1")));
+            assert!(this.model.add_to_group("y1", block("y2"), false));
+            assert!(this.model.add_to_group("y2", block("y3"), false));
+            this.documents.entry(String::new()).or_default().available = true;
+            this.sync(window, cx);
+            this.dispatch("tab.detach", &json!({ "id": "c2" }), true, window, cx);
+        });
+        cx.run_until_parked();
+        let order = |view: &gpui::Entity<super::AppWindow>, cx: &mut gpui::VisualTestContext, tab: &str| view.update(cx, |this, _| {
+            this.model.tab(tab).map(|t| t.root.panes().iter().map(|p| p.id.clone()).collect::<Vec<_>>()).unwrap_or_default()
+        });
+        assert!(view.update(cx, |this, _| this.copies.contains_key("bar") && this.copies.contains_key("bar@c2")), "each window has its own row");
+        let handle = view.update(cx, |this, _| this.detached.get("c2").copied()).expect("a window for c2");
+        let mut away = gpui::VisualTestContext::from_window(handle, cx);
+        let draw = |away: &mut gpui::VisualTestContext, cx: &mut gpui::VisualTestContext| {
+            for _ in 0..2 {
+                away.update(|window, cx| window.draw(cx).clear(cx));
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.run_until_parked();
+            }
+        };
+        draw(&mut away, cx);
+        // 그 창 안에서: y1 을 y2 의 오른쪽 반에 놓습니다.
+        let at = |x: f32, y: f32| gpui::point(gpui::px(x), gpui::px(y));
+        let top = view.update(cx, |this, _| this.bounds.borrow().get("bar@c2").copied()).expect("the row is drawn in the detached window").origin;
+        let (press, over) = (top + at(20., 15.), top + at(175., 15.));
+        away.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::default());
+        away.run_until_parked();
+        for _ in 0..3 {
+            away.simulate_mouse_move(over, gpui::MouseButton::Left, gpui::Modifiers::default());
+            draw(&mut away, cx);
+        }
+        assert_eq!(view.update(cx, |this, _| this.pane_drop_at.clone()), Some(("y2".to_owned(), true)));
+        away.simulate_mouse_up(over, gpui::MouseButton::Left, gpui::Modifiers::default());
+        away.run_until_parked();
+        assert_eq!(order(&view, cx, "c2"), ["y2", "y1", "y3"]);
+        // 메인 창 탭 줄로: y1 을 x1 의 오른쪽 반에 놓으면 x1 과 x2 사이에 들어가고, 나머지는 그 창에 남습니다.
+        draw(&mut away, cx);
+        let size = gpui::size(gpui::px(560.), gpui::px(380.));
+        let out = at(-50., 100.);
+        let bar = view.update(cx, |this, _| this.bounds.borrow().get("bar").copied()).expect("the main row is drawn").origin + at(75., 15.);
+        view.update(cx, |this, cx| this.pane_press("y1", at(20., 10.), cx));
+        for _ in 0..3 {
+            view.update(cx, |this, cx| { let origin = this.main_origin + bar - out; this.drag_in_detached("c2", out, origin, size, true, cx); });
+            draw(&mut away, cx);
+        }
+        assert_eq!(view.update(cx, |this, _| this.pane_drop_at.clone()), Some(("x1".to_owned(), true)), "the main row knows the place");
+        away.update(|window, cx| view.update(cx, |this, cx| assert!(this.release_in_detached("c2", out, window, cx))));
+        cx.run_until_parked();
+        assert_eq!(order(&view, cx, "c1"), ["x1", "y1", "x2"]);
+        assert_eq!(order(&view, cx, "c2"), ["y2", "y3"]);
+        // 새 탭에 창을 주면 보이는 탭이 아니라 그 창의 그룹에 들어갑니다. 없는 창이면 아무것도 만들지 않습니다.
+        view.update_in(cx, |this, window, cx| {
+            this.dispatch("tab.new", &json!({ "mod": "body-probe", "pane": "y3" }), true, window, cx);
+            this.dispatch("tab.new", &json!({ "mod": "body-probe", "pane": "gone" }), true, window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!((order(&view, cx, "c1").len(), order(&view, cx, "c2").len()), (3, 3));
+        // 그 창의 닫기 단추: 탭은 끝나지 않고 메인 창의 그룹으로 돌아옵니다.
+        view.update_in(cx, |this, window, cx| this.dispatch("window.close", &json!({ "tab": "c2" }), true, window, cx));
+        cx.run_until_parked();
+        assert_eq!(order(&view, cx, "c1").len(), 6);
+        assert!(view.update(cx, |this, _| !this.copies.contains_key("bar@c2")), "its row is gone");
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), 1);
+    }
+
+    // HERDR 한국어 판: 떼어 낸 창에서 다른 그룹 탭을 고르거나 새 탭을 열면, 그 탭이 보이고 그 창의 키보드도 옮겨 갑니다.
+    // 그 창의 키보드가 옛 터미널에 남아 있으면 다음에 그릴 때 옛 탭으로 되돌아갔습니다. 사람이 다른 터미널을 누르면 그쪽이 초점 창입니다.
+    #[test]
+    fn picking_a_tab_in_a_detached_window_moves_its_keyboard() {
+        in_own_process("detached_keyboard");
+    }
+
+    #[gpui::test]
+    fn detached_keyboard(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("detached_keyboard") { return; }
+        let (view, cx) = open_window(cx, "keys-probe", "export default () => null;", json!({"id":"test","type":"column","children":[
+            {"id":"tabs","type":"block","content":{"tab":"active","pane":{"lone":true,"header":{"height":20,"content":{"mod":"keys-probe"},"hide_alone":true}}}}
+        ]}));
+        let term = |id: &str| crate::layout::Node::block(id, crate::layout::Content::Terminal { terminal: format!("term-{id}") });
+        view.update_in(cx, |this, window, cx| {
+            this.model.add_space("s", "s", "/", super::Tab::new("c1", "one", "m", "term-m"));
+            this.model.add_tab_unselected("s", super::Tab::new("c2", "two", "a", "term-a"));
+            assert!(this.model.add_to_group("a", term("b"), false));
+            assert!(this.model.add_to_group("b", crate::layout::Node::block("chat", crate::layout::Content::Mod { name: "keys-probe".into(), props: json!({}) }), false));
+            this.documents.entry(String::new()).or_default().available = true;
+            this.sync(window, cx);
+            this.dispatch("tab.detach", &json!({ "id": "c2" }), true, window, cx);
+        });
+        cx.run_until_parked();
+        let handle = view.update(cx, |this, _| this.detached.get("c2").copied()).expect("a window for c2");
+        let mut away = gpui::VisualTestContext::from_window(handle, cx);
+        // 그 창을 두 번 그린 뒤, 보이는 창과 그 창의 키보드를 가진 터미널입니다.
+        let state = |away: &mut gpui::VisualTestContext| {
+            for _ in 0..2 {
+                away.update(|window, cx| window.draw(cx).clear(cx));
+                away.run_until_parked();
+            }
+            away.update(|window, cx| view.update(cx, |this, _| {
+                let held = ["a", "b", "c"].into_iter().find(|id| this.terms.get(*id).is_some_and(|t| t.focus.is_focused(window)));
+                (this.model.tab("c2").and_then(|t| t.focused_pane()).unwrap_or_default(), held.unwrap_or_default().to_owned())
+            }))
+        };
+        let both = |id: &str| (id.to_owned(), id.to_owned());
+        assert_eq!(state(&mut away), both("a"), "the new window types into a");
+        view.update_in(cx, |this, window, cx| this.dispatch("pane.focus", &json!({ "pane": "b" }), true, window, cx));
+        cx.run_until_parked();
+        assert_eq!(state(&mut away), both("b"), "the picked tab");
+        // 새 탭(시작이 끝난 터미널)도 같습니다.
+        view.update_in(cx, |this, window, cx| {
+            assert!(this.model.add_to_group("b", term("c"), true));
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(state(&mut away), both("c"), "the new tab");
+        // 대화 같은 mod 탭으로 바꿔도 옛 터미널로 돌아가지 않습니다.
+        view.update_in(cx, |this, window, cx| this.dispatch("pane.focus", &json!({ "pane": "chat" }), true, window, cx));
+        cx.run_until_parked();
+        assert_eq!(state(&mut away), ("chat".to_owned(), String::new()), "the mod tab stays, and no hidden terminal takes the typing");
+        view.update_in(cx, |this, window, cx| this.dispatch("pane.focus", &json!({ "pane": "b" }), true, window, cx));
+        cx.run_until_parked();
+        assert_eq!(state(&mut away), both("b"), "back from the mod tab");
+        // 사람이 그 창의 다른 터미널을 누르면 그 터미널이 초점 창입니다.
+        away.update(|window, cx| { let focus = view.read(cx).terms["a"].focus.clone(); focus.focus(window, cx); });
+        assert_eq!(state(&mut away), both("a"), "a clicked terminal");
+        // 창 머리의 빈자리를 눌러도 키보드는 그 터미널에 남습니다.
+        away.simulate_click(gpui::point(gpui::px(300.), gpui::px(8.)), gpui::Modifiers::default());
+        assert_eq!(state(&mut away), both("a"), "a click beside the tabs");
+        assert_eq!(view.update(cx, |this, _| this.model.active_tab().map(|t| t.id.clone())).as_deref(), Some("c1"), "the main window keeps its tab");
+    }
+
+    // HERDR 한국어 판: 떼어 낸 창이 마지막에 그려진 채 닫혀도 앱은 메인 창에서 계속 일합니다.
+    // GPUI 는 AppWindow 가 마지막에 그려진 창을 그것의 창으로 보아, 그 창이 닫히면 `update_in` 이 실패하고 명령 · 파일 변경을 받는 고리가 끝났습니다.
+    #[test]
+    fn the_app_keeps_answering_after_a_detached_window_closes() {
+        in_own_process("detached_close");
+    }
+
+    #[gpui::test]
+    fn detached_close(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("detached_close") { return; }
+        let (view, cx) = open_window(cx, "close-probe", "export default () => null;", json!({"id":"test","type":"column","children":[
+            {"id":"tabs","type":"block","content":{"tab":"active"}}
+        ]}));
+        view.update_in(cx, |this, window, cx| {
+            this.model.add_space("s", "s", "/", super::Tab::new("c1", "one", "m", "term-m"));
+            this.model.add_tab_unselected("s", super::Tab::new("c2", "two", "a", "term-a"));
+            this.documents.entry(String::new()).or_default().available = true;
+            this.sync(window, cx);
+            this.dispatch("tab.detach", &json!({ "id": "c2" }), true, window, cx);
+        });
+        cx.run_until_parked();
+        let handle = view.update(cx, |this, _| this.detached.get("c2").copied()).expect("a window for c2");
+        // 앱의 고리들이 쓰는 길입니다: 어느 창에서 도는지 돌려줍니다.
+        let on_main = |cx: &mut gpui::VisualTestContext| view.downgrade().update_in(cx, |this, window, _| this.on_main(window)).ok();
+        let mut away = gpui::VisualTestContext::from_window(handle, cx);
+        away.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(on_main(cx), Some(true), "work runs in the main window even when the other one drew last");
+        away.update(|window, cx| { window.draw(cx).clear(cx); window.remove_window(); });
+        assert_eq!(on_main(cx), Some(true), "the app still answers once that window is gone");
+    }
+
+    // HERDR 한국어 판: 떼어 낸 창에서 연 터미널은 뜬 뒤 그 창에 보입니다. 뜨는 동안 두 창이 번갈아 그려져 초점 창이 오가도
+    // 사람이 다른 곳으로 옮겨 간 것으로 세지 않습니다. 그 창에서 다른 탭을 골랐으면 고른 탭이 그대로 보입니다.
+    #[test]
+    fn a_terminal_opened_in_a_detached_window_is_shown_there() {
+        in_own_process("detached_launch");
+    }
+
+    #[gpui::test]
+    fn detached_launch(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("detached_launch") { return; }
+        let (view, cx) = open_window(cx, "launch-probe", "export default () => null;", json!({"id":"test","type":"column","children":[
+            {"id":"tabs","type":"block","content":{"tab":"active","pane":{"lone":true,"header":{"height":20,"content":{"mod":"launch-probe"},"hide_alone":true}}}}
+        ]}));
+        // 명령은 로그인 셸로 감싸 넘어오므로, 그 안에 적힌 이름으로 주소를 정합니다.
+        let core = crate::hc::with_test_rpc(|request| {
+            let argv = request.pointer("/params/argv").map(|v| v.to_string()).unwrap_or_default();
+            let name = ["menu", "key", "main", "late"].into_iter().find(|n| argv.contains(n));
+            Some(Ok(name.filter(|_| request["method"] == "terminal.run").map_or(json!({}), |n| json!({ "address": format!("t-{n}") }))))
+        });
+        view.update_in(cx, |this, window, cx| {
+            this.core = core;
+            this.model.add_space("s", "s", "/", super::Tab::new("c1", "one", "m", "term-m"));
+            this.model.add_tab_unselected("s", super::Tab::new("c2", "two", "a", "term-a"));
+            this.documents.entry(String::new()).or_default().available = true;
+            this.sync(window, cx);
+            this.dispatch("tab.detach", &json!({ "id": "c2" }), true, window, cx);
+        });
+        cx.run_until_parked();
+        let handle = view.update(cx, |this, _| this.detached.get("c2").copied()).expect("a window for c2");
+        let mut away = gpui::VisualTestContext::from_window(handle, cx);
+        // 메인 창의 터미널도 그 창의 키보드를 가지고 있고, 떼어 낸 창이 앞에 있습니다.
+        cx.update(|window, cx| { let focus = view.read(cx).terms["m"].focus.clone(); focus.focus(window, cx); });
+        away.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        // 두 창이 번갈아 맞추고 그립니다.
+        let redraw = |cx: &mut gpui::VisualTestContext, away: &mut gpui::VisualTestContext| for _ in 0..2 {
+            view.update_in(cx, |this, window, cx| { this.sync(window, cx); this.publish(cx); });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            away.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        let shown = |cx: &mut gpui::VisualTestContext, tab: &str| view.update(cx, |this, _| {
+            this.model.tab(tab).and_then(|t| t.focused_pane()).and_then(|p| this.model.address_of(&p)).unwrap_or_default()
+        });
+        redraw(cx, &mut away);
+        // `+` 메뉴처럼 메인 창에서 도는 명령입니다.
+        view.update_in(cx, |this, window, cx| { this.run_as("tab.new", json!({ "pane": "a", "group": true, "argv": ["menu"] }), false, window, cx); });
+        redraw(cx, &mut away);
+        cx.run_until_parked();
+        assert_eq!(shown(cx, "c2"), "t-menu", "opened with the menu");
+        // 그 창에서 누른 단축키입니다.
+        redraw(cx, &mut away);
+        away.update(|window, cx| view.update(cx, |this, cx| this.in_detached("c2", window, cx, |this, window, cx| {
+            this.run_as("tab.new", json!({ "group": true, "argv": ["key"] }), false, window, cx);
+        })));
+        redraw(cx, &mut away);
+        cx.run_until_parked();
+        assert_eq!(shown(cx, "c2"), "t-key", "opened with a shortcut");
+        // 메인 창에 여는 터미널도 떼어 낸 창 때문에 뒤에 남지 않습니다.
+        redraw(cx, &mut away);
+        view.update_in(cx, |this, window, cx| { this.run_as("tab.new", json!({ "pane": "m", "group": true, "argv": ["main"] }), false, window, cx); });
+        redraw(cx, &mut away);
+        cx.run_until_parked();
+        assert_eq!(shown(cx, "c1"), "t-main", "opened in the main window");
+        assert_eq!(shown(cx, "c2"), "t-key", "the other window keeps its tab");
+        // 뜨는 동안 그 창에서 다른 탭을 고르면 고른 탭이 남습니다.
+        view.update_in(cx, |this, window, cx| {
+            this.run_as("tab.new", json!({ "pane": "a", "group": true, "argv": ["late"] }), false, window, cx);
+            this.dispatch("pane.focus", &json!({ "pane": "a" }), true, window, cx);
+        });
+        redraw(cx, &mut away);
+        cx.run_until_parked();
+        assert_eq!(shown(cx, "c2"), "term-a", "the person picked another tab meanwhile");
+        assert!(view.update(cx, |this, _| this.model.pane_of("t-late").is_some()), "the late terminal is still there");
+    }
+
     // HERDR 한국어 판: 떼어 낸 창의 mod(입력 칸)를 누르면 그 입력 칸이 키보드를 받아, 친 글이 들어갑니다.
     // 누를 때 메인 창의 틀에 초점을 주면 그 창에는 그 틀이 없어 입력이 사라졌습니다.
     #[test]
@@ -8826,6 +9212,63 @@ export default class extends View {
         detached.run_until_parked();
         assert_eq!(crate::mods::shared("typed"), Some(json!("hi")), "the clicked input in the detached window takes the typing");
         assert_eq!(view.update(cx, |this, _| this.model.active_tab().map(|t| t.id.clone())).as_deref(), Some("c2"), "the main window never shows the detached tab");
+    }
+
+    // HERDR 한국어 판: 떼어 낸 창에 뜬 입력 창(이름 바꾸기 · 찾기)은 열리자마자 그 창의 키보드를 받습니다.
+    #[test]
+    fn a_dialog_in_a_detached_window_takes_its_typing() {
+        in_own_process("detached_dialog");
+    }
+
+    #[gpui::test]
+    fn detached_dialog(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("detached_dialog") { return; }
+        let asker = r#"
+import { View } from "gpui-kit";
+import { v_flex, InputState, Input } from "gpui-base";
+import { setShared } from "herdr";
+export default class extends View {
+  init() {
+    this.input = InputState.new({ placeholder: "type" });
+    this.input.on("change", () => setShared("asked", this.input.value()));
+    this.input.focus();
+  }
+  render() { return v_flex().w(200).h(60).child(Input.new(this.input).size_full()); }
+}
+"#;
+        let (view, cx) = open_window(cx, "asker", asker, json!({"id":"test","type":"column","children":[
+            {"id":"tabs","type":"block","content":{"tab":"active"}}
+        ]}));
+        view.update_in(cx, |this, window, cx| {
+            this.model.add_space("s", "s", "/", super::Tab::new("c1", "one", "m", "term-m"));
+            this.model.add_tab_unselected("s", super::Tab::new("c2", "two", "a", "term-a"));
+            this.documents.entry(String::new()).or_default().available = true;
+            this.sync(window, cx);
+            this.dispatch("tab.detach", &json!({ "id": "c2" }), true, window, cx);
+        });
+        cx.run_until_parked();
+        let handle = view.update(cx, |this, _| this.detached.get("c2").copied()).expect("a window for c2");
+        let mut away = gpui::VisualTestContext::from_window(handle, cx);
+        for (kind, text) in [("dialog", "hi"), ("popup", "yo")] {
+            view.update_in(cx, |this, window, cx| {
+                this.active_detached = Some("c2".into());
+                this.open_overlay(format!("ask-{kind}"), json!({ "kind": kind, "mod": "asker" }), window, cx);
+            });
+            cx.run_until_parked();
+            for _ in 0..2 {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                away.update(|window, cx| window.draw(cx).clear(cx));
+            }
+            away.simulate_input(text);
+            away.run_until_parked();
+            assert_eq!(crate::mods::shared("asked"), Some(json!(text)), "the {kind} takes the typing");
+            view.update_in(cx, |this, window, cx| this.close_overlay(&format!("ask-{kind}"), window, cx));
+            cx.run_until_parked();
+            away.update(|window, cx| window.draw(cx).clear(cx));
+            let back = away.update(|window, cx| view.read(cx).terms["a"].focus.is_focused(window));
+            assert!(back, "the terminal has the keyboard again after the {kind}");
+        }
     }
 
     // 창 머리의 그룹 탭을 창 밖으로 끌어 놓아도 그 창만 새 OS 창으로 떼어 냅니다.
@@ -8900,6 +9343,9 @@ export default class extends View {
         view.update_in(cx, |this, window, cx| {
             this.active_detached = Some(x2_tab.clone());
             this.open_overlay("probe-menu".into(), json!({ "kind": "popup", "mod": "detach-probe" }), window, cx);
+        });
+        cx.run_until_parked();
+        view.update(cx, |this, _| {
             assert_eq!(this.overlays.iter().find(|o| o.id == "probe-menu").and_then(|o| o.host.clone()).as_deref(), Some(x2_tab.as_str()));
         });
         cx.run_until_parked();

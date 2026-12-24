@@ -1596,7 +1596,6 @@
     "Prompt to send, e.g. Summarize yesterday's commits and open issues": "보낼 프롬프트. 예: 어제 커밋과 열린 이슈를 정리해 줘",
     "schedule scheduled recurring daily weekly cron prompt": "예약 반복 매일 매주 일정 자동화 프롬프트",
     "Turn on": "켜기",
-    "In another window. Click to bring it forward.": "다른 창에 있습니다. 누르면 그 창을 앞으로 가져옵니다.",
     "Model priority": "모델 순위",
     "No ranking yet": "아직 순위가 없음",
     "Agent coding": "에이전트 코딩",

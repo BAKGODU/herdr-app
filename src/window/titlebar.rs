@@ -45,21 +45,30 @@ impl AppWindow {
             return;
         }
         self.titlebar_applied = Some(want);
+        Self::set_titlebar(want, window);
+    }
+
+    /// HERDR 한국어 판: 이 창의 제목 줄을 `want` 로 맞춥니다(메인 창과 떼어 낸 창이 같이 씀).
+    pub(super) fn set_titlebar(want: (Titlebar, Option<[f32; 2]>), window: &mut Window) {
         #[cfg(windows)]
-        let _ = window;
+        let _ = (want, window);
         #[cfg(target_os = "macos")]
-        {
-            let [x, y] = match want {
-                (Titlebar::Layout, Some(at)) => at,
-                _ => MAC_LIGHTS,
-            };
-            window.set_traffic_light_position(point(px(x), px(y)));
-        }
+        window.set_traffic_light_position(Self::lights_at(want));
         #[cfg(not(any(target_os = "macos", windows)))]
         window.request_decorations(match want.0 {
             Titlebar::System => WindowDecorations::Server,
             Titlebar::Layout => WindowDecorations::Client,
         });
+    }
+
+    /// 창 단추가 놓일 자리입니다(macOS).
+    #[cfg(target_os = "macos")]
+    pub(super) fn lights_at(want: (Titlebar, Option<[f32; 2]>)) -> Point<Pixels> {
+        let [x, y] = match want {
+            (Titlebar::Layout, Some(at)) => at,
+            _ => MAC_LIGHTS,
+        };
+        point(px(x), px(y))
     }
 
     /// The root's `window_blur`: frosted glass behind the window, else opaque.
@@ -141,26 +150,34 @@ impl AppWindow {
     /// Wraps the layout in what the window itself needs: on macOS a strip for the
     /// window buttons (system title bar), on Linux resize edges (client decorations).
     pub(super) fn window_frame(&self, tree: AnyElement, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        self.window_frame_as(self.titlebar(), None, tree, window, cx)
+    }
+
+    /// HERDR 한국어 판: 떼어 낸 창도 같은 틀을 씁니다. `title` 은 앱이 제목 줄을 그릴 때(`system`) 가운데 적는 이름입니다.
+    pub(super) fn window_frame_as(&self, titlebar: Titlebar, title: Option<String>, tree: AnyElement, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         #[cfg(target_os = "macos")]
         {
-            let _ = window;
-            if self.titlebar() == Titlebar::System {
-                let strip = self.window_drag(div().flex_none().h(px(MAC_STRIP)).w_full(), cx);
+            if titlebar == Titlebar::System {
+                if title.is_some() && window.is_fullscreen() {
+                    return tree;
+                }
+                let strip = self.window_drag(div().flex_none().h(px(MAC_STRIP)).w_full(), cx)
+                    .when_some(title, |el, title| el.px(px(84.)).flex().items_center().justify_center().text_size(settings::z(12.)).text_color(c("muted")).child(div().truncate().child(title)));
                 return div().size_full().flex().flex_col().child(strip).child(div().flex_1().min_h_0().flex().child(tree)).into_any_element();
             }
             tree
         }
         #[cfg(windows)]
         {
-            if self.titlebar() == Titlebar::Layout || window.is_fullscreen() {
+            if titlebar == Titlebar::Layout || window.is_fullscreen() {
                 return tree;
             }
-            let strip = win::strip(window.is_maximized(), cx);
+            let strip = win::strip(title, window.is_maximized(), cx);
             div().size_full().flex().flex_col().child(strip).child(div().flex_1().min_h_0().flex().child(tree)).into_any_element()
         }
         #[cfg(not(any(target_os = "macos", windows)))]
         {
-            let _ = cx;
+            let _ = (titlebar, title, cx);
             let Decorations::Client { tiling } = window.window_decorations() else { return tree };
             if window.is_maximized() || window.is_fullscreen() {
                 return tree;
@@ -208,7 +225,21 @@ impl AppWindow {
         }
     }
 
-    pub(super) fn window_command(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// HERDR 한국어 판: `tab` 이 떼어 낸 탭이면 그 탭의 창에 합니다. 그 창을 닫으면 탭이 메인 창으로 돌아옵니다.
+    pub(super) fn window_command(&mut self, name: &str, tab: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = tab {
+            let Some(handle) = self.detached.get(tab).copied() else { return self.fail(format!("tab {tab:?} is not in another window")) };
+            match name {
+                "window.close" => self.attach_tab(tab, cx),
+                _ => {
+                    let minimize = name == "window.minimize";
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, _| if minimize { window.minimize_window() } else { Self::toggle_maximize(window) });
+                    });
+                }
+            }
+            return;
+        }
         match name {
             "window.close" => {
                 self.drain_documents(window, cx);
@@ -217,12 +248,16 @@ impl AppWindow {
                 window.remove_window();
             }
             "window.minimize" => window.minimize_window(),
-            #[cfg(windows)]
-            "window.maximize" => win::toggle_maximize(window),
-            #[cfg(not(windows))]
-            "window.maximize" => window.zoom_window(),
+            "window.maximize" => Self::toggle_maximize(window),
             _ => {}
         }
+    }
+
+    fn toggle_maximize(window: &mut Window) {
+        #[cfg(windows)]
+        win::toggle_maximize(window);
+        #[cfg(not(windows))]
+        window.zoom_window();
     }
 }
 
@@ -296,7 +331,8 @@ pub(super) mod win {
 
     /// The `system` title bar: a strip in the theme, Windows' buttons on the
     /// right. Windows itself handles the areas (drag, snap layouts, double-click).
-    pub(super) fn strip(maximized: bool, _cx: &mut Context<AppWindow>) -> AnyElement {
+    /// HERDR 한국어 판: `title` 을 주면 왼쪽에 적습니다(떼어 낸 창의 탭 이름).
+    pub(super) fn strip(title: Option<String>, maximized: bool, _cx: &mut Context<AppWindow>) -> AnyElement {
         let button = |id: &'static str, icon: &'static [u8], area: WindowControlArea, hover: Hsla, hover_text: Hsla| {
             div()
                 .id(id)
@@ -317,7 +353,8 @@ pub(super) mod win {
             .h(settings::z(WIN_STRIP))
             .w_full()
             .flex()
-            .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
+            .child(div().flex_1().min_w_0().h_full().window_control_area(WindowControlArea::Drag)
+                .when_some(title, |el, title| el.pl(settings::z(12.)).flex().items_center().text_size(settings::z(12.)).text_color(c("muted")).child(div().truncate().child(title))))
             .child(button("win-min", include_bytes!("../../defaults/mods/tabs/win-min.svg"), WindowControlArea::Min, c("raised"), c("foreground")))
             .child(button("win-max", if maximized { include_bytes!("../../defaults/mods/tabs/win-restore.svg") } else { include_bytes!("../../defaults/mods/tabs/win-max.svg") }, WindowControlArea::Max, c("raised"), c("foreground")))
             .child(button("win-close", include_bytes!("../../defaults/mods/tabs/win-close.svg"), WindowControlArea::Close, red, gpui::white()))

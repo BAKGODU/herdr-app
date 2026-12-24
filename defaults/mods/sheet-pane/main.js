@@ -168,7 +168,7 @@ export default class Pane extends View {
         .on_click((_e, cx) => {
           cx.stop_propagation();
           if (!p.focused) run("pane.focus", { pane });
-          openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 });
+          openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512, props: { pane } });
         })
         .child(svg("mods/workspace-chrome/plus.svg").size(13)))
       .when(p.zoomed, el => el.child(h_flex().id(`ph-zoomed-${pane}`).flex_none().h(20).px(7).gap(5).items_center().rounded(6)

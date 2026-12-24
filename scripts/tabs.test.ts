@@ -140,6 +140,32 @@ test("opening an agent from the + menu leaves the tab label free to follow the s
   }
 });
 
+test("the + menu of a detached window opens tabs in that window", async () => {
+  const menuSource = await readFile(new URL("../defaults/mods/new-menu/main.js", import.meta.url), "utf8");
+  const launches: Record<string, unknown>[] = [];
+  const open = (props: Record<string, unknown>) => {
+    const globals = {
+      ...values, v_flex: element, keys: () => [], props: () => props, closeOverlay() {}, KNOWN: "known",
+      spaces: () => [{ id: "s1", active: true, folder: "/one", tabs: [{ id: "t1" }] }, { id: "s2", folder: "/two", tabs: [{ id: "w0" }] }],
+      panes: () => [{ pane: "p1", tab: "t1", focused: true, cwd: "/one/a" }, { pane: "q1", tab: "w0", cwd: "/two/b" }],
+      run: (_command: string, args: Record<string, unknown>) => { launches.push(args); },
+    };
+    const Menu = new Function(...Object.keys(globals), menuSource.replace(/^import .*;\n/gm, "").replace(/^const KNOWN .*;\n/m, "").replace("export default class NewMenu", "return class NewMenu"))(...Object.values(globals));
+    const menu = new Menu();
+    menu.agents = [{ ...claude.program, run: ["claude"], installed: true }];
+    const root: Element = menu.render();
+    for (const id of ["terminal", "chat-claude", "review"]) (root.findById(id)!.calls.on_click[0] as () => void)();
+  };
+  open({ pane: "q1" });
+  expect(launches).toMatchObject([{ space: "s2", pane: "q1", group: true }, { space: "s2", pane: "q1", mod: "chat", props: { folder: "/two/b" } }, { space: "s2", pane: "q1", mod: "changes", props: { folder: "/two/b" } }]);
+  // 창을 받지 않았거나 그사이 닫힌 창이면 보이는 탭의 초점 그룹입니다.
+  for (const props of [{}, { pane: "gone" }]) {
+    launches.length = 0;
+    open(props);
+    expect(launches.map(l => [l.space, l.pane, l.group])).toEqual(Array(3).fill(["s1", undefined, true]));
+  }
+});
+
 test("a tab Herdr named after its agent follows the agent's session title", () => {
   expect(label({ name: "Claude Code", named: true }, claude)).toBe("my-task");
   expect(label({ name: "", named: false }, claude)).toBe("my-task");
@@ -325,4 +351,82 @@ test("dragging a grouped tab over another tab in a split keeps that tab's drop p
   // 탭이 없는 빈자리는 그 칸의 마지막 탭 뒤입니다.
   move(400, segment);
   expect(drops.at(-1)).toEqual({ pane: "p2", after: true });
+});
+
+// HERDR 한국어 판: 나누지 않은 탭의 그룹 탭 줄입니다. away 는 다른 창으로 떼어 낸 탭의 이름들입니다(id 는 w0 부터).
+function groupStrip(names: string[], away: string[], more: Record<string, unknown> = {}, hidden?: string[]) {
+  const ran: unknown[] = [], opened: { width: number; height: number; props: { hidden: string[]; panes?: boolean } }[] = [];
+  const panes = names.map((name, i) => ({ pane: `p${i}`, tab: "a", group: "g1", order: i, alone: true, shown: i === 0, focused: i === 0, program: null, title: name, name }));
+  const sheet = sheetTabs(["a"], hidden, {
+    spaces: () => [{ id: "s", active: true, tabs: [{ id: "a", name: "a", named: true, active: true },
+      ...away.map((name, i) => ({ id: `w${i}`, name, named: true, detached: true }))] }],
+    panes: () => panes, home: () => "/home/me",
+    run: (command: string, args: unknown) => ran.push([command, args]),
+    openOverlay: (spec: (typeof opened)[number]) => opened.push(spec),
+    ...more,
+  });
+  const at = (width: number) => {
+    (sheet.render().calls.on_size_change[0] as (size: { width: number }, cx: unknown) => void)({ width }, sheet.cx);
+    return sheet.render();
+  };
+  const click = (el: Element) => (el.calls.on_click[0] as (e: unknown, cx: unknown) => void)({}, sheet.cx);
+  return { sheet, at, click, ran, opened };
+}
+
+test("grouped tabs shrink to a floor before the row scrolls", () => {
+  const { at } = groupStrip(["Codex", "Claude 검토", "Antigravity"], ["01-DATA-(번역)ssd-spec"]);
+  // 자리가 넉넉하면 최소 폭 없이 이름 폭 그대로입니다. 떼어 낸 탭은 메인 창 탭 줄에 없습니다.
+  const wide = at(560);
+  expect(wide.findById("gtab-slot-p1")!.calls.min_w).toEqual([0]);
+  expect(wide.findById("tab-w0")).toBeUndefined();
+  // 탭이 다 안 들어가면 최소 폭까지 줄고, 안 보이는 닫기 단추는 자리를 차지하지 않습니다.
+  const tight = at(400);
+  expect(tight.findById("gtab-slot-p1")!.calls.min_w).toEqual([106]);
+  expect(tight.findById("gclose-p0")).toBeDefined();
+  expect(tight.findById("gclose-p1")).toBeUndefined();
+});
+
+test("a detached window's row draws its own tabs and works on its own window", () => {
+  const pane = (id: string, tab: string, order: number) => ({ pane: id, tab, group: `g-${tab}`, order, alone: true, shown: order === 0, focused: false, program: null, title: id, name: id });
+  const opened: { mod: string; props?: unknown }[] = [];
+  const { sheet, click, ran } = groupStrip([], ["Away"], {
+    props: () => ({ detached: "w0" }), window: () => ({ platform: "windows", buttons: true }),
+    panes: () => [pane("p0", "a", 0), pane("q0", "w0", 0), pane("q1", "w0", 1)],
+    openOverlay: (spec: (typeof opened)[number]) => opened.push(spec),
+  });
+  const root = sheet.render();
+  expect(root.findById("gtab-p0")).toBeUndefined();
+  for (const id of ["gtab-q0", "gtab-q1"]) expect(root.findById(id)).toBeDefined();
+  // 새 메뉴는 이 창의 그룹에 넣고, 창 단추는 메인 창이 아니라 이 탭의 창에 씁니다.
+  click(root.findById("tab-new")!);
+  expect(opened.at(-1)).toMatchObject({ mod: "new-menu", props: { pane: "q0" } });
+  for (const id of ["minimize", "maximize", "close-window"]) click(root.findById(id)!);
+  expect(ran).toEqual(["window.minimize", "window.maximize", "window.close"].map(command => [command, { tab: "w0" }]));
+  // 휠로 스페이스의 탭을 넘기는 것은 메인 창의 일입니다.
+  (root.calls.on_scroll_wheel[0] as (e: unknown, cx: unknown) => void)({ delta: { x: 0, y: -200 }, delta_lines: { x: 0, y: -3 }, touch_phase: "moved" }, sheet.cx);
+  expect(ran).toHaveLength(3);
+});
+
+test("grouped tabs scrolled out of view are counted and listed", () => {
+  const { sheet, at, click, opened } = groupStrip(["one", "two", "three", "four"], []);
+  const root = at(330);
+  for (const id of ["p0", "p1", "p2", "p3"]) {
+    (root.findById(`gtab-slot-${id}`)!.calls.on_size_change[0] as (size: { width: number }, cx: unknown) => void)({ width: 100 }, sheet.cx);
+  }
+  // 셋째 탭이 3px 만 잘리면(반올림 차이) 보이는 것으로 셉니다.
+  Object.assign(sheet.viewport, { x: 0, width: 297 });
+  sheet.measureOnce();
+  click(sheet.render().findById("more-right")!);
+  expect(opened.at(-1)!.props.hidden).toEqual(["p3"]);
+  (root.findById("gtab-slot-p0")!.calls.on_size_change[0] as (size: { width: number }, cx: unknown) => void)({ width: 100 }, sheet.cx);
+  Object.assign(sheet.viewport, { x: 0, width: 250 });
+  sheet.measureOnce();
+  click(sheet.render().findById("more-right")!);
+  expect(opened.at(-1)!.props).toEqual({ hidden: ["p2", "p3"], panes: true });
+});
+
+test("the list of tabs picks grouped tabs", () => {
+  const list = groupStrip(["one", "two"], [], { props: () => ({ hidden: ["p1"], panes: true, overlay: "o" }) }, ["p1"]);
+  list.click(list.sheet.render().findById("hidden-tab-p1")!);
+  expect(list.ran).toEqual([["pane.focus", { pane: "p1" }]]);
 });

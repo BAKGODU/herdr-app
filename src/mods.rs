@@ -466,6 +466,9 @@ pub struct Hint {
     /// `pane.go` can give it the keyboard.
     #[serde(default)]
     pub focusable: bool,
+    /// HERDR 한국어 판: 탭 줄 mod 가 떼어 낸 창의 탭 줄도 그릴 수 있는지입니다(그 창에서는 props 의 `detached` 가 그 탭 id).
+    #[serde(default)]
+    pub detached: bool,
 }
 
 fn parse_link_rules(source: &std::io::Result<String>, link_manifest: bool) -> Result<Vec<links::Rule>, String> {

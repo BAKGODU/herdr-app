@@ -75,7 +75,7 @@ Move a space to a position (1 = first).
 
 ## `tab.new`
 
-Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). By default it joins the focused pane's group in that space's selected tab as a group tab instead (name is the pane's), so a space keeps one tab; group false makes a separate tab, as does a space with no tab.
+Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). By default it joins the focused pane's group in that space's selected tab as a group tab instead (name is the pane's), so a space keeps one tab; pane joins that pane's group instead (its tab may be in another OS window), group false makes a separate tab, as does a space with no tab.
 
 | Argument | Required |
 |---|---|
@@ -88,6 +88,7 @@ Make a tab in a space (default: the selected one; name default: none, so it's ca
 | `props` | no |
 | `focus` | no |
 | `group` | no |
+| `pane` | no |
 
 ## `tab.close`
 
@@ -795,20 +796,26 @@ No arguments.
 
 ## `window.close`
 
-Close the window (on Linux, quits).
+Close the window (on Linux, quits). tab: the window that tab was moved into; the tab comes back to the main window.
 
-No arguments.
+| Argument | Required |
+|---|---|
+| `tab` | no |
 
 ## `window.minimize`
 
-Minimize the window.
+Minimize the window (tab: the window that tab was moved into).
 
-No arguments.
+| Argument | Required |
+|---|---|
+| `tab` | no |
 
 ## `window.maximize`
 
-Maximize the window, or back.
+Maximize the window, or back (tab: the window that tab was moved into).
 
-No arguments.
+| Argument | Required |
+|---|---|
+| `tab` | no |
 
 [Back to Herdr](../README.md)

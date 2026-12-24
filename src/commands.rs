@@ -36,8 +36,8 @@ pub const COMMANDS: &[Command] = &[
     cmd("space.close", &[opt("id"), opt("confirmed")], "Close a space and end its terminals (asks first unless confirmed)."),
     cmd("space.rename", &[opt("id"), opt("name")], "Rename a space (asks the person when no name; an empty name: called after where its first terminal is again)."),
     cmd("space.move", &[req("id"), req("index")], "Move a space to a position (1 = first)."),
-    cmd("tab.new", &[opt("name"), opt("space"), opt("folder"), opt("argv"), opt("task"), opt("mod"), opt("props"), opt("focus"), opt("group")],
-        "Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). By default it joins the focused pane's group in that space's selected tab as a group tab instead (name is the pane's), so a space keeps one tab; group false makes a separate tab, as does a space with no tab."),
+    cmd("tab.new", &[opt("name"), opt("space"), opt("folder"), opt("argv"), opt("task"), opt("mod"), opt("props"), opt("focus"), opt("group"), opt("pane")],
+        "Make a tab in a space (default: the selected one; name default: none, so it's called by its number) with a terminal in folder (default: the focused terminal's), optionally an agent (argv) and its first message (task); or with a mod as its only pane (`mod`, its `props`: a file, a board). It is shown at once; focus false adds it last in its space and keeps the shown space and the target space's selected tab. With no space open, a person's new tab starts a space (as space.new). By default it joins the focused pane's group in that space's selected tab as a group tab instead (name is the pane's), so a space keeps one tab; pane joins that pane's group instead (its tab may be in another OS window), group false makes a separate tab, as does a space with no tab."),
     cmd("tab.close", &[opt("id"), opt("confirmed"), opt("reopen")], "Close a tab and end its terminals. Its space stays, even with no tab left. A person's close asks first when an agent, a program other than the shell, or a working chat would stop (confirmed: true skips it), and is remembered for tab.reopen unless reopen is false."),
     cmd("tab.reopen", &[], "Reopen the tab or pane a person closed last (up to 20 are kept): into its tab's group when that tab is still there, else as a new tab of its space. Terminals come back as new shells in their folders; mod panes come back with the same pane id and props, so a chat tab resumes its conversation."),
     cmd("tab.rename", &[opt("id"), opt("name")], "Rename a tab (asks the person when no name; an empty name: called by its number again)."),
@@ -130,9 +130,9 @@ pub const COMMANDS: &[Command] = &[
     cmd("app.hide", &[], "Hide the app (macOS)."),
     cmd("app.hide_others", &[], "Hide other apps (macOS)."),
     cmd("app.show_all", &[], "Show all apps (macOS)."),
-    cmd("window.close", &[], "Close the window (on Linux, quits)."),
-    cmd("window.minimize", &[], "Minimize the window."),
-    cmd("window.maximize", &[], "Maximize the window, or back."),
+    cmd("window.close", &[opt("tab")], "Close the window (on Linux, quits). tab: the window that tab was moved into; the tab comes back to the main window."),
+    cmd("window.minimize", &[opt("tab")], "Minimize the window (tab: the window that tab was moved into)."),
+    cmd("window.maximize", &[opt("tab")], "Maximize the window, or back (tab: the window that tab was moved into)."),
 ];
 
 pub fn find(name: &str) -> Option<&'static Command> {

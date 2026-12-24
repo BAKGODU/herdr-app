@@ -624,6 +624,12 @@ The tab block says how each pane of the shown tab is wrapped:
   edge, while the space has one tab and none is zoomed. Their shown pane gets
   `panes()[i].lift = { x, w }`: where its group spans, from that block's left
   edge in unzoomed px, so the tab bar draws each group's tabs above it.
+  When that block's mod has `"detached": true` in its `mod.json`, a tab in its own
+  OS window gets the same bar there: a copy of the mod with `props().detached` set to
+  the tab's id. It draws that tab's group tabs and, when that tab's
+  `window.buttons` in `spaces()` is true, the caption buttons, passing
+  `tab` to `window.minimize`, `window.maximize` and `window.close`. Without the
+  hint that window shows the tab's name and the pane headers.
 - `lone: true` frames a tab's only pane too (default: only when split).
   Set `"focus_lone": false` in the pane frame to keep the regular border
   when the tab has one pane or a pane is zoomed. The header and the rest
@@ -855,8 +861,9 @@ The main ones:
   outer quarter it splits beside that pane, on its middle or header it joins that group, elsewhere it becomes a tab; dropped outside every window, that window
   moves there; with a one-row layout (`panes()[i].one_row`: the header has `hide_alone` or `lift_to`)
   a tab coming back joins the focused group instead of becoming a tab, and on start a space's
-  other unsplit tabs join its first tab's group; the main tab bar lists it as a `↗` chip; the main window
-  never draws a detached tab, even when a click there makes it the picked tab; the
+  other unsplit tabs join its first tab's group; dropped on the main tab bar it goes to the
+  place the bar shows, and dropped on its own window's bar it changes the order there; the main window
+  never draws a detached tab or lists it in its tab bar, even when a click there makes it the picked tab; the
   window comes back on the next start), `pane.drag {pane?}` (a pane header's group tab press: dropped on another pane's header
   or middle, it joins that pane's group; on an edge, it moves beside that pane's group;
   on an edge of its own pane, it leaves its group there), `pane.drop_at {pane?, after?, new_tab?}`
@@ -1228,6 +1235,9 @@ has 124 programs (agents, editors, runtimes, tools, databases, infra);
   mod.json      where it first appears: { "place": "right" | "left" | "top" | "bottom" | "none", "size": 320 }
   *.js, *.svg   more modules ("./ui.js"), its own icons
 ```
+
+- `"detached": true` in `mod.json` says a tab bar mod can also draw the bar of a tab in its
+  own OS window (`props().detached`; see `lift_to` under pane frames).
 
 - `"focusable": true` in `mod.json` lets `pane.go` give a shown copy the keyboard.
   It gets `"focus"` from `nextCommand()`: focus your own handle then

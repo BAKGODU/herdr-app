@@ -270,13 +270,8 @@ impl Model {
         self.spaces.iter().find(|p| p.tabs.iter().any(|c| c.id == node || c.root.find(node).is_some()))
     }
 
-    /// HERDR 한국어 판: 스페이스에 탭이 이것 하나뿐이고 나누지 않았는지입니다.
-    /// 그때 `hide_alone` 머리는 그리지 않고, 맨 위 탭 줄이 그룹 탭을 그립니다.
-    pub fn alone(&self, tab: &Tab) -> bool {
-        self.only_tab(tab) && tab.root.single_unit()
-    }
-
-    /// HERDR 한국어 판: 스페이스에 탭이 이것 하나뿐인지입니다. 그때 `lift_to` 머리는 맨 위에 닿은 칸에서 빠집니다.
+    /// HERDR 한국어 판: 스페이스에 탭이 이것 하나뿐인지입니다. 그때 `lift_to` 머리는 맨 위에 닿은 칸에서,
+    /// `hide_alone` 머리는 나누지 않은 탭에서 빠지고, 맨 위 탭 줄이 그룹 탭을 그립니다.
     pub fn only_tab(&self, tab: &Tab) -> bool {
         !tab.detached && self.space_of(&tab.id).is_some_and(|s| s.main_tabs() == 1)
     }
@@ -1302,11 +1297,11 @@ mod tests {
         assert_eq!(m.tab(&first).unwrap().root.panes().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["x1"]);
     }
 
-    // HERDR 한국어 판: 스페이스에 탭이 하나이고 창 하나나 그룹 하나만 보이면 alone 입니다(맨 위 탭 줄이 그룹 탭을 그림).
+    // HERDR 한국어 판: 스페이스에 탭이 하나이고 창 하나나 그룹 하나만 보이면 panes() 의 alone 이 참입니다(맨 위 탭 줄이 그룹 탭을 그림).
     #[test]
     fn a_lone_unsplit_tab_is_alone_until_split_or_joined_by_another_tab() {
         let mut m = model_with_one();
-        let alone = |m: &Model| m.alone(m.active_tab().unwrap());
+        let alone = |m: &Model| { let tab = m.active_tab().unwrap(); m.only_tab(tab) && tab.root.single_unit() };
         assert!(alone(&m));
         assert!(m.add_to_group("x1", pane("x2", "t2"), true));
         assert!(alone(&m), "a group is still one place");

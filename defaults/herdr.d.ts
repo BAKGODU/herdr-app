@@ -188,6 +188,11 @@ export interface TabInfo {
   changed_at: number | null;
   /** Since when an agent in it has been working, or null. */
   working_since: number | null;
+  /** HERDR ko: it is in an OS window of its own (tab.detach). The main window never draws it: leave it out of the main tab bar. */
+  detached?: boolean;
+  /** HERDR ko: that window's state, for the tab bar the app draws in it (props().detached is this tab's id); null until that window has drawn once.
+   *  `buttons`: the bar draws the caption buttons (window.minimize, window.maximize and window.close take `tab`). `focused`: the pane its keyboard goes to. */
+  window?: { maximized: boolean; fullscreen: boolean; active: boolean; buttons: boolean; focused: string | null } | null;
 }
 
 export interface SpaceInfo {
@@ -310,7 +315,7 @@ export interface PaneInfo {
   shown?: boolean;
   /** HERDR ko: whether it is being dragged (a group tab, or a top-row tab it belongs to); headers then report drop places with pane.drop_at. */
   dragging?: boolean;
-  /** HERDR ko: its space has one tab and that tab isn't split, and the layout's header has hide_alone: no header is drawn and the tab bar draws the group's tabs. */
+  /** HERDR ko: its tab isn't split and is the only one its window shows (the space's one main tab, or a detached tab whose window draws the tab bar), and the layout's header has hide_alone: no header is drawn and the tab bar draws the group's tabs. */
   alone?: boolean;
   /** HERDR ko: the layout's header has hide_alone or lift_to (one tab row): returning or tearing off a pane joins a group instead of adding a tab. */
   one_row?: boolean;

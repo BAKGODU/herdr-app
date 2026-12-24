@@ -140,7 +140,9 @@ The linked docs under `docs/` are in Korean.
 - **Detach a tab**
   - Drag a tab or pane more than 36px out of the window to open it in a new OS window where you drop it.
   - The only tab in a space can't be dragged out.
-  - Drag it back onto the main window, or use Move back to main window, to return it.
+  - The new window has the same tab bar as the main one, and its + opens tabs there.
+  - Drag its tab back onto the main tab bar to put it where the line shows, or onto a pane to join or split it.
+  - Closing the window, or Move back to the main window in the tab's menu, returns it too.
   - Detached windows reopen at the same place and size after a restart.
 - **Moving around**
   - Ctrl+Tab lists panes in the order you last used them.
