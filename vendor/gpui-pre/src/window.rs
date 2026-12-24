@@ -3527,6 +3527,13 @@ impl Window {
         self.platform_window.set_origin(origin);
     }
 
+    /// HERDR: G14 is where the window's top-left corner is, in the coordinates `set_origin` takes:
+    /// one space for every display, unlike `bounds`, which is relative to the window's display.
+    #[cfg(target_os = "macos")]
+    pub fn global_origin(&self) -> Point<Pixels> {
+        self.platform_window.global_origin()
+    }
+
     /// HERDR: G14 lets mouse events pass through the window to whatever is below it.
     #[cfg(target_os = "macos")]
     pub fn set_ignores_mouse_events(&self, ignores: bool) {

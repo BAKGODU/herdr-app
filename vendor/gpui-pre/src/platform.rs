@@ -1436,6 +1436,12 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn set_native_titlebar_visibility(&self, _visible: bool) {}
     // HERDR: G14 moves an open window (same coordinates as `WindowOptions::window_bounds`) and lets
     // the pointer pass through it, for a drag preview window that follows the pointer.
+    // `global_origin` reads the place back in those coordinates; `bounds` is relative to the window's
+    // own display on macOS, so two windows on two displays can't be compared with it.
+    #[cfg(target_os = "macos")]
+    fn global_origin(&self) -> Point<Pixels> {
+        self.bounds().origin
+    }
     #[cfg(target_os = "macos")]
     fn set_origin(&self, _origin: Point<Pixels>) {}
     #[cfg(target_os = "macos")]
