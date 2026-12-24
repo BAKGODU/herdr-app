@@ -1772,17 +1772,28 @@ impl PlatformWindow for MacWindow {
     }
 
     // HERDR: M12 moves the window the way `open` places it: `origin` is the top-left corner on the
-    // primary display, y down.
+    // primary display, y down. AppKit reports the move before `setFrameTopLeftPoint:` returns, so it
+    // runs after the current update, like `resize`: GPUI drops a move reported while it is borrowed.
     fn set_origin(&self, origin: Point<Pixels>) {
-        let native_window = self.0.lock().native_window;
-        let display = MacDisplay::primary();
-        let top_left = NSPoint::new(
-            display.bounds().origin.x.as_f32() as f64 + origin.x.as_f32() as f64,
-            (display.bounds().size.height - origin.y).as_f32() as f64,
-        );
-        unsafe {
-            let _: () = msg_send![native_window, setFrameTopLeftPoint: top_left];
-        }
+        let this = self.0.lock();
+        let window = this.native_window;
+        let closed = this.closed.clone();
+        this.foreground_executor
+            .spawn(async move {
+                if_window_not_closed(closed, || unsafe {
+                    let height = MacDisplay::primary().bounds().size.height;
+                    let top_left = NSPoint::new(origin.x.as_f32() as f64, (height - origin.y).as_f32() as f64);
+                    let _: () = msg_send![window, setFrameTopLeftPoint: top_left];
+                })
+            })
+            .detach();
+    }
+
+    // HERDR: M12 reads the top-left corner back in the coordinates `set_origin` takes.
+    fn global_origin(&self) -> Point<Pixels> {
+        let frame = self.0.lock().native_window().frame();
+        let height = MacDisplay::primary().bounds().size.height.as_f32() as f64;
+        point(px(frame.origin.x as f32), px((height - frame.origin.y - frame.size.height) as f32))
     }
 
     // HERDR: M12 lets the pointer pass through the window.
