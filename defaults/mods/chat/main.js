@@ -4,7 +4,7 @@
 // 이 파일은 항목을 그립니다. 탭을 닫으면 중계를 끝내고, 앱을 끄면 중계를 두었다가 다시 켤 때 다시 붙습니다.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle, InputState, Input, NumberInput } from "gpui-base";
-import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, clipboardText, droppedFiles, commands, translate, listDir, readTextFile, appHome } from "herdr";
+import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, paneId, quitting, clipboardImages, clipboardFiles, clipboardText, droppedFiles, translate, listDir, readTextFile, appHome } from "herdr";
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { Antigravity } from "./antigravity.js";
@@ -2095,11 +2095,12 @@ export default class Chat extends View {
 
   // HERDR 한국어 판: 파일을 엽니다. 이 탭 옆의 편집기(file-editor)에서 열고, 편집기가 없으면 시스템 기본 앱으로 엽니다.
   // 상대 경로는 이 대화의 폴더 기준입니다. 편집기는 경로를 / 로 나눠 읽으므로 윈도우 경로는 / 로 바꿔 넘깁니다.
-  openPath(path) {
+  // 편집기가 있는지는 모드 파일로 봅니다. commands() 는 모드의 명령(file-editor.*)을 알려 주지 않습니다.
+  async openPath(path) {
     const abs = this.absPath(path);
     if (!abs) return;
-    const editor = (commands() ?? []).some(c => String(c.name ?? "").startsWith("file-editor."));
-    if (editor && this.tab) {
+    const editor = this.tab && await readTextFile(`${appHome()}/mods/file-editor/mod.json`).then(text => text != null, () => false);
+    if (editor) {
       const here = panes().filter(x => x.tab === this.tab);
       const open = here.find(x => x.mod === "file-editor");
       setShared("file-editor.open", { tab: this.tab, path: window()?.platform === "windows" ? abs.replace(/\\/g, "/") : abs, on: null, at: Date.now(), select: null });
