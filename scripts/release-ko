@@ -25,6 +25,7 @@
 # - 새 판을 다 올린 뒤 그 원격의 앞 판 릴리스 파일을 지웁니다(GitHub 의 dmg · zip, GitLab 의 파일 링크와 herdr-app-ko 의 다른 판 패키지).
 #   - 릴리스 설명 · 태그 · 소스 압축본은 둡니다. 정리가 실패해도 올린 릴리스는 그대로 두고 알리기만 합니다.
 #   - 릴리스 설명은 English · 한국어 두 절이고, 절마다 받는 법과 그 버전의 변경 이력(CHANGELOG.en.md · CHANGELOG.md)을 씁니다. 한쪽 항목이라도 없으면 빌드 전에 멈춥니다.
+# - 다 올린 뒤 개발용 빌드 폴더(target/debug)를 지웁니다. 다음 개발용 빌드는 처음부터 합니다. 그 폴더로 빌드하거나 실행 중인 것이 있으면 지우지 않습니다.
 # - 토큰은 git 자격 증명(git credential fill)에서 읽어 curl -K - 의 표준 입력으로만 넘깁니다(명령 줄 · 출력에 남기지 않음).
 # - 적은 원격의 ko 브랜치에 HEAD 가 올라가 있어야 합니다.
 set -euo pipefail
@@ -245,3 +246,11 @@ for line in "${TARGET_LINES[@]}"; do
   echo "릴리스: https://$host/$3/-/releases/$tag"
   prune_gitlab "$host" "$project" || echo "앞 판 파일 정리 실패: $host $3(릴리스는 올라감)" >&2
 done
+
+# 6. 개발용 빌드 폴더를 비웁니다. 증분 빌드 캐시(incremental)는 cargo 가 옛것을 지우지 않아 계속 늘어납니다.
+if ps -axo comm= | grep -qE "(^|/)(cargo|rustc)$|^$REPO/target/debug/"; then
+  echo "target/debug 는 쓰는 중이라 지우지 않음"
+elif [[ -d $REPO/target/debug ]]; then
+  size=$(du -sh "$REPO/target/debug" | cut -f1)
+  rm -rf "$REPO/target/debug" && echo "지움: target/debug ($size)" || echo "target/debug 정리 실패(릴리스는 올라감)" >&2
+fi

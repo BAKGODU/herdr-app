@@ -593,6 +593,7 @@
   - 원본의 `just build` · `just test` 와 같고, 설치는 `just install` 대신 `scripts/install-macos` 를 씁니다.
   - 원본의 `just install` 은 릴리스 모드로 빌드해 앱을 설치합니다.
   - 새 빌드를 쓰려면 Herdr 를 종료하고 다시 엽니다.
+  - 개발용 빌드의 백트레이스에 줄 번호가 필요하면 `CARGO_PROFILE_DEV_SPLIT_DEBUGINFO=unpacked` 를 앞에 붙여 빌드합니다.(기본값은 `.cargo/config.toml` 의 `off`)
   - [just](https://github.com/casey/just) 를 설치해야 원본의 레시피를 쓸 수 있습니다.
   - 버그 제보 · 모드 API 요청 · 코드 기여 방법은 [기여 안내](CONTRIBUTING.md)에 있습니다.
 - **문서 점검**
@@ -638,3 +639,4 @@
   - HEAD 를 레포 옆 `.worktrees/` 에 체크아웃해 빌드하므로, 커밋하지 않은 변경은 포함되지 않습니다.
   - Windows zip 은 Parallels VM(`Windows 11`)에서 `scripts/windows/build-vm.sh` 로 만듭니다.
   - 만든 파일은 `~/Downloads/herdr-releases/<태그>/` 에도 남습니다.
+  - 다 올리면 개발용 빌드 폴더(`target/debug`)를 지우므로, 다음 개발용 빌드는 처음부터 합니다.
