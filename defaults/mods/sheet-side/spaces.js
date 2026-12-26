@@ -6,6 +6,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
+import { railCell, railRow, railStatus } from "./rail.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -30,11 +31,10 @@ function spaceLocations(sp, ps) {
   });
   return { spaceByTab, locations };
 }
-const RAIL_CELL = 32;
+const RAIL_CELL = 36;
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
 const SIDE_MIN = 48;
-const railCell = (el) => h_flex().flex_none().justify_center().child(el);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // A repo's name from its git folder: the folder holding .git, a bare repo's own
 // name, or the folder holding a hidden bare repo (<project>/.bare).
@@ -88,15 +88,6 @@ const colorFill = (t, color) => typeof color === "string" && /^#[0-9a-f]{6}$/i.t
 // Newer pictographs such as 🖥 may be drawn as emoji without VS16. A trailing
 // selector, modifier or joiner can signal that we matched only part of a glyph.
 const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
-
-// A space speaks up only when something in it needs you.
-function glyph(status) {
-  return status === "blocked" || status === "done" ? "●" : "·";
-}
-
-function tone(t, status) {
-  return t[status] ?? t.unknown;
-}
 
 // HERDR 한국어 판: 스페이스 목록의 보기 순서입니다(공유 값 space.sort). manual 은 끌어 놓은 순서 그대로입니다.
 // 보기 순서만 바꾸고 스페이스 순서(space.move)는 건드리지 않습니다. 고정한 스페이스(space.pinned)는 늘 위에 둡니다.
@@ -515,7 +506,7 @@ export class SpaceList {
             .child(svg("mods/workspace-chrome/plus.svg").size(10))))
         .when(!collapsed, el => el.child(svg("mods/workspace-chrome/plus.svg").size(12)).child("New space there"));
       if (!collapsed && rebuilt) { before += 1; return [head]; }
-      const cell = collapsed ? railCell : (el) => el;
+      const cell = collapsed ? railRow : (el) => el;
       const guidance = !collapsed && login ? [v_flex().px(8).pb(6).gap(3).flex_none()
         .child(div().text_size(11).text_color(t.blocked).child("needs a login: run"))
         .child(h_flex().gap(5).items_center()
@@ -625,24 +616,18 @@ export class SpaceList {
 
   compact({ w }, t, fill) {
     const emoji = EMOJI.exec(w.name)?.[0];
-    return railCell(h_flex()
-      .id(`space-${w.id}`)
-      .relative()
-      .w(RAIL_CELL)
-      .h(26)
-      .rounded(6)
-      .justify_center()
-      .items_center()
+    return railRow(railCell(`space-${w.id}`, w.name)
+      .cursor_pointer()
       .when(w.active, (el) => el.bg(t.selected))
       .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
       .on_mouse_down("right", () => this.menu(w))
-      .tooltip(w.name)
       // The same mark as the open list (the color dot a size up), so a folded space is still recognised.
       .child(lettersOn() ? letterMark(w.name, fill, 18, 10.5)
-        : emoji ? div().text_size(14).child(emoji)
-        : div().size(12).rounded(4).bg(fill).opacity(w.active ? 1 : 0.75))
-      .child(div().absolute().right(2).text_size(10).text_color(tone(t, w.status)).child(glyph(w.status))));
+        : emoji ? div().text_size(15).child(emoji)
+        : div().size(14).rounded(4).bg(fill).opacity(w.active ? 1 : 0.75))
+      // A space speaks up only when something in it needs you.
+      .when(["blocked", "done"].includes(w.status), el => el.child(railStatus(t, w.status))));
   }
 
   rows(t, collapsed, sp) {

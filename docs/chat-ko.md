@@ -1145,6 +1145,7 @@ Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적
 | `defaults/mods/chat/sessions.js` | 세션 · 스레드 · 열린 곳 읽기, 이어 하기 |
 | `defaults/mods/sheet-side/main.js` | 왼쪽 메뉴의 탭 줄 · 활동 · 잠자기 막기 |
 | `defaults/mods/sheet-side/agents.js` | 에이전트 목록 · 하위 에이전트 줄 |
+| `defaults/mods/sheet-side/rail.js` | 접은 사이드바의 아이콘 칸 · 상태 표시 |
 | `defaults/mods/sheet-tabs/main.js` | 패널이 왼쪽에 있으면 오른쪽 단추를 뺌 |
 | `defaults/layouts/main.json` | 기본 레이아웃의 왼쪽 탭 칸 |
 | `defaults/mods/chat/common.js` | 줄 단위 diff · 글 다듬기 |

@@ -9,9 +9,12 @@ import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { PhonePopup } from "./phone.js";
 import { SpaceList } from "./spaces.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
+import { railCell, railLine, railRow } from "./rail.js";
 
 // HERDR 한국어 판: 왼쪽 메뉴 탭 줄(props {part: "switch"})이 바꿔 보는 레이아웃 panel-body 의 칸과 이름입니다. 이 순서로 놓습니다.
 const TABS = { spaces: "Spaces", files: "Files", changes: "Changes", sessions: "Chats", activity: "Activity", models: "Models" };
+// 접힌 사이드바에서 탭 대신 보이는 아이콘입니다. 스페이스는 아이콘 대신 목록을 그대로 보입니다.
+const TAB_ICONS = { files: "mods/workspace-chrome/files", changes: "mods/workspace-chrome/git-compare", sessions: "mods/sheet-side/chats", activity: "mods/workspace-chrome/bell", models: "mods/sheet-side/models" };
 // 활동 피드(chat mod 의 logActivity 가 적음)와 마지막으로 본 시각입니다. 안 읽은 수를 활동 탭 이름 옆과 Dock 배지에 보입니다.
 const ACTIVITY = "chat.activity";
 const ACTIVITY_SEEN = "chat.activity-seen";
@@ -28,6 +31,8 @@ const UNDO_CLEAR_MS = 30000;
 const SPACE_FILTER = "sheet-side.space-filter";
 // 사이드바를 접을 때 보던 탭입니다. 접힌 동안은 스페이스 아이콘만 보이고, 펼치면 이 탭으로 돌아갑니다.
 const BEFORE_RAIL = "sheet-side.tab-before-rail";
+// 접힌 동안 에이전트 칸을 숨긴 레이아웃들입니다({ 이름: true }). 접히면 스페이스 목록이 에이전트까지 이어 그려, 두 칸 사이가 비지 않습니다.
+const RAIL_AGENTS = "sheet-side.rail-agents";
 // 에이전트 목록의 간략히 보기(아이콘 · 상태 점을 가로로 줄지음)와, 간략히로 바꾸기 전 칸 크기입니다. 앱을 다시 켜도 남습니다.
 const AGENTS_COMPACT = "sheet-side.agents-compact";
 const AGENTS_SIZE = "sheet-side.agents-size";
@@ -69,6 +74,7 @@ export default class SheetSide extends View {
     const persist = !checking();
     if (this.part === "spaces") {
       this.spaces = new SpaceList(cx, persist);
+      this.agents = new AgentList(cx, persist);
       if (persist && shared(SPACE_FILTER)) setShared(SPACE_FILTER, null);
       this.scroll = ScrollHandle.new();
       // 스페이스 거르기 칸입니다(spaceFilter 가 그립니다).
@@ -108,6 +114,41 @@ export default class SheetSide extends View {
     return h_flex().id(id).size(26).flex_none().items_center().justify_center().rounded(7)
       .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(label)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).child(icon(glyph, 15));
+  }
+
+  // HERDR 한국어 판: 접힌 사이드바의 아이콘 단추입니다. glyph 는 확장자를 뺀 svg 경로입니다.
+  railButton(t, id, glyph, label, action) {
+    return railCell(id, label).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).child(svg(`${glyph}.svg`).size(17).flex_none());
+  }
+
+  // 접힌 사이드바의 맨 위 묶음입니다: 펼치기 · 검색 · 탭(누르면 펼치며 그 탭을 엶). 펼치기는 신호등이 없으면 맨 위 줄이 그립니다(top).
+  railHead(t, mac, ids) {
+    const lights = mac && !window()?.fullscreen && window()?.titlebar === "none";
+    const open = id => { setShared(BEFORE_RAIL, id); toggleSidebar(); };
+    const unread = unreadCount();
+    return v_flex().w_full().flex_none().items_center().gap(2)
+      .when(lights, el => el.child(this.railButton(t, "sheet-sidebar-toggle", "mods/workspace-chrome/sidebar", "Expand sidebar", toggleSidebar)))
+      .child(this.railButton(t, "sheet-search", "mods/workspace-chrome/search", "Search or run", () => run("app.palette")))
+      .children(ids.filter(id => TAB_ICONS[id]).map(id => this.railButton(t, `sheet-switch-${id}`, TAB_ICONS[id], TABS[id], () => open(id))
+        .when(id === "activity" && unread > 0, el => el.child(h_flex().absolute().right(2).top(2).h(13).min_w(13).px(3).justify_center().items_center().rounded_full()
+          .bg(t.accent).text_color(t.solid_foreground ?? t.background).text_size(9).child(String(unread))))))
+      .child(railLine(t));
+  }
+
+  // 접히면 에이전트 칸을 숨기고(스페이스 목록이 이어 그림), 펼치면 되돌립니다. 스페이스 목록이 안 보이는 레이아웃은 그대로 둡니다.
+  railAgents(root, narrow) {
+    const hid = shared(RAIL_AGENTS) ?? {}, name = shared("layout") ?? "";
+    const id = partNode(root, "agents");
+    if (narrow) {
+      if (!id || findNode(root, id).hidden || !partShown(root, "spaces")) return;
+      setShared(RAIL_AGENTS, { ...hid, [name]: true });
+      run("layout.hide", { id });
+    } else if (hid[name]) {
+      const { [name]: _, ...rest } = hid;
+      setShared(RAIL_AGENTS, rest);
+      if (id) run("layout.show", { id });
+    }
   }
 
   search(t, mac, width) {
@@ -193,17 +234,17 @@ export default class SheetSide extends View {
     const { app, mode } = updates();
     // HERDR 한국어 판: 폰에서 보기 팝업(phone.js)을 엽니다. 머신 메뉴처럼 바로 켜기 · 네트워크 · QR · 연결된 기기를 봅니다.
     const openPhone = () => openOverlay({ mod: "sheet-side", kind: "popup", width: 340, height: 620, props: { menu: "phone" } });
-    const phone = (id, wide) => h_flex().id(id).h(28).flex_none().px(wide ? 8 : 0).gap(7).items_center().justify_center().rounded(7)
+    const update = el => el.when(Boolean(app.ready || (app.available && !(mode === "auto" && app.downloading))), el => el.child(div().absolute().top(3).right(3).size(5).rounded_full().bg(t.accent)));
+    if (narrow) return v_flex().size_full().items_center().gap(2)
+      .child(this.railButton(t, "sheet-machines", `mods/workspace-chrome/${machine ? "server" : "monitor"}`, label, openMachines))
+      .child(this.railButton(t, "sheet-phone", "frame/settings/smartphone", "Browser access", openPhone))
+      .child(update(this.railButton(t, "sheet-settings", "mods/workspace-chrome/settings", "Settings", () => run("app.settings"))));
+    const phone = h_flex().id("sheet-phone").h(28).flex_none().px(8).gap(7).items_center().justify_center().rounded(7)
       .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip("Browser access")
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(openPhone)
       .child(svg("frame/settings/smartphone.svg").size(15).flex_none())
-      .when(wide, el => el.child(div().child("Browser")).child(icon("chevron-down", 13)));
-    const settings = this.button(t, "sheet-settings", "settings", "Settings", () => run("app.settings"))
-      .relative().when(Boolean(app.ready || (app.available && !(mode === "auto" && app.downloading))), el => el.child(div().absolute().top(3).right(3).size(5).rounded_full().bg(t.accent)));
-    if (narrow) return h_flex().size_full().items_center().justify_center()
-      .child(this.button(t, "sheet-machines", machine ? "server" : "monitor", label, openMachines).w(22))
-      .child(phone("sheet-phone", false).w(22))
-      .child(settings.w(22));
+      .child(div().child("Browser")).child(icon("chevron-down", 13));
+    const settings = update(this.button(t, "sheet-settings", "settings", "Settings", () => run("app.settings")).relative());
 
     // A hairline like the one over Agents: a long list ends here instead of running into the footer.
     return h_flex().size_full().px(8).items_center().justify_between().border_t(1).border_color(t.border)
@@ -212,7 +253,7 @@ export default class SheetSide extends View {
           .text_size(12.5).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(openMachines)
           .child(icon(machine ? "server" : "monitor", 15))
           .child(div().min_w(0).truncate().child(label)).child(icon("chevron-down", 13)))
-        .child(phone("sheet-phone", true)))
+        .child(phone))
       .child(h_flex().flex_none().gap(2).items_center().when(awakePlatform(), el => el.child(this.awakeButton(t))).child(settings));
   }
 
@@ -238,7 +279,7 @@ export default class SheetSide extends View {
         setShared(BEFORE_RAIL, body.active);
         select("spaces");
       }
-      return this.fit(div().w_full().h(0), root);
+      return this.fit(this.railHead(t, mac, ids), root);
     }
     const before = shared(BEFORE_RAIL);
     if (before) {
@@ -340,8 +381,8 @@ export default class SheetSide extends View {
     });
   }
 
-  spaceList(t, narrow, mac, width) {
-    const searchRow = mac && !narrow && !window()?.fullscreen && !this.bare;
+  spaceList(t, narrow, mac, width, root) {
+    const searchRow = mac && !window()?.fullscreen && !this.bare;
     const allSpaces = spaces();
     const spaceRows = this.spaces.rows(t, narrow, allSpaces);
     const active = allSpaces.find(s => s.active)?.id;
@@ -351,17 +392,16 @@ export default class SheetSide extends View {
       this.narrow = narrow;
       this.revealSpace();
     }
+    if (narrow) return this.railList(t, mac, spaceRows, root);
     return v_flex().size_full().min_h(0).text_size(13)
       .on_window_mouse_move((e, cx) => {
         if (e.pressed_button !== "left") this.cancelSpaceDrag(cx);
       })
       .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
-      .when(!this.bare || narrow, el => el.child(this.heading(t, narrow ? "" : "Spaces").mt(1).mx(narrow ? 0 : 8)
-        .when(narrow, el => el.justify_center().px(0))
-        .when(!narrow, el => el.child(h_flex().gap(2).items_center().child(this.sortButton(t)).child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new")))))
-        .when(narrow, el => el.child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new"))))))
-      .when(!narrow && Boolean(shared(SPACE_FILTER)), el => el.child(this.spaceFilter(t)))
-      .child(v_flex().id("sheet-spaces").flex_1().min_h(0).px(narrow ? 0 : 8).when(this.bare && !narrow, el => el.pt(2))
+      .when(!this.bare, el => el.child(this.heading(t, "Spaces").mt(1).mx(8)
+        .child(h_flex().gap(2).items_center().child(this.sortButton(t)).child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new"))))))
+      .when(Boolean(shared(SPACE_FILTER)), el => el.child(this.spaceFilter(t)))
+      .child(v_flex().id("sheet-spaces").flex_1().min_h(0).px(8).when(this.bare, el => el.pt(2))
         .overflow_y_scrollbar().mode("hover").track_scroll(this.scroll)
         .on_size_change((_size, cx) => {
           if (this.spaces.activeAt < 0) return;
@@ -370,6 +410,18 @@ export default class SheetSide extends View {
         })
         .on_mouse_up("left", (_e, cx) => this.cancelSpaceDrag(cx))
         .children(spaceRows));
+  }
+
+  // 접힌 사이드바의 스페이스와 에이전트입니다. 둘 다 내용만큼만 차지하고, 자리가 모자라면 나눠 갖고 따로 스크롤합니다(적어도 세 칸은 보임).
+  railList(t, mac, spaceRows, root) {
+    const agentRows = shared(RAIL_AGENTS)?.[shared("layout") ?? ""] ? this.agents.rows(t, "column") : [];
+    const list = (id, rows) => v_flex().id(id).w_full().flex_initial().min_h(Math.min(rows.length, 3) * 34).gap(2).overflow_y_scroll().children(rows);
+    return v_flex().size_full().min_h(0).pb(8).text_size(13)
+      // 탭 줄이 없는 레이아웃은 맨 위 묶음을 여기서 그립니다.
+      .when(!partNode(root, "switch"), el => el.child(this.railHead(t, mac, [])))
+      .child(list("sheet-spaces", spaceRows).track_scroll(this.scroll))
+      .child(railRow(this.railButton(t, "sheet-new-space", "mods/workspace-chrome/plus", "New space", () => run("space.new"))).mt(2))
+      .when(agentRows.length > 0, el => el.child(railLine(t)).child(list("sheet-rail-agents", agentRows)));
   }
 
   // HERDR 한국어 판: 스페이스 정렬 · 거르기 메뉴를 여는 단추입니다. 정렬이 기본(직접 정렬)이 아니면 강조합니다.
@@ -458,10 +510,13 @@ export default class SheetSide extends View {
     const node = findNode(root, SIDEBAR.id);
     const width = node?.size?.px ?? DEFAULT_SIDEBAR_WIDTH;
     const narrow = !expanded(width);
-    if (this.part === "top") rememberWidth(root, node);
+    if (this.part === "top") {
+      rememberWidth(root, node);
+      this.railAgents(root, narrow);
+    }
     // HERDR 한국어 판: 맨 위 줄(신호등 · 검색)과 맨 아래 줄(이 컴퓨터 · 설정)은 높이가 정해진 칸입니다.
     // 끌어서 바뀐 높이가 저장돼 있으면(사이드바 경계를 끌 수 있던 레이아웃) 제 높이로 되돌립니다.
-    const fixed = { top: 46, foot: 32 }[this.part];
+    const fixed = { top: 46, foot: narrow ? 108 : 32 }[this.part];
     if (fixed) {
       const id = partNode(root, this.part);
       const now = id ? findNode(root, id)?.size?.px : undefined;
@@ -479,7 +534,7 @@ export default class SheetSide extends View {
       case "agents":
         this.node = partNode(root, "agents");
         return this.agents ? this.agentList(t, narrow, root) : div().size_full();
-      default: return this.spaces ? this.spaceList(t, narrow, window()?.platform === "macos", width) : div().size_full();
+      default: return this.spaces ? this.spaceList(t, narrow, window()?.platform === "macos", width, root) : div().size_full();
     }
   }
 }
@@ -494,4 +549,12 @@ function partNode(n, part) {
     if (found) return found;
   }
   return null;
+}
+
+// 그 부분이 화면에 보이는지입니다(숨긴 칸과 고르지 않은 탭은 뺌).
+function partShown(n, part) {
+  if (!n || typeof n !== "object" || n.hidden) return false;
+  if (n.content?.mod === "sheet-side" && n.content.props?.part === part) return true;
+  const kids = n.children ?? [];
+  return (n.type === "stack" ? kids.filter(c => c.id === n.active) : kids).some(c => partShown(c, part));
 }

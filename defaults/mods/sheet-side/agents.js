@@ -1,6 +1,7 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setShared, setAgentOrder, window, layoutOptions } from "herdr";
+import { railCell, railRow, railStatus } from "./rail.js";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;
@@ -94,6 +95,14 @@ function helperChoices() {
 }
 const saveHelperChoices = choices => localStorage.setItem("helpers.folded", JSON.stringify(choices));
 
+// Agent address -> its last state and when that began.
+function changedTimes() {
+  try {
+    const value = JSON.parse(localStorage.getItem("agents.changed") ?? "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
+}
+
 export class AgentList {
   constructor(cx, persist) {
     this.persist = persist;
@@ -102,10 +111,7 @@ export class AgentList {
     this.pendingPins = new Map();
     this.writingPins = new Set();
     this.restoringPins = new Set();
-    try { this.changed = JSON.parse(localStorage.getItem("agents.changed") ?? "{}"); }
-    catch { this.changed = {}; }
-    if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
-
+    this.changed = changedTimes();
     if (persist) cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });
   }
 
@@ -178,6 +184,8 @@ export class AgentList {
 
   track(list, now) {
     let dirty = false;
+    // HERDR 한국어 판: 접힌 사이드바는 다른 목록이 그리므로(main.js 의 rail), 그동안 적힌 시각을 이어받게 그릴 때마다 읽습니다.
+    if (this.persist) this.changed = changedTimes();
     for (const a of list) {
       const status = a.status === "done" ? "idle" : a.status;
       const previous = this.changed[a.address];
@@ -270,6 +278,7 @@ export class AgentList {
       .child(mark(t, status, byPriority));
   }
 
+  // rail: 아이콘 칸만 그립니다. "column" 은 접힌 사이드바(세로 한 줄), true 는 간략히 보기(가로로 줄지음)입니다.
   rows(t, rail) {
     const all = terminals();
     if (this.persist) this.restorePins(all);
@@ -330,6 +339,11 @@ export class AgentList {
     if (rail) return ordered.map(({ agent: a, state }, i) => {
       const kids = helpers.get(a.address) ?? [];
       const tip = [`${a.space_name} · ${a.tab_name}`, ...kids.map(k => `└ ${String(k.terminal.name || k.terminal.template || k.terminal.address).replace(/^\u2060/, "")}${k.terminal.model ? ` · ${k.terminal.model}` : ""}`)].join("\n");
+      if (rail === "column") return railRow(railCell(`agent-${a.address}`, kids.length ? raw(tip) : tip).cursor_pointer()
+        .when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).on_click(() => run("pane.focus", { pane: a.pane }))
+        .child(appIcon(a.program, 17, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1)))
+        .when(kids.length > 0, el => el.child(div().absolute().right(0).top(1).px(1).rounded(4).bg(t.chrome).text_size(9).line_height("11px").text_color(t.muted).child(`+${kids.length}`)))
+        .when(["blocked", "working", "done"].includes(state ?? a.status), el => el.child(railStatus(t, state ?? a.status))));
       return h_flex().flex_none().justify_center().child(h_flex().id(`agent-${a.address}`).when(!kids.length, el => el.w(36)).when(kids.length > 0, el => el.min_w(36).pr(3)).h(26).px(1).gap(3)
         .rounded(6).flex_none().items_center().when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
         .tooltip(kids.length ? raw(tip) : tip).on_click(() => run("pane.focus", { pane: a.pane }))

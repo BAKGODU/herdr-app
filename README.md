@@ -185,6 +185,7 @@ The linked docs under `docs/` are in Korean.
 ### Sidebar and alerts
 
 - The sidebar has tabs at the top for Spaces, Files, Chats, Activity and Models.
+- Folded, the sidebar is one column of icons for search, tabs, spaces and agents. A tab's icon unfolds it on that tab.
 - The Chats tab lists Claude and Codex chats, with each agent's account, usage and an account switch under its header.
 - The Activity tab lists finished turns, errors and approval requests, newest first, with the unread count beside the tab and on the Dock icon.
 - Activity rows can be filtered by kind, marked read or unread and cleared, and Clear all can be undone for 30 seconds.

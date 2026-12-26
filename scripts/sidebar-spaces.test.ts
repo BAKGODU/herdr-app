@@ -38,3 +38,48 @@ test("the filter keeps groups whose name, folder or branch matches", () => {
   expect(ids(arrangeSpaces(rows, { filter: "alp" }))).toEqual(["b"]);
   expect(ids(arrangeSpaces(rows, { filter: "nothing" }))).toEqual([]);
 });
+
+// 접힌 사이드바(rail): 접으면 에이전트 칸을 숨기고 스페이스 목록이 이어 그립니다. 펼치면 그 레이아웃에서 숨긴 것만 되돌립니다.
+async function rail(tree: Record<string, unknown>, name = "main", kept: Record<string, unknown> = {}) {
+  const main = (await readFile(new URL("../defaults/mods/sheet-side/main.js", import.meta.url), "utf8"))
+    .replace(/^import [\s\S]*?;\n/gm, "").replace(/^export default /gm, "");
+  const store = new Map<string, unknown>(Object.entries({ layout: name, ...kept }));
+  const calls: unknown[][] = [];
+  const find = (n: any, id: string): any => n?.id === id ? n : (n?.children ?? []).map((c: any) => find(c, id)).find(Boolean) ?? null;
+  const SheetSide = new Function("View", "shared", "setShared", "run", "findNode", `${main}\nreturn SheetSide;`)(
+    class {}, (key: string) => store.get(key), (key: string, value: unknown) => store.set(key, value),
+    (command: string, args: { id: string }) => { calls.push([command, args]); find(tree, args.id).hidden = command === "layout.hide"; }, find,
+  );
+  return { side: new SheetSide(), calls, store };
+}
+const part = (id: string, extra = {}) => ({ id, type: "block", content: { mod: "sheet-side", props: { part: id } }, ...extra });
+const sidebar = (active = "spaces", agents = {}) => ({ id: "root", type: "row", children: [{ id: "sidebar", type: "column", children: [
+  { id: "body", type: "stack", active, children: [part("spaces"), { id: "files", type: "block", content: { mod: "files" } }] }, part("agents", agents),
+] }] });
+
+test("folding hides the agents block once and unfolding shows it again", async () => {
+  const tree = sidebar(), { side, calls } = await rail(tree);
+  side.railAgents(tree, true);
+  side.railAgents(tree, true);
+  expect(calls).toEqual([["layout.hide", { id: "agents" }]]);
+  side.railAgents(tree, false);
+  side.railAgents(tree, false);
+  expect(calls.slice(1)).toEqual([["layout.show", { id: "agents" }]]);
+});
+
+test("unfolding leaves an agents block the person hid, and another layout's, as they are", async () => {
+  const mine = sidebar("spaces", { hidden: true }), a = await rail(mine);
+  a.side.railAgents(mine, true);
+  a.side.railAgents(mine, false);
+  expect(a.calls).toEqual([]);
+  const other = sidebar(), b = await rail(other, "ide", { "sheet-side.rail-agents": { main: true } });
+  b.side.railAgents(other, true);
+  b.side.railAgents(other, false);
+  expect(b.store.get("sheet-side.rail-agents")).toEqual({ main: true });
+});
+
+test("the agents block stays when the space list isn't on screen to draw it", async () => {
+  const tree = sidebar("files"), { side, calls } = await rail(tree);
+  side.railAgents(tree, true);
+  expect(calls).toEqual([]);
+});
