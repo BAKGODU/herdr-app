@@ -2,6 +2,17 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.20] - 2026-12-26
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Changed
+- **The folded sidebar is now one tidy column of icons.**
+  - Agents follow right below your spaces, with no empty gap in the middle.
+  - When there isn't room for both, the two lists share the space and scroll separately.
+  - Status (needs you, working, done) sits on the lower right of each icon.
+- Search, Files, Chats, Activity and Models have icons in the folded sidebar. A tab's icon unfolds the sidebar on that tab.
+
 ## [0.1.21-ko.0.1.19] - 2026-12-24
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
