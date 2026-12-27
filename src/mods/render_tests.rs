@@ -1063,7 +1063,9 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
       changes: [{ kind: "claude", from: "claude-opus-5-5", to: "claude-opus-5-6", at: 5, fromName: "Opus 5.5", toName: "Opus 5.6", numbersFrom: "Opus 5.5" },
         { kind: "codex", from: "gpt-6.2-astra", to: "gpt-6.3-astra", at: 6, fromName: "GPT-6.2 Astra", toName: "GPT-6.3 Astra", numbersFrom: null }],
       explore: { need: 20, got: 7, settled: 0, total: 1, per: 10 },
-      tiers: [{ id: "light", exploring: true, needed: true, next: "gpt-6.1-terra", order: [terra, sonnet] }],
+      tiers: [{ id: "light", exploring: true, needed: true, next: "gpt-6.1-terra", order: [terra, sonnet],
+        saved: [{ kind: "antigravity", launch: "gemini-helium", id: "gemini-helium", name: "Gemini Helium", delegations: 8, explored: 8, accepted: 0.75, judged: 0 },
+          { kind: "antigravity", launch: "gemini-4-neon", id: "gemini-4-neon", name: "Gemini 4 Neon", delegations: 12, explored: 12, accepted: 0.92, judged: 0 }] }],
       axes: [
       { id: "agent", name: "Agent coding", share: 0.6, turns: 24, pinned: "claude", tiers: [
         { id: "heavy", state: "mine", basis: "axis", order: [astra, fable] },
@@ -1090,7 +1092,9 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
         // HERDR 한국어 판: 같은 계열의 새 판(공개 수치가 이전 판 것이면 그 판)과 확인 단추, 등급 모름 줄(마우스를 올리면 strengths.json 안내)입니다.
         "New version: Opus 5.5 → Opus 5.6 (public numbers from Opus 5.5)", "New version: GPT-6.2 Astra → GPT-6.3 Astra", "models-changes-ack", "Got it", "models-unknown",
         // HERDR 한국어 판: 아껴 쓰기를 켠 회사입니다.
-        "models-saving", "Used sparingly: Antigravity"] {
+        "models-saving", "Used sparingly: Antigravity",
+        // HERDR 한국어 판: 아끼는 회사의 모델은 등급 아래에 따로 남고, 10건을 채우기 전에는 칸(8/10), 채운 뒤에는 받아들임 비율(92%)로 보입니다.
+        "models-saved-light", "Used sparingly · not picked automatically", "Gemini Helium", "8/10", "Gemini 4 Neon", "92%"] {
         assert!(tree.contains(text), "{text}: {tree}");
     }
     // HERDR 한국어 판: 확인을 누른 뒤(chat.model-changes-ack)에 바뀐 판만 보입니다.
@@ -1128,7 +1132,9 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
         // HERDR 한국어 판: 최근 새 판은 모델 탭에서 확인했어도 여기 남습니다.
         "New versions", "Opus 5.5 → Opus 5.6 (public numbers from Opus 5.5)", "GPT-6.2 Astra → GPT-6.3 Astra", "~/.config/herdr-core/strengths.json",
         // HERDR 한국어 판: 아껴 쓰기 스위치는 쓸 수 있는 회사와, 목록에서 빠졌어도 이미 켠 회사(Antigravity)에 있습니다.
-        "Use sparingly", "st-saving-claude", "st-saving-codex", "st-saving-antigravity"] {
+        "Use sparingly", "st-saving-claude", "st-saving-codex", "st-saving-antigravity",
+        // HERDR 한국어 판: 아끼는 회사의 모델과 그 기록입니다.
+        "st-tier-light-saved", "Used sparingly · not picked automatically", "Gemini Helium", "8/10", "Gemini 4 Neon", "92%"] {
         assert!(tree.contains(text), "{text}: {tree}");
     }
     assert!(tree.contains("st-model-agent") && tree.contains("Model priority"), "{tree}");

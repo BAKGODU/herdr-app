@@ -210,6 +210,9 @@ test("a company the user is saving is left out of the next models, and the files
   const auto = store.get("chat.model-priority-auto") as any;
   expect(auto.saving).toEqual(["antigravity"]);
   expect(auto.unknown).toEqual([]);
+  // 화면에는 등급마다 따로 남깁니다(고르는 데는 쓰지 않음).
+  const saved = () => Object.fromEntries((store.get("chat.model-priority-auto") as any).tiers.map((x: any) => [x.id, x.saved.map((m: any) => m.id)]));
+  expect(saved()).toEqual({ heavy: ["gemini-4-carbon"], medium: ["gemini-4-neon"], light: ["gemini-helium"] });
   expect(written.get(RANKING)).toContain("- 사용자가 Antigravity 사용량을 아끼고 있습니다.");
   expect(written.get(RANKING)).not.toContain("Antigravity gemini");
   expect(api.hcGuide("claude")).toContain("- 사용자가 Antigravity 사용량을 아끼고 있습니다.");
@@ -217,6 +220,7 @@ test("a company the user is saving is left out of the next models, and the files
   store.set("chat.model-saving", null);
   await api.refreshRanking();
   expect(kinds()).toEqual(new Set(["codex", "antigravity"]));
+  expect(saved()).toEqual({ heavy: [], medium: [], light: [] });
   expect(api.hcGuide("claude")).not.toContain("사용량을 아끼고 있습니다");
 });
 
@@ -238,5 +242,7 @@ test("saving every company of a tier keeps that tier's models", async () => {
   // 표준에는 Gemini 가 있어 Codex 가 빠지고, 최상위에는 Codex 뿐이라 남습니다.
   expect(of("medium")).toEqual(["antigravity"]);
   expect(of("heavy")).toEqual(["codex"]);
+  // 후보로 남은 모델은 아끼는 모델 줄에 다시 나오지 않습니다.
+  expect(tiers.map((x: any) => [x.id, x.saved.map((m: any) => m.id)])).toEqual([["heavy", []], ["medium", ["gpt-6.2-sol"]]]);
   expect((store.get("chat.model-priority-auto") as any).saving).toEqual(["codex"]);
 });

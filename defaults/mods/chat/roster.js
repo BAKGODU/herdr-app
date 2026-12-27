@@ -7,7 +7,7 @@
 // 부를 때 쓰는 역할 템플릿(~/.config/herdr-core/templates/<에이전트>-review · -work)도 설치된 에이전트마다 씁니다.
 import { coreConfigDir, knownAgents, listDir, machines, readTextFile, removeFile, shared, setShared, translate, writeTextFile, window } from "herdr";
 import { antigravityAccount, antigravityUsage, claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
-import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES, STRENGTHS_FILE, companyKind, dropReplaced, overrideTables } from "./strengths.js";
+import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES, STRENGTHS_FILE, companyKind, dropReplaced, isUnranked, overrideTables } from "./strengths.js";
 import { measureDelegations } from "./measure.js";
 import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_DELEGATIONS, EXPLORE_EVERY, PAIR_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, rebuildTiers, resolveModel, summarize, tierOf } from "./turnlog.js";
 
@@ -218,11 +218,12 @@ export async function refreshRanking() {
       // Antigravity 는 대화 탭에서 세션을 열었거나(받은 모델 목록) 받아들이거나 고쳐 쓴 맡긴 결과가 있으면 로그인 · 실행을 확인한 것으로 봅니다.
       const googleRan = delegations.some(d => d.kind === "antigravity" && d.outcome > 0);
       const saving = savingKinds();
-      const cands = withoutSaving(candidatesOf(agents, shared(ANTIGRAVITY_MODELS)?.models, googleRan), saving);
+      const all = candidatesOf(agents, shared(ANTIGRAVITY_MODELS)?.models, googleRan);
+      const cands = withoutSaving(all, saving);
       // HERDR 한국어 판: 맡겨서 돈 일의 걸린 시간 · 금액을 세션 기록에서 잽니다(measure.js, 10분에 한 번 훑음).
       const measured = await measureDelegations(records).catch(() => []);
       const auto = {
-        ...rank(cands, summarize(records, delegations, Date.now(), resets, ack, measured), manual, Date.now(), resets),
+        ...rank(cands, summarize(records, delegations, Date.now(), resets, ack, measured), manual, Date.now(), resets, all.filter(c => !cands.includes(c))),
         unknown: unknownModels(agents, shared(ANTIGRAVITY_MODELS)?.models, googleRan).filter(m => !saving.includes(m.kind)),
         saving,
         changes: recentChanges(shared(MODEL_CHANGES), cands, Date.now()),
@@ -284,8 +285,9 @@ export function candidatesOf(agents, googleModels, googleRan = false) {
 
 // HERDR 한국어 판: CLI 목록에 있지만 계열을 strengths.js 표(덮는 파일 포함)에서 찾지 못해 등급을 정할 수 없는 모델입니다({ kind, launch, id, name }).
 // 순위에서는 빠지고, 모델 탭 · 설정 › 모델 · 순위 파일에 "등급 모름" 으로 알려 ~/.config/herdr-core/strengths.json 에 적게 합니다(적으면 loadStrengths 가 다시 읽은 뒤 후보).
+// 일부러 순위에 넣지 않는 모델(strengths.js 의 UNRANKED)은 알리지 않습니다.
 export function unknownModels(agents, googleModels, googleRan = false) {
-  return listedModels(agents, googleModels, googleRan).filter(x => !x.tier).map(({ kind, launch, id, name }) => ({ kind, launch, id, name }));
+  return listedModels(agents, googleModels, googleRan).filter(x => !x.tier && !isUnranked(x.kind, x.id)).map(({ kind, launch, id, name }) => ({ kind, launch, id, name }));
 }
 
 // 이 컴퓨터에서 쓸 수 있는 고정 모델(판이 있는 id)입니다. 같은 회사 · 같은 계열은 가장 새 판 하나만 남기고, 다른 이름의 새 모델이 대신한 것(Hydrogen → Helium)도 뺍니다.

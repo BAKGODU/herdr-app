@@ -362,6 +362,7 @@
     ```bash
     cd herdr-app && HOME=/tmp/phone-e2e/home PHONE_E2E=6799 cargo test --locked --package=herdr-app --bin=herdr-app phone::tests::serve_for_a_browser -- --ignored --nocapture
     ```
+  - 시험용 인증서로 https 를 열므로, 브라우저의 인증서 경고를 넘기고 엽니다.(크롬은 `--ignore-certificate-errors`)
   - 찍힌 주소의 `127.0.0.1` 을 이 컴퓨터의 LAN · IPv6 주소로 바꿔 열어도 됩니다.
   - 끝나면 받은 명령(`CALLS`) · 짝 맺은 기기(`DEVICES`) · 대화 탭에 넘긴 요청(`REMOTE`)을 찍습니다.
 

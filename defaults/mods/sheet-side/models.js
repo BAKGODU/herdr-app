@@ -31,6 +31,8 @@ export function recheckNote(tier, auto) {
   const first = tier.state === "check" ? tier.order.find(m => m.rank === 1) : null;
   return first ? `${first.name} ranks 1st. One in ${auto?.every ?? 10} goes to a lower rank to see whether the order still holds, and this time it is ${tier.order[0].name}.` : null;
 }
+// 아껴 쓰기를 켠 회사의 모델을 등급 아래에 따로 보일 때의 머리 글자입니다(설정 › 모델과 같은 글자).
+const SAVED = "Used sparingly · not picked automatically";
 const RESET = "chat.model-reset";
 // 결과가 안 적힌 맡김을 넘긴 때입니다(mods/chat/roster.js 의 UNLOGGED_ACK). 덜 적힌 수는 그 뒤부터 다시 셉니다.
 // counting 은 defaults/mods/chat/roster.js 의 UNLOGGED_COUNTING 과 같게 둡니다(넘기기도 지금 세는 방식의 기준점).
@@ -147,6 +149,7 @@ function overview(t, auto, width) {
 }
 
 // 등급별 탐색입니다. 등급마다 이름 · 맡기는 일 · 상태 한 줄, 후보마다 진행 한 줄입니다.
+// 아껴 쓰기를 켠 회사의 모델(tier.saved)은 그 아래에 흐리게 두고 기록만 보입니다. 다음 모델 · 순위 · 탐색 진행에는 들어가지 않습니다.
 function tierCard(t, auto) {
   const per = perOf(auto);
   return v_flex().flex_none().mx(10).mb(8).px(10).py(8).gap(8).rounded(7).bg(t.raised)
@@ -159,7 +162,10 @@ function tierCard(t, auto) {
         .child(div().flex_none().text_color(t.dim).child(TIER_JOB[tier.id]))
         .child(div().flex_1())
         .child(div().flex_none().text_color(t.dim).child(tier.exploring ? "Exploring" : tier.needed === false && tier.order.length > 1 ? "Chosen by you" : tier.state === "check" ? STATE.check : tier.order.length > 1 ? "Explored" : "Only candidate")))
-      .children(tier.order.map(m => candidate(t, m, m.id === tier.next, tier.exploring, per, `tier-${tier.id}`)))));
+      .children(tier.order.map(m => candidate(t, m, m.id === tier.next, tier.exploring, per, `tier-${tier.id}`)))
+      .when(Boolean(tier.saved?.length), el => el.child(v_flex().id(`models-saved-${tier.id}`).pt(2).gap(3)
+        .child(div().pl(11).text_size(10.5).text_color(t.dim).child(SAVED))
+        .children(tier.saved.map(m => candidate(t, m, false, (m.explored ?? 0) < per, per, `saved-${tier.id}`).opacity(0.6)))))));
 }
 
 // 칸 지도입니다. 행은 축, 열은 등급이고, 칸마다 다음 모델의 짧은 이름과 진행 막대입니다. 행을 누르면 그 축을 아래에 펼칩니다.

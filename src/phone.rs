@@ -2463,6 +2463,7 @@ fn activity(shared: &Shared) -> Value {
 }
 
 /// 모델 탭입니다: 계정마다 사용량(chat.accounts)과 등급별 다음 모델 · 탐색 진행(chat.model-priority-auto).
+/// 아껴 쓰기를 켠 회사의 모델(saved)은 고르는 순서(order)와 따로 보냅니다.
 fn models(shared: &Shared) -> Value {
     let values = shared_values(shared);
     let acc = &values["chat.accounts"];
@@ -2481,8 +2482,8 @@ fn models(shared: &Shared) -> Value {
         .into_iter()
         .flatten()
         .map(|t| {
-            let order: Vec<Value> = t["order"].as_array().into_iter().flatten().map(|m| json!({ "name": m["name"], "kind": m["kind"], "id": m["id"], "delegations": m["delegations"], "accepted": m["accepted"] })).collect();
-            json!({ "id": t["id"], "exploring": t["exploring"], "next": t["next"], "order": order })
+            let rows = |key: &str| -> Vec<Value> { t[key].as_array().into_iter().flatten().map(|m| json!({ "name": m["name"], "kind": m["kind"], "id": m["id"], "delegations": m["delegations"], "accepted": m["accepted"] })).collect() };
+            json!({ "id": t["id"], "exploring": t["exploring"], "next": t["next"], "order": rows("order"), "saved": rows("saved") })
         })
         .collect();
     json!({ "op": "models", "accounts": accounts, "explore": auto["explore"], "turns": auto["turns"], "delegations": auto["delegations"], "tiers": tiers })
@@ -3403,7 +3404,8 @@ mod tests {
             "chat.activity": [{ "kind": "done", "title": "Claude: 지난 대화 하나", "preview": "정리를 마쳤습니다", "at": now_ms() - 3_600_000, "agent": "claude", "session": "aaaaaaaa-1111-2222", "folder": "/w" }],
             "chat.accounts": { "accounts": { "claude": { "email": "me@example.com", "plan": "Max" } }, "usage": { "claude": [{ "label": "Weekly", "percent": 100, "resets": now_ms() + 86_400_000 }] } },
             "chat.model-priority-auto": { "explore": { "need": 80, "got": 20 }, "turns": 12, "delegations": 3,
-                "tiers": [{ "id": "heavy", "exploring": true, "next": "gpt-x", "order": [{ "name": "GPT X", "id": "gpt-x", "kind": "codex", "delegations": 0 }] }] },
+                "tiers": [{ "id": "heavy", "exploring": true, "next": "gpt-x", "order": [{ "name": "GPT X", "id": "gpt-x", "kind": "codex", "delegations": 0 }],
+                    "saved": [{ "name": "Gemini Helium", "id": "gemini-helium", "kind": "antigravity", "delegations": 8, "accepted": 0.92 }] }] },
         });
         std::fs::write(dir.join("shared.json"), fixture.to_string()).unwrap();
         // 지난 대화의 Claude 세션 파일입니다. HOME 을 시험 폴더로 돌렸을 때만 씁니다(진짜 ~/.claude 는 건드리지 않음).
@@ -3425,6 +3427,8 @@ mod tests {
             opened.lock().unwrap().push(format!("tab.new {args}"));
             Ok(())
         });
+        // 화면은 https 에서만 짝을 맺습니다. 시험용 인증서라 브라우저의 경고를 넘기고 엽니다(크롬은 --ignore-certificate-errors).
+        shared.tls = Some(TlsState { ca: tls::new_ca("test-mac").unwrap(), names: vec!["test-mac.local".into()], issued: Mutex::new(None) });
         let shared = Arc::new(shared);
         *shared.pairing.lock().unwrap() = Some(("tok".into(), now_ms() + 600_000));
         // 앱과 같이 IPv4 · IPv6 로 엽니다(같은 네트워크 주소만 받음). 127.0.0.1 · [::1] · 이 컴퓨터의 LAN 주소로 열어 봅니다.
@@ -3433,7 +3437,7 @@ mod tests {
             std::thread::spawn(move || accept_loop(listener, server));
         }
         let fragment = json!({ "v": 1, "k": b64().encode(shared.secret.public_key().as_bytes()), "t": "tok" });
-        println!("URL http://127.0.0.1:{port}/#p={}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(fragment.to_string()));
+        println!("URL https://127.0.0.1:{port}/#p={}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(fragment.to_string()));
         std::thread::sleep(Duration::from_secs(secs));
         println!("CALLS {:?}", calls.lock().unwrap().iter().filter(|c| !c.starts_with("ls") && !c.starts_with("read")).collect::<Vec<_>>());
         println!("DEVICES {:?}", shared.devices.lock().unwrap().iter().map(|d| d.name.clone()).collect::<Vec<_>>());

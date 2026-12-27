@@ -673,9 +673,10 @@ export function byMerit(a, b, use = {}, useRel = false) {
 // summary: summarize 의 값, manual: 설정에서 축마다 고른 회사({ agent: "codex" }).
 // 칸의 state: pinned(사용자 지정) · only(후보 하나) · explore(그 등급 탐색 중) · refill(창 안 결과가 모자란 후보 채우는 중) · mine(기록으로 고름) · check(아래 순위 확인 차례),
 // basis: 기록으로 고를 때 쓴 기록(axis 그 축 · tier 그 등급의 모든 축). 후보의 delegations 등은 basis 의 값입니다(탐색 중이면 tier).
+// saved: 아끼는 회사라 cands 에서 뺀 모델들입니다(cands 와 같은 모양, roster.js 의 withoutSaving). 고르는 데는 쓰지 않고, 등급마다 기록만 붙여 tiers[].saved 로 화면에 보입니다.
 // explore: 전체 탐색 진행 { need, got, settled, total, per(모델별 건수) }. 회사를 지정해 탐색하지 않는 칸만 남은 등급은 셈에서 뺍니다.
-export function rank(cands, summary, manual = {}, now = Date.now(), resets = {}) {
-  const candidateIds = new Set(cands.map(c => `${c.kind}:${c.id}`));
+export function rank(cands, summary, manual = {}, now = Date.now(), resets = {}, saved = []) {
+  const candidateIds = new Set([...cands, ...saved].map(c => `${c.kind}:${c.id}`));
   const fresh = c => Boolean(resets?.[`${c.kind}:${c.id}`]);
   const pinnedIn = (axisId, pool) => Boolean(manual?.[axisId] && pool.some(c => c.kind === manual[axisId]));
   // 탐색에서 모자란 건수입니다(누적 EXPLORE_DELEGATIONS 건). 판정 창(90일)에서 빠져도 탐색으로 되돌아가지 않고,
@@ -750,9 +751,9 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {})
   // 등급마다 후보와 그 등급(모든 축)의 맡긴 결과입니다. 왼쪽 메뉴 · 설정의 등급별 탐색에 씁니다.
   // state 는 탐색을 마친 등급에서 지정하지 않은 축 칸의 상태가 모두 같을 때 그 상태(check 이면 아래 순위 확인 차례), 갈리면 null 입니다.
   // next 는 탐색 중이면 그 등급의 다음(모든 축이 같음), 탐색을 마쳤으면 지정하지 않은 축 칸의 다음이 모두 같을 때 그 모델, 갈리면 null 입니다.
-  const tierView = tierInfo.filter(ti => ti.pool.length).map((ti, n) => {
-    const rows = ti.pool.map(c => ({ kind: c.kind, launch: c.launch, id: c.id, name: c.name, ...ti.stats.get(c), explored: ti.stats.get(c).allDelegations,
-      reset: resets?.[`${c.kind}:${c.id}`]?.at ?? null }));
+  const rowOf = (c, st) => ({ kind: c.kind, launch: c.launch, id: c.id, name: c.name, ...st, explored: st.allDelegations, reset: resets?.[`${c.kind}:${c.id}`]?.at ?? null });
+  const tierView = tierInfo.filter(ti => ti.pool.length).map(ti => {
+    const rows = ti.pool.map(c => rowOf(c, ti.stats.get(c)));
     let next = null, state = null;
     // 지정하지 않은 축 칸들의 순위가 모두 같은 모델은 그 순위를 붙이고, 모두 붙으면 순위대로 놓습니다.
     const cells = ti.exploring ? [] : axes.map(a => a.tiers.find(x => x.id === ti.id)).filter(x => x && x.state !== "pinned" && x.order.length > 1);
@@ -772,7 +773,8 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {})
     const pairsDone = (summary?.pairs ?? []).filter(x => inPool(x.a) && inPool(x.b)).length;
     const results = rows.reduce((a, c) => a + c.explored, 0);
     const pair = rows.length > 1 && Math.floor(results / PAIR_EVERY) > pairsDone;
-    return { id: ti.id, exploring: ti.exploring, needed: ti.needed, state, next, pair, pairsDone, order: rows };
+    const kept = saved.filter(c => c.tier === ti.id).map(c => rowOf(c, candidateStats(c, summary?.overall ?? [], candidateIds, fresh(c))));
+    return { id: ti.id, exploring: ti.exploring, needed: ti.needed, state, next, pair, pairsDone, order: rows, saved: kept };
   });
   const active = tierInfo.filter(ti => ti.needed);
   const explore = {

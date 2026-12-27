@@ -100,6 +100,19 @@ export const MEASURED = [];
 export const dropReplaced = (list, idOf) => list.filter(x => !STRENGTHS.some(s => s.replaces && s.kind === x.kind && s.replaces === idOf(x)
   && list.some(o => o.kind === s.kind && idOf(o) === s.model)));
 
+// 목록에 있어도 일부러 순위에 넣지 않는 모델입니다. 손댈 것이 없으므로 "등급을 몰라 빠진 모델" 로 알리지 않습니다(roster.js 의 unknownModels).
+// - Antigravity 가 함께 파는 다른 회사 모델(지금은 Claude): 그 회사 CLI 로 부르고, 한도도 Gemini 와 따로입니다.
+// - Orchestrator: 새 모델이 아니라 Neon · Carbon 이 계획하고 Helium 이 고치는 묶음이라, 그 모델들과 겹칩니다.
+// ~/.config/herdr-core/strengths.json 에 계열과 등급을 적으면 후보가 됩니다.
+const UNRANKED = { antigravity: /^(claude-|gpt-|gemini-pro-orchestrator)/ };
+export const isUnranked = (kind, id) => Boolean(UNRANKED[kind]?.test(id));
+
+// 대화 탭의 모델 메뉴에 보일 모델입니다. 대신하는 모델이 같이 있는 옛 모델은 빼고, 지금 쓰는 모델(current)이면 남깁니다.
+export function menuModels(kind, models, current) {
+  const kept = new Set(dropReplaced(models.map(m => ({ kind, value: m.value })), m => m.value).map(m => m.value));
+  return models.filter(m => kept.has(m.value) || m.value === current);
+}
+
 // 여러 회사 안내가 같은 말을 하는 고르는 요령입니다.
 export const ADVICE = [
   "Before switching or splitting models, first check whether a lower reasoning level of the same model is enough (Anthropic cost · performance guide, OpenAI model selection guide).",

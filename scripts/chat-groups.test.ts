@@ -112,6 +112,11 @@ test("agy usage reports what is left, and the list shows what is used", () => {
   const paid = (left: number) => answer([{ name: "Gemini Models", buckets: [bucket("gemini-weekly", "weekly", 0.9)] }, { name: "Claude and GPT models", buckets: [bucket("3p-weekly", "weekly", 1), bucket("3p-5h", "5h", left)] }]);
   expect(limits(paid(1)).map((l: any) => [l.label, l.extra ?? false])).toEqual([["Weekly", false]]);
   expect(limits(paid(0)).map((l: any) => [l.label, Math.round(l.percent), l.extra ?? false])).toEqual([["Weekly Gemini", 10, false], ["Weekly Claude · GPT", 0, true], ["5-hour Claude · GPT", 100, true]]);
+  // 묶음에 든 모델을 알려 주면 이름 가운데 실제로 들어 있는 회사만 보입니다(2026-12-27 의 agy 1.6.1 은 이름에 GPT 가 있지만 모델은 Claude 뿐).
+  const named = (models: string) => limits(answer([{ name: "Gemini Models", description: "Models within this group: Gemini Neon", buckets: [bucket("gemini-weekly", "weekly", 0.9)] },
+    { name: "Claude and GPT models", description: `Models within this group: ${models}`, buckets: [bucket("3p-weekly", "weekly", 0.98)] }])).map((l: any) => l.label);
+  expect(named("Claude Opus 5.5, Claude Sonnet 5.5")).toEqual(["Weekly Gemini", "Weekly Claude"]);
+  expect(named("Claude Opus 5.5, GPT-OSS 120B")).toEqual(["Weekly Gemini", "Weekly Claude · GPT"]);
   expect(limits({ status: "ERROR" })).toEqual([]);
 });
 

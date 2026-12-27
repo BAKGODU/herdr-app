@@ -12,7 +12,7 @@ const translate = (s: string) => ko[s] ?? s;
 
 const stub = () => { throw new Error("not in this test"); };
 const api = new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile", "translate",
-  `${strengths}\n${turnlog}\n${roster}; return { launchesOf, launchesIn, delegationTally, pairsOf, PAIR_EVERY, signalsOf, axisOf, shellKind, launchesAgent, agentLaunches, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, nextModels, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, TIERS, MIN_DELEGATIONS, EXPLORE_EVERY, overrideTables, rebuildTiers, versionChanges, recentChanges, PRICES, STRENGTHS, BENCH };`)(
+  `${strengths}\n${turnlog}\n${roster}; return { menuModels, launchesOf, launchesIn, delegationTally, pairsOf, PAIR_EVERY, signalsOf, axisOf, shellKind, launchesAgent, agentLaunches, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, nextModels, displayName, lowerBound, publicScore, tierOf, cleanModel, byMerit, AXES, TIERS, MIN_DELEGATIONS, EXPLORE_EVERY, overrideTables, rebuildTiers, versionChanges, recentChanges, PRICES, STRENGTHS, BENCH };`)(
   stub, stub, stub, stub, stub, () => null, stub, stub, stub, stub, stub, stub, translate);
 
 const DAY = 86400000;
@@ -129,6 +129,18 @@ test("each axis and tier explores every candidate until each has enough delegate
   expect(light.order[0].delegations).toBe(2);
 });
 
+// HERDR 한국어 판: 아껴 쓰기를 켠 회사의 모델은 기록만 붙어 따로 나오고, 다음 모델 · 탐색 진행은 그 모델이 없을 때와 같습니다.
+test("models of a company being saved keep their records without joining the ranking", () => {
+  const all = api.candidatesOf([...agents, { kind: "antigravity", models: [] }], [{ value: "gemini-helium" }]);
+  const helium = all.filter((c: any) => c.kind === "antigravity"), rest = all.filter((c: any) => c.kind !== "antigravity");
+  const s = api.summarize([], [...Array.from({ length: 6 }, () => del("antigravity", "gemini-helium", "agent", 1)), ...Array.from({ length: 2 }, () => del("antigravity", "gemini-helium", "agent", 0))], NOW);
+  const r = api.rank(rest, s, {}, NOW, {}, helium), plain = api.rank(rest, s, {}, NOW);
+  const light = r.tiers.find((t: any) => t.id === "light");
+  expect(light.saved.map((m: any) => [m.id, m.explored, m.accepted])).toEqual([["gemini-helium", 8, 0.75]]);
+  expect(light.order.some((m: any) => m.kind === "antigravity")).toBe(false);
+  expect([r.explore, r.axes, light.next]).toEqual([plain.explore, plain.axes, plain.tiers.find((t: any) => t.id === "light").next]);
+});
+
 test("after exploring, accepted results decide, every tenth goes to the runner-up, and a pin wins", () => {
   const cands = api.candidatesOf(agents, null);
   const mk = (n: number, terraOk: number) => [
@@ -177,6 +189,19 @@ test("Gemini Helium takes Hydrogen's place when both are listed, and an unknown 
   // Helium 이 목록에 없는 옛 agy 에서는 Hydrogen 이 그대로 후보입니다.
   expect(ids(["gemini-4-hydrogen"])).toEqual(["gemini-4-hydrogen"]);
   expect(api.unknownModels([{ kind: "antigravity", models: [] }], [{ value: "gemini-xenon" }]).map((m: any) => m.name)).toEqual(["Gemini Xenon"]);
+  // 일부러 순위에 넣지 않는 모델(함께 파는 Claude, Orchestrator)은 등급 모름으로 알리지 않고, 후보로도 두지 않습니다.
+  const sold = ["claude-opus-5-5", "claude-sonnet-5-5", "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator", "gemini-xenon"].map(value => ({ value }));
+  expect(api.unknownModels([{ kind: "antigravity", models: [] }], sold).map((m: any) => m.id)).toEqual(["gemini-xenon"]);
+  expect(api.candidatesOf([{ kind: "antigravity", models: [] }], sold)).toEqual([]);
+});
+
+test("the model menu leaves out Hydrogen when Helium is listed, unless the chat is on it", () => {
+  const shown = (values: string[], current: string, kind = "antigravity") => api.menuModels(kind, values.map(value => ({ value, label: value })), current).map((m: any) => m.value);
+  expect(shown(["gemini-4-neon", "gemini-helium", "gemini-4-hydrogen", "claude-opus-5-5"], "gemini-4-neon")).toEqual(["gemini-4-neon", "gemini-helium", "claude-opus-5-5"]);
+  // 이미 Hydrogen 으로 열린 대화는 고른 모델이 메뉴에서 사라지지 않습니다.
+  expect(shown(["gemini-helium", "gemini-4-hydrogen"], "gemini-4-hydrogen")).toEqual(["gemini-helium", "gemini-4-hydrogen"]);
+  expect(shown(["gemini-4-neon", "gemini-4-hydrogen"], "gemini-4-neon")).toEqual(["gemini-4-neon", "gemini-4-hydrogen"]);
+  expect(shown(["", "opus", "sonnet"], "", "claude")).toEqual(["", "opus", "sonnet"]);
 });
 
 test("a shifted model keeps its count and is judged by its recent results instead of falling back", () => {

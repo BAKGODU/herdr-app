@@ -16,6 +16,7 @@ import { recordTurn, statsView } from "./stats.js";
 import { END, appendRecord, axisOf, cleanModel, delegationTally, launchesIn, signalsOf } from "./turnlog.js";
 import { chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv, claudeDir, claudeAccount, codexAccount, claudeLogin, codexLogin } from "./sessions.js";
 import { refreshRoster, refreshRanking, rankingStale, coreReady, unloggedNote, TURNLOG_OFF, TURNLOG_ERROR } from "./roster.js";
+import { menuModels } from "./strengths.js";
 import { capture, changedSince, restore } from "./checkpoints.js";
 import { autoSwitch, nextAccount, activate } from "./accounts.js";
 import { accountBound } from "./preserved.js";
@@ -894,7 +895,7 @@ export default class Chat extends View {
       name: info?.name ?? null, kind: this.chat.kind, title: this.title,
       // HERDR 한국어 판: 모델 이름도 PC 처럼 화면 언어로 옮겨 보냅니다(「Default model · Opus 5.6」 은 " · " 조각마다 옮김).
       model: this.chat.model ?? null, modelLabel: shownModel(this.chat.modelLabel ?? this.chat.models.find(m => m.value === this.chat.model)?.label ?? this.chat.model ?? null),
-      models: this.chat.models.map(m => ({ value: m.value, label: shownModel(m.label) })),
+      models: menuModels(this.chat.kind, this.chat.models, this.chat.model).map(m => ({ value: m.value, label: shownModel(m.label) })),
       // HERDR 한국어 판: 추론 수준 · 권한 모드 이름은 PC 화면처럼 화면 언어로 옮겨 보냅니다(폰 사전에는 이 글이 없음).
       effort: this.chat.shownEffort ?? this.chat.effortLevel ?? null, efforts: (this.chat.efforts ?? []).map(e => ({ value: e.value, label: translate(e.label) })),
       mode: this.chat.mode ?? null, modes: this.chat.modes.map(m => ({ value: m.value, label: translate(m.label) })),
@@ -1865,7 +1866,7 @@ export default class Chat extends View {
 
   menuView(t) {
     const kind = this.menu;
-    const items = kind === "model" ? this.chat.models : this.chat.modes;
+    const items = kind === "model" ? menuModels(this.chat.kind, this.chat.models, this.chat.model) : this.chat.modes;
     // HERDR 한국어 판: 모델 ✓ 는 지금 실제로 도는 모델의 항목에 둡니다(claude.js 의 runningModel, 없으면 고른 항목).
     const current = kind === "model" ? this.chat.runningModel ?? this.chat.model : this.chat.mode;
     // 스크롤 막대 감싸개(overflow_y_scrollbar)는 최대 높이까지 채워 빈 공간이 생겨, 높이가 항목에 맞는 overflow_y_scroll 을 씁니다.

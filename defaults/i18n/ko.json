@@ -1659,6 +1659,7 @@
     "None yet": "아직 없음",
     "Use first": "먼저 쓸 회사",
     "Use sparingly": "아껴 쓰기",
+    "Used sparingly · not picked automatically": "아껴 쓰는 중 · 자동으로 맡기지 않음",
     "Agents don't delegate to a company that is on here, not even to explore or compare. They use it only when you ask, or for a job only its models can do. Chats you open with it yourself are not affected.": "켠 회사에는 에이전트가 일을 맡기지 않습니다. 탐색 · 비교에서도 빠집니다. 직접 시켰을 때와 그 회사 모델만 할 수 있는 일에만 씁니다. 직접 여는 대화는 그대로입니다.",
     "Image": "그림",
     "Reason": "추론",
