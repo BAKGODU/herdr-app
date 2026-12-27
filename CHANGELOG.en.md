@@ -2,6 +2,23 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.21] - 2026-12-27
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Added
+- **Settings › Models has a new "Use sparingly" switch for each company.**
+  - Agents don't delegate to a company that is on, and it is left out of exploring and pair comparisons.
+  - They use it only when you ask, or for a job only its models can do, such as listening to audio.
+  - Chats you open with it yourself are not affected.
+
+### Changed
+- The limits for Claude and GPT models that come with a paid Antigravity plan appear only once you have used them.
+
+### Fixed
+- Antigravity's 5-hour limit is now translated, in the browser view too.
+- Running out of Antigravity's Claude and GPT limit no longer counts as running out of Gemini.
+
 ## [0.1.21-ko.0.1.20] - 2026-12-26
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
