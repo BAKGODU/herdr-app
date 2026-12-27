@@ -271,17 +271,21 @@ export async function antigravityAccount() {
 
 // Antigravity 계정의 사용량 한도입니다: [{label, percent, resets(ms)}]. agy 는 남은 비율(remaining_fraction)을 알려 줘, 쓴 비율로 바꿉니다.
 // 모델 묶음(groups)이 여럿이면 이름에 묶음 이름을 붙입니다.
+// HERDR 한국어 판: 유료 요금제는 Gemini 말고 Claude · GPT 모델용 한도(구글이 함께 파는 것, Claude · Codex 계정과 따로)도 알려 줍니다.
+// 쓴 적이 없는 그 묶음은 보이지 않고, 쓰면 extra 를 붙여 보입니다. extra 는 Antigravity 가 한도에 닿았는지 볼 때 셈하지 않습니다(roster.js 의 nextModels).
 export async function antigravityUsage() {
   const r = await exec("agy", ["usage", "--json"], { timeout: 60000 });
   return antigravityLimits(JSON.parse(r.stdout || "{}"));
 }
 
 export function antigravityLimits(answer) {
-  const groups = answer?.command?.data?.groups ?? [];
+  const extra = g => Boolean(g.name) && !/gemini/i.test(g.name);
+  const used = g => (g.buckets ?? []).some(b => typeof b.remaining_fraction === "number" && b.remaining_fraction < 1);
+  const groups = (answer?.command?.data?.groups ?? []).filter(g => !extra(g) || used(g));
   return groups.flatMap(g => (g.buckets ?? []).filter(b => typeof b.remaining_fraction === "number").map(b => {
     const kind = `${b.window ?? ""} ${b.id ?? ""} ${b.name ?? ""}`;
     const label = /week/i.test(kind) ? "Weekly" : /5.?h|five/i.test(kind) ? "5-hour" : b.name ?? "Limit";
-    return { label: groups.length > 1 && g.name ? `${label} ${g.name.replace(/ models$/i, "")}` : label, percent: (1 - b.remaining_fraction) * 100, resets: Date.parse(b.reset_time ?? "") || null };
+    return { label: groups.length > 1 && g.name ? `${label} ${g.name.replace(/ models$/i, "").replace(/ and /gi, " · ")}` : label, percent: (1 - b.remaining_fraction) * 100, resets: Date.parse(b.reset_time ?? "") || null, ...(extra(g) ? { extra: true } : {}) };
   }));
 }
 

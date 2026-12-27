@@ -106,7 +106,7 @@ function app(files: Record<string, string>, codexModels: () => string[], google 
     translate: tr("ko"),
   };
   const names = Object.keys(values);
-  const api = new Function(...names, `${strengths}\n${turnlog}\n${measure}\n${roster}; return { refreshRoster, refreshRanking, rankingStale, hcGuide };`)(...names.map(n => values[n]));
+  const api = new Function(...names, `${strengths}\n${turnlog}\n${measure}\n${roster}; return { refreshRoster, refreshRanking, rankingStale, hcGuide, nextModels };`)(...names.map(n => values[n]));
   return { api, store, written, files };
 }
 
@@ -185,4 +185,58 @@ test("a model version missing from the figures table says whose figures it shows
   expect(text).toContain("- Claude opus (Opus 5.6 수치): 지능 65(가장 높은 설정)");
   const known = guide({ at: Date.now(), agents: [{ kind: "claude", plan: null, usage: [], models: [{ ...model("opus"), resolved: "claude-opus-5-6" }] }], log: [] })("claude");
   expect(known).toContain("- Claude opus: 지능 65(가장 높은 설정)");
+});
+
+// HERDR 한국어 판: 설정 › 모델에서 "아껴 쓰기" 를 켠 회사(chat.model-saving)는 다음 모델 · 탐색 · 짝 비교 후보에서 빠지고, 순위 파일과 안내가 그 까닭을 알립니다.
+test("a company the user is saving is left out of the next models, and the files say so", async () => {
+  const NEXT = "/home/me/.config/herdr-core/model-next.json";
+  const { api, store, written } = app({}, () => ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra"], true);
+  store.set("chat.antigravity-models", { at: 1, models: ["gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-pro-orchestrator"].map(value => ({ value, label: value, description: "" })) });
+  await api.refreshRoster(true);
+  const kinds = () => new Set((store.get("chat.model-priority-auto") as any).tiers.flatMap((x: any) => x.order.map((m: any) => m.kind)));
+  const nextKinds = () => Object.values(JSON.parse(written.get(NEXT)!).tiers).map((x: any) => x.next?.kind);
+  expect(kinds()).toEqual(new Set(["codex", "antigravity"]));
+  expect(nextKinds()).toContain("antigravity");
+  expect(written.get(RANKING)).not.toContain("사용량을 아끼고 있습니다");
+  // 처음 매길 때는 맡김을 세는 기준점(chat.unlogged-ack)이 같이 생기므로 한 번 더 매긴 뒤 봅니다.
+  await api.refreshRanking();
+  // 켜면 순위를 다시 매길 때가 된 것으로 보고, 모든 등급에서 빠집니다(등급을 모르는 모델 알림에서도).
+  expect(await api.rankingStale()).toBe(false);
+  store.set("chat.model-saving", ["antigravity"]);
+  expect(await api.rankingStale()).toBe(true);
+  await api.refreshRanking();
+  expect(kinds()).toEqual(new Set(["codex"]));
+  expect(nextKinds()).not.toContain("antigravity");
+  const auto = store.get("chat.model-priority-auto") as any;
+  expect(auto.saving).toEqual(["antigravity"]);
+  expect(auto.unknown).toEqual([]);
+  expect(written.get(RANKING)).toContain("- 사용자가 Antigravity 사용량을 아끼고 있습니다.");
+  expect(written.get(RANKING)).not.toContain("Antigravity gemini");
+  expect(api.hcGuide("claude")).toContain("- 사용자가 Antigravity 사용량을 아끼고 있습니다.");
+  // 끄면 다시 후보가 됩니다.
+  store.set("chat.model-saving", null);
+  await api.refreshRanking();
+  expect(kinds()).toEqual(new Set(["codex", "antigravity"]));
+  expect(api.hcGuide("claude")).not.toContain("사용량을 아끼고 있습니다");
+});
+
+// HERDR 한국어 판: Antigravity 가 함께 파는 Claude · GPT 모델용 한도(extra)가 차도 Gemini 는 쓸 수 있어, 한도에 닿은 회사로 보지 않습니다.
+test("only a company's own limit marks it as limited", () => {
+  const { api } = app({}, () => []);
+  const at = (usage: unknown[]) => api.nextModels({ tiers: [] }, [{ kind: "antigravity", usage }], {}, 1).limited;
+  expect(at([{ label: "Weekly Gemini", percent: 40 }, { label: "Weekly Claude · GPT", percent: 100, extra: true }])).toEqual([]);
+  expect(at([{ label: "Weekly Gemini", percent: 100 }])).toEqual(["antigravity"]);
+});
+
+test("saving every company of a tier keeps that tier's models", async () => {
+  const { api, store } = app({}, () => ["gpt-6.3-astra", "gpt-6.2-sol"], true);
+  store.set("chat.antigravity-models", { at: 1, models: [{ value: "gemini-4-neon", label: "", description: "" }] });
+  store.set("chat.model-saving", ["codex", "bogus"]);
+  await api.refreshRoster(true);
+  const tiers = (store.get("chat.model-priority-auto") as any).tiers;
+  const of = (id: string) => tiers.find((x: any) => x.id === id).order.map((m: any) => m.kind);
+  // 표준에는 Gemini 가 있어 Codex 가 빠지고, 최상위에는 Codex 뿐이라 남습니다.
+  expect(of("medium")).toEqual(["antigravity"]);
+  expect(of("heavy")).toEqual(["codex"]);
+  expect((store.get("chat.model-priority-auto") as any).saving).toEqual(["codex"]);
 });

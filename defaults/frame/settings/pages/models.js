@@ -9,6 +9,8 @@ import { setShared, shared } from "herdr";
 const AUTO = "chat.model-priority-auto";
 const MANUAL = "chat.model-priority";
 const OFF = "chat.turnlog-off";
+// HERDR 한국어 판: 사용량을 아낄 회사들입니다(mods/chat/roster.js 의 SAVING). 다음 모델 · 탐색 · 짝 비교 후보에서 빠집니다.
+const SAVING = "chat.model-saving";
 const COMPANY = [["claude", "Claude"], ["codex", "Codex"], ["antigravity", "Antigravity"]];
 const AXIS = { agent: "Agent coding", code: "Code writing", image: "Image understanding", reason: "Reasoning" };
 // 등급 이름과 그 등급에 맡기는 일입니다(왼쪽 메뉴 모델 탭과 같은 글자).
@@ -42,10 +44,22 @@ export const modelsPage = {
         "After each turn, save the model, tokens, time, how it ended and the kind of work (no questions or answers). Kept for 180 days.",
         this.toggle(t, "st-turnlog", !off, (_e, cx) => { setShared(OFF, off ? null : true); cx.notify(); })),
     ]);
+    // 이 컴퓨터에서 쓸 수 있는 회사가 둘 이상일 때만 보입니다(하나뿐이면 아낄 수 없음). 이미 켠 회사는 목록에서 빠졌어도 끌 수 있게 둡니다.
+    const saving = Array.isArray(shared(SAVING)) ? shared(SAVING) : [];
+    const usable = new Set((shared("chat.roster")?.agents ?? []).map(a => a.kind));
+    const companies = COMPANY.filter(([k]) => usable.has(k) || saving.includes(k));
+    const sparing = companies.length < 2 ? null : this.group(t, "Use sparingly", companies.map(([kind, name]) =>
+      this.row(t, name, null, this.toggle(t, `st-saving-${kind}`, saving.includes(kind), (_e, cx) => {
+        const now = Array.isArray(shared(SAVING)) ? shared(SAVING) : [];
+        const next = now.includes(kind) ? now.filter(k => k !== kind) : [...now, kind];
+        setShared(SAVING, next.length ? next : null);
+        cx.notify();
+      }))),
+      "Agents don't delegate to a company that is on here, not even to explore or compare. They use it only when you ask, or for a job only its models can do. Chats you open with it yourself are not affected.");
     if (!auto?.axes?.[0]?.tiers) {
       return v_flex().w_full().gap(26).child(this.group(t, "Model priority", [
         this.row(t, "No ranking yet", "Open a chat tab once. Herdr ranks models from public benchmarks and, as you use them, from your own records.", div()),
-      ])).child(records);
+      ])).when(Boolean(sparing), el => el.child(sparing)).child(records);
     }
     const { need = 0, got = 0, settled = 0, total = 0 } = auto.explore ?? {};
     const summary = this.group(t, "Model priority", [
@@ -97,7 +111,7 @@ export const modelsPage = {
       })],
         judged.length ? null : "Axis judgments appear once a tier finishes exploring.");
     });
-    return v_flex().w_full().gap(26).child(summary).child(tiers).children(axes).child(records);
+    return v_flex().w_full().gap(26).child(summary).when(Boolean(sparing), el => el.child(sparing)).child(tiers).children(axes).child(records);
   },
 
   // 비율 막대입니다. 바탕은 옅은 단계, 채운 부분은 강조색입니다.

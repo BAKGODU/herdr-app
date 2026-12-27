@@ -108,6 +108,10 @@ test("agy usage reports what is left, and the list shows what is used", () => {
   // 모델 묶음이 둘이면 이름에 묶음을 붙입니다.
   expect(limits(answer([{ name: "Gemini Models", buckets: [bucket("gemini-5h", "5h", 1), bucket("gemini-weekly", "weekly", 0.5)] }, { name: "Claude Models", buckets: [bucket("claude-weekly", "weekly", 0)] }]))
     .map((l: any) => [l.label, l.percent])).toEqual([["5-hour Gemini", 0], ["Weekly Gemini", 50], ["Weekly Claude", 100]]);
+  // 유료 요금제의 Claude · GPT 모델용 한도는 쓴 적이 없으면 보이지 않고(이름에 묶음도 안 붙음), 쓰면 따로 표시해 보입니다.
+  const paid = (left: number) => answer([{ name: "Gemini Models", buckets: [bucket("gemini-weekly", "weekly", 0.9)] }, { name: "Claude and GPT models", buckets: [bucket("3p-weekly", "weekly", 1), bucket("3p-5h", "5h", left)] }]);
+  expect(limits(paid(1)).map((l: any) => [l.label, l.extra ?? false])).toEqual([["Weekly", false]]);
+  expect(limits(paid(0)).map((l: any) => [l.label, Math.round(l.percent), l.extra ?? false])).toEqual([["Weekly Gemini", 10, false], ["Weekly Claude · GPT", 0, true], ["5-hour Claude · GPT", 100, true]]);
   expect(limits({ status: "ERROR" })).toEqual([]);
 });
 

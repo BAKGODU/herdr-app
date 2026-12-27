@@ -16,6 +16,12 @@ const KEY = "chat.roster";
 // 사람이 설정에서 축마다 고른 회사({ agent: "codex" })입니다.
 export const PRIORITY_AUTO = "chat.model-priority-auto";
 export const PRIORITY_MANUAL = "chat.model-priority";
+// HERDR 한국어 판: 사용량을 아낄 회사들입니다(["antigravity"], 설정 › 모델의 "아껴 쓰기"). 안 넣으면 아끼는 회사가 없습니다.
+// 그 회사 모델은 다음 모델 · 탐색 · 짝 비교 후보에서 빠지고, 사용자가 시켰거나 그 회사 모델만 할 수 있는 일에만 쓰라고 안내합니다.
+export const SAVING = "chat.model-saving";
+export const savingKinds = () => (Array.isArray(shared(SAVING)) ? shared(SAVING) : []).filter(k => NAMES[k]);
+// 아끼는 회사의 모델을 뺍니다. 같은 등급에 다른 회사 모델이 없으면 그 등급에서는 그대로 둡니다.
+export const withoutSaving = (cands, saving) => cands.filter(c => !saving.includes(c.kind) || !cands.some(o => o.tier === c.tier && !saving.includes(o.kind)));
 // HERDR 한국어 판: Antigravity 대화 탭이 세션을 열 때 받은 모델 목록입니다(antigravity.js). 받은 적이 있어야 구글 모델을 후보로 둡니다.
 export const ANTIGRAVITY_MODELS = "chat.antigravity-models";
 // HERDR 한국어 판: 턴 기록을 끄는 설정(설정 › 모델)과 마지막 저장 실패입니다.
@@ -211,12 +217,14 @@ export async function refreshRanking() {
       const manual = shared(PRIORITY_MANUAL) ?? {};
       // Antigravity 는 대화 탭에서 세션을 열었거나(받은 모델 목록) 받아들이거나 고쳐 쓴 맡긴 결과가 있으면 로그인 · 실행을 확인한 것으로 봅니다.
       const googleRan = delegations.some(d => d.kind === "antigravity" && d.outcome > 0);
-      const cands = candidatesOf(agents, shared(ANTIGRAVITY_MODELS)?.models, googleRan);
+      const saving = savingKinds();
+      const cands = withoutSaving(candidatesOf(agents, shared(ANTIGRAVITY_MODELS)?.models, googleRan), saving);
       // HERDR 한국어 판: 맡겨서 돈 일의 걸린 시간 · 금액을 세션 기록에서 잽니다(measure.js, 10분에 한 번 훑음).
       const measured = await measureDelegations(records).catch(() => []);
       const auto = {
         ...rank(cands, summarize(records, delegations, Date.now(), resets, ack, measured), manual, Date.now(), resets),
-        unknown: unknownModels(agents, shared(ANTIGRAVITY_MODELS)?.models, googleRan),
+        unknown: unknownModels(agents, shared(ANTIGRAVITY_MODELS)?.models, googleRan).filter(m => !saving.includes(m.kind)),
+        saving,
         changes: recentChanges(shared(MODEL_CHANGES), cands, Date.now()),
       };
       // 순위 값은 먼저 넣고, 순위 파일을 못 쓰면 이 표시를 남기지 않아 30초 뒤 다시 매깁니다.
@@ -233,11 +241,11 @@ export async function refreshRanking() {
 }
 
 // HERDR 한국어 판: 순위에 들어가는 것 가운데 턴 기록 밖에서 바뀌는 것들의 표시입니다.
-// 설정에서 고른 회사 · Antigravity 모델 목록 · 에이전트 목록 · 맡긴 결과 파일의 크기 · 고친 시각(에이전트가 덧붙임) · 표를 덮는 파일을 다시 읽은 횟수입니다.
+// 설정에서 고른 회사 · 아끼는 회사 · Antigravity 모델 목록 · 에이전트 목록 · 맡긴 결과 파일의 크기 · 고친 시각(에이전트가 덧붙임) · 표를 덮는 파일을 다시 읽은 횟수입니다.
 async function signature() {
   const path = homePath(DELEGATION_LOG), parent = path.replace(/\/[^/]*$/, "");
   const log = (await listDir(parent).catch(() => null))?.find(e => e.name === path.slice(parent.length + 1));
-  return JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, shared(ANTIGRAVITY_MODELS)?.at ?? null, shared(KEY)?.at ?? null, log ? [log.size, log.modified] : null, shared(MODEL_RESET) ?? {}, shared(UNLOGGED_ACK) ?? null, tablesSeq]);
+  return JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, savingKinds(), shared(ANTIGRAVITY_MODELS)?.at ?? null, shared(KEY)?.at ?? null, log ? [log.size, log.modified] : null, shared(MODEL_RESET) ?? {}, shared(UNLOGGED_ACK) ?? null, tablesSeq]);
 }
 
 // HERDR 한국어 판: 이 창에서 아직 순위를 매기지 않았거나, 위 표시가 바뀌었거나, 한 시간이 지났는지입니다(대화 탭이 30초마다 봄).
@@ -331,6 +339,9 @@ export function recentChanges(changes, cands, now) {
   });
 }
 
+// HERDR 한국어 판: 아끼는 회사를 어떻게 다룰지 알리는 줄입니다(순위 파일 · 에이전트 안내가 같이 씀).
+const savingLine = saving => L("- The user is saving {}'s usage. Do not delegate to it, even to explore or compare. Use it only when the user asks for it, or for a job only its models can do (such as listening to audio).", saving.map(k => NAMES[k]).join(" · "));
+
 const AXIS_KO = Object.fromEntries(AXES.map(a => [a.id, a.ko]));
 const TIER_KO = Object.fromEntries(TIERS.map(t => [t.id, t.ko]));
 // 안내 · 순위 파일에 쓰는 축 · 등급 이름입니다(영어 원문을 사전으로 옮김).
@@ -390,6 +401,7 @@ export function rankingText(auto) {
     L("- Axis: Agent coding if it edits and also runs, Code writing if it only edits, Image understanding if it handles pictures without editing, Reasoning otherwise."),
     L("- Tier: Top tier (diagnosing a stuck cause · hard design calls), Standard tier (non-overlapping edits · diff review of risky changes), Light tier (fixed repetitive edits · tidying many files · reading screenshots), Mini tier (searching · short summaries · listing)."),
   ];
+  if (auto.saving?.length) lines.push(savingLine(auto.saving));
   if (auto.turns || auto.delegations) lines.push(L("My records since {}: {} turns · {} delegated results (last 90 days).", auto.since ?? "", auto.turns, auto.delegations));
   if (auto.explore?.total) lines.push(L("Exploration: {}% ({}/{} delegated results), tiers done exploring {}/{}.", Math.round(auto.explore.got / auto.explore.need * 100), auto.explore.got, auto.explore.need, auto.explore.settled, auto.explore.total));
   const exploring = (auto.tiers ?? []).filter(t => t.exploring).map(t => tierName(t.id));
@@ -457,7 +469,7 @@ export function nextModels(auto, agents, manual, now) {
     tiers[t.id] = { ko: TIER_KO[t.id], exploring: Boolean(t.exploring), pair: Boolean(t.pair),
       next: row ? { kind: row.kind, launch: row.launch, name: row.name, review: cmd("review"), work: cmd("work"), exec: c?.once ? [c.once, row.launch, c.ask].filter(Boolean).join(" ") : null } : null };
   }
-  const limited = (agents ?? []).filter(a => (a.usage ?? []).some(u => (u.percent ?? 0) >= 100)).map(a => a.kind);
+  const limited = (agents ?? []).filter(a => (a.usage ?? []).some(u => !u.extra && (u.percent ?? 0) >= 100)).map(a => a.kind);
   return { at: now, limited, pinned: [...new Set(Object.values(manual ?? {}).filter(Boolean))], tiers };
 }
 
@@ -532,7 +544,7 @@ async function writeTemplates(kinds) {
 const pct = n => `${Math.round(n)}%`;
 const two = n => String(n).padStart(2, "0");
 const when = t => { const d = new Date(t); return `${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
-const limitLabel = label => (label === "Weekly" ? L("Weekly") : label === "5-hour" ? L("5-hour") : /^Weekly /.test(label) ? L("Weekly {}", label.slice(7)) : label);
+const limitLabel = label => (label === "Weekly" ? L("Weekly") : label === "5-hour" ? L("5-hour") : /^Weekly /.test(label) ? L("Weekly {}", label.slice(7)) : /^5-hour /.test(label) ? L("5-hour {}", label.slice(7)) : label);
 const limits = usage => usage.map(u => L("{} {} used", limitLabel(u.label), pct(u.percent))).join(" · ");
 
 // 대화 탭 에이전트에게 붙이는 안내입니다. me: 지금 대화의 에이전트(claude · codex · antigravity).
@@ -601,6 +613,7 @@ export function hcGuide(me) {
     "  " + L("- Claude in a Herdr chat tab gets an Agent call sent back when the next model of an exploring tier is another company's, so delegate to that model with the hc command you were given. If the user chose the model, put {} before the description.", L("[user chosen]")),
     "  " + L("- If you end a turn without logging a delegation whose result you received in delegations.log, it is sent back once."),
     L("- Do not delegate to a company that has reached its limit until it resets."),
+    ...(savingKinds().length ? [savingLine(savingKinds())] : []),
     L("- Even when tiers look alike, do not treat another company's model as the same model."),
     L("- Choosing the effort level: the level the user chose > a high level the model accepts for heavy work > a low level for light work > the default if unsure"),
     L("How to delegate and what to do after:"),

@@ -1058,7 +1058,7 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
       const sonnet = { kind: "claude", launch: "sonnet", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", delegations: 5, accepted: 0.8, judged: 0, values: [["Terminal-Bench 4.1", 65.2]] };
       const astra = { kind: "codex", launch: "gpt-6.3-astra", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", delegations: 6, accepted: 0.83, judged: 0 };
       const fable = { kind: "claude", launch: "fable", id: "claude-fable-5-2", name: "Claude Fable 5.2", delegations: 5, accepted: 0.6, judged: 0 };
-      herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 7, since: "2026-12-01", stale: true, delegatedTurns: 10, unlogged: 3, inherited: 6, unparsed: 2,
+      herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 7, since: "2026-12-01", stale: true, saving: ["antigravity"], delegatedTurns: 10, unlogged: 3, inherited: 6, unparsed: 2,
       unknown: [{ kind: "codex", launch: "gpt-7-nova", id: "gpt-7-nova", name: "GPT-7 Nova" }],
       changes: [{ kind: "claude", from: "claude-opus-5-5", to: "claude-opus-5-6", at: 5, fromName: "Opus 5.5", toName: "Opus 5.6", numbersFrom: "Opus 5.5" },
         { kind: "codex", from: "gpt-6.2-astra", to: "gpt-6.3-astra", at: 6, fromName: "GPT-6.2 Astra", toName: "GPT-6.3 Astra", numbersFrom: null }],
@@ -1070,6 +1070,8 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
         { id: "light", state: "explore", basis: "tier", order: [terra, sonnet] } ] },
       { id: "image", name: "Image understanding", share: 0, turns: 0, pinned: null, tiers: [{ id: "light", state: "none", order: [] }] } ] });
       herdr.setShared("chat.model-priority", { agent: "claude" });
+      herdr.setShared("chat.model-saving", ["antigravity"]);
+      herdr.setShared("chat.roster", { at: 1, agents: [{ kind: "claude", models: [], usage: [] }, { kind: "codex", models: [], usage: [] }] });
       herdr.setShared("chat.model-reset", { "codex:gpt-6.1-terra": { at: new Date(2026, 11, 18).getTime() } });
       herdr.setShared("chat.turnlog-error", { at: 1, message: "disk full" });"#;
     let mut values = fixture(true, json!({"part":"models"}), updates("current", "current"));
@@ -1086,7 +1088,9 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
         // HERDR 한국어 판: 결과가 안 적힌 맡김을 넘기는 단추입니다.
         "models-unlogged-ack", "Skip these",
         // HERDR 한국어 판: 같은 계열의 새 판(공개 수치가 이전 판 것이면 그 판)과 확인 단추, 등급 모름 줄(마우스를 올리면 strengths.json 안내)입니다.
-        "New version: Opus 5.5 → Opus 5.6 (public numbers from Opus 5.5)", "New version: GPT-6.2 Astra → GPT-6.3 Astra", "models-changes-ack", "Got it", "models-unknown"] {
+        "New version: Opus 5.5 → Opus 5.6 (public numbers from Opus 5.5)", "New version: GPT-6.2 Astra → GPT-6.3 Astra", "models-changes-ack", "Got it", "models-unknown",
+        // HERDR 한국어 판: 아껴 쓰기를 켠 회사입니다.
+        "models-saving", "Used sparingly: Antigravity"] {
         assert!(tree.contains(text), "{text}: {tree}");
     }
     // HERDR 한국어 판: 확인을 누른 뒤(chat.model-changes-ack)에 바뀐 판만 보입니다.
@@ -1122,7 +1126,9 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
         "Unreadable result lines", "Since 12-18", "↻", "Next marks the model to delegate to next",
         "Use first", "ok 95%", "6 delegated", "By this axis", "Axis judgments appear once a tier finishes exploring.",
         // HERDR 한국어 판: 최근 새 판은 모델 탭에서 확인했어도 여기 남습니다.
-        "New versions", "Opus 5.5 → Opus 5.6 (public numbers from Opus 5.5)", "GPT-6.2 Astra → GPT-6.3 Astra", "~/.config/herdr-core/strengths.json"] {
+        "New versions", "Opus 5.5 → Opus 5.6 (public numbers from Opus 5.5)", "GPT-6.2 Astra → GPT-6.3 Astra", "~/.config/herdr-core/strengths.json",
+        // HERDR 한국어 판: 아껴 쓰기 스위치는 쓸 수 있는 회사와, 목록에서 빠졌어도 이미 켠 회사(Antigravity)에 있습니다.
+        "Use sparingly", "st-saving-claude", "st-saving-codex", "st-saving-antigravity"] {
         assert!(tree.contains(text), "{text}: {tree}");
     }
     assert!(tree.contains("st-model-agent") && tree.contains("Model priority"), "{tree}");

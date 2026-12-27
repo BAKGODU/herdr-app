@@ -138,6 +138,9 @@ function overview(t, auto, width) {
         .tooltip("Hide these until the next new version.")
         .on_click((_e, cx) => { setShared(CHANGES_ACK, { at: Date.now() }); cx.notify(); })
         .child("Got it"))))
+    // HERDR 한국어 판: 설정 › 모델에서 "아껴 쓰기" 를 켠 회사입니다. 다음 모델 · 탐색 · 짝 비교 후보에서 빠져 있습니다.
+    .when(Boolean(auto.saving?.length), el => el.child(div().id("models-saving").text_size(11).text_color(t.muted)
+      .child(`Used sparingly: ${auto.saving.map(k => COMPANY[k] ?? k).join(", ")}`)))
     .when(Boolean(auto.unknown?.length), el => el.child(div().id("models-unknown").text_size(11).text_color(t.blocked)
       .tooltip("Write its family and tier in ~/.config/herdr-core/strengths.json to rank it.")
       .child(`Not ranked (no tier yet): ${auto.unknown.map(m => m.name).join(", ")}`)));
