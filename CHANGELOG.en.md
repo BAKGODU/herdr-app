@@ -2,6 +2,21 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.22] - 2026-12-27
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Changed
+- **Models of a company on "Use sparingly" now stay in the model list.**
+  - They appear dimmed below each tier's candidates, with their records so far.
+  - Agents still don't delegate to them on their own.
+  - This applies to the Models tab, Settings › Models and the browser view.
+- Gemini Hydrogen is no longer in the model menu of Antigravity chats. The newer Helium takes its place, and a chat already on Hydrogen still shows it.
+
+### Fixed
+- Antigravity's Orchestrator and Claude models no longer appear under "Not ranked (no tier yet)".
+- Antigravity's other limit is now labeled "Claude" instead of "Claude · GPT", since it has no GPT models.
+
 ## [0.1.21-ko.0.1.21] - 2026-12-27
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
