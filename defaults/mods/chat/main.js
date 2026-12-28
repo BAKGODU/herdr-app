@@ -490,8 +490,9 @@ export default class Chat extends View {
 
   // HERDR 한국어 판: 대화를 요약(압축)하기 시작했거나 끝났습니다(end: done · stopped · failed).
   // 긴 대화는 몇 분씩 답이 없으므로, 그동안 맨 아래 줄에 요약 중이라고 지난 시간과 함께 보입니다(compactSince).
+  // Claude 는 요약하는 동안 시작 신호를 30초마다 다시 보내므로, 처음 받은 시각을 그대로 둡니다.
   compacting(on, end = null, error = null) {
-    this.compactSince = on ? Date.now() : null;
+    this.compactSince = on ? this.compactSince ?? Date.now() : null;
     if (end === "stopped") this.notice("Stopped before the compaction finished. Your next message starts it over.", "dim");
     else if (end === "failed") this.notice(translate("Could not compact the conversation: {}").replace("{}", () => String(error ?? "")), "error");
   }
@@ -1885,7 +1886,7 @@ export default class Chat extends View {
       const row = (text, since) => h_flex().gap(6).text_size(12).text_color(t.dim).child(text).child(raw(clock(Date.now() - since)));
       rows.push(this.compactSince
         ? v_flex().gap(2).child(row("Compacting the conversation…", this.compactSince))
-          .child(div().text_size(11.5).text_color(t.dim).child("A long chat can take several minutes. Stopping starts it over."))
+          .child(div().text_size(11.5).text_color(t.dim).child("A long chat can take several minutes. It then continues where it left off."))
         : row("Working…", this.busySince));
     }
     // 맨 아래를 따라가는 중이면 새 줄 · 늘어난 글을 따라 내려갑니다. 사용자가 위로 굴리면 멈추고, 다시 맨 아래로 오면 이어 갑니다.

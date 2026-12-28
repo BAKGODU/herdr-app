@@ -1295,7 +1295,7 @@
     })));
   }
   // 대화를 요약하는 동안에는 PC 처럼 요약 중이라고 보입니다. 멈추면 처음부터 다시 하므로 그 안내도 붙입니다.
-  const busyText = () => live?.compactSince ? `${T("Compacting the conversation… {}", clock(Date.now() - live.compactSince))}\n${T("A long chat can take several minutes. Stopping starts it over.")}`
+  const busyText = () => live?.compactSince ? `${T("Compacting the conversation… {}", clock(Date.now() - live.compactSince))}\n${T("A long chat can take several minutes. It then continues where it left off.")}`
     : live?.busySince ? T("Working… {}", clock(Date.now() - live.busySince)) : T("Working");
   // 작업 중 · 작업 목록의 걸린 시간을 1초마다 고칩니다.
   setInterval(() => {

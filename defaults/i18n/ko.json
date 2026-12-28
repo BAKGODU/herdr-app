@@ -758,7 +758,7 @@
     "The turn failed": "응답이 실패했습니다",
     "Compacting the conversation…": "대화를 요약하는 중…",
     "Compacted the conversation": "대화를 요약했습니다",
-    "A long chat can take several minutes. Stopping starts it over.": "대화가 길면 몇 분 걸립니다. 멈추면 처음부터 다시 합니다.",
+    "A long chat can take several minutes. It then continues where it left off.": "대화가 길면 몇 분 걸립니다. 끝나면 하던 일을 이어서 합니다.",
     "Stopped before the compaction finished. Your next message starts it over.": "요약을 마치기 전에 멈췄습니다. 다음 글을 보내면 처음부터 다시 요약합니다.",
     "{} (terminal)": "{} (터미널)",
     "Chat tabs run on this computer only. Open one in a local space.": "대화 탭은 이 컴퓨터에서만 실행됩니다. 이 컴퓨터의 스페이스에서 여세요.",

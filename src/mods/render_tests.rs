@@ -1046,9 +1046,14 @@ fn compacting_a_chat_shows_that_it_is_not_stuck(cx: &mut TestAppContext) {
       if (this.compactSince) throw new Error("a request is not a compaction");
       status({ status: "compacting" });
       this.publishLive();
-      if (!herdr.shared("chat.live").p1.compactSince) throw new Error("the phone does not see the compaction");"#;
+      if (!herdr.shared("chat.live").p1.compactSince) throw new Error("the phone does not see the compaction");
+      // 요약하는 동안 같은 신호가 30초마다 다시 옵니다. 지난 시간이 0 으로 돌아가면 안 됩니다.
+      this.compactSince -= 90000;
+      const since = this.compactSince;
+      status({ status: "compacting" });
+      if (this.compactSince !== since) throw new Error("a repeated signal restarted the clock");"#;
     let mut show = |rest: &str| describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(&format!("{start} {rest}"))).unwrap();
-    let hint = "Stopping starts it over.";
+    let hint = "It then continues where it left off.";
     let tree = show("");
     assert!(tree.contains("Compacting the conversation…") && tree.contains(hint) && !tree.contains("Working…\""), "{tree}");
     let tree = show(r#"status({ status: null, compact_result: "success" });
