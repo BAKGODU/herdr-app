@@ -2,6 +2,20 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.27] - 2026-12-29
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Added
+- Sub-agents started by an Antigravity chat now appear in the agent list on the left and in the chat, with their name, model, state and result. `Log` shows what each one did, step by step.
+- When an Antigravity chat starts a sub-agent without a model, or the ranking file's next model is another company's, the agent is told in the same turn, as in Codex chats.
+
+### Changed
+- Antigravity sub-agents now count as delegations. If their results aren't written to `delegations.log`, the chat asks for them at the end of the turn.
+
+### Fixed
+- Tools used by an Antigravity sub-agent no longer show up in the parent chat, except when they ask for approval.
+
 ## [0.1.21-ko.0.1.26] - 2026-12-28
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
