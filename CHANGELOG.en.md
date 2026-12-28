@@ -13,6 +13,11 @@ Built on upstream 0.1.21 plus the three fixes that followed it, up to December 2
   - If it continues on another day, the time below the message box includes the date.
 - A chat waiting for its limit to reset didn't continue if Herdr was restarted in the meantime.
 - After an automatic switch at a limit, the previous account's email and usage stayed on screen for a few minutes.
+- **Long chats couldn't be handed off to another agent.**
+  - It failed without a message once the history grew past a few hundred MB. Herdr now reads back from the latest messages only as far as it needs, so a chat of several GB is handed off in a second or two.
+  - Past 256 MB, the oldest messages would have been handed off instead of the latest ones.
+- A chat looked stuck for the minutes it takes to compact a long conversation. It now shows `Compacting the conversation…` with the elapsed time, and notes that stopping starts it over.
+- Continuing a Claude chat in the terminal added a second chat with the same name to the list. The copy is now named `<chat name> (terminal)`.
 
 ## [0.1.21-ko.0.1.24] - 2026-12-28
 

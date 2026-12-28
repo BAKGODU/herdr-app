@@ -11,7 +11,7 @@ const ko = JSON.parse(await readFile(new URL("../defaults/i18n/ko.json", import.
 const translate = (s: string) => ko[s] ?? s;
 
 type File = { text: string; modified: number };
-type Lines = { from?: string; count?: number; prefix?: string; contains?: string[]; cut?: number };
+type Lines = { from?: string; count?: number; bytes?: number; at?: number; prefix?: string; contains?: string[]; without?: string[]; maxLine?: number; cut?: number };
 
 // 앱의 파일 기능을 흉내 낸 기계입니다. 프로그램은 pwd 만 있고, 나머지(sh 등)는 없는 것으로 답합니다.
 function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) {
@@ -28,7 +28,7 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
       for (const [path, f] of files) {
         if (!path.startsWith(`${dir}/`)) continue;
         const [name, ...rest] = path.slice(dir.length + 1).split("/");
-        kids.set(name, { name, dir: rest.length > 0, size: f.text.length, modified: f.modified });
+        kids.set(name, { name, dir: rest.length > 0, size: Buffer.byteLength(f.text), modified: f.modified });
       }
       return kids.size ? [...kids.values()] : null;
     },
@@ -36,6 +36,14 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
       const f = files.get(path);
       if (!f) return null;
       let lines = f.text.replace(/\n$/, "").split("\n");
+      // at 구간에서 시작하는 줄만 고릅니다(앱의 src/mod_files.rs 와 같음). 읽은 구간을 남겨 한꺼번에 읽지 않는지 봅니다.
+      if (o.at !== undefined) {
+        calls.push(`readLines ${o.at}+${o.bytes}`);
+        let next = 0;
+        lines = lines.filter(l => { const at = next; next += Buffer.byteLength(l) + 1; return at >= o.at! && at < o.at! + o.bytes!; });
+      }
+      if (o.without) lines = lines.filter(l => !o.without!.some(c => l.includes(c)));
+      if (o.maxLine) lines = lines.filter(l => Buffer.byteLength(l) <= o.maxLine!);
       if (o.prefix) lines = lines.filter(l => l.startsWith(o.prefix!));
       if (o.contains) lines = lines.filter(l => o.contains!.some(c => l.includes(c)));
       if (o.cut) lines = lines.map(l => [...l].slice(0, o.cut).join(""));
@@ -63,7 +71,7 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
   Object.assign(herdr, { translate }, extra);
   const names = ["exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "withAccount", "splitEnv", "translate"];
   const values = names.map(n => herdr[n] ?? (() => { throw new Error(`${n} is not in this test`); }));
-  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, entriesTalk, handoffParts, handoffTask, writeHandoff, codexAccount };`)(...values);
+  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, entriesTalk, handoffParts, handoffTask, writeHandoff, recentTalk, terminalArgv, codexAccount };`)(...values);
   return { api, calls };
 }
 
@@ -317,9 +325,9 @@ test("a Codex account lookup that errors or gets no answer is a failure, not a l
 test("handing off writes the talk in 40000-character parts, newest first, without Python", async () => {
   const claude = [
     { type: "user", message: { role: "user", content: "첫 질문<system-reminder>안내</system-reminder>" } },
-    { type: "assistant", message: { content: [{ type: "thinking", thinking: "생각" }, { type: "text", text: "첫 답" }, { type: "tool_use", name: "Bash", input: { command: "ls   -la\n/tmp" } }] } },
-    { type: "user", message: { content: [{ type: "tool_result", content: "도구 출력" }] } },
-    { type: "assistant", isSidechain: true, message: { content: [{ type: "text", text: "하위 에이전트" }] } },
+    { type: "assistant", message: { role: "assistant", content: [{ type: "thinking", thinking: "생각" }, { type: "text", text: "첫 답" }, { type: "tool_use", name: "Bash", input: { command: "ls   -la\n/tmp" } }] } },
+    { type: "user", message: { role: "user", content: [{ type: "tool_result", content: "도구 출력" }] } },
+    { type: "assistant", isSidechain: true, message: { role: "assistant", content: [{ type: "text", text: "하위 에이전트" }] } },
   ];
   const codex = [
     { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "# AGENTS.md instructions for /x" }] } },
@@ -365,6 +373,48 @@ test("handing off writes the talk in 40000-character parts, newest first, withou
   expect(task).toContain("폴더: `" + dir + "`");
   expect(task).toContain("모두 1개");
   expect(task).not.toContain("python");
+});
+
+// 기록이 몇 GB 인 대화도 넘길 수 있어야 합니다. 한꺼번에 읽으면 스크립트 메모리를 넘고(12-28), 앞에서부터 읽으면 가장 오래된 글이 넘어갑니다.
+test("a huge history is read back from its end in parts, and only the latest talk is handed off", async () => {
+  const say = (who: string, text: string) => JSON.stringify({ parentUuid: null, type: who, message: { role: who, content: [{ type: "text", text }] } });
+  const output = JSON.stringify({ parentUuid: null, type: "user", message: { role: "user", content: [{ type: "tool_result", content: "가".repeat(100000) }] } });
+  const lines: string[] = [];
+  // 질문 · 답 3만 자마다 300KB 도구 출력이 끼어, 전체 100쌍이 38MB 입니다.
+  for (let i = 0; i < 100; i++) lines.push(say("user", `질문 ${i} ${"나".repeat(15000)}`), output, say("assistant", `답 ${i} ${"다".repeat(15000)}`));
+  const file = `${DIR}/99999999-huge.jsonl`;
+  const files = new Map<string, File>([[file, { text: lines.join("\n") + "\n", modified: 1 }]]);
+  const { api, calls } = machine(files);
+  const { talk, all } = await api.recentTalk(file);
+  const reads = calls.filter(c => c.startsWith("readLines"));
+  expect(reads.every(c => Number(c.split("+")[1]) <= 8 << 20)).toBe(true);
+  expect(all).toBe(false);
+  expect(talk.length).toBeGreaterThan(2000000);
+  expect(talk.length).toBeLessThan(2900000);
+  // 가장 최근 글로 끝나고, 순서가 맞고, 빠지거나 겹친 글이 없습니다.
+  const seen = [...talk.matchAll(/^(질문|답) (\d+) /gm)].map(m => Number(m[2]) * 2 + (m[1] === "답" ? 1 : 0));
+  expect(seen.at(-1)).toBe(199);
+  expect(seen).toEqual(seen.map((_, i) => seen[0] + i));
+  expect(seen[0]).toBeGreaterThan(10);
+  const parts = api.handoffParts(talk, all);
+  expect(parts.length).toBe(50);
+  expect(parts[0]).toStartWith(`(이전 대화의 최근 질문 · 답 ${talk.length}자 중 `);
+  expect(parts[49]).toContain("더 앞은 원래 기록 파일에 있습니다.");
+  // 짧은 기록은 처음까지 다 읽습니다.
+  files.set(file, { text: `${say("user", "하나")}\n${say("assistant", "둘")}\n`, modified: 1 });
+  expect(await api.recentTalk(file)).toEqual({ talk: "### 사용자\n하나\n\n### Claude\n둘", all: true });
+  await expect(api.recentTalk(`${DIR}/none.jsonl`)).rejects.toThrow("Could not find the history file");
+});
+
+test("a terminal copy of a chat is named so the list doesn't show two chats with one name", () => {
+  const { api } = machine(new Map());
+  expect(api.terminalArgv("claude", "abc", "herdr")).toEqual(["claude", "--resume", "abc", "--fork-session", "--name", "herdr (터미널)"]);
+  // 이름이 질문 글이면 명령 줄에서 뜻이 있는 글자를 뺍니다(윈도우의 claude.cmd).
+  expect(api.terminalArgv("claude", "abc", "-- a & b\n\"%PATH%\" | c")).toEqual(["claude", "--resume", "abc", "--fork-session", "--name", "a b PATH c (터미널)"]);
+  expect(api.terminalArgv("claude", "abc", " & ")).toEqual(["claude", "--resume", "abc", "--fork-session"]);
+  expect(api.terminalArgv("claude", "abc")).toEqual(["claude", "--resume", "abc", "--fork-session"]);
+  expect(api.terminalArgv("codex", "abc", "herdr")).toEqual(["codex", "fork", "abc"]);
+  expect(api.terminalArgv("antigravity", "abc", "herdr")).toBe(null);
 });
 
 test("VS Code's Claude groups are read with readSqlite from the state DB of each OS", async () => {

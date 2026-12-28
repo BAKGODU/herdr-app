@@ -1629,7 +1629,7 @@ All of it is in `herdr.d.ts`. In short:
   or a path cannot be represented as a string.
 - Files: `readTextFile(path, { on })` (here, or on that machine),
   `writeTextFile(path, text, expected)` (here only),
-  `listDir(path)`, `readLines(path, { from, count, bytes, prefix, contains, maxLine, cut })`, `readSqlite(path, sql, params)`,
+  `listDir(path)`, `readLines(path, { from, count, bytes, at, prefix, contains, without, maxLine, cut })`, `readSqlite(path, sql, params)`,
   `appendTextFile(path, text)`, `removeFile(path, { folder })`, `copyFile(from, to)`, `linkPath(target, link)`
   `aliveProcesses(pids)`, `coreConfigDir()` and `programPath()` (here only; use these, and `exec`'s `env` option, instead of `ls`, `tail`, `grep`,
   `sqlite3`, `>>`, `rm`, `cp`, `ln`, `ps`, `env` or `printf "$PATH"` through `sh`, so the same code runs on Windows without Git), and

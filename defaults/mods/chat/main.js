@@ -488,6 +488,26 @@ export default class Chat extends View {
     return this.add({ kind: "notice", text, tone });
   }
 
+  // HERDR 한국어 판: 대화를 요약(압축)하기 시작했거나 끝났습니다(end: done · stopped · failed).
+  // 긴 대화는 몇 분씩 답이 없으므로, 그동안 맨 아래 줄에 요약 중이라고 지난 시간과 함께 보입니다(compactSince).
+  compacting(on, end = null, error = null) {
+    this.compactSince = on ? Date.now() : null;
+    if (end === "stopped") this.notice("Stopped before the compaction finished. Your next message starts it over.", "dim");
+    else if (end === "failed") this.notice(translate("Could not compact the conversation: {}").replace("{}", () => String(error ?? "")), "error");
+  }
+
+  // 요약을 마쳤습니다. ms 는 에이전트가 알려 준 걸린 시간입니다.
+  compacted(ms) {
+    this.compactSince = null;
+    this.notice(typeof ms === "number" ? translate("Compacted the conversation in {}").replace("{}", clock(ms)) : "Compacted the conversation", "dim");
+  }
+
+  // 이 대화의 사본을 터미널에서 여는 명령입니다(sessions.js). 창 제목 "Claude: <이름>" 에서 이름만 넘깁니다.
+  terminalCopy() {
+    const head = `${this.chat.name}: `;
+    return terminalArgv(this.chat.kind, this.chat.session ?? this.chat.thread, this.title.startsWith(head) ? this.title.slice(head.length) : null);
+  }
+
   ready() {
     this.started = true;
   }
@@ -928,6 +948,8 @@ export default class Chat extends View {
       context: typeof this.ctx?.percent === "number" ? Math.round(this.ctx.percent) : null, busy: this.busy,
       // 일하기 시작한 때(폰이 "작업 중 4:14" 로 셈)와 백그라운드 작업(명령 · 하위 에이전트, 폰에서 중지 가능)입니다.
       busySince: this.busy ? (this.busySince ??= Date.now()) : null,
+      // 대화를 요약하기 시작한 때입니다(폰도 "대화를 요약하는 중… 4:14" 로 보임).
+      compactSince: this.busy ? this.compactSince ?? null : null,
       tasks: this.tasks.map(x => ({ id: x.id, kind: x.kind ?? null, description: x.description || x.agent || x.id, started: x.started, stopping: Boolean(x.stopping), background: Boolean(x.background) })),
       // 보낼 차례를 기다리는 글(대기열)입니다. 폰도 PC 처럼 지금 턴에 보내기 · 빼기 · 모두 하나로 보내기를 합니다.
       queue: this.queue.map(q => ({ id: q.id, text: q.text ?? "", files: (q.files ?? []).length + (q.images ?? []).length })), queuePaused: Boolean(this.queuePaused),
@@ -1192,7 +1214,7 @@ export default class Chat extends View {
     add("Context", "Mention file", "Pick a file or folder with @", cx => this.startMention(cx), "@ file");
     if (!this.busy && this.started && this.canRewind() && asked.length) add("Context", "Rewind", "Go back to your last message", cx => this.askRewind(asked.at(-1), cx), "undo checkpoint");
     if (id && asked.length) add("Context", "Continue in another agent", "Hand this chat to Claude, Codex or Antigravity", cx => this.openMenu("handoff", cx), "handoff");
-    const argv = terminalArgv(this.chat.kind, id);
+    const argv = this.terminalCopy();
     if (argv) add("Context", "Open in terminal", "A copy of this chat in the CLI, for screens like /mcp, /hooks and /permissions", () => run("tab.new", { name: this.title, folder: this.folder, argv }), "terminal cli mcp hooks permissions config plugin");
     add("Context", "New chat", `A new ${this.chat.name} chat in this folder`, () => run("tab.new", { mod: "chat", name: this.chat.name, props: { agent: this.chat.kind, folder: this.folder } }), "clear session");
     const model = this.chat.modelLabel ?? this.chat.models.find(m => m.value === this.chat.model)?.label ?? this.chat.model;
@@ -1857,10 +1879,14 @@ export default class Chat extends View {
       }
     }
     // 일하는 동안 턴을 시작한 뒤 지난 시간(분:초)을 붙입니다. 긴 생각 · 오래 도는 도구에도 멈춘 것이 아님을 보이려는 것입니다.
-    if (!this.busy) this.busySince = null;
+    if (!this.busy) this.busySince = this.compactSince = null;
     else this.busySince ??= Date.now();
     if (this.busy && !this.waiting()) {
-      rows.push(h_flex().gap(6).text_size(12).text_color(t.dim).child("Working…").child(raw(clock(Date.now() - this.busySince))));
+      const row = (text, since) => h_flex().gap(6).text_size(12).text_color(t.dim).child(text).child(raw(clock(Date.now() - since)));
+      rows.push(this.compactSince
+        ? v_flex().gap(2).child(row("Compacting the conversation…", this.compactSince))
+          .child(div().text_size(11.5).text_color(t.dim).child("A long chat can take several minutes. Stopping starts it over."))
+        : row("Working…", this.busySince));
     }
     // 맨 아래를 따라가는 중이면 새 줄 · 늘어난 글을 따라 내려갑니다. 사용자가 위로 굴리면 멈추고, 다시 맨 아래로 오면 이어 갑니다.
     // 다른 탭을 보는 동안에도 새 글마다 그려지는데, 그때 읽는 위치 · 크기는 화면에 없는 값이라 따라가기를 바꾸지 않습니다.
@@ -1938,7 +1964,7 @@ export default class Chat extends View {
   // 다른 에이전트로 이어 하기 메뉴입니다. 이 대화의 기록 파일 경로를 첫 질문에 넣은 다른 에이전트의 대화 탭을 이 창의 묶음에 엽니다(sessions.js).
   handoffView(t) {
     // HERDR 한국어 판: 맨 끝은 같은 대화의 사본을 터미널 CLI 로 여는 항목입니다(Claude · Codex).
-    const argv = terminalArgv(this.chat.kind, this.chat.session ?? this.chat.thread);
+    const argv = this.terminalCopy();
     return v_flex().id("chat-handoff").w_full().flex_none().px(6).py(5).rounded(8).border_1().border_color(t.border).bg(t.background).text_size(12.5)
       .children(chatTargets(this.chat.kind).map(k => h_flex().id(`handoff-${k}`).h(28).px(8).items_center().rounded(6).flex_none().cursor_pointer()
         .hover(s => s.bg(t.selected)).on_click((_e, cx) => this.handOff(k, cx)).child(CONTINUE_IN[k])))

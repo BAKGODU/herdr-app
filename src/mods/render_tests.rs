@@ -1035,6 +1035,31 @@ fn turn_records_count_waits_once_and_keep_late_messages_apart(cx: &mut TestAppCo
     describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(script)).unwrap();
 }
 
+/// HERDR 한국어 판: 긴 대화를 요약하는 몇 분 동안 작업 중 대신 요약 중이라고 보이고(폰이 읽는 chat.live 도 같음), 끝나거나 멈추면 되돌아갑니다.
+#[gpui::test]
+fn compacting_a_chat_shows_that_it_is_not_stuck(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let start = r#"this.started = true; this.busy = true; this.chat.turning = true; this.pane = "p1";
+      const status = x => this.chat.handle({ type: "system", subtype: "status", ...x });
+      status({ status: "requesting" });
+      if (this.compactSince) throw new Error("a request is not a compaction");
+      status({ status: "compacting" });
+      this.publishLive();
+      if (!herdr.shared("chat.live").p1.compactSince) throw new Error("the phone does not see the compaction");"#;
+    let mut show = |rest: &str| describe(cx, &staged, "mods/chat", true, props(), updates("current", "current"), Some(&format!("{start} {rest}"))).unwrap();
+    let hint = "Stopping starts it over.";
+    let tree = show("");
+    assert!(tree.contains("Compacting the conversation…") && tree.contains(hint) && !tree.contains("Working…\""), "{tree}");
+    let tree = show(r#"status({ status: null, compact_result: "success" });
+      this.chat.handle({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto", duration_ms: 394000 } });"#);
+    assert!(tree.contains("Compacted the conversation in 6:34") && tree.contains("Working…") && !tree.contains(hint), "{tree}");
+    let tree = show(r#"this.chat.interrupting = true; status({ status: null, compact_result: "failed", compact_error: "API Error: Request was aborted." });"#);
+    assert!(tree.contains("Stopped before the compaction finished") && !tree.contains("aborted") && !tree.contains(hint), "{tree}");
+    let tree = show(r#"status({ status: null, compact_result: "failed", compact_error: "API Error: 529 overloaded" });"#);
+    assert!(tree.contains("Could not compact the conversation: API Error: 529 overloaded") && !tree.contains(hint), "{tree}");
+}
+
 /// HERDR 한국어 판: 마우스를 올렸을 때만 그리는 단추(창 머리의 나누기 · 확대, 에이전트 줄의 고정)도 그리기 오류 없이 그려집니다.
 /// 이 단추들은 줄 위에 겹쳐 떠서 줄 안의 다른 글을 밀지 않습니다.
 #[gpui::test]

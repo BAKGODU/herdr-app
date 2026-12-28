@@ -467,8 +467,12 @@ export class Claude {
             this.interrupting = false;
             this.ui.working();
           }
-        } else if (m.subtype === "status" && m.status === "compacting") {
-          this.ui.notice("Compacting the conversation…", "dim");
+        } else if (m.subtype === "status") {
+          // 대화 요약(압축)의 시작은 compacting, 끝은 compact_result(success · failed)로 옵니다. 멈춘 요약도 failed 입니다.
+          if (m.status === "compacting") this.ui.compacting(true);
+          else if (m.compact_result) this.ui.compacting(false, m.compact_result === "success" ? "done" : this.interrupting ? "stopped" : "failed", m.compact_error);
+        } else if (m.subtype === "compact_boundary") {
+          this.ui.compacted(m.compact_metadata?.duration_ms);
         } else if (m.subtype === "task_started") {
           this.ui.taskStarted({ id: m.task_id, kind: m.task_type ?? "", description: m.description ?? "", agent: m.subagent_type ?? null, background: Boolean(m.is_backgrounded) });
         } else if (m.subtype === "task_updated") {

@@ -197,13 +197,17 @@ pub struct LineOptions {
     pub prefix: Option<String>,
     /// 이 글자 가운데 하나가 든 줄만 고릅니다(줄 앞 MATCH_WINDOW 바이트에서 찾음).
     pub contains: Vec<String>,
+    /// 이 글자 가운데 하나라도 든 줄은 뺍니다(줄 앞 MATCH_WINDOW 바이트에서 찾음).
+    pub without: Vec<String>,
+    /// 이 바이트 위치부터 bytes 만큼의 구간에서 시작하는 줄만 봅니다. 구간을 이어 붙이면 모든 줄이 한 번씩 나옵니다(큰 파일을 나눠 읽기).
+    pub at: Option<u64>,
     /// 이보다 긴 줄(바이트)은 건너뜁니다.
     pub max_line: Option<usize>,
     /// 돌려주는 줄을 이 글자 수로 자릅니다.
     pub cut: Option<usize>,
 }
 
-/// prefix · contains 는 줄 앞 64 KiB 에서만 찾습니다(긴 줄을 통째로 메모리에 두지 않음).
+/// prefix · contains · without 은 줄 앞 64 KiB 에서만 찾습니다(긴 줄을 통째로 메모리에 두지 않음).
 const MATCH_WINDOW: usize = 64 * 1024;
 /// 한 번에 돌려주는 글의 합계 한도입니다.
 const LINES_TOTAL: usize = 256 << 20;
@@ -246,6 +250,7 @@ pub fn read_lines(path: &Path, o: &LineOptions) -> Result<Option<Vec<String>>, S
     let mut reader = std::io::BufReader::with_capacity(256 * 1024, file);
     // 끝에서 N줄만 주면 끝 1 MiB 부터 4배씩 넓혀 읽습니다(tail 처럼, 긴 파일을 앞에서부터 다 읽지 않음).
     if o.from_end
+        && o.at.is_none()
         && o.bytes.is_none()
         && let Some(n) = o.count
     {
@@ -265,9 +270,14 @@ pub fn read_lines(path: &Path, o: &LineOptions) -> Result<Option<Vec<String>>, S
 fn scan_lines(reader: &mut std::io::BufReader<std::fs::File>, len: u64, window: u64, o: &LineOptions) -> Result<Vec<String>, String> {
     use std::io::{Seek, SeekFrom};
     let mut skip_first = false;
-    if o.from_end && window < len {
-        // 끝 N 바이트의 첫 줄은 앞이 잘렸을 수 있습니다. 바로 앞 바이트가 줄바꿈이면 온전한 줄입니다.
-        reader.seek(SeekFrom::Start(len - window - 1)).map_err(|e| e.to_string())?;
+    // 읽기 시작하는 위치입니다. at 이 있으면 그 자리, 끝에서부터면 끝 N 바이트의 앞입니다.
+    let start = o.at.unwrap_or(if o.from_end { len.saturating_sub(window) } else { 0 });
+    if start > 0 {
+        // 가운데서 시작하면 첫 줄은 앞이 잘렸을 수 있습니다. 바로 앞 바이트가 줄바꿈이면 온전한 줄입니다.
+        if start >= len {
+            return Ok(Vec::new());
+        }
+        reader.seek(SeekFrom::Start(start - 1)).map_err(|e| e.to_string())?;
         let mut before = [0u8; 1];
         reader.read_exact(&mut before).map_err(|e| e.to_string())?;
         skip_first = before[0] != b'\n';
@@ -275,17 +285,22 @@ fn scan_lines(reader: &mut std::io::BufReader<std::fs::File>, len: u64, window: 
         reader.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
     }
     // 앞 N 바이트는 한 바이트 더 읽어, 구간이 줄바꿈 바로 앞에서 끝난 줄은 온전한 줄로 둡니다.
-    let cut_head = !o.from_end && window < len;
+    let cut_head = o.at.is_none() && !o.from_end && window < len;
+    // at 구간의 끝입니다. 그 앞에서 시작한 줄은 구간을 넘어도 끝까지 읽습니다.
+    let stop = o.at.map(|at| at.saturating_add(o.bytes.unwrap_or(u64::MAX)));
     let mut reader = reader.by_ref().take(if cut_head { window + 1 } else { u64::MAX });
-    let filtering = o.prefix.is_some() || !o.contains.is_empty();
+    let filtering = o.prefix.is_some() || !o.contains.is_empty() || !o.without.is_empty();
     // 한 줄에 두는 바이트입니다. 다 두지 못한 줄은(cut 이 없으면) 건너뜁니다.
     let keep = match o.cut {
         Some(cut) => cut.saturating_mul(4).max(if filtering { MATCH_WINDOW } else { 0 }),
         None => o.max_line.map_or(LINES_TOTAL, |m| m.min(LINES_TOTAL)).saturating_add(1),
     };
     let mut picked = std::collections::VecDeque::new();
-    let (mut size, mut line) = (0usize, Vec::new());
-    while let Some((total, ended)) = next_line(&mut reader, keep, &mut line).map_err(|e| e.to_string())? {
+    let (mut size, mut line, mut next) = (0usize, Vec::new(), start);
+    while stop.is_none_or(|stop| next < stop)
+        && let Some((total, ended)) = next_line(&mut reader, keep, &mut line).map_err(|e| e.to_string())?
+    {
+        next += total as u64 + u64::from(ended);
         if std::mem::take(&mut skip_first) {
             continue;
         }
@@ -302,11 +317,10 @@ fn scan_lines(reader: &mut std::io::BufReader<std::fs::File>, len: u64, window: 
         if o.prefix.as_ref().is_some_and(|p| !line.starts_with(p.as_bytes())) {
             continue;
         }
-        if !o.contains.is_empty() {
-            let head = &line[..line.len().min(MATCH_WINDOW)];
-            if !o.contains.iter().any(|c| head.windows(c.len().max(1)).any(|w| w == c.as_bytes())) {
-                continue;
-            }
+        let head = &line[..line.len().min(MATCH_WINDOW)];
+        let has = |c: &String| head.windows(c.len().max(1)).any(|w| w == c.as_bytes());
+        if (!o.contains.is_empty() && !o.contains.iter().any(has)) || o.without.iter().any(has) {
+            continue;
         }
         let mut text = String::from_utf8_lossy(&line).into_owned();
         if let Some(cut) = o.cut
@@ -586,6 +600,19 @@ mod tests {
         // 구간이 줄바꿈 바로 앞에서 끝나면 그 줄은 온전합니다.
         let exact_head = read_lines(&log, &LineOptions { bytes: Some(31), ..Default::default() }).unwrap().unwrap();
         assert_eq!(exact_head, vec!["{\"parentUuid\":1,\"type\":\"user\"}"]);
+        // at 구간을 어떤 크기로 나눠도, 이어 붙이면 모든 줄이 한 번씩 차례로 나옵니다.
+        let size = std::fs::metadata(&log).unwrap().len();
+        for step in [1, 7, 31, 40, 600, size, size * 2] {
+            let mut joined = Vec::new();
+            for at in (0..size).step_by(step as usize) {
+                joined.extend(read_lines(&log, &LineOptions { at: Some(at), bytes: Some(step), ..Default::default() }).unwrap().unwrap());
+            }
+            assert_eq!(joined, all, "step {step}");
+        }
+        assert_eq!(read_lines(&log, &LineOptions { at: Some(size), bytes: Some(10), ..Default::default() }).unwrap(), Some(vec![]));
+        // without 은 그 글자가 든 줄을 뺍니다.
+        let kept = read_lines(&log, &LineOptions { contains: vec!["\"type\"".into()], without: vec!["ai-title".into(), "none".into()], ..Default::default() }).unwrap().unwrap();
+        assert_eq!(kept, vec!["{\"parentUuid\":1,\"type\":\"user\"}", "{\"type\":\"last-prompt\"}"]);
         // count 0 은 있는지만 봅니다.
         assert_eq!(read_lines(&log, &LineOptions { count: Some(0), ..Default::default() }).unwrap(), Some(vec![]));
         assert_eq!(read_lines(&root.join("none.jsonl"), &LineOptions { count: Some(0), ..Default::default() }).unwrap(), None);

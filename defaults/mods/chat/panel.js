@@ -508,7 +508,7 @@ export class SessionPanel {
   // 오른쪽 클릭 메뉴의 터미널에서 이어 하기입니다(sessions.js 의 terminalArgv).
   toTerminal(item, cx) {
     this.menu = null;
-    const argv = terminalArgv(item.kind, item.id);
+    const argv = terminalArgv(item.kind, item.id, item.title);
     if (argv) run("tab.new", { name: item.title, folder: this.folder, argv });
     cx.notify();
   }

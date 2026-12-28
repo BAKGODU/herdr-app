@@ -1361,15 +1361,19 @@ fn settle_awaited<'js, T: IntoJs<'js>>(
     reject: Option<Persistent<Function<'static>>>,
     outcome: Result<T, String>,
 ) -> JsResult<()> {
-    match outcome {
-        Ok(value) => match resolve {
-            Some(resolve) => resolve.restore(ctx)?.call::<_, ()>((value,)),
-            None => Ok(()),
+    let message = match (outcome, resolve) {
+        (Ok(value), Some(resolve)) => match resolve.restore(ctx)?.call::<_, ()>((value,)) {
+            Ok(()) => return Ok(()),
+            // HERDR ko: the value could not become a script value (a result larger than the heap allows).
+            // Reject instead of only logging, so the awaiting script can say what failed rather than wait for ever.
+            Err(error) => rquickjs::CaughtError::from_error(ctx, error).to_string().trim().to_owned(),
         },
-        Err(message) => match reject {
-            Some(reject) => reject.restore(ctx)?.call::<_, ()>((Exception::from_message(ctx.clone(), &message)?,)),
-            None => Ok(()),
-        },
+        (Ok(_), None) => return Ok(()),
+        (Err(message), _) => message,
+    };
+    match reject {
+        Some(reject) => reject.restore(ctx)?.call::<_, ()>((Exception::from_message(ctx.clone(), &message)?,)),
+        None => Ok(()),
     }
 }
 
@@ -1787,6 +1791,28 @@ mod tests {
                 ctx.globals().get::<_, bool>("resumed").expect("resumed"),
                 "draining must run the queued reaction"
             );
+        });
+    }
+
+    /// HERDR ko: a result too large for the heap reaches the awaiting script as a rejection.
+    #[test]
+    fn a_result_that_does_not_fit_the_heap_rejects_the_promise() {
+        let (runtime, context) = context();
+        let (resolve, reject) = context.with(|ctx| {
+            ctx.eval::<Value, _>("globalThis.said = 'pending'").expect("eval");
+            let (promise, resolve, reject) = ctx.promise().expect("promise");
+            ctx.globals().set("promise", promise).expect("globals");
+            ctx.eval::<Value, _>("promise.then(() => { said = 'resolved' }, e => { said = `rejected: ${e.message}` })").expect("then");
+            (Persistent::save(&ctx, resolve), Persistent::save(&ctx, reject))
+        });
+        runtime.set_memory_limit(8 << 20);
+        context.with(|ctx| {
+            settle_awaited(&ctx, Some(resolve), Some(reject), Ok(vec!["x".repeat(1 << 20); 32])).expect("settle");
+        });
+        drain_jobs(&runtime);
+        context.with(|ctx| {
+            let said = ctx.globals().get::<_, String>("said").expect("said");
+            assert!(said.starts_with("rejected: ") && said.contains("out of memory"), "{said}");
         });
     }
 

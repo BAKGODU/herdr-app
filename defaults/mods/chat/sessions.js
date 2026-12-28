@@ -570,6 +570,11 @@ const HANDOFF_PART = 40000;
 const HANDOFF_PARTS = 50;
 // 4 MiB 넘는 기록 줄(도구 출력 · 그림)은 읽지 않습니다. 질문 · 답 줄은 그보다 훨씬 짧습니다.
 const HANDOFF_LINE = 4 << 20;
+// 기록 파일은 끝에서부터 이만큼씩 거슬러 읽습니다. 몇 GB 가 되기도 해, 한꺼번에 읽으면 스크립트 메모리(256 MiB)를 넘습니다.
+const HANDOFF_WINDOW = 8 << 20;
+// 질문 · 답이 든 줄(Claude 는 message.role, Codex 는 response_item)과, 그 가운데 쓰지 않는 도구 출력 · 생각 줄입니다.
+const TALK_LINES = ['"role":"user"', '"role":"assistant"', '"type":"response_item"'];
+const NOT_TALK = ['"type":"tool_result"', '"type":"function_call_output"', '"type":"reasoning"'];
 // 넘긴 지 7일 지난 폴더는 다음 넘기기 때 지웁니다.
 const HANDOFF_KEEP_MS = 7 * 86400000;
 
@@ -630,13 +635,17 @@ export const entriesTalk = (entries, name) => joinTalk((entries ?? []).flatMap(e
   e.kind === "user" ? [[L("User"), e.text]] : e.kind === "assistant" ? [[name, e.text]] : e.kind === "tool" ? [[L("Tool"), `${e.verb ?? ""} ${oneLine(e.target ?? "")}`]] : []));
 
 // 질문 · 답 전체를 끝에서부터 HANDOFF_PART 자씩 나눕니다. [0] 이 가장 최근입니다.
-export function handoffParts(whole) {
+// all 이 false 면 whole 은 대화의 최근 부분만이라(recentTalk), 전체 글자 수로 적지 않습니다.
+export function handoffParts(whole, all = true) {
   const parts = [];
   for (let end = whole.length; end > 0 && parts.length < HANDOFF_PARTS; end -= HANDOFF_PART) {
     const start = Math.max(0, end - HANDOFF_PART);
     const n = parts.length + 1;
     const more = start > 0 ? (n < HANDOFF_PARTS ? L("Earlier text is in {}.md.", n + 1) : L("Earlier text is in the original history file.")) : L("This is the earliest part.");
-    parts.push(`(${L("Of {} characters of questions and answers in the earlier chat, this is {}~{}. {}", whole.length, start, end, more)})\n\n${whole.slice(start, end)}\n`);
+    const where = all
+      ? L("Of {} characters of questions and answers in the earlier chat, this is {}~{}. {}", whole.length, start, end, more)
+      : L("Of the latest {} characters of questions and answers in the earlier chat, this is {}~{}. {}", whole.length, start, end, more);
+    parts.push(`(${where})\n\n${whole.slice(start, end)}\n`);
   }
   return parts;
 }
@@ -654,12 +663,27 @@ export function handoffTask(from, file, dir, count) {
   ].join("\n");
 }
 
-// 기록 파일(또는 이미 뽑은 질문 · 답 talk)을 나눠 쓰고 { dir, count } 를 돌려줍니다. 7일 지난 넘기기 폴더는 지웁니다.
-export async function writeHandoff(from, id, file, now = Date.now(), talk = null) {
-  if (talk === null) {
-    const lines = (await readLines(file, { maxLine: HANDOFF_LINE })) ?? [];
-    talk = talkText(lines.map(line => { try { return JSON.parse(line); } catch { return null; } }));
+// 기록 파일의 질문 · 답을 끝에서부터 모읍니다. 넘길 만큼(HANDOFF_PART × HANDOFF_PARTS 자) 모이면 멈추고, all 은 처음까지 다 읽었는지입니다.
+export async function recentTalk(file) {
+  const cut = Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"));
+  const size = (await listDir(file.slice(0, cut)))?.find(e => e.name === file.slice(cut + 1))?.size;
+  if (typeof size !== "number") throw new Error("Could not find the history file");
+  const found = [];
+  let length = 0, end = size;
+  while (end > 0 && length <= HANDOFF_PART * HANDOFF_PARTS) {
+    const at = Math.max(0, end - HANDOFF_WINDOW);
+    const lines = (await readLines(file, { at, bytes: end - at, contains: TALK_LINES, without: NOT_TALK, maxLine: HANDOFF_LINE })) ?? [];
+    const text = talkText(lines.map(line => { try { return JSON.parse(line); } catch { return null; } }));
+    if (text) found.push(text);
+    length += text.length;
+    end = at;
   }
+  return { talk: found.reverse().join("\n\n"), all: end === 0 };
+}
+
+// 기록 파일(또는 이미 뽑은 질문 · 답 given)을 나눠 쓰고 { dir, count } 를 돌려줍니다. 7일 지난 넘기기 폴더는 지웁니다.
+export async function writeHandoff(from, id, file, now = Date.now(), given = null) {
+  const { talk, all } = given === null ? await recentTalk(file) : { talk: given, all: true };
   const windows = window()?.platform === "windows";
   const sep = windows ? "\\" : "/";
   const root = `${appHome()}${sep}data${sep}chat${sep}handoff`;
@@ -668,7 +692,7 @@ export async function writeHandoff(from, id, file, now = Date.now(), talk = null
   }
   const stamp = new Date(now).toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
   const dir = `${root}${sep}${stamp}-${from}-${String(id).replace(/[^0-9A-Za-z-]/g, "").slice(0, 8)}`;
-  const parts = handoffParts(talk);
+  const parts = handoffParts(talk, all);
   if (!parts.length) parts.push(`(${L("There are no questions · answers to extract from the earlier chat.")})\n`);
   for (const [i, text] of parts.entries()) await writeTextFile(`${dir}${sep}${i + 1}.md`, text, null);
   return { dir, count: parts.length };
@@ -880,9 +904,12 @@ export function codexLimits(rl) {
 
 // HERDR 한국어 판: 대화를 터미널에서 이어 갑니다. 같은 기록의 사본을 대화형 CLI 로 새 터미널 탭에 엽니다(원래 대화는 그대로).
 // Claude 는 claude --resume <id> --fork-session, Codex 는 codex fork <id> 입니다. Antigravity 는 사본을 여는 명령이 없어 null 입니다.
-export function terminalArgv(kind, id) {
+// title(대화 이름)을 주면 Claude 사본의 이름을 "<이름> (터미널)" 로 정합니다. 사본은 원래 이름을 물려받아, 목록에 같은 이름이 둘 생기기 때문입니다.
+export function terminalArgv(kind, id, title = null) {
   if (!id) return null;
-  if (kind === "claude") return ["claude", "--resume", id, "--fork-session"];
+  // 이름은 질문 글일 수도 있어, 명령 줄에서 뜻이 있는 글자(윈도우 claude.cmd 의 & · % 등)와 맨 앞의 - 를 뺍니다.
+  const name = String(title ?? "").replace(/[\x00-\x1f"'`%&|<>^!$\\]/g, " ").replace(/\s+/g, " ").replace(/^[\s-]+/, "").trim();
+  if (kind === "claude") return ["claude", "--resume", id, "--fork-session", ...(name ? ["--name", L("{} (terminal)", name)] : [])];
   if (kind === "codex") return ["codex", "fork", id];
   return null;
 }

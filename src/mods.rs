@@ -1571,17 +1571,23 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>) -> HostModule {
                 Some("end") => true,
                 Some(_) => return Err(HostError::new("from must be \"start\" or \"end\"")),
             };
-            let contains = match o.and_then(|o| o.get("contains")) {
-                None | Some(HostValue::Null) => Vec::new(),
-                Some(HostValue::Array(items)) if items.iter().all(|i| i.as_str().is_some()) => strings(o.and_then(|o| o.get("contains"))),
-                Some(_) => return Err(HostError::new("contains must be an array of strings")),
+            let texts = |key: &str| match o.and_then(|o| o.get(key)) {
+                None | Some(HostValue::Null) => Ok(Vec::new()),
+                Some(HostValue::Array(items)) if items.iter().all(|i| i.as_str().is_some()) => Ok(strings(o.and_then(|o| o.get(key)))),
+                Some(_) => Err(HostError::new(format!("{key} must be an array of strings"))),
             };
+            let at = opt_count(o, "at")?.map(|n| n as u64);
+            if at.is_some() && from_end {
+                return Err(HostError::new("at reads forward from that byte; leave out from: \"end\""));
+            }
             let options = crate::mod_files::LineOptions {
                 from_end,
                 count: opt_count(o, "count")?,
                 bytes: opt_count(o, "bytes")?.map(|n| n as u64),
                 prefix: opt_str(o, "prefix"),
-                contains,
+                contains: texts("contains")?,
+                without: texts("without")?,
+                at,
                 max_line: opt_count(o, "maxLine")?,
                 cut: opt_count(o, "cut")?,
             };

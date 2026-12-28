@@ -60,15 +60,16 @@ export function writeTextFile(path: string, text: string, expected: string | nul
 export function listDir(path: string): Promise<{ name: string; dir: boolean; link: boolean; size: number; modified: number }[] | null>;
 /** Picks lines of a file here without loading it whole, or null if absent (`count: 0` only checks it exists).
  *  `from: "end"` keeps the last `count`, reading back from the end; `bytes` reads only that many bytes from
- *  that end (a cut line there is dropped); otherwise the whole file is streamed. `prefix` and `contains` (any of)
- *  look at a line's first 64 KiB; lines over `maxLine` bytes are skipped; `cut` shortens returned lines to that
+ *  that end (a cut line there is dropped); otherwise the whole file is streamed. `at` reads the lines that start
+ *  within `bytes` bytes from that offset, so consecutive ranges give every line once (walk a huge file in parts).
+ *  `prefix`, `contains` (any of) and `without` (none of) look at a line's first 64 KiB; lines over `maxLine` bytes are skipped; `cut` shortens returned lines to that
  *  many characters. A trailing `\r` is dropped, and at most 256 MiB is returned (the far lines go first). */
 /** Runs one read-only SQL statement on a SQLite database file here and resolves with its rows (each an array of
  *  column values: null, number or string; BLOBs come back as UTF-8 text), or null if the file is absent. `params`
  *  fill `?` placeholders. Statements that write are rejected; waits up to 2 s for a writer; at most 10000 rows.
  *  Use it instead of the `sqlite3` program, which Windows doesn't have. */
 export function readSqlite(path: string, sql: string, params?: (string | number | boolean | null)[]): Promise<(string | number | null)[][] | null>;
-export function readLines(path: string, options?: { from?: "start" | "end"; count?: number; bytes?: number; prefix?: string; contains?: string[]; maxLine?: number; cut?: number }): Promise<string[] | null>;
+export function readLines(path: string, options?: { from?: "start" | "end"; count?: number; bytes?: number; at?: number; prefix?: string; contains?: string[]; without?: string[]; maxLine?: number; cut?: number }): Promise<string[] | null>;
 /** Appends UTF-8 text here in one write (up to 1 MiB), creating the file and its folders. */
 export function appendTextFile(path: string, text: string): Promise<null>;
 /** Removes a file here: true if it was removed, false if it was absent. Rejects on folders unless
