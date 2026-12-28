@@ -554,7 +554,7 @@ export class Codex {
           if (!t.noted) { t.noted = true; this.steerNote(redirectNote("codex", item.model)); }
         }
         // HERDR 한국어 판: 모델 없이 띄운 하위 에이전트가 끝나면, 등급에 맞는 모델을 적으라고 이 턴에 알립니다.
-        if (item.kind === "completed" && t.inherited && !t.noted) { t.noted = true; this.steerNote(inheritedNote()); }
+        if (item.kind === "completed" && t.inherited && !t.noted) { t.noted = true; this.steerNote(inheritedNote("spawn_agent")); }
         if (item.kind === "completed") t.status = "done";
         else if (item.kind === "interrupted") t.status = "stopped";
         return;

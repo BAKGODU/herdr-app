@@ -2,10 +2,10 @@
 // 한 줄에 JSON-RPC 2.0 한 건입니다. 진행은 session/update 알림이고, 턴의 끝은 session/prompt 요청의 답(stopReason · usage)입니다.
 // 승인은 에이전트가 보내는 session/request_permission 요청에, 고른 선택지의 optionId 로 답합니다.
 // agy 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
-import { startProcess, writeProcess, readProcess, processErrors, stopProcess, knownAgents, setShared, shared } from "herdr";
+import { startProcess, writeProcess, readProcess, processErrors, stopProcess, knownAgents, setShared, shared, home, readLines, readSqlite } from "herdr";
 import { fence, relative, firstLine, diff, looksLimited, GUIDE_URI, REFERENCED } from "./common.js";
 import { launch, connect, end, moving, relayError, helloLine } from "./relay.js";
-import { hcGuide, ANTIGRAVITY_MODELS } from "./roster.js";
+import { hcGuide, inheritedNote, redirectNote, ANTIGRAVITY_MODELS } from "./roster.js";
 
 // 이어 열 때 agy 가 다시 보내는 지난 대화의 알림입니다.
 const REPLAYED = ["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"];
@@ -40,6 +40,22 @@ const choices = o => (o?.options ?? []).flatMap(x => x.options ?? [x]);
 
 // 도구 종류(ACP 의 kind) → 대화 항목의 동사입니다.
 const VERBS = { read: "Read", edit: "Edit", delete: "Delete", move: "Move", search: "Search", execute: "Run", think: "Think", fetch: "Fetch", switch_mode: "Mode", other: "Tool" };
+
+// HERDR 한국어 판: 하위 에이전트를 띄우는 도구입니다. 띄우자마자 끝난 것으로 오고, 하위 에이전트가 끝났는지는 알려 주지 않습니다.
+const SPAWN = "invoke_subagent";
+// agy 는 하위 에이전트마다 대화를 하나 만들어, 부모 대화 id 와 아직 도는지(not_fully_idle)를 이 DB 에 적습니다.
+const AGY = () => `${home()}/.gemini/antigravity-cli`;
+const CHILDREN = "select conversation_id, not_fully_idle, killed from conversation_summaries where parent_conversation_id = ? order by rowid";
+// 대화 하나의 기록입니다. 첫 줄은 받은 일, 그 뒤는 답(PLANNER_RESPONSE)과 도구 결과입니다.
+const transcript = id => `${AGY()}/brain/${id}/.system_generated/logs/transcript.jsonl`;
+// 하위 에이전트가 쓴 도구는 번호 앞에 그 대화 id 가 붙어 옵니다("<id>:call_…").
+const fromChild = id => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}:/.test(id);
+const parsed = line => { try { return JSON.parse(line); } catch { return null; } };
+// 기록의 도구 인자는 JSON 글자로 한 번 더 싸여 있습니다('"ls"').
+const plain = v => { const x = typeof v === "string" ? parsed(v) ?? v : v; return typeof x === "string" ? x : x == null ? "" : JSON.stringify(x); };
+const squeeze = s => String(s ?? "").replace(/\s+/g, " ").trim();
+// 받은 일(첫 줄)과 띄울 때 넘긴 글이 앞에서부터 몇 글자나 같은지입니다.
+const alike = (a, b) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; };
 
 export class Antigravity {
   constructor(folder, ui) {
@@ -98,6 +114,11 @@ export class Antigravity {
     this.plan = null;
     // 이 세션에 hc 안내를 보냈는지입니다. 새 세션의 첫 질문에만 붙입니다.
     this.guided = false;
+    // HERDR 한국어 판: 하위 에이전트를 마지막으로 살핀 시각과, 띄운 항목 없이 도는 것({ id: 이름 }, 일하는 중에 다시 붙었을 때)입니다.
+    this.watchedAt = 0;
+    this.orphans = new Map();
+    // 이번 턴에 에이전트에게 알린 글입니다. 하위 에이전트를 여럿 띄워도 같은 글은 한 번만 넣습니다(steerNote).
+    this.steered = new Set();
   }
 
   // 지금 모델이 받는 추론 수준입니다. 수준을 고를 수 없는 모델이면 비어 있습니다.
@@ -382,6 +403,8 @@ export class Antigravity {
         if (t.status === "running") t.status = "done";
         t.open = false;
       }
+      // HERDR 한국어 판: 턴에 넣었던 Herdr 의 안내(steerNote)는 사용자가 쓴 글로 다시 오므로, 그때처럼 흐린 알림으로 되돌립니다.
+      for (const e of this.ui.entries) if (e.kind === "user" && e.text?.startsWith("Herdr: ")) Object.assign(e, { kind: "notice", tone: "dim" });
     }
   }
 
@@ -582,6 +605,15 @@ export class Antigravity {
     this.turnStarted = Date.now();
     this.stream = null;
     this.plan = null;
+    this.steered = new Set();
+  }
+
+  // HERDR 한국어 판: Herdr 가 에이전트에게 알리는 글을 지금 턴에 넣고 화면에도 흐리게 보입니다(codex.js 의 steerNote 와 같은 일). 턴이 없으면 넣지 않습니다.
+  steerNote(text) {
+    if (!text || !this.session || !this.turning || this.pid === null || this.steered.has(text)) return;
+    this.steered.add(text);
+    this.ui.notice(text, "dim");
+    this.prompt([{ type: "text", text }]);
   }
 
   async prompt(prompt) {
@@ -616,7 +648,9 @@ export class Antigravity {
   finish(r, error) {
     this.turning = false;
     this.stream = null;
-    for (const t of this.items.values()) if (t.status === "running") t.status = "stopped";
+    // HERDR 한국어 판: agy 는 하위 에이전트가 모두 끝나야 턴을 끝냅니다. 그래서 남은 하위 에이전트 항목은 끝난 것으로 둡니다.
+    const ended = !error && r?.stopReason !== "cancelled";
+    for (const t of this.items.values()) if (t.status === "running") t.status = ended && t.launched ? "done" : "stopped";
     this.ui.settle();
     if (error) this.needsLogin(error) || this.ui.notice(String(error.message ?? error), "error");
     else if (r?.stopReason === "cancelled") this.ui.notice("Stopped", "dim");
@@ -747,11 +781,13 @@ export class Antigravity {
     else this.stream = { kind, entry: this.ui.add({ kind, text }) };
   }
 
-  // 도구 호출(tool_call)과 그 갱신(tool_call_update)을 한 항목으로 둡니다.
-  tool(u) {
+  // 도구 호출(tool_call)과 그 갱신(tool_call_update)을 한 항목으로 둡니다. asked 는 허용을 묻는 도구입니다.
+  tool(u, asked = false) {
     const id = u.toolCallId;
     if (!id) return null;
     let t = this.items.get(id);
+    // HERDR 한국어 판: 하위 에이전트가 쓴 도구는 그 에이전트의 기록(subagentLog)에서 보이고, 이 대화에는 허용을 묻는 것만 그립니다.
+    if (!t && !asked && fromChild(id)) return null;
     if (!t) {
       t = this.ui.add({ kind: "tool", verb: VERBS[u.kind] ?? "Tool", target: "", detail: "", output: "", status: "running" });
       this.items.set(id, t);
@@ -773,7 +809,138 @@ export class Antigravity {
       }
     }
     if (u.status) t.status = u.status === "completed" ? "done" : u.status === "failed" ? "error" : "running";
+    if (u.name === SPAWN) this.spawned(t, u.rawInput ?? {});
     return t;
+  }
+
+  // HERDR 한국어 판: 하위 에이전트를 띄운 항목입니다. Claude · Codex 처럼 에이전트 줄로 보이고, 끝날 때까지 도는 중으로 둡니다(watchAgents).
+  // Model 을 정하지 않거나 inherit 면 이 대화의 모델로 돕니다(inherited, 턴 기록이 셈).
+  // 그림 만들기(image-generator)는 모델에 일을 맡긴 것이 아니라 그림 도구를 부른 것이라 맡김으로 세지 않습니다(uncounted).
+  spawned(t, input) {
+    const inherited = !input.Model || input.Model === "inherit";
+    Object.assign(t, { verb: "Agent", name: "agent", target: firstLine(input.Role || input.TypeName || ""), prompt: input.Prompt ?? "", inherited,
+      uncounted: input.TypeName === "image-generator",
+      model: inherited ? this.models.find(m => m.value === this.model)?.label ?? null : input.Model });
+    if (t.status !== "done") return;
+    t.launched = true;
+    t.status = "running";
+    // 모델 없이 띄웠거나, 탐색 중인 등급인데 다음이 다른 회사면 이 턴에 알립니다(Claude 의 Agent 훅 · codex.js 와 같은 일).
+    // Model 은 "Gemini Carbon (High)" 처럼 모델 이름 뒤에 추론 수준을 붙인 값입니다.
+    if (t.uncounted) return;
+    const name = String(input.Model ?? "").replace(/\s*\([^)]*\)$/, "");
+    this.steerNote(inherited ? inheritedNote("invoke_subagent") : redirectNote("antigravity", this.models.find(m => m.label === name || m.value === name)?.value));
+  }
+
+  // 이 대화가 띄운 하위 에이전트의 대화들입니다: [{ id, busy, killed }]. DB 를 못 읽으면 null 입니다.
+  async children() {
+    const rows = this.session ? await readSqlite(`${AGY()}/conversation_summaries.db`, CHILDREN, [this.session]).catch(() => null) : null;
+    return rows?.map(([id, busy, killed]) => ({ id, busy: Boolean(busy), killed: Boolean(killed) })) ?? null;
+  }
+
+  // 하위 대화가 받은 일(기록의 첫 줄)과 가장 많이 같은 글로 띄운 것을 고릅니다. 이름이 같은 것을 여럿 띄워도 섞이지 않습니다.
+  // 띄운 글이 없는 대화(그림 만들기 도구가 스스로 띄운 것 등)는 null 입니다.
+  async spawnOf(id, spawns) {
+    const first = parsed((await readLines(transcript(id), { count: 1 }).catch(() => null))?.[0] ?? "")?.content;
+    if (!first) return null;
+    const got = squeeze(first.slice(first.indexOf(" content=") + 9));
+    let best = null, most = 0;
+    for (const s of spawns) {
+      const want = squeeze(s.prompt), same = alike(got, want);
+      if (same > most && same >= Math.min(40, want.length)) { best = s; most = same; }
+    }
+    return best;
+  }
+
+  // 에이전트 항목마다 그 하위 대화의 id(child)를 적습니다. 이미 적은 것은 다시 찾지 않습니다.
+  async link(kids) {
+    const agents = [...this.items.values()].filter(t => t.verb === "Agent");
+    for (const k of kids) {
+      if (agents.some(t => t.child === k.id)) continue;
+      const t = await this.spawnOf(k.id, agents.filter(t => !t.child));
+      if (t) t.child = k.id;
+    }
+    return agents;
+  }
+
+  // 띄운 하위 에이전트가 끝났는지 2초마다 봅니다. main.js 의 1초 반복이 부르고, 화면에 바뀐 것이 있으면 true 입니다.
+  async watchAgents() {
+    const open = [...this.items.values()].some(t => t.verb === "Agent" && t.launched && (t.status === "running" || !t.told));
+    // 일하는 중에 다시 붙은 창에는 지난 항목이 없어, 도는 하위 에이전트를 작업 목록에 둡니다.
+    const blind = this.missed && this.turning;
+    if (this.watching || (!open && !blind && !this.orphans.size) || Date.now() - this.watchedAt < 2000) return false;
+    this.watching = true;
+    this.watchedAt = Date.now();
+    try {
+      const kids = await this.children();
+      // DB 가 없는 판이거나 못 읽었으면 1분 뒤에 다시 봅니다. 그때까지는 턴이 끝날 때 함께 끝난 것으로 둡니다(finish).
+      if (!kids) { this.watchedAt += 58000; return false; }
+      let changed = false;
+      for (const t of await this.link(kids)) {
+        const kid = kids.find(k => k.id === t.child);
+        if (!t.launched || (t.told && t.status !== "running")) continue;
+        if (!kid) {
+          // 끝난 항목의 기록이 끝내 없으면(지운 대화) 그만 찾습니다.
+          if (t.status !== "running" && (t.tries = (t.tries ?? 0) + 1) >= 5) t.told = true;
+          continue;
+        }
+        // 일을 받기 직전이나 단계 사이에 잠깐 쉬는 것으로 보일 수 있어, 이어서 두 번 쉬어야 끝난 것으로 봅니다.
+        t.idle = kid.busy ? 0 : (t.idle ?? 0) + 1;
+        if (t.status === "running" && t.idle < 2) continue;
+        if (t.status === "running") t.status = kid.killed ? "stopped" : "done";
+        t.output = await this.report(t.child) || t.output;
+        t.told = changed = true;
+      }
+      const names = blind ? await this.unseen(kids.filter(k => k.busy)) : new Map();
+      for (const [id, s] of names) if (!this.orphans.has(id)) {
+        this.ui.taskStarted?.({ id, kind: "local_agent", description: s.target, model: s.model, background: false });
+        changed = true;
+      }
+      for (const id of this.orphans.keys()) if (!names.has(id)) { this.ui.taskEnded?.(id); changed = true; }
+      this.orphans = names;
+      return changed;
+    } finally {
+      this.watching = false;
+    }
+  }
+
+  // 항목 없이 도는 하위 에이전트의 이름 · 모델입니다: Map(id → { target, model }). 부모 대화의 기록에서 띄운 글을 찾습니다.
+  async unseen(kids) {
+    const found = new Map(), fresh = kids.filter(k => !this.orphans.has(k.id));
+    for (const k of kids) if (this.orphans.has(k.id)) found.set(k.id, this.orphans.get(k.id));
+    if (!fresh.length) return found;
+    const lines = await readLines(transcript(this.session), { from: "end", count: 50, contains: [SPAWN] }).catch(() => null);
+    const spawns = (lines ?? []).flatMap(l => parsed(l)?.tool_calls ?? []).filter(c => c.name === SPAWN).map(c => {
+      const a = c.args ?? {}, model = plain(a.Model);
+      return { prompt: plain(a.Prompt), target: firstLine(plain(a.Role) || plain(a.TypeName)), model: model && model !== "inherit" ? model : this.models.find(m => m.value === this.model)?.label ?? null };
+    });
+    for (const k of fresh) {
+      const s = await this.spawnOf(k.id, spawns);
+      if (s) { found.set(k.id, s); spawns.splice(spawns.indexOf(s), 1); }
+    }
+    return found;
+  }
+
+  // 하위 에이전트가 이 대화에 보낸 마지막 보고입니다. 보내지 않았으면 마지막 답입니다.
+  async report(id) {
+    const lines = (await readLines(transcript(id), { from: "end", count: 20, contains: ['"PLANNER_RESPONSE"'] }).catch(() => null) ?? []).map(parsed).filter(Boolean).reverse();
+    const sent = lines.flatMap(l => l.tool_calls ?? []).find(c => c.name === "send_message");
+    return plain(sent?.args?.Message) || (lines.find(l => l.content)?.content ?? "").trim();
+  }
+
+  // 하위 에이전트 기록의 단계입니다: [{ kind: "tool" | "text", text }].
+  async subagentLog(t) {
+    if (!t.child) await this.link(await this.children() ?? []);
+    if (!t.child) return null;
+    const steps = [];
+    for (const l of await readLines(transcript(t.child), { from: "end", count: 200, contains: ['"PLANNER_RESPONSE"'] }).catch(() => null) ?? []) {
+      const o = parsed(l);
+      if (o?.content?.trim()) steps.push({ kind: "text", text: o.content.trim() });
+      for (const c of o?.tool_calls ?? []) {
+        const a = c.args ?? {};
+        steps.push({ kind: "tool", text: `${c.name} ${firstLine(plain(a.CommandLine ?? a.Path ?? a.Message ?? a.Role ?? a.toolSummary ?? ""))}`.trim() });
+      }
+    }
+    return steps.slice(-80);
   }
 
   // 에이전트가 묻는 것입니다. 승인만 받고, 나머지(파일 · 터미널)는 못 한다고 답합니다.
@@ -783,7 +950,7 @@ export class Antigravity {
       this.write({ id: m.id, error: { code: -32601, message: `Herdr chat does not handle ${m.method}` } });
       return;
     }
-    const t = this.tool({ ...(p.toolCall ?? {}) }) ?? this.ui.add({ kind: "tool", verb: "Tool", target: "", detail: "", output: "", status: "running" });
+    const t = this.tool({ ...(p.toolCall ?? {}) }, true) ?? this.ui.add({ kind: "tool", verb: "Tool", target: "", detail: "", output: "", status: "running" });
     const options = p.options ?? [];
     const pick = kind => options.find(o => o.kind === kind);
     const map = { allow: pick("allow_once"), session: pick("allow_always"), deny: pick("reject_once") ?? pick("reject_always") };

@@ -185,6 +185,11 @@ fn first_line(text: &str) -> String {
     clip(text.lines().next().unwrap_or(""), 160)
 }
 
+/// HERDR 한국어 판: agy 의 하위 에이전트가 쓴 도구의 번호인지입니다("<대화 id>:call_…").
+fn from_child(id: &str) -> bool {
+    id.split_once(':').is_some_and(|(chat, _)| chat.len() == 36 && chat.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() }))
+}
+
 /// 도구 입력에서 한 줄 요약(명령 · 파일 · 찾는 말)을 고릅니다.
 fn summary(input: &Value) -> String {
     for key in ["command", "file_path", "notebook_path", "path", "pattern", "url", "query", "description"] {
@@ -581,12 +586,20 @@ impl Host {
                     self.hear();
                     self.said.push_str(text);
                 }
+                // 하위 에이전트가 쓴 도구(번호가 "<대화 id>:call_…")는 이 대화의 기록에 넣지 않습니다(antigravity.js 의 fromChild 와 같음).
+                "tool_call" if from_child(u["toolCallId"].as_str().unwrap_or("")) => {}
                 "tool_call" => {
                     self.hear();
                     self.say();
-                    record("tool", u["title"].as_str().unwrap_or(""));
+                    let title = if u["name"] == "invoke_subagent" {
+                        let input = &u["rawInput"];
+                        trf("Subagent {} {}", &[&first_line(input["Role"].as_str().unwrap_or("")), &input["Model"].as_str().filter(|m| *m != "inherit").unwrap_or("")])
+                    } else {
+                        u["title"].as_str().unwrap_or("").to_owned()
+                    };
+                    record("tool", &title);
                     if !replay {
-                        show(&format!("  ▸ {}\n", first_line(u["title"].as_str().unwrap_or(""))));
+                        show(&format!("  ▸ {}\n", first_line(&title)));
                     }
                 }
                 _ => {}
@@ -663,8 +676,14 @@ impl Host {
                                     self.say();
                                 }
                                 let text = v["params"]["prompt"].as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n");
-                                record("user", &text);
-                                show(&format!("\n> {}\n", clip(text.trim(), SHOW_MAX)));
+                                // 대화 탭이 도는 턴에 넣은 Herdr 의 안내(antigravity.js 의 steerNote)는 사용자가 쓴 글이 아니라 알림으로 남깁니다.
+                                if steering && text.starts_with("Herdr: ") {
+                                    record("note", &text);
+                                    show(&format!("  ({})\n", first_line(&text)));
+                                } else {
+                                    record("user", &text);
+                                    show(&format!("\n> {}\n", clip(text.trim(), SHOW_MAX)));
+                                }
                                 self.said.clear();
                                 self.fresh = false;
                                 if !steering {
@@ -2191,6 +2210,16 @@ mod tests {
     fn keys_and_terminal_replies_are_not_text() {
         assert_eq!(events(b"\x1b[A\x1b]11;rgb:0/0/0\x07ab\r"), vec!["submit:ab"]);
         assert_eq!(events(b"\x03"), vec!["interrupt"]);
+    }
+
+    /// HERDR 한국어 판: 하위 에이전트의 도구만 가려냅니다. 이 대화의 도구 번호(call_…)와 섞이면 기록에서 빠집니다.
+    #[test]
+    fn a_tool_of_an_antigravity_sub_agent_is_told_apart_by_its_id() {
+        assert!(from_child("6f057a45-070a-4645-b050-308c12cea229:call_2094632072282570058"));
+        assert!(!from_child("call_16891838129823091689"));
+        assert!(!from_child("6f057a45-070a-4645-b050-308c12cea229"));
+        assert!(!from_child("mcp-server-with-a-name-of-36-letters:call_1"));
+        assert!(!from_child(""));
     }
 
     #[test]

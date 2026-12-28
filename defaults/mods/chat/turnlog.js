@@ -218,7 +218,8 @@ const commandOf = e => String(e.command || e.detail || e.target || "").replace(/
 // 거부된 도구는 세지 않고, 실패 · 중간에 멈춘 편집 · 맡김은 세지 않습니다. 읽기만 하는 셸 명령은 읽기, 파일을 바꾸는 셸 명령은 편집으로 셉니다.
 // 맡기기 · 결과 적기 같은 장부 일(hc 명령 · 맡긴 결과 기록)은 축 신호에 넣지 않습니다(맡기기만 한 턴이 코딩으로 잡히지 않게).
 export function signalsOf(users, items) {
-  // inherited: 하위 에이전트를 model 없이 띄워 대화의 모델을 물려받은 수입니다(Claude Agent · Codex spawn_agent).
+  // inherited: 하위 에이전트를 model 없이 띄워 대화의 모델을 물려받은 수입니다(Claude Agent · Codex spawn_agent · Antigravity invoke_subagent).
+  // uncounted: 에이전트로 보이지만 모델에 맡긴 일이 아닌 것입니다(Antigravity 의 그림 만들기). 세지 않습니다.
   const s = { shell: 0, edits: 0, reads: 0, web: 0, images: 0, delegated: 0, inherited: 0 };
   for (const u of users ?? []) {
     s.images += (u?.images?.length ?? 0) + (u?.pictures ?? 0) + (u?.files ?? []).filter(f => IMAGE.test(f?.path ?? f ?? "")).length;
@@ -243,7 +244,7 @@ export function signalsOf(users, items) {
     }
     else if (READ.has(e.verb)) s.reads += 1;
     else if (WEB.has(e.verb)) s.web += 1;
-    else if (e.verb === "Agent") {
+    else if (e.verb === "Agent" && !e.uncounted) {
       s.delegated += failed ? 0 : 1;
       if (e.inherited && !failed) s.inherited += 1;
     }
@@ -270,7 +271,7 @@ export function delegationTally(entries) {
   let received = 0, logged = 0;
   const names = new Set(), read = new Set();
   for (const e of entries ?? []) {
-    if (e?.kind !== "tool" || e.status === "denied") continue;
+    if (e?.kind !== "tool" || e.status === "denied" || e.uncounted) continue;
     if (e.verb === "Agent") received += e.status === "done" ? 1 : 0;
     else if (e.verb === "Run") {
       const cmd = commandOf(e);

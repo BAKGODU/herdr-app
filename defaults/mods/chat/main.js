@@ -83,6 +83,8 @@ export default class Chat extends View {
       for (;;) {
         await cx.sleep(1000);
         if (!this.tasksFolded && this.tasks.length) cx.notify();
+        // HERDR 한국어 판: 하위 에이전트가 끝난 것을 알려 주지 않는 에이전트(Antigravity)는 도는지 살펴봅니다.
+        this.chat.watchAgents?.().then(changed => { if (changed) cx.notify(); }, () => {});
         // HERDR 한국어 판: 펼친 하위 에이전트 기록을 읽습니다(처음 한 번, 도는 동안 3초마다).
         for (const e of this.entries) {
           if (e.logOpen && !e.logLoading && (!e.log || (e.status === "running" && Date.now() - (e.logAt ?? 0) > 3000))) {
@@ -1736,7 +1738,7 @@ export default class Chat extends View {
     const list = address ? [
       ...running.map(e => ({ key: `e${e.key}`, name: e.target || "Agent", model: e.model ?? null })),
       ...this.tasks.filter(x => x.kind === "local_agent" && !running.some(e => e.target === x.description))
-        .map(x => ({ key: `k${x.id}`, name: x.description || x.agent || "Agent", model: modelOf(x.description) })),
+        .map(x => ({ key: `k${x.id}`, name: x.description || x.agent || "Agent", model: x.model ?? modelOf(x.description) })),
     ] : [];
     const sig = JSON.stringify([address, list]);
     if (sig === this.subagentsSig) return;

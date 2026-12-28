@@ -771,4 +771,8 @@ test("the tally counts finished sub-agents, one-shot runs and hc agents that wer
     { kind: "tool", verb: "Edit", target: "delegations.log", status: "done", diffs: [{ path: "delegations.log", text: "+2026-12-21 | claude/claude-sonnet-5-5/x | 코드 작성 | a | 받아들임 | b\n+++ b/x" }] },
   ];
   expect(api.delegationTally(entries)).toEqual({ received: 3, logged: 2 });
+  // 그림 만들기(Antigravity 의 image-generator)는 에이전트 줄로 보이지만 맡김이 아닙니다.
+  const picture = { kind: "tool", verb: "Agent", status: "done", inherited: true, uncounted: true };
+  expect(api.delegationTally([...entries, picture])).toEqual({ received: 3, logged: 2 });
+  expect(api.signalsOf([], [picture, { kind: "tool", verb: "Agent", status: "done", inherited: true }])).toMatchObject({ delegated: 1, inherited: 1 });
 });

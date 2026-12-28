@@ -688,3 +688,9 @@ CC
 
 # 무료 요금제 이름(defaults/mods/chat/antigravity.js)입니다. Max · Team 처럼 요금제 이름은 원문으로 보입니다(panel.js 의 whoText)
 Free
+
+# Antigravity 의 하위 에이전트를 찾는 SQL · 기록의 조각(defaults/mods/chat/antigravity.js)입니다
+select conversation_id, not_fully_idle, killed from conversation_summaries where parent_conversation_id = ? order by rowid
+content=
+"PLANNER_RESPONSE"
+Herdr:

@@ -146,7 +146,12 @@ export function settings() { return { language: "ko" }; }
 export function translate(text) { return text; }
 export function coreConfigDir() { return `${os.homedir()}/.config/herdr-core`; }
 export function aliveProcesses(pids) { return pids.filter(p => { try { process.kill(p, 0); return true; } catch (e) { return e.code === "EPERM"; } }); }
-export async function readSqlite() { return null; }
+// 앱처럼 읽기 전용으로 열고, 못 읽으면 오류입니다. 행은 값의 배열입니다.
+export async function readSqlite(file, sql, params = []) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(file, { readOnly: true });
+  try { return db.prepare(sql).all(...params).map(Object.values); } finally { db.close(); }
+}
 
 export async function listDir(dir) {
   const names = await fs.promises.readdir(dir).catch(e => (e.code === "ENOENT" ? null : Promise.reject(e)));

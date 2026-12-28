@@ -404,13 +404,15 @@
   - 맡긴 결과는 에이전트가 `~/.config/herdr-core/delegations.log` 에 한 줄씩 남기고, Herdr 가 그것으로 순위 파일을 다시 씁니다.(안내에는 형식과 예시 한 줄만 넣음)
   - 무거운 모델은 첫 짐작이 틀렸거나 원인이 확실하지 않을 때만 쓰고, 증상만 주고 짐작은 주지 않습니다.
 - **하위 에이전트의 model 은 비우지 않게 합니다.**
-  - Claude 의 Agent 도구 · Codex 의 spawn_agent 는 model 을 비우면 대화의 모델(Opus · Sol 등)을 그대로 물려받아 등급이 무시됩니다.
+  - Claude 의 Agent 도구 · Codex 의 spawn_agent · Antigravity 의 invoke_subagent 는 model 을 비우면(Antigravity 는 `inherit` 도) 대화의 모델(Opus · Sol · Neon 등)을 그대로 물려받아 등급이 무시됩니다.
   - 안내에 "model 은 비우지 않고, 지금 모델이 맞는 일도 그 이름을 적는다(fork 는 예외)" 를 넣습니다.
   - Claude 대화 탭은 `--settings` 로 도구 실행 전 훅(PreToolUse)을 넘겨, model 을 비운 Agent 호출을 되돌립니다.(`defaults/mods/chat/relay.js` 의 `agentModelHook`)
   - 훅은 중계 프로그램의 `hook agent-model` 이 맡습니다.(`src/chat_host.rs`, macOS `herdr-app chat-host hook agent-model`, 윈도우 `herdr-chat-host.exe hook agent-model`)
   - 되돌릴 때 등급별 모델(fable · opus · sonnet · haiku)과 순위 파일을 알려 주므로, 에이전트가 model 을 적어 다시 부릅니다.
   - 권한 모드(자동 포함)와 상관없이 걸립니다.
   - Codex 대화 탭은 훅을 넘기지 않아, 모델 없이 띄운 하위 에이전트(spawn_agent)가 끝나면 등급에 맞는 모델을 적으라고 그 턴에 알립니다.(`defaults/mods/chat/codex.js` 의 `steerNote`, turn/steer)
+  - Antigravity 대화 탭도 훅이 없어, 모델 없이 띄우면(invoke_subagent) 바로 그 턴에 알립니다.(`defaults/mods/chat/antigravity.js` 의 `steerNote`, 도는 턴에 `session/prompt` 를 하나 더 보냄)
+  - Antigravity 는 한 번에 여럿을 띄우기도 해서, 같은 글은 한 턴에 한 번만 보냅니다.
 - **탐색 중인 등급은 순위 파일의 다음 모델로 맡기게 합니다.**
   - Herdr 가 순위 파일 옆에 등급별 다음 모델 `~/.config/herdr-core/model-next.json` 을 씁니다.(`defaults/mods/chat/roster.js` 의 `nextModels`)
   - 파일에는 등급마다 탐색 여부 · 다음 모델 · 그 모델을 `hc` 로 띄우는 검토 · 작업 명령, 사용량 한도(100%)에 닿은 회사, 설정 › 모델에서 먼저 쓰게 한 회사가 듭니다.
@@ -420,7 +422,7 @@
   - 탐색을 마친 등급은 축마다 다음 모델이 달라 훅이 돌리지 않습니다.
   - 짝 비교 차례인 등급(`pair`)은 description 에 `[짝 비교]` 가 있으면 통과입니다.(같은 일을 두 회사 모델에 같이 맡김)
   - 다음 모델 값에는 한 번 실행 명령(`exec`)도 들어, 짧은 읽기 전용 일은 터미널 없이 맡기라고 같이 알립니다.
-  - Codex 대화 탭은 하위 에이전트를 띄울 때 고른 모델의 등급이 탐색 중이고 다음이 다른 회사면, 그 모델에 맡기라고 그 턴에 알립니다.(`roster.js` 의 `redirectNote`)
+  - Codex · Antigravity 대화 탭은 하위 에이전트를 띄울 때 고른 모델의 등급이 탐색 중이고 다음이 다른 회사면, 그 모델에 맡기라고 그 턴에 알립니다.(`roster.js` 의 `redirectNote`)
   - 사용량이 높다는 이유로는 회사를 바꾸지 않고, 한도에 닿은 회사만 풀릴 때까지 건너뜁니다.
 - **결과를 받은 맡김은 적고 끝내게 합니다.**
   - Stop 훅(`hook delegations <띄운 시각>`)이 대화 기록에서 그 claude 를 띄운 뒤의 줄만 봅니다.
@@ -683,6 +685,15 @@ Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적
   - 중계(`src/chat_host.rs`)도 메인 스레드의 알림만 상태와 `hc read` 화면에 씁니다.
   - 하위 에이전트를 띄운 턴은 메인 턴 끝(`turn/completed`)이 오지 않은 적이 있습니다.
   - 그래서 메인 스레드가 쉬는 상태(`thread/status/changed` 의 `idle`)가 되면 대화 탭은 1.5초 뒤, 중계는 바로 턴을 끝냅니다.
+- **Antigravity 의 하위 에이전트(invoke_subagent)도 에이전트 줄로 보입니다.**
+  - `agy` 는 띄우자마자 끝난 도구로 알리고, 하위 에이전트가 언제 끝났는지는 알려 주지 않습니다.
+  - 그래서 대화 탭이 2초마다 `~/.gemini/antigravity-cli/conversation_summaries.db` 를 읽어, 부모가 이 대화인 하위 대화가 아직 도는지(`not_fully_idle`) 봅니다.(`defaults/mods/chat/antigravity.js` 의 `watchAgents`)
+  - 단계 사이에 잠깐 쉬는 것과 구분하려고, 이어서 두 번 쉬는 것으로 나와야 끝난 것으로 봅니다.
+  - 여러 개를 띄웠을 때 어느 줄이 어느 하위 대화인지는 넘긴 일의 글을 견줘 찾습니다.
+  - 끝나면 하위 에이전트가 보낸 보고(`send_message`)를 그 줄의 결과로 둡니다.
+  - 하위 에이전트가 쓴 도구는 부모 대화의 알림에 섞여 오므로 그리지 않고, 허용을 묻는 것만 그립니다.
+  - DB 를 읽지 못하면 턴이 끝날 때 함께 끝난 것으로 둡니다.
+  - 그림 만들기(`image-generator`)도 에이전트 줄로 보이지만, 모델에 맡긴 일로는 세지 않습니다.
 
 <br>
 <br>
@@ -969,12 +980,13 @@ Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적
   - 턴 안에서 돈 작업은 턴이 끝나면 지웁니다.
   - 백그라운드 작업은 `background_tasks_changed` 의 목록에서 빠질 때 지웁니다.
 - **돌고 있는 하위 에이전트는 왼쪽 에이전트 목록의 그 대화 줄 아래에도 나옵니다.**
-  - Claude 의 Agent 도구 · Codex 의 `spawn_agent` 가 띄운 것이고, 설명과 모델(고른 모델, 끝나면 실제 모델)을 보입니다.
+  - Claude 의 Agent 도구 · Codex 의 `spawn_agent` · Antigravity 의 `invoke_subagent` 가 띄운 것이고, 설명과 모델(고른 모델, 끝나면 실제 모델)을 보입니다.
   - 백그라운드로 띄운 Claude 하위 에이전트는 작업 목록(`local_agent`)으로 찾습니다.
+  - 앱을 다시 켜고 도는 턴에 붙은 Antigravity 대화도 작업 목록으로 보입니다.
   - 대화 탭이 공유 값 `chat.subagents` 에 대화 터미널 주소별로 두고, `defaults/mods/sheet-side/agents.js` 가 그립니다.
   - 줄을 누르면 그 대화 창으로 가서 그 하위 에이전트의 기록을 펼칩니다.(`chat.show-subagent`)
 - **하위 에이전트 도구 항목의 `기록` 을 누르면 그 하위 에이전트가 한 일을 단계마다 보입니다.**
-  - Claude 는 `<기록 폴더>/subagents/` 의 기록 파일, Codex 는 하위 스레드의 `thread/read` 를 읽습니다.
+  - Claude 는 `<기록 폴더>/subagents/` 의 기록 파일, Codex 는 하위 스레드의 `thread/read`, Antigravity 는 `~/.gemini/antigravity-cli/brain/<하위 대화 id>/.system_generated/logs/transcript.jsonl` 을 읽습니다.
   - 일하는 동안에는 1초 반복에서 다시 읽습니다.
 - **대화 탭에 따로 머리줄을 두지 않고 입력 아래 두 줄에 모읍니다.**
   - 윗줄은 모델 · 추론 수준 · 모드 · `다른 에이전트로 이어 하기` 단추입니다.
@@ -1264,7 +1276,7 @@ Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적
   - `question` 은 질문 도구에 마지막 선택지로 답해, 그 답이 Claude 에 닿는지 봅니다.
   - `attach` 는 빈칸이 든 이름의 파일을 `@"경로"` 로 붙여, 파일 안의 낱말을 답하는지 봅니다.
   - `tasks` 는 백그라운드 명령이 작업으로 잡히고 끝나면 빠지는지, 추론 수준 · 컨텍스트 값이 오는지 봅니다.
-  - `subagent` 는 하위 에이전트를 하나 띄워, 에이전트 줄에 모델이 붙고 메인 턴이 한 번만 끝나는지 봅니다.(claude · codex)
+  - `subagent` 는 하위 에이전트를 하나 띄워, 에이전트 줄에 모델이 붙고 메인 턴이 한 번만 끝나는지 봅니다.(claude · codex · antigravity)
   - 임시 폴더에서 짧은 대화를 돌리고 항목 · 승인 · 만든 파일 · 남은 프로세스를 찍습니다.
   - 로그인한 계정의 사용량이 듭니다.
   - Claude 는 비용을 줄이려고 Haiku 로 돌립니다.

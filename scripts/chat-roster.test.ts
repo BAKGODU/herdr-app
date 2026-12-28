@@ -106,7 +106,7 @@ function app(files: Record<string, string>, codexModels: () => string[], google 
     translate: tr("ko"),
   };
   const names = Object.keys(values);
-  const api = new Function(...names, `${strengths}\n${turnlog}\n${measure}\n${roster}; return { refreshRoster, refreshRanking, rankingStale, hcGuide, nextModels };`)(...names.map(n => values[n]));
+  const api = new Function(...names, `${strengths}\n${turnlog}\n${measure}\n${roster}; return { refreshRoster, refreshRanking, rankingStale, hcGuide, nextModels, redirectNote, inheritedNote };`)(...names.map(n => values[n]));
   return { api, store, written, files };
 }
 
@@ -245,4 +245,22 @@ test("saving every company of a tier keeps that tier's models", async () => {
   // 후보로 남은 모델은 아끼는 모델 줄에 다시 나오지 않습니다.
   expect(tiers.map((x: any) => [x.id, x.saved.map((m: any) => m.id)])).toEqual([["heavy", []], ["medium", ["gpt-6.2-sol"]]]);
   expect((store.get("chat.model-priority-auto") as any).saving).toEqual(["codex"]);
+});
+
+// HERDR 한국어 판: 훅이 없는 대화 탭(Codex · Antigravity)은 하위 에이전트를 띄운 턴에 알립니다.
+test("a sub-agent on an exploring tier is pointed to the next model only when that is another company's", async () => {
+  const { api, store } = app({}, () => ["gpt-6.3-astra", "gpt-6.2-sol"], true);
+  store.set("chat.antigravity-models", { at: 1, models: ["gemini-4-neon", "gemini-4-carbon"].map(value => ({ value, label: "", description: "" })) });
+  await api.refreshRoster(true);
+  const auto = store.get("chat.model-priority-auto") as any;
+  const next = (tier: string, id: string) => store.set("chat.model-priority-auto", { ...auto, tiers: auto.tiers.map((t: any) => (t.id === tier ? { ...t, exploring: true, pair: false, next: id } : t)) });
+  const astra = auto.tiers.find((t: any) => t.id === "heavy").order.find((m: any) => m.kind === "codex").id, carbon = auto.tiers.find((t: any) => t.id === "heavy").order.find((m: any) => m.kind === "antigravity").id;
+  next("heavy", astra);
+  expect(api.redirectNote("antigravity", "gemini-4-carbon")).toContain("codex --no-daemon -m gpt-6.3-astra");
+  expect(api.redirectNote("codex", "gpt-6.3-astra")).toBeNull();
+  next("heavy", carbon);
+  expect(api.redirectNote("codex", "gpt-6.3-astra")).toContain("agy --model gemini-4-carbon");
+  expect(api.redirectNote("antigravity", "gemini-4-carbon")).toBeNull();
+  expect(api.redirectNote("antigravity", undefined)).toBeNull();
+  expect(api.inheritedNote("invoke_subagent")).toContain("invoke_subagent 에는 일의 등급에 맞는 모델을 적습니다");
 });

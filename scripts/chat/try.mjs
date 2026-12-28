@@ -9,7 +9,7 @@
 //   FAKE_ANTIGRAVITY_STEER=now|after HC_SESSION=hct node scripts/chat/try.mjs antigravity midturn   (보탠 글의 답이 바로 · 원래 글의 답 뒤에 옴)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude relay,queue,stop,reattach,resumeattach,move   (hc send · hc interrupt · 다시 붙기 · 옆으로 옮기기)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude midturn,picture,question   (일하는 중에 보내기 · 그림 보내기 · 질문 도구)
-//   HC_SESSION=hct node scripts/chat/try.mjs codex subagent   (하위 에이전트의 모델 표시 · 메인 턴 끝, claude 도 됨)
+//   HC_SESSION=hct node scripts/chat/try.mjs codex subagent   (하위 에이전트의 모델 표시 · 메인 턴 끝, claude · antigravity 도 됨)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude fork   (대화 목록의 복제: 같은 기록 · 다른 세션 id, codex 도 됨)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude forkat   (답에서 갈래 치기: 그 답까지의 기록만, codex 도 됨)
 //   HC_SESSION=hct node scripts/chat/try.mjs codex delegate   (hc 로 다른 회사 검토 템플릿에 맡기기, claude 도 됨. 두 회사 사용량이 듭니다)
@@ -219,8 +219,24 @@ const SCENARIOS = {
     c.chat.end();
   },
   // 하위 에이전트를 하나 띄워, 에이전트 줄에 실제 모델이 붙고 메인 턴이 끝나는지 봅니다. 하위 에이전트의 글은 메인 대화에 섞이지 않아야 합니다.
+  // Antigravity 는 둘을 같이 띄웁니다. 하나는 모델 없이(이 대화의 모델 · 안내가 턴에 들어감), 하나는 Helium 으로 돌려, 도는 동안 도는 중으로 보이고 저마다 끝나야 합니다.
   async subagent() {
     const c = await open("subagent");
+    if (agent === "antigravity") {
+      await until(() => c.chat.session);
+      await c.chat.setModel("gemini-4-hydrogen");
+      const watch = setInterval(() => c.chat.watchAgents().then(changed => changed && out(`  WATCH ${JSON.stringify(rows())}`)), 1000);
+      const rows = () => c.ui.entries.filter(e => e.verb === "Agent").map(e => [e.target, e.model, e.status, String(e.output).slice(0, 40)]);
+      await turn(c, "invoke_subagent 로 TypeName 이 research 인 하위 에이전트 둘을 한 번에 띄우세요. 하나는 Role 이 '짧은 일', Model 은 inherit 이고 셸 명령 `sleep 5; echo 4` 의 결과를 보고합니다. 다른 하나는 Role 이 '긴 일', Model 은 'Gemini Helium (Low)' 이고 셸 명령 `sleep 20; echo 9` 의 결과를 보고합니다. 두 보고를 모두 받은 뒤 받은 숫자만 한 줄로 전하세요.");
+      await sleep(5000);
+      clearInterval(watch);
+      dump(c);
+      out(`agent rows: ${JSON.stringify(rows())} | dones ${c.ui.dones} | relay ${relayState(c.chat.relay.name)}`);
+      for (const e of c.ui.entries.filter(e => e.verb === "Agent")) out(`agent log ${e.target}: ${JSON.stringify(await c.chat.subagentLog(e)).slice(0, 300)}`);
+      out(`relay screen:\n${hc("read", "--lines", "40", c.chat.relay.name)}`);
+      c.chat.end();
+      return;
+    }
     const sub = agent === "codex" ? c.chat.models.at(-1).value : "sonnet";
     const how = agent === "codex" ? `spawn_agent 로 하위 에이전트를 하나 띄우세요. 모델은 ${sub}, 추론 수준은 low 입니다.` : `Agent 도구로 하위 에이전트를 하나 띄우세요. subagent_type 은 general-purpose, model 은 ${sub} 입니다.`;
     await turn(c, `${how} 하위 에이전트에게는 '도구를 쓰지 말고 2 더하기 2 의 답 숫자만 적으세요' 라고 시키고, 그 답을 기다려 받은 답만 그대로 전하세요.`);

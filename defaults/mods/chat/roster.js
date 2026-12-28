@@ -486,7 +486,7 @@ export function nextModels(auto, agents, manual, now) {
   return { at: now, limited, pinned: [...new Set(Object.values(manual ?? {}).filter(Boolean))], tiers };
 }
 
-// HERDR 한국어 판: 훅이 없는 대화 탭(Codex)에서 하위 에이전트를 띄웠을 때 알릴 글입니다. Claude 는 PreToolUse 훅이 띄우기 전에 되돌립니다(chat_host.rs).
+// HERDR 한국어 판: 훅이 없는 대화 탭(Codex · Antigravity)에서 하위 에이전트를 띄웠을 때 알릴 글입니다. Claude 는 PreToolUse 훅이 띄우기 전에 되돌립니다(chat_host.rs).
 // 고른 모델의 등급이 탐색 중이고 그 등급의 다음이 다른 회사면(짝 비교 차례 · 한도 · 사용자가 이 회사를 먼저 쓰게 함은 빼고) 다음 모델에 맡기라고 알립니다.
 export function redirectNote(kind, model) {
   const auto = shared(PRIORITY_AUTO), agents = withLiveUsage(shared(KEY));
@@ -498,7 +498,7 @@ export function redirectNote(kind, model) {
   return L("Herdr: The {} is still exploring, so its next model is {} (model ranking file model-ranking.md). Give this kind of job to that model so the records fill evenly: read-only `{}`, to make changes `{}`, one-shot `{}`. Log the result you get in delegations.log as one line.",
     tierName(tier), t.next.name, t.next.review ?? "-", t.next.work ?? "-", t.next.exec ?? "-");
 }
-export const inheritedNote = () => L("Herdr: The sub-agent that just ran was started without a model, so it ran on this chat's model. Give spawn_agent a model that fits the job's tier (next model per tier in model-ranking.md).");
+export const inheritedNote = tool => L("Herdr: The sub-agent you just started has no model of its own, so it runs on this chat's model. Let it finish, and from the next one on give {} a model that fits the job's tier (next model per tier in model-ranking.md).", tool);
 export const unloggedNote = (received, logged) => L("Herdr: {} delegations in this chat returned results, but delegations.log has {} lines for them. Write one line per result you got (date | company/model/effort | axis | task | accepted · revised · rejected · unused | one-line reason). A delegation that ended without being used (stopped · restarted) gets the result unused. If you already wrote them, you can end as is.", received, logged);
 
 async function writeNextFile(next) {
@@ -619,7 +619,7 @@ export function hcGuide(me) {
     L("Order for choosing a model: the model the user chose > the \"next\" model for that axis and tier in the ranking file (`{}`) > the model that fits the task in the strengths with sources > the company with more weekly usage left in the same tier.", RANKING_FILE),
     L("- Herdr rewrites the ranking file from my records (delegated results · turns) every time a turn ends. Read it right before delegating, and do not choose from what you remember of this guide."),
     L("- At first, delegate to the models of each tier in turn (exploring) to build records. For a cell that is exploring, delegate to the \"next\" model even if its public figures are lower."),
-    L("- Call the same company through its own sub-agent feature (Claude: the Agent tool's model, Codex: spawn_agent's model), and other companies with hc. For an agent whose sub-agent feature is missing or unconfirmed (Antigravity), start even the same company's models with hc."),
+    L("- Call the same company through its own sub-agent feature (Claude: the Agent tool's model, Codex: spawn_agent's model, Antigravity: invoke_subagent's Model), and other companies with hc. For an agent whose sub-agent feature is missing, start even the same company's models with hc."),
     L("- Never leave a sub-agent's model empty. If empty, it inherits this chat's model (Opus · Sol, etc.) and the tier is ignored. Name it even when the current model fits (fork is the exception)."),
     "  " + L("- Claude in a Herdr chat tab gets an Agent call with an empty model sent back, so call it again with a model that fits the tier (fable · opus · sonnet · haiku)."),
     L("- Give a tier that is exploring to the \"next\" model in the ranking file so records build evenly. Do not switch to another model because the same company is easier to call."),
