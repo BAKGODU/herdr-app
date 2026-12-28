@@ -194,6 +194,9 @@ test("Claude is asked without the usage analysis, and again with it when the CLI
   await expect(busy.api.claudeUsage()).rejects.toThrow("claude get_usage: no answer");
   const facts = await cli(m => [m.request.subtype === "initialize" ? init(m) : reply(m, { rate_limits_available: true, rate_limits: null })]).api.claudeFacts();
   expect([facts.usage, facts.models.length]).toEqual([null, 1]);
+  // Team 계정의 5시간 한도(session)는 대화가 알려 주는 5-hour 와 같은 이름이라야 한 줄로 겹칩니다.
+  const team = cli(m => [m.request.subtype === "initialize" ? init(m) : reply(m, { rate_limits_available: true, rate_limits: { limits: [{ kind: "session", percent: 16, resets_at: null }, { kind: "weekly_all", percent: 3, resets_at: null }] } })]);
+  expect((await team.api.claudeUsage()).map((u: Limit) => [u.label, u.percent])).toEqual([["5-hour", 16], ["Weekly", 3]]);
   // 모델만 물으면 사용량 주소를 부르지 않습니다. 한도가 없는 계정(API 키)은 빈 목록입니다.
   const models = cli(m => [init(m)]);
   expect((await models.api.claudeFacts(undefined, { limits: false })).models.length).toBe(1);

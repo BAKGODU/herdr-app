@@ -431,7 +431,8 @@ async function claudeLimits(onModels, id, withLimits = true) {
       const limits = (rl.limits ?? r.limits ?? []).filter(l => typeof l.percent === "number").map(l => ({
         label: l.kind === "weekly_all" ? "Weekly"
           : l.kind === "weekly_scoped" ? `Weekly ${l.scope?.model?.display_name ?? l.scope_key ?? ""}`.trim()
-          : l.kind === "five_hour" ? "5-hour" : l.kind,
+          // Team 계정은 5시간 한도를 session 으로 알려 줍니다.
+          : l.kind === "five_hour" || l.kind === "session" ? "5-hour" : l.kind,
         percent: l.percent,
         resets: at(l.resets_at),
       }));
