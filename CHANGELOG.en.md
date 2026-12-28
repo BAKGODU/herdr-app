@@ -2,6 +2,14 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.26] - 2026-12-28
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Fixed
+- While a long conversation was being compacted, the time next to `Compacting the conversation…` went back to 0 every 30 seconds. It now counts from the start of the compaction.
+- The note below it now says that the chat continues where it left off once the compaction is done.
+
 ## [0.1.21-ko.0.1.25] - 2026-12-28
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
