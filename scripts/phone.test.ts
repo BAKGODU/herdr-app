@@ -128,6 +128,19 @@ test("markdown nests mixed lists and attaches indented continuation lines", () =
 });
 
 // HERDR 한국어 판: https · 알림입니다. 서비스 워커도 바깥 주소를 부르지 않고, https 로 넘긴 짝 맺은 값(#m=)은 바로 주소창에서 지웁니다.
+test("account usage is shown in whole percents, like the app's own menu", () => {
+  const from = page.indexOf("  function drawModels() {"), source = page.slice(from, page.indexOf("\n  }\n", from) + 4);
+  const texts: string[] = [];
+  const el = (_tag: string, props: { textContent?: string } = {}) => { if (props.textContent) texts.push(props.textContent); return { append() {} }; };
+  const T = (text: string, ...values: unknown[]) => values.reduce<string>((out, v) => out.replace("{}", String(v)), text);
+  const usage = [{ label: "Weekly Gemini", percent: 8.970636129379272, resets: null }, { label: "Weekly", percent: 59.3, resets: null }, { label: "5-hour", percent: 100, resets: null }, { label: "5-hour Gemini", percent: 0, resets: null }];
+  const list = { replaceChildren() {}, append() {} };
+  const draw = new Function("tabData", "el", "T", "KINDS", "avatar", "note", "document", "$", `${source}; return drawModels;`)(
+    { models: { accounts: [{ kind: "antigravity", usage }] } }, el, T, {}, () => ({}), () => {}, { getElementById: () => list }, () => list);
+  try { draw(); } catch { /* 사용량 다음 칸(순위)은 여기서 보지 않습니다. */ }
+  expect(texts.filter(t => /%/.test(t))).toEqual(["9%", "59%", "100%", "0%"]);
+});
+
 test("the service worker stays on this computer and the device key can't leave the browser", async () => {
   const sw = await readFile(new URL("../src/phone/sw.js", import.meta.url), "utf8");
   expect(sw).not.toMatch(/https?:\/\/|importScripts|fetch\(/);

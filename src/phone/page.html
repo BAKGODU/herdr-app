@@ -1132,7 +1132,7 @@
         const resets = u.resets ? new Date(u.resets) : null;
         box.append(el("div", { className: "row" }, el("span", { textContent: { Weekly: T("Weekly"), "5-hour": T("5 hours"), "Weekly Fable": T("Weekly Fable") }[u.label]
           || (/^Weekly /.test(u.label) ? T("Weekly {}", u.label.slice(7)) : /^5-hour /.test(u.label) ? T("5-hour {}", u.label.slice(7)) : u.label) }),
-          el("span", { textContent: `${u.percent}%${resets ? " · " + T("Resets {}/{} {}:{}", resets.getMonth() + 1, resets.getDate(), String(resets.getHours()).padStart(2, "0"), String(resets.getMinutes()).padStart(2, "0")) : ""}` })));
+          el("span", { textContent: `${Math.round(u.percent || 0)}%${resets ? " · " + T("Resets {}/{} {}:{}", resets.getMonth() + 1, resets.getDate(), String(resets.getHours()).padStart(2, "0"), String(resets.getMinutes()).padStart(2, "0")) : ""}` })));
         box.append(el("div", { className: "meter" }, el("div", { style: `width:${Math.min(100, u.percent || 0)}%;${u.percent >= 90 ? "background:var(--err)" : ""}` })));
       }
       out.push(box);
