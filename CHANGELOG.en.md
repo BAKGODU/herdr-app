@@ -2,6 +2,23 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.23] - 2026-12-28
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Changed
+- **Usage limits show up much sooner.**
+  - Codex and Antigravity are read every minute, and about every 15 seconds while a value is rising.
+  - During a Claude or Codex chat, the numbers change with every reply.
+  - Claude is asked only every 5 minutes, because asking more often can get the request blocked.
+- Choosing a model to delegate to now uses the same numbers. A company that hits its limit leaves the ranking within 30 seconds.
+
+### Fixed
+- Usage was read every 10 minutes instead of every 5.
+- The `↻` button in the chat list didn't read usage again.
+- Reading Claude's usage went through all recent chat records each time and used a lot of CPU.
+- The usage bars could disappear after one failed read. The last values now stay.
+
 ## [0.1.21-ko.0.1.22] - 2026-12-27
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
