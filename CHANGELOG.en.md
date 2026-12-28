@@ -2,6 +2,18 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.25] - 2026-12-28
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Fixed
+- **When every account had reached its limit, a chat kept trying the accounts one after another.**
+  - An account that reached its limit is now skipped until it resets.
+  - When all of them are limited, the chat waits for the one that resets first and continues there.
+  - If it continues on another day, the time below the message box includes the date.
+- A chat waiting for its limit to reset didn't continue if Herdr was restarted in the meantime.
+- After an automatic switch at a limit, the previous account's email and usage stayed on screen for a few minutes.
+
 ## [0.1.21-ko.0.1.24] - 2026-12-28
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
