@@ -178,8 +178,7 @@ test("a waiting chat keeps its time when the app restarts, and starts nothing be
   const a = app([]), c = a.open(null);
   a.until.default = START + HOUR;
   c.submit();
-  // 저장하는 값과 되살리는 자리입니다(main.js 의 save · begin).
-  expect(main).toContain("...(this.continueAt ? { continueAt: this.continueAt } : {})");
+  // 되살리는 자리입니다(main.js 의 begin). 저장하는 쪽(save)은 맨 아래 시험이 봅니다.
   expect(main).toContain("this.continueAt = mine?.continueAt ?? null;");
   const again = a.open(null);
   Object.assign(again, { continueAt: c.continueAt, started: false });
@@ -221,4 +220,19 @@ test("limits count per picked model, and logging in again or removing the accoun
   a.api.markLimited("claude", "a2", "default", START + HOUR);
   await a.api.removeAccount("claude", "a2");
   expect(a.store.get("chat.accounts.limited")).toEqual({ claude: {} });
+});
+
+test("a chat reattached after a restart forgets the time once it has continued", () => {
+  // 다시 붙은 대화의 saved() 는 앞서 저장한 값(chat.relays)을 통째로 펼쳐 돌려줍니다(claude.js · codex.js · antigravity.js).
+  const store: any[] = [];
+  const Chat = new Function("remember", "rememberPrefs", `return class { ${method("save()")} };`)((_: string, info: any) => store.push(info), () => {});
+  const relay = { name: "claude-1", session: "s1", continueAt: START, forked: { title: "x" }, remoteSeq: 3 };
+  const c = Object.assign(new Chat(), { pane: "p1", title: "t", busy: false, continueAt: START as number | null, forked: null, remoteSeq: 4, chat: { kind: "claude", saved: () => ({ ...relay }) as any } });
+  c.save();
+  c.continueAt = null;
+  c.save();
+  c.chat.saved = () => null;
+  c.save();
+  const base = { name: "claude-1", session: "s1", title: "t", busy: false, remoteSeq: 4 };
+  expect(store).toEqual([{ ...base, continueAt: START }, base, null]);
 });

@@ -421,8 +421,15 @@ export default class Chat extends View {
 
   // 다시 켤 때 다시 붙을 수 있게 중계 · 모델 · 모드 · 제목을 창 id 와 함께 둡니다.
   save() {
-    const info = this.chat.saved();
-    remember(this.pane, info ? { ...info, title: this.title, busy: this.busy, ...(this.continueAt ? { continueAt: this.continueAt } : {}), ...(this.remoteSeq ? { remoteSeq: this.remoteSeq } : {}), ...(this.forked ? { forked: this.forked } : {}) } : null);
+    const kept = this.chat.saved();
+    const info = kept ? { ...kept, title: this.title, busy: this.busy } : null;
+    // HERDR 한국어 판: 앱을 다시 켜고 붙은 대화의 saved() 에는 앞서 저장한 값이 통째로 들어 있어, 이 셋은 지금 값으로 바꾸고 없으면 지웁니다.
+    // 남겨 두면 이미 지난 이어 할 시각(continueAt)이 앱을 켤 때마다 되살아나, 이어 하라는 글을 또 보냅니다.
+    for (const key of info ? ["continueAt", "remoteSeq", "forked"] : []) {
+      if (this[key]) info[key] = this[key];
+      else delete info[key];
+    }
+    remember(this.pane, info);
     if (info?.session) rememberPrefs(this.chat.kind, info.session, { model: info.model ?? null, mode: info.mode ?? null, effort: info.effort ?? null });
   }
 
