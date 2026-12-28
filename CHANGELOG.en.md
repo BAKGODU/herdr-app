@@ -2,6 +2,13 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.24] - 2026-12-28
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Fixed
+- In the browser view, the Models tab showed Antigravity usage as a long number such as `8.970636129379272%`. It now shows `9%`, like the app.
+
 ## [0.1.21-ko.0.1.23] - 2026-12-28
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
