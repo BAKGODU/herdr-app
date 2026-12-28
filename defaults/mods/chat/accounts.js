@@ -10,6 +10,12 @@ const SAVED = "chat.accounts.saved";
 const ACTIVE = "chat.accounts.active";
 // 한도에 닿으면 다음 계정으로 자동으로 바꿀지입니다. 안 넣으면 켬.
 const AUTO = "chat.accounts.auto";
+// 한도에 걸린 계정입니다: { claude: { [id | "default"]: { [모델]: { until(ms), known, at(걸린 때) } } } }. 이어 갈 계정을 고를 때 건너뜁니다(availableAccount).
+// 모델 전용 한도도 있어 대화에서 고른 모델(default · opus 등)마다 따로 적습니다. 고른 값은 계정을 옮겨도 같아, 대화는 계정마다 한 번씩만 해 봅니다.
+// 실제 모델로 적으면 안 됩니다. 기본 모델이 계정마다 다르면(Opus · Sonnet) 막힌 두 계정을 끝없이 오갑니다.
+const LIMITED = "chat.accounts.limited";
+// 풀리는 시각을 모르는 한도는 이만큼 막힌 것으로 봅니다. 그 뒤에는 다시 옮겨 가 볼 수 있습니다.
+const HOLD = 15 * 60000;
 const VAR = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME" };
 const BASE = { claude: ".claude", codex: ".codex" };
 // Claude 계정 폴더가 ~/.claude 에서 링크해 같이 쓰는 것입니다. 없는 것은 건너뜁니다. 실행 중 세션 목록(sessions)은 폴더마다 따로 둡니다.
@@ -109,14 +115,51 @@ export async function removeAccount(kind, id) {
   const all = { ...(shared(SAVED) ?? {}) };
   all[kind] = (all[kind] ?? []).filter(a => a.id !== id);
   setShared(SAVED, all);
+  clearLimited(kind, id);
   const dir = accountDir(kind, id);
   if (dir.startsWith(`${appHome()}/accounts/`)) await removeFile(dir, { folder: true }).catch(() => {});
 }
 
-// 한도에 걸렸을 때 옮겨 갈 다음 계정입니다(기본 계정 → 추가한 순서로 돌아감). 다른 계정이 없으면 undefined 입니다.
-export function nextAccount(kind, from) {
-  const order = [null, ...savedAccounts(kind).map(a => a.id)];
-  if (order.length < 2) return undefined;
-  const at = order.indexOf(from ?? null);
-  return order[(at + 1) % order.length];
+const slot = id => id ?? "default";
+
+// 한도가 바뀐 계정 하나를 적습니다. edit 는 그 계정의 { [모델]: 한도 } 를 고쳐 돌려줍니다. 이미 풀린 것은 이때 같이 지웁니다.
+function editLimits(kind, id, edit, now) {
+  const all = shared(LIMITED) ?? {}, mine = all[kind] ?? {};
+  const next = Object.entries({ ...mine, [slot(id)]: edit({ ...mine[slot(id)] }) })
+    .map(([k, by]) => [k, Object.fromEntries(Object.entries(by).filter(([, x]) => x.until > now))])
+    .filter(([, by]) => Object.keys(by).length);
+  setShared(LIMITED, { ...all, [kind]: Object.fromEntries(next) });
+}
+
+// 계정이 그 모델로 한도에 걸렸다고 적습니다. until 은 풀리는 시각(ms)이고, 모르면 null 입니다(이미 아는 시각이 있으면 그것을 둠).
+export function markLimited(kind, id, model, until, now = Date.now()) {
+  editLimits(kind, id, by => {
+    const old = by[model]?.known && by[model].until > now ? by[model] : { until: now + HOLD, known: false };
+    return { ...by, [model]: { ...(until ? { until, known: true } : old), at: now } };
+  }, now);
+}
+
+// 한도에 걸렸다고 적은 것을 지웁니다. model 을 안 주면(다시 로그인 · 계정 지우기) 그 계정의 것을 모두 지웁니다.
+// since 는 답을 받은 턴이 시작한 때입니다. 그 뒤에 다른 대화가 걸렸으면 지우지 않습니다.
+export function clearLimited(kind, id, model, since = Infinity) {
+  const by = shared(LIMITED)?.[kind]?.[slot(id)];
+  if (!by || (model !== undefined && !(by[model]?.at <= since))) return;
+  editLimits(kind, id, ({ [model]: _gone, ...left }) => (model === undefined ? {} : left), Date.now());
+}
+
+// 이어 갈 계정을 고릅니다. from 부터 기본 계정 → 추가한 순서로 돌며, 그 모델로 한도에 걸리지 않은 첫 계정입니다(from 이 풀렸으면 from).
+// others 가 false 면 from 만 봅니다(자동으로 바꾸기를 끔).
+// 돌려주는 것: { id } 는 지금 쓸 수 있는 계정, { until } 은 모두 막혔을 때 가장 먼저 풀리는 시각(ms, 아는 것이 없으면 null)입니다.
+export function availableAccount(kind, from, model, others = true, now = Date.now()) {
+  const order = others ? [null, ...savedAccounts(kind).map(a => a.id)] : [from ?? null];
+  // 그사이 지운 계정이면 기본 계정부터 봅니다.
+  const at = Math.max(0, order.indexOf(from ?? null));
+  let until = null;
+  for (let i = 0; i < order.length; i++) {
+    const id = order[(at + i) % order.length];
+    const limit = shared(LIMITED)?.[kind]?.[slot(id)]?.[model];
+    if (!limit || limit.until <= now) return { id };
+    if (limit.known && (until === null || limit.until < until)) until = limit.until;
+  }
+  return { until };
 }

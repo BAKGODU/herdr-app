@@ -64,6 +64,8 @@ export class Codex {
   // 새 중계를 띄워 붙습니다. thread 가 있으면 그 스레드를 이어 갑니다.
   async start(cx, thread = null) {
     this.end();
+    // 앞 계정의 한도 시각은 버립니다.
+    this.limitReset = null;
     const token = this.token = {};
     let relay = null;
     try {

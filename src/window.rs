@@ -2190,8 +2190,29 @@ impl AppWindow {
         }
         self.share_seen(cx);
         self.publish_model(cx);
+        // HERDR 한국어 판: 창 · 탭 정보를 알린 뒤에 띄워야, 뒤 탭의 대화가 자기가 가려진 것을 알고 키보드를 가져가지 않습니다.
+        self.load_waiting_chats(window, cx);
         self.save();
         cx.notify();
+    }
+
+    /// HERDR 한국어 판: 한도가 풀리기를 기다리는 대화(mods 공유 값 `chat.relays` 의 continueAt)는 뒤 탭에 있어도 띄웁니다.
+    /// 앱을 켜면 보이는 창만 뜨므로, 이것이 없으면 그 탭을 열 때까지 이어지지 않습니다(defaults/mods/chat/main.js 의 begin).
+    fn load_waiting_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let waiting: Vec<_> = self.model.tabs().flat_map(|t| t.root.walk()).filter(|n| !self.copies.contains_key(&n.id)).filter_map(|n| match n.content() {
+            Some(Content::Mod { name, props }) if name == "chat" => Some((n.id.clone(), Instance { name: name.clone(), props: props.clone() })),
+            _ => None,
+        }).collect();
+        if waiting.is_empty() {
+            return;
+        }
+        let Some(Value::Object(saved)) = mods::shared("chat.relays") else { return };
+        for (slot, inst) in waiting {
+            if saved.get(&slot).and_then(|info| info.get("continueAt")).is_some_and(Value::is_number) {
+                let copy = self.load(&slot, inst, window, cx);
+                self.copies.insert(slot, copy);
+            }
+        }
     }
 
     /// Shares what the person looks at as `herdr.seen` (docs/labels.md): an
@@ -8520,6 +8541,45 @@ export default class Bar extends View {
         cx.run_until_parked();
         assert_eq!(crate::mods::shared("probe.down"), Some(json!("c3")));
         assert_eq!(crate::mods::shared("probe.up"), Some(json!(["c3", "c1"])), "the tab bar gets the release, not the pane drag");
+    }
+
+    // HERDR 한국어 판: 앱을 켤 때 뒤 탭의 대화는 뜨지 않지만, 한도가 풀리기를 기다리던 대화는 뜨는지 봅니다. 뜰 때는 자기 탭이 가려진 것을 압니다.
+    #[test]
+    fn a_waiting_chat_in_a_hidden_tab_starts_with_the_app() {
+        in_own_process("waiting_chats");
+    }
+
+    #[gpui::test]
+    fn waiting_chats(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("waiting_chats") { return; }
+        let chat = r#"
+import { View, div } from "gpui-kit";
+import { paneId, panes, setShared, shared, spaces } from "herdr";
+export default class Chat extends View {
+  init() {
+    const tab = panes().find(p => p.pane === paneId())?.tab ?? null;
+    setShared("probe.started", [...(shared("probe.started") ?? []), [paneId(), tab, spaces().find(s => s.active)?.tabs.find(t => t.active)?.id ?? null]]);
+  }
+  render() { return div(); }
+}
+"#;
+        crate::mods::set_shared("chat.relays".into(), json!({ "x2": { "name": "claude-2", "continueAt": 1798441066000_i64 }, "x3": { "name": "claude-3" }, "x4": null }));
+        let (view, cx) = open_window(cx, "chat", chat, json!({"id":"test","type":"column","children":[{"id":"tabs","type":"block","content":{"tab":"active"}}]}));
+        view.update_in(cx, |this, window, cx| {
+            let block = |id: &str| crate::layout::Node::block(id, crate::layout::Content::Mod { name: "chat".into(), props: json!({ "p": id }) });
+            this.model.add_space("s", "s", "/", crate::model::Tab::with_pane("c1", "one", block("x1")));
+            for (tab, pane) in [("c2", "x2"), ("c3", "x3"), ("c4", "x4")] {
+                this.model.add_tab_unselected("s", crate::model::Tab::with_pane(tab, tab, block(pane)));
+            }
+            this.sync(window, cx);
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+        let started = crate::mods::shared("probe.started").unwrap();
+        let hidden: Vec<_> = started.as_array().unwrap().iter().filter(|s| s[0] != json!("x1")).cloned().collect();
+        assert_eq!(hidden, [json!(["x2", "c2", "c1"])], "{started}");
+        assert_eq!(started.as_array().unwrap().len(), 2, "each chat starts once: {started}");
     }
 
     // HERDR 한국어 판: 탭 안의 창을 나눈 줄을 두 번 누르면 3:1 이던 두 창이 반씩(무게 2:2) 됩니다(even_divider).

@@ -83,8 +83,9 @@ export class Claude {
     this.forkAt = null;
     this.session = fork ? null : resume;
     this.carried = null;
-    // 새 프로세스는 금액 누계를 0 부터 셉니다.
+    // 새 프로세스는 금액 누계를 0 부터 셉니다. 앞 계정의 한도 시각도 버립니다.
     this.costTotal = 0;
+    this.limitReset = undefined;
     const token = this.token = {};
     let relay = null;
     try {

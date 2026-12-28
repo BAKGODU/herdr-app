@@ -152,6 +152,11 @@
   - Codex 는 `~/.codex` 하나를 그대로 쓰고 로그인 파일(`auth.json`)만 바꿔 끼웁니다.
   - Codex 는 상태 DB(SQLite)를 계정끼리 나누면 기록이 어긋나서 이렇게 합니다.
   - `한도에 닿으면 다음 계정으로` 가 켜져 있으면, 한도에 걸린 대화를 다음 계정으로 바꿔 같은 대화로 다시 열고 이어 보냅니다.
+    - 한도에 걸린 계정은 풀리는 시각까지 건너뜁니다.(공유 값 `chat.accounts.limited`)
+    - 모든 계정이 걸렸으면 가장 먼저 풀리는 계정의 시각까지 기다렸다가, 그 계정으로 이어 보냅니다.
+    - 한도는 대화에서 고른 모델마다 따로 적어, 한 모델이 막혀도 다른 모델로 쓰는 대화는 그 계정을 씁니다.
+    - 풀리는 시각을 모르는 계정은 15분 동안 건너뜁니다.
+    - 그 계정으로 답을 받거나 다시 로그인하면 걸렸다는 기록을 지웁니다.
   - 옮기기 전 모델이 계정에 묶인 생각을 쓰면(Fable 5.2 · Opus 5.6 · Sonnet 5.6 · Sonnet 5.5 · Haiku 5.5) 앞 계정의 생각은 이어지지 않는다고 대화에 알립니다.(`defaults/mods/chat/preserved.js`)
   - 이미 떠 있는 다른 Codex(터미널 · hc)는 다시 띄울 때까지 예전 계정 로그인을 씁니다.(`defaults/mods/chat/accounts.js`)
 - **Antigravity 칸은 `agy` 를 설치하면 대화가 나옵니다.**
@@ -928,7 +933,9 @@ Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적
   - Claude 는 `rate_limit_event` 의 `status: "rejected"` · `resetsAt`, Codex 는 오류 글의 `try again at` 시각으로 압니다.
   - 풀리는 시각 1분 뒤에 멈춘 곳에서 이어 하라는 글(`main.js` 의 `CONTINUE_TEXT`)을 보냅니다.
   - 기다리는 동안 입력 아래에 `<시각>에 이어 하기` 칩을 두고, 누르면 취소합니다.
-  - 다른 계정이 있고 자동 전환이 켜져 있으면 기다리지 않고 다음 계정으로 바꿔 이어 보냅니다.
+  - 기다리는 시각은 중계 정보(`chat.relays` 의 `continueAt`)에 저장해, 앱을 다시 켜도 그때 이어 합니다.
+  - 앱을 켤 때는 보이는 탭의 대화만 뜨지만, 기다리던 대화는 뒤 탭에 있어도 같이 뜹니다.(`src/window.rs` 의 `load_waiting_chats`)
+  - 자동 전환이 켜져 있고 한도에 걸리지 않은 계정이 있으면, 기다리지 않고 그 계정으로 바꿔 이어 보냅니다.
   - 풀리는 시각을 모르면 알림만 남깁니다.(`limitResetFromText` · `looksLimited`, `defaults/mods/chat/common.js`)
 
 <br>

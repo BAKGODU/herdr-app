@@ -8,7 +8,7 @@ import { spaces, run, openOverlay, layout, home, focused, panes, setShared, shar
 import { when, raw } from "./common.js";
 import { saved, markMoving, remember } from "./relay.js";
 import { coreReady } from "./roster.js";
-import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAccount, activate, autoSwitch, setAutoSwitch } from "./accounts.js";
+import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAccount, activate, autoSwitch, setAutoSwitch, clearLimited } from "./accounts.js";
 import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeLogin, codexLogin, antigravityLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv, installed, missing, ANTIGRAVITY_INSTALL, antigravitySessions } from "./sessions.js";
 import { ACCOUNTS, readLimits } from "./limits.js";
 import { GROUPS, groupsOf, sections, addGroup, moveToGroup, renameGroup, forgetChat } from "./groups.js";
@@ -152,6 +152,7 @@ export class SessionPanel {
   // fresh 는 새로 추가하는 계정의 id 입니다(그 계정 폴더로 로그인하고, 성공하면 저장한 뒤 그 계정으로 바꿈).
   switchAccount(kind, cx, fresh = null) {
     if (this.login[kind]?.cancel) return;
+    const id = fresh ?? (kind === "antigravity" ? null : activeAccount(kind));
     cx.spawn(async cx => {
       const flow = kind === "claude" ? claudeLogin(fresh ?? undefined) : kind === "antigravity" ? antigravityLogin() : codexLogin(url => cx.open_url(url), fresh ?? undefined);
       const mine = { cancel: flow.cancel };
@@ -167,6 +168,8 @@ export class SessionPanel {
       } else if (fresh) {
         await removeAccount(kind, fresh).catch(() => {});
       }
+      // 다른 계정으로 로그인했을 수 있어, 그 칸이 한도에 걸렸다고 적은 것을 지웁니다.
+      if (r.ok) clearLimited(kind, id);
       if (r.ok) this.accountsTick(cx, { changed: true });
       cx.notify();
     });

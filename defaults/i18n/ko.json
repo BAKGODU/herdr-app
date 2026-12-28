@@ -543,6 +543,7 @@
     "Open": "열기",
     "Open chat": "대화 열기",
     "Usage limit reached, so this chat moved to the next account and continues.": "한도에 걸려 이 대화를 다음 계정으로 옮겨 이어 갑니다.",
+    "Every account has reached its usage limit. This chat continues with the account that resets first.": "모든 계정이 한도에 걸렸습니다. 가장 먼저 풀리는 계정으로 이어 갑니다.",
     "This model keeps its reasoning in the account that made it, so the reasoning from before the switch doesn't carry over. The chat history is unchanged.": "이 모델은 생각을 만든 계정에만 남겨, 계정을 바꾸기 전의 생각은 이어지지 않습니다. 대화 기록은 그대로입니다.",
     "Default account": "기본 계정",
     "Remove account": "계정 지우기",

@@ -80,6 +80,14 @@ export function pushLimits(kind, account, patch) {
   if (usage) put(kind, { usage });
 }
 
+// 한도에 걸린 대화가 다른 계정으로 옮겼습니다. 앞 계정의 사용량(100%)을 비우고, 새 계정을 바로 읽게 합니다.
+// 비우지 않으면 새 계정의 더 낮은 값이 늦게 온 알림으로 버려지고(mergeLimits), 대화 목록이 닫혀 있는 동안 이 회사에 일을 맡기지 않습니다.
+export function movedAccount(kind) {
+  const kept = shared(ACCOUNTS);
+  if (kept?.usage?.[kind]) setShared(ACCOUNTS, { ...kept, usage: { ...kept.usage, [kind]: [] } });
+  setShared(ACCOUNTS_CHANGED, Date.now());
+}
+
 // 한 에이전트를 읽습니다. who 면 계정도, limits 면 한도도 묻습니다. 묻는 동안 계정을 바꿨으면 버립니다.
 async function read(kind, who, limits) {
   const s = state[kind], id = kind === "antigravity" ? null : activeAccount(kind);

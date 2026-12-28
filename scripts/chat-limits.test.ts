@@ -35,7 +35,7 @@ function app() {
     antigravityAccount: async () => account.antigravity, antigravityUsage: ask("antigravity"),
   };
   const names = Object.keys(values);
-  const api = new Function(...names, `${limits}; return { readLimits, pushLimits, mergeLimits, waitMs, state };`)(...names.map(n => values[n]));
+  const api = new Function(...names, `${limits}; return { readLimits, pushLimits, movedAccount, mergeLimits, waitMs, state };`)(...names.map(n => values[n]));
   // 화면처럼 5초마다 부르며 seconds 만큼 흐르게 하고, 그동안 물은 수를 회사마다 돌려줍니다.
   let clock = START;
   setSystemTime(new Date(clock));
@@ -230,4 +230,21 @@ test("both chat adapters hand over the limits that came with a reply", () => {
   const run = (rateLimits: unknown) => { got = null; new Function("p", "codexLimits", branch(codex, "account/rateLimits/updated")).call(self(), { rateLimits }, codexLimits); return got; };
   expect(run({ limitId: "codex", primary: { usedPercent: 85, windowDurationMins: 300, resetsAt: 1798435000 }, secondary: null })).toEqual([{ label: "5-hour", percent: 85, resets: 1798435000000 }]);
   expect(run({ limitId: "codex_other", primary: { usedPercent: 85, windowDurationMins: 300, resetsAt: 1 } })).toBeNull();
+});
+
+test("moving to another account at a limit drops the old account's usage and reads the new one", async () => {
+  const a = app();
+  a.now.claude = [at("5-hour", 100), at("Weekly", 14)];
+  await a.api.readLimits();
+  a.active.claude = "a1";
+  a.api.movedAccount("claude");
+  expect([a.usage("claude"), a.usage("codex")]).toEqual([[], [10]]);
+  // 대화 목록이 닫혀 있어도 새 계정의 대화가 알려 준 낮은 값이 들어갑니다.
+  a.api.pushLimits("claude", "a1", [at("5-hour", 15, START + 200 * MIN)]);
+  expect(a.usage("claude")).toEqual([15]);
+  a.now.claude = [at("5-hour", 16, START + 200 * MIN), at("Weekly", 3)];
+  a.asked.length = 0;
+  await a.api.readLimits();
+  expect(a.asked).toContain("claude");
+  expect(a.usage("claude")).toEqual([16, 3]);
 });
