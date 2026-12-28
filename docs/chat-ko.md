@@ -289,8 +289,21 @@
 - **머리줄 바로 아래에 Claude · Codex 의 사용량 한도를 막대로 보입니다.**
   - Claude 는 `claude -p` 를 잠깐 띄워 `get_usage` 제어 요청으로 묻습니다.(주간 · 모델별 주간, `claudeUsage`)
   - Codex 는 계정을 묻는 앱 서버에 `account/rateLimits/read` 도 묻습니다.(5시간 · 주간)
+    - 최근 대화 기록을 모두 읽는 사용 분석은 빼고 묻습니다.(`skip_behaviors`, 안 넣으면 기록이 많은 컴퓨터에서 한 번에 CPU 를 십몇 초 씀)
   - 둘 다 모델을 부르지 않아 사용량이 들지 않습니다.
   - 지금 계정의 한도이고, 계정을 바꾸면 다시 읽습니다.
+  - 다시 읽는 간격은 `defaults/mods/chat/limits.js` 가 정합니다.
+    | 에이전트 | 평소 | 오르는 동안 | 대화 중 |
+    |---|---|---|---|
+    | Claude | 5분 | 5분 | 응답마다 바로 |
+    | Codex | 1분 | 15초 | 응답마다 바로 |
+    | Antigravity | 1분 | 15초 | 없음 |
+    - 값이 1분 동안 오르지 않으면 평소 간격으로 돌아갑니다.
+    - 대화 중의 값은 서버가 응답과 같이 알려 준 것이라, 따로 묻지 않습니다.
+    - Claude 의 사용량 주소는 1분 간격으로 물어도 막혔다는 보고가 있어 5분보다 자주 묻지 않습니다.([사례](https://nick-liu.com/posts/plan-usage-statusline-pivot/))
+    - 묻기에 실패하면 앞의 값을 두고, 이어서 실패할 때마다 간격을 두 배로 늘립니다.(최대 30분)
+    - `↻` 는 셋 다 바로 다시 읽습니다.
+  - 읽은 값은 공유 값 `chat.accounts` 에 두고, 브라우저로 보기 · 다른 에이전트 안내 · 모델 순위가 같이 씁니다.
   - 쓴 비율과 초기화 시각을 적고, 80% 부터 노랑, 90% 부터 빨강으로 그립니다.
   - 막대의 80% 자리에 눈금을 그어 넘기 전에 알아보게 합니다.
 - **레이아웃**
@@ -1147,6 +1160,7 @@ Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적
 | `defaults/mods/chat/antigravity.js` | Antigravity 어댑터(ACP) |
 | `defaults/mods/chat/relay.js` | 중계 띄우기 · 붙기 · 끝내기 · 옮기는 창 표시 |
 | `defaults/mods/chat/panel.js` | 대화 목록 · 사용량 · 계정 메뉴 · 묶음 화면 |
+| `defaults/mods/chat/limits.js` | 사용량 한도를 다시 읽는 간격 |
 | `defaults/mods/chat/groups.js` | 묶음 규칙(세 에이전트 공통) |
 | `defaults/mods/chat/accounts.js` | 계정 여러 개 · 바꾸기 |
 | `defaults/mods/chat/checkpoints.js` | 대화 되돌리기용 작업 폴더 체크포인트 |

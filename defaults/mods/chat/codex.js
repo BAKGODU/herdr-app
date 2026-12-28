@@ -6,6 +6,7 @@ import { fence, relative, firstLine, limitResetFromText, looksLimited } from "./
 import { launch, connect, end, moving, relayError, helloLine } from "./relay.js";
 import { hcGuide, inheritedNote, redirectNote } from "./roster.js";
 import { activeAccount } from "./accounts.js";
+import { codexLimits } from "./sessions.js";
 
 // 권한 모드입니다. 모드마다 샌드박스와 승인 정책을 정하고, 다음 턴부터 적용합니다.
 // 이름 · 설명은 codex 의 권한 메뉴(Read Only · Default · Full Access)를 따릅니다.
@@ -462,6 +463,8 @@ export class Codex {
         const r = p.rateLimits ?? {};
         const full = [r.primary, r.secondary].filter(x => x && x.usedPercent >= 100 && typeof x.resetsAt === "number");
         this.limitReset = full.length ? Math.max(...full.map(x => x.resetsAt)) * 1000 : null;
+        // 사용량 칸에 바로 반영합니다(limits.js). 모델 전용 한도(limitId 가 codex 가 아닌 것)는 계정 한도가 아니라 뺍니다.
+        if (!r.limitId || r.limitId === "codex") this.ui.accountLimits?.(codexLimits(r));
         return;
       }
       // HERDR 한국어 판: 계획이 바뀌었습니다. 단계마다 글 · 상태(pending · inProgress · completed)를 입력 칸 위 계획 칸에 넘깁니다.

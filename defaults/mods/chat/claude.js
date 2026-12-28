@@ -504,6 +504,11 @@ export class Claude {
         const info = m.rate_limit_info ?? {};
         if (info.status === "rejected") this.limitReset = typeof info.resetsAt === "number" ? info.resetsAt * 1000 : this.limitReset ?? null;
         else if (info.status === "allowed") this.limitReset = undefined;
+        // 응답마다 오는 계정 한도입니다(비율은 0~1, 초기화 시각은 초). 사용량 칸에 바로 반영합니다(limits.js).
+        this.ui.accountLimits?.([["five_hour", "5-hour"], ["seven_day", "Weekly"]].flatMap(([key, label]) => {
+          const w = info.unifiedWindows?.[key];
+          return typeof w?.utilization === "number" ? [{ label, percent: Math.round(w.utilization * 1000) / 10, resets: typeof w.resetsAt === "number" ? w.resetsAt * 1000 : null }] : [];
+        }));
         return;
       }
     }

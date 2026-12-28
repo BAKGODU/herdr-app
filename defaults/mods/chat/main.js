@@ -19,6 +19,7 @@ import { refreshRoster, refreshRanking, rankingStale, coreReady, unloggedNote, T
 import { menuModels } from "./strengths.js";
 import { capture, changedSince, restore } from "./checkpoints.js";
 import { autoSwitch, nextAccount, activate } from "./accounts.js";
+import { ACCOUNTS_CHANGED, pushLimits } from "./limits.js";
 import { accountBound } from "./preserved.js";
 import { tsvTables, tableRows, markdownTable } from "./tsvtable.js";
 
@@ -1007,6 +1008,11 @@ export default class Chat extends View {
     this.menu = this.menu === name ? null : name;
     if (this.menu === "handoff") cx.spawn(async cx => { await checkTargets(); cx.notify(); });
     cx.notify();
+  }
+
+  // HERDR 한국어 판: 어댑터가 응답과 같이 받은 계정 한도입니다([{ label, percent, resets(ms) }]).
+  accountLimits(list) {
+    pushLimits(this.chat.kind, this.chat.account ?? null, list);
   }
 
   // 어댑터가 한도에 걸린 턴을 알립니다. 초기화 시각을 알면 1분 뒤에 이어 하고, 모르면 알림만 둡니다.
@@ -2294,7 +2300,7 @@ export default class Chat extends View {
   loginDone() {
     this.loginNeeded = false;
     // 대화 목록 · 사용량 칸이 새 계정과 사용량을 바로 읽게 합니다(panel.js 의 accountsTick).
-    setShared("chat.accounts-changed", Date.now());
+    setShared(ACCOUNTS_CHANGED, Date.now());
   }
 
   // 대화 목록의 로그인 단추와 같은 흐름(브라우저 로그인)입니다. 로그인하면 이미 뜬 에이전트는 새 로그인을 읽지 않아, 같은 대화로 다시 띄웁니다.

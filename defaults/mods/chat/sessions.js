@@ -274,9 +274,12 @@ export async function antigravityAccount() {
 // HERDR 한국어 판: 유료 요금제는 Gemini 말고 Claude 모델용 한도(구글이 함께 파는 것, Claude 계정과 따로)도 알려 줍니다.
 // 그 묶음의 이름은 "Claude and GPT models" 이지만 들어 있는 모델(description)은 Claude 뿐이라, 이름 가운데 실제로 들어 있는 회사만 보입니다.
 // 쓴 적이 없는 그 묶음은 보이지 않고, 쓰면 extra 를 붙여 보입니다. extra 는 Antigravity 가 한도에 닿았는지 볼 때 셈하지 않습니다(roster.js 의 nextModels).
+// 답을 못 받으면 던집니다(빈 목록이면 한도가 없는 계정으로 보임).
 export async function antigravityUsage() {
   const r = await exec("agy", ["usage", "--json"], { timeout: 60000 });
-  return antigravityLimits(JSON.parse(r.stdout || "{}"));
+  const answer = JSON.parse(r.stdout || "{}");
+  if (!Array.isArray(answer?.command?.data?.groups)) throw new Error("agy usage: no answer");
+  return antigravityLimits(answer);
 }
 
 export function antigravityLimits(answer) {
@@ -371,24 +374,32 @@ export async function claudeAccount(id) {
 // Claude 계정의 사용량 한도(주간 · 모델별 주간 · 5시간)입니다. claude 를 잠깐 띄워 get_usage 로 묻습니다.
 // 돌려주는 것: [{label, percent, resets(ms)}]. API 키 로그인처럼 한도가 없으면 [] 입니다.
 export async function claudeUsage(id) {
-  return (await claudeFacts(id)).usage;
+  const { usage } = await claudeFacts(id);
+  if (!usage) throw new Error("claude get_usage: no answer");
+  return usage;
 }
 
 // HERDR 한국어 판: Claude 의 사용량 한도와 모델 목록입니다. initialize 의 답에 모델 목록(이름 · 설명)이 옵니다(모델을 부르지 않음).
 // 돌려주는 것: { usage: [{ label, percent, resets }], models: [{ value, label, description, isDefault, efforts, resolved }] }
-export async function claudeFacts(id) {
+// limits 가 false 면 모델 목록만 묻습니다. 묻지 않았거나 한도만 답을 못 받았으면 usage 는 null 입니다. 사용량 주소는 자주 물으면 막힙니다(limits.js).
+export async function claudeFacts(id, { limits = true } = {}) {
   let models = [];
-  const usage = await claudeLimits(list => { models = list; }, id);
+  const usage = await claudeLimits(list => { models = list; }, id, limits).catch(e => { if (!models.length) throw e; return null; });
   return { usage, models };
 }
 
-async function claudeLimits(onModels, id) {
+// skip_behaviors 는 최근 대화 기록을 모두 읽어 만드는 사용 분석을 빼라는 뜻입니다. 안 넣으면 기록이 많은 컴퓨터에서 한 번에 CPU 를 십몇 초 씁니다.
+const CLAUDE_USAGE = [{ subtype: "get_usage", skip_behaviors: true }, { subtype: "get_usage" }];
+
+async function claudeLimits(onModels, id, withLimits = true) {
   const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"];
   const proc = splitEnv(withAccount("claude", ["claude", ...args], id));
   const pid = startProcess(proc.command, proc.args, { cwd: home(), env: proc.env });
   try {
     writeProcess(pid, JSON.stringify({ type: "control_request", request_id: "init", request: { subtype: "initialize" } }));
-    writeProcess(pid, JSON.stringify({ type: "control_request", request_id: "usage", request: { subtype: "get_usage" } }));
+    let ask = 0;
+    const usage = () => writeProcess(pid, JSON.stringify({ type: "control_request", request_id: `usage-${ask}`, request: CLAUDE_USAGE[ask] }));
+    if (withLimits) usage();
     for (let i = 0; i < 400; i++) {
       const line = await readProcess(pid);
       if (line === null) break;
@@ -402,11 +413,19 @@ async function claudeLimits(onModels, id) {
           // HERDR 한국어 판: 그 이름이 지금 가리키는 정확한 모델 id 입니다(opus → claude-opus-5-5). 맡길 모델 고르기(roster.js)가 씁니다.
           resolved: x.resolvedModel ?? null,
         })));
+        if (!withLimits) return null;
         continue;
       }
-      if (m.type !== "control_response" || m.response?.request_id !== "usage") continue;
-      if (m.response.subtype === "error") return [];
+      if (m.type !== "control_response" || m.response?.request_id !== `usage-${ask}`) continue;
+      // skip_behaviors 를 모르는 CLI 가 거절하면 빼고 한 번 더 묻습니다.
+      if (m.response.subtype === "error") {
+        if (++ask >= CLAUDE_USAGE.length) return [];
+        usage();
+        continue;
+      }
       const r = m.response.response ?? {};
+      // 한도가 있는 계정인데 값이 비었으면 서버가 답하지 않은 것(429 등)입니다. 던지면 앞의 값을 두고 더 뒤에 다시 묻습니다.
+      if (r.rate_limits_available && !r.rate_limits) throw new Error("claude get_usage: no limits");
       const at = s => (s ? Date.parse(s) || null : null);
       const rl = r.rate_limits ?? {};
       const limits = (rl.limits ?? r.limits ?? []).filter(l => typeof l.percent === "number").map(l => ({
@@ -421,24 +440,27 @@ async function claudeLimits(onModels, id) {
       return [["five_hour", "5-hour"], ["seven_day", "Weekly"]].filter(([k]) => typeof rl[k]?.utilization === "number")
         .map(([k, label]) => ({ label, percent: rl[k].utilization, resets: at(rl[k].resets_at) }));
     }
-    return [];
+    // 답 없이 끝났습니다. 모델 목록은 이미 넘겼을 수 있어, 한도만 실패로 던집니다.
+    if (withLimits) throw new Error("claude get_usage: no response");
+    return null;
   } finally {
     stopProcess(pid);
   }
 }
 
 // Codex 가 쓰는 로그인과 사용량 한도입니다. 앱 서버를 잠깐 띄워 account/read · account/rateLimits/read 로 묻습니다(모델을 부르지 않아 사용량이 들지 않습니다).
-export async function codexAccount(id) {
+// limits 가 false 면 한도는 묻지 않습니다. 한도만 답을 못 받았으면 limitsFailed 를 붙입니다.
+export async function codexAccount(id, { limits = true } = {}) {
   const proc = splitEnv(withAccount("codex", ["codex", "app-server"], id));
   const pid = startProcess(proc.command, proc.args, { cwd: home(), env: proc.env });
   try {
     writeProcess(pid, JSON.stringify({ id: 1, method: "initialize", params: { clientInfo: { name: "herdr", title: "Herdr", version: "1" }, capabilities: null } }));
     writeProcess(pid, JSON.stringify({ method: "initialized" }));
     writeProcess(pid, JSON.stringify({ id: 2, method: "account/read", params: {} }));
-    writeProcess(pid, JSON.stringify({ id: 3, method: "account/rateLimits/read" }));
+    if (limits) writeProcess(pid, JSON.stringify({ id: 3, method: "account/rateLimits/read" }));
     // HERDR 한국어 판: 모델 목록(이름 · 설명 · 기본 표시)도 같이 묻습니다. 다른 에이전트 안내(roster.js)가 씁니다.
     writeProcess(pid, JSON.stringify({ id: 4, method: "model/list", params: {} }));
-    let account = null, usage = null, models = null;
+    let account = null, usage = limits ? null : [], models = null, limitsFailed = false;
     for (let i = 0; i < 200 && (account === null || usage === null || models === null); i++) {
       const line = await readProcess(pid);
       if (line === null) break;
@@ -451,6 +473,7 @@ export async function codexAccount(id) {
         account = !a ? { none: true } : a.type === "apiKey" ? { email: null, plan: "API key" } : { email: a.email ?? null, plan: plan(a.planType) };
         if (account.none) break;
       } else if (m.id === 3) {
+        limitsFailed = Boolean(m.error);
         usage = codexLimits(m.result?.rateLimits);
       } else if (m.id === 4) {
         models = (m.result?.data ?? []).filter(x => !x.hidden).map(x => ({
@@ -462,7 +485,30 @@ export async function codexAccount(id) {
     }
     // HERDR 한국어 판: 계정 응답을 받기 전에 앱 서버가 끝났으면 로그아웃이 아니라 조회 실패입니다.
     if (account === null) throw new Error("codex account/read: no response");
-    return { ...account, usage: usage ?? [], models: models ?? [] };
+    return { ...account, usage: usage ?? [], models: models ?? [], ...(limitsFailed || usage === null ? { limitsFailed: true } : {}) };
+  } finally {
+    stopProcess(pid);
+  }
+}
+
+// HERDR 한국어 판: Codex 의 사용량 한도만 묻습니다. 자주 묻는 자리(limits.js)가 씁니다. 답을 못 받으면 던집니다.
+export async function codexUsage(id) {
+  const proc = splitEnv(withAccount("codex", ["codex", "app-server"], id));
+  const pid = startProcess(proc.command, proc.args, { cwd: home(), env: proc.env });
+  try {
+    writeProcess(pid, JSON.stringify({ id: 1, method: "initialize", params: { clientInfo: { name: "herdr", title: "Herdr", version: "1" }, capabilities: null } }));
+    writeProcess(pid, JSON.stringify({ method: "initialized" }));
+    writeProcess(pid, JSON.stringify({ id: 3, method: "account/rateLimits/read" }));
+    for (let i = 0; i < 200; i++) {
+      const line = await readProcess(pid);
+      if (line === null) break;
+      let m;
+      try { m = JSON.parse(line); } catch { continue; }
+      if (m.id !== 3) continue;
+      if (m.error) throw new Error(`codex account/rateLimits/read: ${m.error.message ?? "error"}`);
+      return codexLimits(m.result?.rateLimits);
+    }
+    throw new Error("codex account/rateLimits/read: no response");
   } finally {
     stopProcess(pid);
   }
@@ -823,7 +869,7 @@ function cancelCodex(pid, loginId) {
 }
 
 // rateLimits 의 primary · secondary 창(분 단위 길이, 쓴 비율, 초 단위 초기화 시각)을 [{label, percent, resets(ms)}] 로 바꿉니다.
-function codexLimits(rl) {
+export function codexLimits(rl) {
   return [rl?.primary, rl?.secondary].filter(w => w && typeof w.usedPercent === "number").map(w => ({
     label: w.windowDurationMins === 10080 ? "Weekly" : w.windowDurationMins ? `${Math.round(w.windowDurationMins / 60)}-hour` : "Limit",
     percent: w.usedPercent,

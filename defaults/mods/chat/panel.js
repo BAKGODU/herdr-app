@@ -9,7 +9,8 @@ import { when, raw } from "./common.js";
 import { saved, markMoving, remember } from "./relay.js";
 import { coreReady } from "./roster.js";
 import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAccount, activate, autoSwitch, setAutoSwitch } from "./accounts.js";
-import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeUsage, claudeLogin, codexLogin, antigravityLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv, installed, missing, ANTIGRAVITY_INSTALL, antigravitySessions, antigravityAccount, antigravityUsage } from "./sessions.js";
+import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeLogin, codexLogin, antigravityLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv, installed, missing, ANTIGRAVITY_INSTALL, antigravitySessions } from "./sessions.js";
+import { ACCOUNTS, readLimits } from "./limits.js";
 import { GROUPS, groupsOf, sections, addGroup, moveToGroup, renameGroup, forgetChat } from "./groups.js";
 import { phoneListPlan } from "./phonelist.js";
 
@@ -18,12 +19,6 @@ const LIST_MS = 30000;
 const STATUS_MS = 4000;
 // HERDR 한국어 판: 브라우저로 보기의 목록 요청을 마지막으로 처리한 번호입니다(창마다 목록이 있어 한 곳만 처리).
 const LIST_SEQ = "chat.remote-list-seq";
-// 계정 · 사용량은 처음, ↻, 그리고 패널이 보이는 동안 5분마다 읽습니다.
-const ACCOUNT_MS = 300000;
-// 목록 · 사용량 칸이 같이 보일 때 계정을 두 번 읽지 않게, 읽은 값을 여기 둡니다: { at, accounts, usage }.
-const ACCOUNTS = "chat.accounts";
-// 다른 곳(대화 탭의 로그인)이 계정이 바뀐 시각을 적는 자리입니다. 읽은 뒤에 바뀌었으면 5분을 기다리지 않고 다시 읽습니다.
-const ACCOUNTS_CHANGED = "chat.accounts-changed";
 // 왼쪽 메뉴 사용량 칸의 간략히 보기(에이전트마다 한 줄)입니다. 앱을 다시 켜도 남습니다.
 const USAGE_COMPACT = "chat.usage-compact";
 const DOT = { working: "⋯", blocked: "●", done: "✓", idle: "", error: "✗" };
@@ -54,11 +49,10 @@ export class SessionPanel {
     this.collapsed = new Map();
     this.hovered = null;
     this.listAt = 0;
-    // 로그인한 계정과 사용량 한도입니다. 읽는 중에는 다시 읽지 않습니다.
+    // 로그인한 계정과 사용량 한도입니다. limits.js 가 읽어 공유 값에 둔 것(accountsAt 때의 값)입니다.
     this.accounts = { ...NO_ACCOUNTS };
     this.usage = { ...NO_USAGE };
     this.accountsAt = 0;
-    this.reading = 0;
     // 계정 바꾸기입니다: 에이전트 → { cancel } (브라우저 로그인을 기다리는 중) 또는 { error }(실패, 잠깐 보입니다).
     this.login = { ...NO_ACCOUNTS };
     // 오른쪽 클릭 메뉴가 열린 줄, 이름을 바꾸는 중인 줄({ key, item, state }), 저장 중인 새 이름(줄 → 이름), 잠깐 보이는 알림입니다.
@@ -72,7 +66,7 @@ export class SessionPanel {
     cx.spawn(async cx => {
       for (;;) {
         if (this.shown()) {
-          if (this.kind === "usage") this.usageTick(cx);
+          if (this.kind === "usage") this.accountsTick(cx);
           else await this.refresh(cx).catch(() => {});
         }
         await cx.sleep(STATUS_MS);
@@ -117,20 +111,18 @@ export class SessionPanel {
   }
 
   // 사용량 칸은 목록을 읽지 않고 계정 · 사용량만 읽습니다. 목록 쪽이 더 새로 읽었으면(계정 바꾸기 등) 그 값으로 바꿉니다.
-  usageTick(cx) {
-    const kept = shared(ACCOUNTS);
-    if (!this.reading && kept && kept.at > this.accountsAt) {
+  // 계정 · 사용량을 때가 되면 다시 읽고(간격은 limits.js), 다른 칸이나 대화가 새로 둔 값이 있으면 가져옵니다.
+  // force 는 ↻ 입니다. 계정을 바꾼 뒤(changed)에는 묻는 중이어도 새 계정으로 다시 읽습니다.
+  accountsTick(cx, options) {
+    const take = () => {
+      const kept = shared(ACCOUNTS);
+      if (!kept || kept.at === this.accountsAt) return;
       this.accountsAt = kept.at;
       this.takeAccounts(kept);
       cx.notify();
-    }
-    this.accountsTick(cx);
-  }
-
-  // 계정 · 사용량을 5분마다, 그리고 대화 탭에서 로그인했으면(chat.accounts-changed) 바로 다시 읽습니다.
-  accountsTick(cx, force = false) {
-    const changed = (shared(ACCOUNTS_CHANGED) ?? 0) > this.accountsAt;
-    if (force || changed || Date.now() - this.accountsAt > ACCOUNT_MS) this.accountsLater(cx, changed);
+    };
+    take();
+    readLimits(options)?.then(take, () => {});
   }
 
   takeAccounts(kept) {
@@ -155,37 +147,6 @@ export class SessionPanel {
     return spaces().find(s => s.active) ?? null;
   }
 
-  // 계정은 목록과 따로 읽어, 느리거나 실패해도 목록을 막지 않습니다.
-  accountsLater(cx, again = false) {
-    if (this.reading && !again) return;
-    this.accountsAt = Date.now();
-    // 다른 칸(목록 · 사용량)이 방금 읽은 값이 있으면 그것을 씁니다. ↻ · 계정 바꾸기(again)는 늘 새로 읽습니다.
-    const kept = shared(ACCOUNTS);
-    if (!again && kept?.usage?.antigravity && Date.now() - kept.at < ACCOUNT_MS) {
-      this.takeAccounts(kept);
-      cx.notify();
-      return;
-    }
-    const read = (work, done, failed = () => {}) => {
-      this.reading++;
-      work.then(done, failed).then(() => {
-        if (--this.reading === 0) setShared(ACCOUNTS, { at: Date.now(), accounts: this.accounts, usage: this.usage });
-        cx.notify();
-      });
-    };
-    read(claudeAccount(), a => { this.accounts.claude = a; }, () => { this.accounts.claude = { failed: true }; });
-    read(claudeUsage(), u => { this.usage.claude = u; });
-    read(codexAccount(), a => { this.accounts.codex = a; this.usage.codex = a.usage ?? []; }, () => { this.accounts.codex = { failed: true }; });
-    // Antigravity 는 설치한 컴퓨터에서만 읽습니다. 사용량은 로그인했을 때만 묻습니다.
-    read((async () => {
-      await checkTargets();
-      const account = installed("antigravity") ? await antigravityAccount() : null;
-      this.accounts.antigravity = account;
-      cx.notify();
-      this.usage.antigravity = account && !account.none ? await antigravityUsage().catch(() => this.usage.antigravity) : [];
-    })(), () => {}, () => { this.accounts.antigravity = { failed: true }; });
-  }
-
   // 계정을 바꿉니다. 로그아웃하지 않고 브라우저에서 새로 로그인해 덮어쓰므로, 취소하면 지금 계정이 남습니다.
   // 이미 열린 대화는 시작할 때의 로그인으로 돌 수 있어, 새 계정은 새 대화부터 확실합니다.
   // fresh 는 새로 추가하는 계정의 id 입니다(그 계정 폴더로 로그인하고, 성공하면 저장한 뒤 그 계정으로 바꿈).
@@ -206,7 +167,7 @@ export class SessionPanel {
       } else if (fresh) {
         await removeAccount(kind, fresh).catch(() => {});
       }
-      if (r.ok) this.accountsLater(cx, true);
+      if (r.ok) this.accountsTick(cx, { changed: true });
       cx.notify();
     });
   }
@@ -218,7 +179,7 @@ export class SessionPanel {
   }
 
   async refresh(cx, force = false) {
-    this.accountsTick(cx, force);
+    this.accountsTick(cx, { force });
     const folder = this.space()?.folder ?? home();
     const stale = force || folder !== this.folder || Date.now() - this.listAt > LIST_MS;
     let google = null;
@@ -256,7 +217,7 @@ export class SessionPanel {
     await checkTargets();
     if (!installed("antigravity")) return false;
     // 설치하기 전에 읽어 둔 계정 값에는 Antigravity 가 없어, 로그인 단추가 나오도록 새로 읽습니다.
-    if (!this.accounts.antigravity && !this.reading) this.accountsLater(cx, true);
+    if (!this.accounts.antigravity) this.accountsTick(cx, { force: true });
     const list = await antigravitySessions(folder, ids, 60, cx).catch(() => null);
     if (this.folder !== folder) return false;
     this.antigravity = list ?? this.antigravity ?? [];
@@ -793,7 +754,7 @@ export class SessionPanel {
         this.menu = null;
         cx.spawn(async cx => {
           try { await activate(kind, id); } catch (e) { this.login[kind] = { error: String(e?.message ?? e) }; }
-          this.accountsLater(cx, true);
+          this.accountsTick(cx, { changed: true });
           cx.notify();
         });
         cx.notify();
@@ -814,7 +775,7 @@ export class SessionPanel {
           this.menu = null;
           cx.spawn(async cx => {
             try { await removeAccount(kind, id); } catch (e) { this.login[kind] = { error: String(e?.message ?? e) }; }
-            this.accountsLater(cx, true);
+            this.accountsTick(cx, { changed: true });
             cx.notify();
           });
         }).child(this.confirmAccount === `${kind}:${id}` ? "Remove?" : "✕") : null)))

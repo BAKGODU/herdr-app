@@ -52,6 +52,14 @@ export const RANKING_FILE = "~/.config/herdr-core/model-ranking.md";
 export const NEXT_FILE = "~/.config/herdr-core/model-next.json";
 // 다시 모으는 간격(밀리초)입니다.
 const FRESH = 10 * 60 * 1000;
+// HERDR 한국어 판: limits.js 가 자주 읽어 두는 계정별 사용량입니다({ at, usage: { claude: […], … } }).
+// 안내 · 한도에 닿은 회사 가리기는 목록을 모은 때의 값 대신 이 값을 씁니다. 목록이 더 새것이면 목록의 값입니다.
+const LIVE = "chat.accounts";
+const withLiveUsage = roster => {
+  const now = shared(LIVE);
+  return (roster?.agents ?? []).map(a => (now?.usage?.[a.kind]?.length && (now.at ?? 0) >= (roster.at ?? 0) ? { ...a, usage: now.usage[a.kind] } : a));
+};
+const full = a => (a.usage ?? []).some(u => !u.extra && (u.percent ?? 0) >= 100);
 const NAMES = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
 // HERDR 한국어 판: 에이전트 안내의 글은 영어 원문이고, 화면 언어가 한국어면 사전(defaults/i18n/ko.json)의 번역으로 바뀝니다.
 // 첫 인자는 큰따옴표 글자 하나(점검 스크립트가 뽑아 사전과 맞춰 봄), 값이 들어갈 자리는 "{}" 입니다. 값은 한 번에 앞에서부터 채웁니다.
@@ -142,12 +150,15 @@ export async function refreshRoster(force = false) {
       return;
     }
     const has = key => known.some(a => a.key === key && a.installed);
+    // 사용량은 limits.js 가 자주 읽어 두므로, 그 값이 새것이면 다시 묻지 않습니다(Claude 의 사용량 주소는 자주 물으면 막힘).
+    const kept = shared(LIVE);
+    const live = kind => (kept?.at && Date.now() - kept.at < FRESH && kept.usage?.[kind]?.length ? kept.usage[kind] : null);
     const [cAccount, cFacts, xAccount, gAccount, gUsage] = await Promise.all([
       has("claude") ? claudeAccount().catch(() => null) : null,
-      has("claude") ? claudeFacts().catch(() => null) : null,
+      has("claude") ? claudeFacts(undefined, { limits: !live("claude") }).catch(() => null) : null,
       has("codex") ? codexAccount().catch(() => null) : null,
       has("antigravity") ? antigravityAccount().catch(() => null) : null,
-      has("antigravity") ? antigravityUsage().catch(() => null) : null,
+      has("antigravity") ? live("antigravity") ?? antigravityUsage().catch(() => null) : null,
     ]);
     const agents = [];
     // HERDR 한국어 판: 조회가 잠깐 실패하면(null · 모델 목록 없음) 직전 값을 그대로 두고 1분 뒤 다시 모읍니다.
@@ -160,13 +171,13 @@ export async function refreshRoster(force = false) {
       return before.get(kind) ?? null;
     };
     const claude = has("claude") && !cAccount?.none
-      ? keep("claude", cAccount && cFacts?.models?.length ? { kind: "claude", plan: cAccount.plan ?? null, usage: cFacts?.usage ?? [], models: cFacts.models } : null) : null;
+      ? keep("claude", cAccount && cFacts?.models?.length ? { kind: "claude", plan: cAccount.plan ?? null, usage: cFacts.usage ?? live("claude") ?? before.get("claude")?.usage ?? [], models: cFacts.models } : null) : null;
     const codex = has("codex") && !xAccount?.none
       ? keep("codex", xAccount && xAccount.models?.length ? { kind: "codex", plan: xAccount.plan ?? null, usage: xAccount.usage ?? [], models: xAccount.models } : null) : null;
     if (claude) agents.push(claude);
     if (codex) agents.push(codex);
     // Antigravity 는 설치돼 있으면 넣고, 로그인했으면 요금제 · 사용량을 붙입니다. 모델 목록은 대화 탭이 세션을 열 때 받습니다(ANTIGRAVITY_MODELS).
-    if (has("antigravity")) agents.push({ kind: "antigravity", plan: gAccount?.plan ?? null, usage: gUsage ?? [], models: [] });
+    if (has("antigravity")) agents.push({ kind: "antigravity", plan: gAccount?.plan ?? null, usage: gUsage ?? (gAccount?.none ? [] : before.get("antigravity")?.usage ?? []), models: [] });
     // 실패가 있었으면 모은 시각을 9분 앞당겨 1분 뒤 다시 모읍니다.
     setShared(KEY, { at: Date.now() - (failed ? FRESH - 60000 : 0), agents });
     // HERDR 한국어 판: 같은 계열이 새 판으로 바뀌었는지 봅니다. 아래 순위 매기기가 그 기록을 모델 탭 · 설정 › 모델 · 순위 파일에 넣습니다.
@@ -191,7 +202,7 @@ export async function refreshRanking() {
   try {
     do {
       rerank = false;
-      const agents = shared(KEY)?.agents ?? [];
+      const agents = withLiveUsage(shared(KEY));
       // 에이전트 목록을 아직 못 모았으면(계정 조회가 잠깐 실패) 모델 없는 순위로 덮어쓰지 않습니다.
       if (!agents.length) break;
       const aliases = aliasesOf(agents);
@@ -242,11 +253,11 @@ export async function refreshRanking() {
 }
 
 // HERDR 한국어 판: 순위에 들어가는 것 가운데 턴 기록 밖에서 바뀌는 것들의 표시입니다.
-// 설정에서 고른 회사 · 아끼는 회사 · Antigravity 모델 목록 · 에이전트 목록 · 맡긴 결과 파일의 크기 · 고친 시각(에이전트가 덧붙임) · 표를 덮는 파일을 다시 읽은 횟수입니다.
+// 설정에서 고른 회사 · 아끼는 회사 · Antigravity 모델 목록 · 에이전트 목록 · 맡긴 결과 파일의 크기 · 고친 시각(에이전트가 덧붙임) · 표를 덮는 파일을 다시 읽은 횟수 · 한도에 닿은 회사입니다.
 async function signature() {
   const path = homePath(DELEGATION_LOG), parent = path.replace(/\/[^/]*$/, "");
   const log = (await listDir(parent).catch(() => null))?.find(e => e.name === path.slice(parent.length + 1));
-  return JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, savingKinds(), shared(ANTIGRAVITY_MODELS)?.at ?? null, shared(KEY)?.at ?? null, log ? [log.size, log.modified] : null, shared(MODEL_RESET) ?? {}, shared(UNLOGGED_ACK) ?? null, tablesSeq]);
+  return JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, savingKinds(), shared(ANTIGRAVITY_MODELS)?.at ?? null, shared(KEY)?.at ?? null, log ? [log.size, log.modified] : null, shared(MODEL_RESET) ?? {}, shared(UNLOGGED_ACK) ?? null, tablesSeq, withLiveUsage(shared(KEY)).filter(full).map(a => a.kind)]);
 }
 
 // HERDR 한국어 판: 이 창에서 아직 순위를 매기지 않았거나, 위 표시가 바뀌었거나, 한 시간이 지났는지입니다(대화 탭이 30초마다 봄).
@@ -471,14 +482,14 @@ export function nextModels(auto, agents, manual, now) {
     tiers[t.id] = { ko: TIER_KO[t.id], exploring: Boolean(t.exploring), pair: Boolean(t.pair),
       next: row ? { kind: row.kind, launch: row.launch, name: row.name, review: cmd("review"), work: cmd("work"), exec: c?.once ? [c.once, row.launch, c.ask].filter(Boolean).join(" ") : null } : null };
   }
-  const limited = (agents ?? []).filter(a => (a.usage ?? []).some(u => !u.extra && (u.percent ?? 0) >= 100)).map(a => a.kind);
+  const limited = (agents ?? []).filter(full).map(a => a.kind);
   return { at: now, limited, pinned: [...new Set(Object.values(manual ?? {}).filter(Boolean))], tiers };
 }
 
 // HERDR 한국어 판: 훅이 없는 대화 탭(Codex)에서 하위 에이전트를 띄웠을 때 알릴 글입니다. Claude 는 PreToolUse 훅이 띄우기 전에 되돌립니다(chat_host.rs).
 // 고른 모델의 등급이 탐색 중이고 그 등급의 다음이 다른 회사면(짝 비교 차례 · 한도 · 사용자가 이 회사를 먼저 쓰게 함은 빼고) 다음 모델에 맡기라고 알립니다.
 export function redirectNote(kind, model) {
-  const auto = shared(PRIORITY_AUTO), agents = shared(KEY)?.agents ?? [];
+  const auto = shared(PRIORITY_AUTO), agents = withLiveUsage(shared(KEY));
   if (!auto || !model) return null;
   const next = nextModels(auto, agents, shared(PRIORITY_MANUAL) ?? {}, Date.now());
   const id = resolveModel(kind, model, aliasesOf(agents)) ?? cleanModel(model);
@@ -567,7 +578,7 @@ export function hcGuide(me) {
   ];
   if (me === "codex") lines.push(L("- hc cannot reach the core from inside the sandbox. Ask to run hc commands outside the sandbox, and run hc alone, not chained with other commands. If the user chooses \"allow hc for this chat\", the next hc commands are not asked about again."));
   lines.push("", L("## Delegating to other models"));
-  const agents = withGoogle(roster?.agents ?? []);
+  const agents = withGoogle(withLiveUsage(roster));
   if (agents.length) {
     lines.push(L("Agents you can call on this computer (installed and logged in, checked {}).", when(roster.at)));
     for (const a of agents) {
