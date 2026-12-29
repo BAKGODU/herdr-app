@@ -262,11 +262,17 @@ export async function antigravitySessions(folder, ids = [], limit = 60, cx = nul
   }, cx);
 }
 
-// Antigravity 에 로그인한 계정입니다. { email, plan } 또는 { none: true }(로그인 안 됨)입니다.
+// Antigravity 에 로그인한 계정입니다. { email, plan } 또는 { none: true }(로그인 안 됨)입니다. 확인하지 못했으면 던집니다.
+// agy 는 로그인이 안 됐을 때도, 인터넷이 안 돼 확인하지 못했을 때도 1 로 끝납니다. 글로 나눕니다(agy 1.6.1 에서 확인).
+// "not signed in" 과 만료 · 취소된 로그인(invalid_grant)만 로그아웃입니다.
 // 요금제는 agy 가 세션을 열 때만 알려 줘, 대화 탭이 남긴 값(antigravity.js 의 adopt)을 씁니다. 연 적이 없으면 null 입니다.
 export async function antigravityAccount() {
   const r = await exec("agy", ["login", "--status"], { timeout: 20000 });
-  if (r.code !== 0) return { none: true };
+  if (r.code !== 0) {
+    const said = `${r.stderr ?? ""}\n${r.stdout ?? ""}`.trim();
+    if (/not (signed|logged) in|invalid_grant/i.test(said)) return { none: true };
+    throw new Error(said ? `agy login --status: ${firstLine(said)}` : "agy login --status: no answer");
+  }
   return { email: /[^\s<>()]+@[^\s<>()]+/.exec(r.stdout)?.[0] ?? null, plan: shared("chat.antigravity-models")?.plan ?? null };
 }
 
@@ -421,12 +427,13 @@ function plan(word) {
   return word ? `${word[0].toUpperCase()}${word.slice(1)}` : null;
 }
 
-// Claude 가 쓰는 로그인입니다. { email, plan } 또는 { none: true }(로그인 안 됨)입니다.
+// Claude 가 쓰는 로그인입니다. { email, plan } 또는 { none: true }(로그인 안 됨)입니다. 답을 못 받았으면(시간 초과 등) 던집니다.
 // HERDR 한국어 판: id 는 계정(accounts.js)입니다. 안 주면 지금 계정입니다.
 export async function claudeAccount(id) {
   const proc = splitEnv(withAccount("claude", ["claude", "auth", "status", "--json"], id));
   const r = await exec(proc.command, proc.args, { timeout: 20000, env: proc.env });
   const d = JSON.parse(r.stdout || "{}");
+  if (typeof d.loggedIn !== "boolean") throw new Error("claude auth status: no answer");
   if (!d.loggedIn) return { none: true };
   if (d.authMethod && !d.email) return { email: null, plan: d.apiKeySource ? "API key" : d.authMethod };
   return { email: d.email ?? null, plan: plan(d.subscriptionType) };

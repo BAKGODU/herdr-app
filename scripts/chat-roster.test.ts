@@ -94,6 +94,8 @@ const STRENGTHS_JSON = "/home/me/.config/herdr-core/strengths.json";
 function app(files: Record<string, string>, codexModels: () => string[], google = false, base = "") {
   const store = new Map<string, unknown>();
   const written = new Map<string, string>();
+  // off 면 인터넷이 끊겨 Antigravity 를 확인하지 못합니다.
+  const net = { off: false };
   const values: Record<string, unknown> = {
     appHome: () => "/home/me/.config/herdr-app", home: () => "/home/me", coreConfigDir: () => "/home/me/.config/herdr-core", window: () => ({ platform: "macos" }),
     readTextFile: async (p: string) => written.get(p) ?? files[p] ?? null,
@@ -104,12 +106,13 @@ function app(files: Record<string, string>, codexModels: () => string[], google 
     setShared: (k: string, v: unknown) => { store.set(k, v == null ? null : JSON.parse(JSON.stringify(v))); },
     claudeAccount: async () => null, claudeFacts: async () => null,
     codexAccount: async () => ({ plan: "Team", usage: [], models: codexModels().map(v => ({ ...model(v), ...(v === base ? { isDefault: true } : {}) })) }),
-    antigravityAccount: async () => ({ email: "me@example.com", plan: "Free" }), antigravityUsage: async () => [{ label: "Weekly", percent: 18, resets: null }],
+    antigravityAccount: async () => { if (net.off) throw new Error("offline"); return { email: "me@example.com", plan: "Free" }; },
+    antigravityUsage: async () => { if (net.off) throw new Error("offline"); return [{ label: "Weekly", percent: 18, resets: null }]; },
     translate: tr("ko"),
   };
   const names = Object.keys(values);
   const api = new Function(...names, `${strengths}\n${turnlog}\n${measure}\n${roster}; return { refreshRoster, refreshRanking, rankingStale, choicesChanged, hcGuide, nextModels, redirectNote, inheritedNote };`)(...names.map(n => values[n]));
-  return { api, store, written, files };
+  return { api, store, written, files, net };
 }
 
 test("refreshRoster records a family's new version against the last one it saw, but not on the first run", async () => {
@@ -137,6 +140,18 @@ test("an installed Antigravity carries its plan and weekly usage into the guide"
   await api.refreshRoster(true);
   expect((store.get("chat.roster") as any).agents.find((a: any) => a.kind === "antigravity")).toEqual({ kind: "antigravity", plan: "Free", usage: [{ label: "Weekly", percent: 18, resets: null }], models: [] });
   expect(api.hcGuide("codex")).toContain("- Antigravity · Free · 주간 18% 사용");
+});
+
+test("Antigravity keeps its plan and usage while it cannot be checked, and is asked again a minute later", async () => {
+  const { api, store, net } = app({}, () => ["gpt-6.2-sol"], true);
+  await api.refreshRoster(true);
+  const before = store.get("chat.roster") as any;
+  net.off = true;
+  await api.refreshRoster(true);
+  const after = store.get("chat.roster") as any;
+  expect(after.agents).toEqual(before.agents);
+  // 목록은 10분 동안 새것으로 봅니다. 1분 뒤 다시 모으도록 모은 때를 9분 앞당겨 적습니다.
+  expect(Date.now() - after.at).toBeGreaterThanOrEqual(9 * 60000);
 });
 
 test("refreshRoster reads ~/.config/herdr-core/strengths.json so a new family becomes a candidate, rereads it after a minute, and ignores a broken file", async () => {

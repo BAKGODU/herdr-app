@@ -573,6 +573,10 @@ codex account/rateLimits/read: {}
 codex account/rateLimits/read: no response
 codex limits
 claude get_usage: no answer
+# Claude · Antigravity 의 로그인을 확인하지 못했을 때의 오류입니다(sessions.js 의 claudeAccount · antigravityAccount). 부르는 쪽이 받아 처리하고 화면에 나오지 않습니다
+claude auth status: no answer
+agy login --status: {}
+agy login --status: no answer
 claude get_usage: no limits
 claude get_usage: no response
 agy usage: no answer

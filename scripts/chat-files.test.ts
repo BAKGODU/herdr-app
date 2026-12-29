@@ -71,7 +71,7 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
   Object.assign(herdr, { translate }, extra);
   const names = ["exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "openOverlay", "remember", "withAccount", "splitEnv", "translate"];
   const values = names.map(n => herdr[n] ?? (() => { throw new Error(`${n} is not in this test`); }));
-  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, entriesTalk, handoffParts, handoffTask, writeHandoff, recentTalk, terminalArgv, codexAccount, deliver, handOff, openChats, closedChats };`)(...values);
+  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, entriesTalk, handoffParts, handoffTask, writeHandoff, recentTalk, terminalArgv, claudeAccount, codexAccount, antigravityAccount, deliver, handOff, openChats, closedChats };`)(...values);
   return { api, calls };
 }
 
@@ -320,6 +320,25 @@ test("a Codex account lookup that errors or gets no answer is a failure, not a l
     4: { result: { data: [{ model: "gpt-x", displayName: "GPT X" }] } },
   });
   expect([ok.email, ok.models.map((m: { value: string }) => m.value)]).toEqual(["me@example.com", ["gpt-x"]]);
+});
+
+// 글은 agy 1.6.1 · claude 2.1.354 에 실제로 물어 받은 것입니다. agy 는 로그인 안 됨과 확인 실패가 모두 1 로 끝납니다.
+test("only a CLI that says it is not signed in counts as logged out", async () => {
+  const answer = (r: { code: number | null; stdout?: string; stderr?: string }) => machine(new Map(), {
+    exec: async () => ({ stdout: "", stderr: "", ...r }), shared: () => null,
+    withAccount: (_kind: string, argv: string[]) => argv,
+    splitEnv: (argv: string[]) => ({ command: argv[0], args: argv.slice(1), env: {} }),
+  }).api;
+  const agy = (r: Parameters<typeof answer>[0]) => answer(r).antigravityAccount();
+  expect((await agy({ code: 0, stdout: "Signed in as me@example.com (Google OAuth)." })).email).toBe("me@example.com");
+  expect(await agy({ code: 1, stderr: "Error: not signed in; run 'antigravity login' to sign in" })).toEqual({ none: true });
+  expect(await agy({ code: 1, stderr: 'Error: could not verify saved credentials: oauth2: "invalid_grant" "Token has been expired or revoked."' })).toEqual({ none: true });
+  await expect(agy({ code: 1, stderr: 'Error: could not verify saved credentials: Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: i/o timeout' })).rejects.toThrow("could not verify");
+  await expect(agy({ code: null })).rejects.toThrow("no answer");
+  const claude = (r: Parameters<typeof answer>[0]) => answer(r).claudeAccount();
+  expect(await claude({ code: 1, stdout: '{ "loggedIn": false, "authMethod": "none" }' })).toEqual({ none: true });
+  expect((await claude({ code: 0, stdout: '{ "loggedIn": true, "authMethod": "claude.ai", "email": "me@example.com", "subscriptionType": "max" }' })).plan).toBe("Max");
+  await expect(claude({ code: null })).rejects.toThrow("no answer");
 });
 
 test("handing off writes the talk in 40000-character parts, newest first, without Python", async () => {

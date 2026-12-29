@@ -186,7 +186,9 @@ export async function refreshRoster(force = false) {
     if (claude) agents.push(claude);
     if (codex) agents.push(codex);
     // Antigravity 는 설치돼 있으면 넣고, 로그인했으면 요금제 · 사용량을 붙입니다. 모델 목록은 대화 탭이 세션을 열 때 받습니다(ANTIGRAVITY_MODELS).
-    if (has("antigravity")) agents.push({ kind: "antigravity", plan: gAccount?.plan ?? null, usage: gUsage ?? (gAccount?.none ? [] : before.get("antigravity")?.usage ?? []), models: [] });
+    // 계정을 확인하지 못했으면(null) 요금제도 직전 값을 두고 1분 뒤 다시 봅니다.
+    if (has("antigravity") && !gAccount) failed = true;
+    if (has("antigravity")) agents.push({ kind: "antigravity", plan: (gAccount ?? before.get("antigravity"))?.plan ?? null, usage: gUsage ?? (gAccount?.none ? [] : before.get("antigravity")?.usage ?? []), models: [] });
     // 실패가 있었으면 모은 시각을 9분 앞당겨 1분 뒤 다시 모읍니다.
     setShared(KEY, { at: Date.now() - (failed ? FRESH - 60000 : 0), agents });
     // HERDR 한국어 판: 같은 계열이 새 판으로 바뀌었는지 봅니다. 아래 순위 매기기가 그 기록을 모델 탭 · 설정 › 모델 · 순위 파일에 넣습니다.

@@ -7,7 +7,7 @@
 // 받은 줄은 FAKE_ANTIGRAVITY_LOG(안 넣으면 남기지 않음)에, 대화 기록은 FAKE_ANTIGRAVITY_DIR(안 넣으면 <임시 폴더>/fake-antigravity)에 둡니다.
 // FAKE_ANTIGRAVITY_LOGIN=needed 면 authenticate 를 받을 때까지 세션을 열지 않습니다. 안 넣으면 로그인된 것으로 봅니다.
 // FAKE_ANTIGRAVITY_STEER=now 면 보탠 글에 바로, after 면 원래 글의 답 뒤에 답합니다. 안 넣으면 턴이 끝날 때 보탠 글부터 답합니다.
-// `agy login`(FAKE_ANTIGRAVITY_LOGIN_MS 만큼 기다린 뒤 계정을 바꿈, 안 넣으면 5000) · `agy login --status` · `agy usage --json` · `agy conversations clean --yes <id>` 에도 답합니다(대화 목록의 머리줄 · 삭제). FAKE_ANTIGRAVITY_LOGIN=needed 면 로그인 안 됨으로 답하고, verify 면 agy login 이 계정 확인 요구로 실패합니다.
+// `agy login`(FAKE_ANTIGRAVITY_LOGIN_MS 만큼 기다린 뒤 계정을 바꿈, 안 넣으면 5000) · `agy login --status` · `agy usage --json` · `agy conversations clean --yes <id>` 에도 답합니다(대화 목록의 머리줄 · 삭제). FAKE_ANTIGRAVITY_LOGIN=needed 면 로그인 안 됨으로 답하고, offline 이면 인터넷이 안 돼 확인하지 못한 답을 하고, verify 면 agy login 이 계정 확인 요구로 실패합니다.
 // 글에 logout 이 있으면 대화 중에 로그인이 풀린 것처럼 답하고, crash 가 있으면 답하다 끝납니다(exit 1).
 import fs from "node:fs";
 import os from "node:os";
@@ -79,7 +79,12 @@ if (command === "login") {
     console.log(`Signed in as ${fs.readFileSync(ACCOUNT, "utf8")} (Google OAuth).`);
     process.exit(0);
   }
-  console.log(kept ? `Signed in as ${kept} (Google OAuth).` : "Not signed in.");
+  if (process.env.FAKE_ANTIGRAVITY_LOGIN === "offline") {
+    console.error('Error: could not verify saved credentials: Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: i/o timeout');
+    process.exit(1);
+  }
+  if (kept) console.log(`Signed in as ${kept} (Google OAuth).`);
+  else console.error("Error: not signed in; run 'antigravity login' to sign in");
   process.exit(kept ? 0 : 1);
 }
 if (command === "usage") {

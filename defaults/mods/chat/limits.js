@@ -3,6 +3,7 @@
 // - 평소에는 IDLE 간격으로 묻고, 값이 오르는 동안에는 FAST 간격으로 묻습니다. 마지막으로 오른 뒤 CALM 이 지나면 평소 간격으로 돌아갑니다.
 // - Claude · Codex 대화는 응답마다 서버가 한도를 같이 알려 줘(pushLimits), 묻지 않고 바로 반영합니다.
 // - Claude 의 사용량 주소는 자주 물으면 막혀(429, 수십 분) 오르는 중에도 IDLE 간격으로만 묻습니다. 대화 중의 값은 위 알림으로 받습니다.
+// - 계정을 확인하지 못하면(failed) 알던 계정과 사용량을 둡니다. 계정을 바꾼 직후에만 앞 계정을 지웁니다.
 // - 묻기에 실패하면 앞의 값을 두고, 실패할 때마다 간격을 두 배로 늘립니다(WAIT_MAX 까지).
 import { shared, setShared } from "herdr";
 import { activeAccount } from "./accounts.js";
@@ -89,12 +90,17 @@ export function movedAccount(kind) {
 }
 
 // 한 에이전트를 읽습니다. who 면 계정도, limits 면 한도도 묻습니다. 묻는 동안 계정을 바꿨으면 버립니다.
-async function read(kind, who, limits) {
+// changed 는 계정이 바뀐 뒤의 읽기입니다. 그때 확인하지 못하면 앞 계정을 두지 않습니다.
+async function read(kind, who, limits, changed) {
   const s = state[kind], id = kind === "antigravity" ? null : activeAccount(kind);
   const now = Date.now();
   if (who) s.who = now;
   if (limits) s.tried = now;
-  const done = got => { if (kind === "antigravity" || activeAccount(kind) === id) put(kind, got); };
+  const done = ({ account, ...got }) => {
+    if (kind !== "antigravity" && activeAccount(kind) !== id) return;
+    const keep = account?.failed && !changed && shared(ACCOUNTS)?.accounts?.[kind];
+    put(kind, keep ? got : { ...got, account });
+  };
   let asked = limits;
   try {
     if (kind === "codex" && who) {
@@ -138,7 +144,7 @@ export function readLimits({ force = false, changed = false } = {}) {
     const limits = changed || (force && now - s.tried >= AGAIN) || now - s.tried >= waitMs(kind, s, now);
     // 로그인하지 않았거나 설치하지 않은 에이전트는 계정을 볼 때만 봅니다.
     if (!who && (!limits || !account || account.none)) continue;
-    const work = Promise.resolve(s.busy).then(() => read(kind, who, limits));
+    const work = Promise.resolve(s.busy).then(() => read(kind, who, limits, changed));
     s.busy = work;
     works.push(work.finally(() => { if (s.busy === work) s.busy = null; }));
   }

@@ -21,18 +21,21 @@ function app() {
   const active: Record<string, string | null> = {};
   const account: Record<string, any> = { claude: { email: "c" }, codex: { email: "x" }, antigravity: { email: "g" } };
   const ask = (kind: string) => async () => { asked.push(kind); const v = now[kind]; if (v instanceof Error) throw v; return v; };
+  // 계정 자리에 오류를 두면 확인하지 못한 것입니다(인터넷 끊김 · 시간 초과).
+  const who = (kind: string) => { if (account[kind] instanceof Error) throw account[kind]; return account[kind]; };
   const values: Record<string, unknown> = {
     shared: (k: string) => store.get(k) ?? null,
     setShared: (k: string, v: unknown) => { store.set(k, JSON.parse(JSON.stringify(v))); },
     activeAccount: (kind: string) => active[kind] ?? null,
     checkTargets: async () => {}, installed: () => true,
-    claudeAccount: async () => account.claude, claudeUsage: ask("claude"),
+    claudeAccount: async () => who("claude"), claudeUsage: ask("claude"),
     codexAccount: async (_id: unknown, o: { limits: boolean }) => {
+      who("codex");
       if (!o.limits) return { ...account.codex, usage: [] };
       return ask("codex")().then(usage => ({ ...account.codex, usage }), () => ({ ...account.codex, usage: [], limitsFailed: true }));
     },
     codexUsage: ask("codex"),
-    antigravityAccount: async () => account.antigravity, antigravityUsage: ask("antigravity"),
+    antigravityAccount: async () => who("antigravity"), antigravityUsage: ask("antigravity"),
   };
   const names = Object.keys(values);
   const api = new Function(...names, `${limits}; return { readLimits, pushLimits, movedAccount, mergeLimits, waitMs, state };`)(...names.map(n => values[n]));
@@ -140,6 +143,38 @@ test("an agent that is not logged in is only checked for a login", async () => {
   expect(a.usage("codex")).toEqual([]);
   a.account.antigravity = { email: "g" };
   expect((await a.pass(60)).antigravity).toBeGreaterThanOrEqual(1);
+});
+
+// 2026-12-29: 인터넷이 9분쯤 끊긴 동안 Antigravity 가 "로그인 안 됨" 으로 바뀌고 사용량이 비었습니다.
+test("an account that cannot be checked while offline keeps the known login and usage", async () => {
+  const a = app();
+  await a.api.readLimits();
+  const known = structuredClone(a.store.get("chat.accounts"));
+  for (const k of ["claude", "codex", "antigravity"]) { a.account[k] = new Error("offline"); a.now[k] = new Error("offline"); }
+  await a.pass(600);
+  expect(a.store.get("chat.accounts").accounts).toEqual(known.accounts);
+  expect(a.store.get("chat.accounts").usage).toEqual(known.usage);
+  // 끊긴 동안 로그아웃했으면, 답을 받은 때 로그인 안 됨으로 바뀝니다.
+  a.account.antigravity = { none: true };
+  await a.pass(300);
+  expect(a.store.get("chat.accounts").accounts.antigravity).toEqual({ none: true });
+  expect(a.usage("antigravity")).toEqual([]);
+});
+
+test("right after switching accounts, a failed check does not show the previous account", async () => {
+  const a = app();
+  await a.api.readLimits();
+  await a.pass(15);
+  a.active.claude = "second";
+  a.account.claude = new Error("offline");
+  a.now.claude = new Error("offline");
+  a.api.movedAccount("claude");
+  await a.api.readLimits();
+  expect(a.store.get("chat.accounts").accounts.claude).toEqual({ failed: true });
+  expect(a.usage("claude")).toEqual([]);
+  a.account.claude = { email: "second" };
+  await a.pass(300);
+  expect(a.store.get("chat.accounts").accounts.claude).toEqual({ email: "second" });
 });
 
 test("a limit that comes with a chat's reply shows at once and slows the questions down", async () => {
