@@ -60,8 +60,9 @@ export default class Pane extends View {
     const t = theme();
     const p = this.me();
     if (!p) return div();
-    const name = p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
-    const pic = icon(p.program, 14, t.dim);
+    // HERDR 한국어 판: 대화 창은 이름 앞의 에이전트 이름 대신 아이콘을 답니다(탭 줄 sheet-tabs 와 같음). 대화 이름은 번역표를 거치지 않게 합니다.
+    const name = p.chat ? `\u2060${p.chat.mark}${p.chat.name}` : p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
+    const pic = icon(p.chat ?? p.program, 14, t.dim);
     const st = p.status;
     const pane = p.pane;
     const bottom = paneFrame(layout())?.header?.position === "bottom";

@@ -67,6 +67,17 @@
   - 창 머리의 이름도 탭 이름과 같게 바꿉니다.
   - 한 탭에 대화 창이 둘 이상이면 창 이름을 ` | ` 로 이어 탭 이름으로 씁니다.
   - 대화 창 하나가 닫히면 같은 탭에 남은 대화 창 이름으로 탭 이름을 다시 씁니다.
+  - 화면에는 앞의 에이전트 이름 대신 에이전트 아이콘과 대화 이름만 나옵니다.
+    - 탭 줄, 나눈 칸의 머리, `Ctrl+Tab` 최근 탭 목록, 왼쪽 에이전트 목록이 같습니다.
+    - 탭에 마우스를 올리면 에이전트까지 든 이름이 나옵니다.
+    - 알림은 앱 아이콘만 나와 어느 에이전트인지 알 수 없으므로 `Claude: <대화 이름>` 을 그대로 씁니다.
+    - 이름을 나누는 곳은 `src/model.rs` 의 `chat_face` 이고, `panes()` 의 `chat` · 탭의 `chats` 로 넘깁니다.
+  - 탭 테두리는 그 에이전트의 대표색입니다.
+    - 색은 `src/programs.rs` 의 `brand` 에 있고, 대화 탭과 에이전트 CLI 탭이 같이 씁니다.
+    - 대화 목록의 이름 · 사용량 막대(`defaults/mods/chat/panel.js` 의 `AGENTS`)와 브라우저로 보기(`src/phone/page.html` 의 `BRAND`)에도 같은 색을 적습니다.
+  - 에이전트 CLI 탭과 터미널 탭은 일하는 폴더의 이름을 씁니다(홈 폴더는 `~`).
+    - 탭에 마우스를 올리면 프로그램 이름 · 대화 제목 · 전체 경로가 나옵니다.
+    - 폴더를 모르면 프로그램 이름이 나오고, 직접 붙인 이름은 그대로입니다.
 - **탭을 끌어 나란히 봅니다.**
   - 탭 줄의 다른 탭을 끌어 지금 보이는 창 위에 놓으면, 그 창의 가장 가까운 가장자리에 나눠 붙습니다.
   - 붙을 자리는 놓기 전에 강조색 상자로 보입니다.
@@ -1215,7 +1226,7 @@ Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적
 | `defaults/mods/sheet-side/main.js` | 왼쪽 메뉴의 탭 줄 · 활동 · 잠자기 막기 |
 | `defaults/mods/sheet-side/agents.js` | 에이전트 목록 · 하위 에이전트 줄 |
 | `defaults/mods/sheet-side/rail.js` | 접은 사이드바의 아이콘 칸 · 상태 표시 |
-| `defaults/mods/sheet-tabs/main.js` | 패널이 왼쪽에 있으면 오른쪽 단추를 뺌 |
+| `defaults/mods/sheet-tabs/main.js` | 패널이 왼쪽에 있으면 오른쪽 단추를 뺌, 대화 탭 · CLI 탭의 에이전트 아이콘과 대표색 테두리 |
 | `defaults/layouts/main.json` | 기본 레이아웃의 왼쪽 탭 칸 |
 | `defaults/mods/chat/common.js` | 줄 단위 diff · 글 다듬기 |
 | `defaults/mods/chat/mod.json` | 명령 팔레트 항목 |

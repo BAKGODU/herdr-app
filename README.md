@@ -144,6 +144,8 @@ The linked docs under `docs/` are in Korean.
   - With one Herdr tab and no split, the top row is that group's tab row.
   - Drop a group tab on another group's tab row or middle to join it, or on an edge to start a new group beside it.
   - In a narrow pane, group tabs shrink to an icon, a few letters and the close button; past that, only the tab row scrolls sideways and the + stays in view.
+  - A chat tab shows its agent's icon and the chat's name; an agent CLI tab shows the icon and its folder's name.
+  - Tabs are outlined in the agent's own color.
 
   ![Three split areas, each with its own tab row; the narrow lower right one shrinks five tabs](docs/images/groups-en.png)
 - **Split by dragging**

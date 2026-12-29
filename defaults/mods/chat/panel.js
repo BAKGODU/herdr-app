@@ -2,7 +2,7 @@
 // 지금 스페이스 폴더의 Claude 세션 · Codex 스레드 · Antigravity 세션을 묶음별로 보이고, 누르면 그 대화의 탭으로 갑니다.
 // VS Code(Claude) · Codex 앱의 묶음과 보관은 읽기만 하고, Herdr 에서 만들고 바꾼 묶음을 덮어 보입니다(groups.js).
 // 같은 클래스가 왼쪽 메뉴의 사용량 칸(props {panel: "usage"})도 그립니다. 사용량 칸이 따로 있는 레이아웃은 목록에 {usage: false} 를 줍니다.
-import { div, image, svg } from "gpui-kit";
+import { div, image, svg, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, Popup, InputState, Input } from "gpui-base";
 import { spaces, run, layout, home, focused, panes, setShared, shared, settings, readTextFile, appHome } from "herdr";
 import { when, raw } from "./common.js";
@@ -23,13 +23,28 @@ const LIST_SEQ = "chat.remote-list-seq";
 // 왼쪽 메뉴 사용량 칸의 간략히 보기(에이전트마다 한 줄)입니다. 앱을 다시 켜도 남습니다.
 const USAGE_COMPACT = "chat.usage-compact";
 const DOT = { working: "⋯", blocked: "●", done: "✓", idle: "", error: "✗" };
-// 에이전트마다 이름 · 아이콘 · 색입니다. 색은 아이콘의 색이고, 에이전트를 한눈에 가르려고 씁니다.
+// 에이전트마다 이름 · 아이콘 · 색입니다. 색은 아이콘의 색이고, 에이전트를 한눈에 가르려고 씁니다. 탭 테두리(src/programs.rs 의 brand)와 같은 색입니다.
+// colors 가 있으면 이름과 사용량 막대를 그 색들이 이어지는 그라데이션으로 그립니다. color 는 한 색만 쓸 수 있는 자리의 색입니다.
 const AGENTS = {
   claude: { name: "Claude", icon: "icons/claude.svg", color: "#D97757" },
   codex: { name: "Codex", icon: "icons/codex.svg", color: "#7A9DFF" },
-  antigravity: { name: "Antigravity", icon: "icons/antigravity.svg", color: "#4FA3E3" },
+  antigravity: { name: "Antigravity", icon: "icons/antigravity.svg", color: "#4285F4", colors: ["#4285F4", "#34A853", "#FBBC04", "#EA4335"] },
 };
 const KINDS = Object.keys(AGENTS);
+let square = null;
+const rect = () => square ??= PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+const mixed = (a, b, part) => "#" + rgb(a).map((v, i) => Math.round(v + (rgb(b)[i] - v) * part).toString(16).padStart(2, "0")).join("");
+// 에이전트 이름입니다. 색이 여럿이면 글자마다 색을 이어 칠합니다. 밝은 테마에서는 노랑 · 초록이 안 읽혀 어둡게 섞습니다.
+function brandName(t, a) {
+  if (!a.colors) return div().text_color(a.color).child(a.name);
+  const [r, g, b] = rgb(t.background), light = 0.299 * r + 0.587 * g + 0.114 * b > 140;
+  const letters = [...a.name], steps = a.colors.length - 1;
+  return h_flex().accessibility_label(a.name).children(letters.map((letter, i) => {
+    const at = i / (letters.length - 1) * steps, n = Math.min(steps - 1, Math.floor(at)), color = mixed(a.colors[n], a.colors[n + 1], at - n);
+    return div().flex_none().text_color(light ? mixed(color, "#000000", 0.35) : color).child(letter);
+  }));
+}
 // 계정 · 사용량의 빈 값입니다. 예전 판이 둔 값(chat.accounts)에 없는 에이전트는 이것으로 채웁니다.
 const NO_ACCOUNTS = { claude: null, codex: null, antigravity: null };
 const NO_USAGE = { claude: [], codex: [], antigravity: [] };
@@ -615,10 +630,16 @@ export class SessionPanel {
     // 80% 를 넘으면 노랑, 90% 를 넘으면 빨강입니다. 80% 는 안내 글의 "주간 80% 넘으면 다른 회사에 맡김" 기준과 같습니다.
     const tone = (pct, base) => (pct >= 90 ? t.ansi1 : pct >= 80 ? t.ansi3 : base);
     // 막대에 80% 눈금을 둡니다.
-    const bar = (pct, color, h) => div().w_full().h(h).rounded(2).bg(t.border).overflow_hidden().relative()
-      .child(div().h_full().w(`${Math.max(1, pct)}%`).bg(color))
+    // 색이 여럿이면 막대 전체에 그라데이션을 깔고 쓴 만큼만 보입니다. 80% 를 넘으면 위 색 하나로 칠합니다.
+    const bar = (pct, color, h, colors = null) => div().w_full().h(h).rounded(2).bg(t.border).overflow_hidden().relative()
+      .child(div().h_full().w(`${Math.max(1, pct)}%`).relative().overflow_hidden()
+        .when(!colors || pct >= 80, el => el.bg(color))
+        .when(Boolean(colors) && pct < 80, el => el.child(h_flex().absolute().top(0).left(0).h_full().w(`${10000 / Math.max(1, pct)}%`)
+          .children(colors.slice(1).map((next, i) => globalThis.window.paint_path(rect(), Background.linear_gradient(90, colors[i], next)).flex_1().h_full())))))
       .child(div().absolute().top(0).h_full().w(1).left("80%").bg(t.dim).opacity(0.6));
-    const limit = (key, l, base) => {
+    // Antigravity 의 Claude 모델 한도(sessions.js 의 "Weekly Claude")는 Claude 색으로 그립니다.
+    const shade = (kind, l) => (kind === "antigravity" && /\bClaude\b/.test(l?.label ?? "") ? AGENTS.claude : AGENTS[kind]);
+    const limit = (key, l, { color: base, colors }) => {
       const pct = Math.max(0, Math.min(100, Math.round(l.percent)));
       const color = tone(pct, base);
       return v_flex().id(`usage-${key}`).gap(3)
@@ -627,7 +648,7 @@ export class SessionPanel {
           .child(div().flex_1())
           .when(Boolean(l.resets), el => el.child(div().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(`Resets ${stamp(l.resets)}`)))
           .child(div().flex_none().font_medium().when(pct >= 80, el => el.text_color(color)).child(`${pct}%`)))
-        .child(bar(pct, color, 4));
+        .child(bar(pct, color, 4, colors));
     };
     // 에이전트마다 칸을 나누고, 머리에 이름(에이전트 색)과 그 한도를 쓰는 계정 · 요금제를 적습니다.
     // 왼쪽 메뉴의 사용량 칸(box)은 대화 목록이 안 보일 때도 계정을 바꿀 수 있게 머리에 계정 바꾸기 단추를 둡니다.
@@ -637,30 +658,30 @@ export class SessionPanel {
       return v_flex().id(`usage-${kind}`).px(10).py(8).gap(6).rounded(8).border_1().border_color(t.border).bg(t.background)
         .child(h_flex().gap(6).items_center()
           .child(image(a.icon).size(14).flex_none())
-          .child(div().flex_none().text_size(12).font_semibold().text_color(a.color).child(a.name))
+          .child(div().flex_none().text_size(12).font_semibold().child(brandName(t, a)))
           .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(t.dim).when(Boolean(who), el => el.child(who)))
           .children(box ? [this.loginLink(t, kind, account, "usage-")].filter(Boolean) : []))
         .children(box ? [this.loginError(t, kind, "usage-")].filter(Boolean) : [])
-        .children(this.usage[kind].map((l, i) => limit(`${kind}-${i}`, l, a.color)));
+        .children(this.usage[kind].map((l, i) => limit(`${kind}-${i}`, l, shade(kind, l))));
     };
     // 간략히 보기: 에이전트마다 아이콘 · 이름 · 가장 많이 쓴 한도의 막대 · 비율 · 한도 이름 한 줄입니다.
     const line = kind => {
       const a = AGENTS[kind];
       const top = this.usage[kind].reduce((m, l) => (l.percent > (m?.percent ?? -1) ? l : m), null);
       const pct = Math.max(0, Math.min(100, Math.round(top?.percent ?? 0)));
-      const color = tone(pct, a.color);
+      const paint = shade(kind, top), color = tone(pct, paint.color);
       return h_flex().id(`usage-line-${kind}`).h(20).gap(6).items_center().text_size(11)
         .tooltip(this.usage[kind].map(l => `${l.label} ${Math.round(l.percent)}%`).join(" · "))
         .child(image(a.icon).size(13).flex_none())
         .child(div().w(44).flex_none().truncate().text_color(a.color).font_semibold().child(a.name))
-        .child(div().flex_1().child(bar(pct, color, 4)))
+        .child(div().flex_1().child(bar(pct, color, 4, paint.colors)))
         .child(div().flex_none().font_medium().when(pct >= 80, el => el.text_color(color)).child(`${pct}%`))
         .child(div().flex_none().text_size(10.5).text_color(t.dim).child(top?.label ?? ""));
     };
     // only 는 대화 목록 머리줄 아래에 그 에이전트 한도만 머리 없이 보일 때입니다.
     if (only) {
       return v_flex().id(`usage-inline-${only}`).px(12).pb(6).gap(5)
-        .children(this.usage[only].map((l, i) => limit(`${only}-${i}`, l, AGENTS[only].color)));
+        .children(this.usage[only].map((l, i) => limit(`${only}-${i}`, l, shade(only, l))));
     }
     const compact = box && Boolean(shared(USAGE_COMPACT));
     // 왼쪽 메뉴 칸은 로그인하지 않았거나 로그인 중인 에이전트도 카드로 보여 로그인 단추를 둡니다.
@@ -833,7 +854,7 @@ export class SessionPanel {
     return h_flex().px(12).pt(10).pb(5).gap(6).items_center()
       .when(divided, el => el.mt(8).border_t_1().border_color(t.border).pt(12))
       .child(image(a.icon).size(15).flex_none())
-      .child(div().flex_none().text_size(12.5).font_semibold().text_color(a.color).child(a.name))
+      .child(div().flex_none().text_size(12.5).font_semibold().child(brandName(t, a)))
       .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(tone).when(Boolean(text), el => el.child(text)))
       .when(!this.absent(kind), el => el.child(h_flex().id(`group-add-${kind}`).size(20).flex_none().items_center().justify_center().rounded(5).cursor_pointer().text_color(t.dim)
         .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("New group")

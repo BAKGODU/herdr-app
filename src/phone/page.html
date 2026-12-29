@@ -451,8 +451,17 @@
   const b64url = bytes => b64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const wide = () => matchMedia("(min-width: 720px), (horizontal-viewport-segments: 2)").matches;
   const STATUS = { working: T("Working"), blocked: T("Needs input"), done: T("Done"), idle: T("Idle") };
-  // 에이전트 표시(이름 · 글자 · 색)입니다. 대화 탭이 아닌 터미널은 회색 T 입니다.
-  const KINDS = { claude: ["Claude", "C", "#d97757"], codex: ["Codex", "X", "#0f9d74"], antigravity: ["Antigravity", "A", "#4f7cf7"] };
+  // 에이전트 표시(이름)입니다. 대화 탭이 아닌 터미널은 회색 T 입니다.
+  const KINDS = { claude: ["Claude"], codex: ["Codex"], antigravity: ["Antigravity"] };
+  // 사용량 막대의 대표색입니다(src/programs.rs 의 brand 와 같은 색). Antigravity 의 Claude 모델 한도는 Claude 색으로 그립니다.
+  const BRAND = { claude: ["#d97757"], codex: ["#7a9dff"], antigravity: ["#4285f4", "#34a853", "#fbbc04", "#ea4335"] };
+  // 색이 여럿이면 막대 전체에 그라데이션을 깔고 쓴 만큼만 보입니다.
+  const meterStyle = (kind, u) => {
+    const pct = Math.min(100, u.percent || 0), colors = BRAND[kind === "antigravity" && /\bClaude\b/.test(u.label) ? "claude" : kind];
+    const paint = u.percent >= 90 ? "background:var(--err)" : !colors ? "" : colors.length < 2 ? `background:${colors[0]}`
+      : `background:linear-gradient(90deg,${colors.join(",")}) 0 0/${10000 / Math.max(1, pct)}% 100% no-repeat`;
+    return `width:${pct}%;${paint}`;
+  };
   const kindOf = it => it.chat || ({ "claude-code": "claude", codex: "codex", antigravity: "antigravity", agy: "antigravity" })[it.agent] || null;
   const titleOf = it => (it.title || it.name || it.t || "").replace(/^(Claude|Codex|Antigravity):\s*/, "");
   const ago = ms => {
@@ -1133,7 +1142,7 @@
         box.append(el("div", { className: "row" }, el("span", { textContent: { Weekly: T("Weekly"), "5-hour": T("5 hours"), "Weekly Fable": T("Weekly Fable") }[u.label]
           || (/^Weekly /.test(u.label) ? T("Weekly {}", u.label.slice(7)) : /^5-hour /.test(u.label) ? T("5-hour {}", u.label.slice(7)) : u.label) }),
           el("span", { textContent: `${Math.round(u.percent || 0)}%${resets ? " · " + T("Resets {}/{} {}:{}", resets.getMonth() + 1, resets.getDate(), String(resets.getHours()).padStart(2, "0"), String(resets.getMinutes()).padStart(2, "0")) : ""}` })));
-        box.append(el("div", { className: "meter" }, el("div", { style: `width:${Math.min(100, u.percent || 0)}%;${u.percent >= 90 ? "background:var(--err)" : ""}` })));
+        box.append(el("div", { className: "meter" }, el("div", { style: meterStyle(a.kind, u) })));
       }
       out.push(box);
     }

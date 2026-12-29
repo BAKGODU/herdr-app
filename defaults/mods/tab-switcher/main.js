@@ -3,7 +3,7 @@
 // Ctrl 을 누른 채 Tab 으로 다음, Shift+Tab 으로 이전(keys.json 의 "mod:tab-switcher" 구역이 next · prev 로 보냄),
 // Ctrl 을 떼거나 Enter 를 누르면 그 창으로 갑니다. Esc 는 그대로 닫습니다. ↑↓ · 마우스로도 고릅니다.
 
-import { View, div } from "gpui-kit";
+import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { panes, spaces, run, theme, props, closeOverlay, nextCommand, checking } from "herdr";
 
@@ -21,9 +21,11 @@ function recentPanes() {
       // 이름이 없는 터미널은 도는 프로그램 이름(zsh · Claude Code 등)과 폴더 이름으로 부릅니다.
       const folder = p.cwd ? String(p.cwd).replace(/\/+$/, "").split("/").pop() : "";
       const program = p.program?.name ?? null;
-      const name = "\u2060" + (p.name || p.title || (p.terminal ? [program ?? "Terminal", folder].filter(Boolean).join(" · ") : p.mod) || p.pane);
-      const where = "\u2060" + [space.name, tab.name].filter(Boolean).join(" · ");
-      return { pane: p.pane, name, where, detached: Boolean(tab.detached) };
+      // 대화 창은 앞의 에이전트 이름 대신 아이콘을 답니다(탭 줄 sheet-tabs 와 같음).
+      const text = chat => `${chat.mark}${chat.name}`;
+      const name = "\u2060" + ((p.chat && text(p.chat)) || p.name || p.title || (p.terminal ? [program ?? "Terminal", folder].filter(Boolean).join(" · ") : p.mod) || p.pane);
+      const where = "\u2060" + [space.name, tab.chats?.map(text).join(" | ") ?? tab.name].filter(Boolean).join(" · ");
+      return { pane: p.pane, name, where, icon: (p.chat ?? p.program)?.icon ?? null, tint: Boolean(p.program?.tint), detached: Boolean(tab.detached) };
     });
 }
 
@@ -94,6 +96,8 @@ export default class TabSwitcher extends View {
         .when(i === this.at, (el) => el.bg(t.selected))
         .hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => { this.at = i; this.go(); cx.notify(); })
+        // 아이콘이 없는 줄도 이름이 같은 자리에서 시작하게 칸은 늘 둡니다.
+        .child(div().size(14).flex_none().when(Boolean(p.icon), (el) => el.child(p.tint ? svg(p.icon).size(14).text_color(t.muted) : image(p.icon).size(14))))
         .child(div().flex_1().min_w(0).truncate().child(p.name))
         .child(div().flex_none().max_w(220).truncate().text_size(11.5).text_color(t.dim).child(p.where))
         .when(p.detached, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child("↗")))));

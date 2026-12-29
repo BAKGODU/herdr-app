@@ -198,7 +198,7 @@ pub fn load() -> Result<(), String> {
 }
 
 /// How a terminal shows: from the agent's own report (`app`), else the
-/// program it runs (`argv`). `{ key, name, icon, tint, tile, color, shell, agent }`.
+/// program it runs (`argv`). `{ key, name, icon, tint, tile, color, colors, shell, agent }`.
 pub fn of(app: Option<&str>, argv: &[String]) -> Value {
     TABLE.with(|t| resolve(&t.borrow(), app, argv))
 }
@@ -359,6 +359,17 @@ fn resolve(t: &Table, app: Option<&str>, argv: &[String]) -> Value {
     shown("program", &e, Some(first), false, false)
 }
 
+/// HERDR 한국어 판: 에이전트의 대표색입니다. 탭 테두리(대화 탭 · CLI 탭)에 씁니다. 둘 이상이면 왼쪽부터 이어지는 그라데이션이고, 없는 프로그램은 빈 목록입니다.
+/// 대화 목록의 제목 · 사용량 막대(defaults/mods/chat/panel.js 의 AGENTS)와 폰 화면(src/phone/page.html 의 BRAND)도 같은 색입니다.
+pub fn brand(key: &str) -> &'static [&'static str] {
+    match key {
+        "claude" => &["#D97757"],
+        "codex" => &["#7A9DFF"],
+        "antigravity" | "gemini" => &["#4285F4", "#34A853", "#FBBC04", "#EA4335"],
+        _ => &[],
+    }
+}
+
 fn shown(key: &str, e: &Entry, name: Option<&str>, shell: bool, agent: bool) -> Value {
     json!({
         "key": key,
@@ -367,6 +378,7 @@ fn shown(key: &str, e: &Entry, name: Option<&str>, shell: bool, agent: bool) -> 
         "tint": e.tint.unwrap_or(true),
         "tile": e.tile,
         "color": e.color,
+        "colors": brand(key),
         "shell": shell,
         "agent": agent,
     })

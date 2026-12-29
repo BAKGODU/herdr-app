@@ -118,8 +118,12 @@ export default class Tabs extends View {
           else run("tab.select", { id: c.id });
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
-        .when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
-        .child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name))
+        // HERDR 한국어 판: 대화 탭은 이름 앞의 에이전트 이름 대신 아이콘을 답니다(sheet-tabs 와 같음). 대화 이름은 번역표를 거치지 않게 합니다.
+        .children((c.chats ?? []).map(chat => h_flex().gap(7).items_center().child(image(chat.icon).size(14))
+          .child(div().max_w(170).truncate().child(`\u2060${chat.mark}${chat.name}`))))
+        .when(Boolean(c.chats && c.zoomed), el => el.child("Z"))
+        .when(!c.chats && Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14)))
+        .when(!c.chats, el => el.child(div().max_w(170).truncate().child(c.zoomed ? `${name} Z` : name)))
         .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
         .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
         .when(c.active, el => el.child(div().id(`close-${c.id}`).text_color(t.dim).on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));

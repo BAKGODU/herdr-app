@@ -1,4 +1,4 @@
-import { View, div, svg, image } from "gpui-kit";
+import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { panes, props, run, theme, home, openOverlay } from "herdr";
 
@@ -10,7 +10,13 @@ function icon(p, size, color) {
 function folder(cwd) {
   if (!cwd) return "";
   const h = home();
-  return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
+  return cwd === h ? "~" : h && cwd.startsWith(h) && /[\\/]/.test(cwd[h.length]) ? "~" + cwd.slice(h.length) : cwd;
+}
+
+// HERDR 한국어 판: 탭에 쓰는 폴더 이름입니다(탭 줄 sheet-tabs 의 folderName 과 같음).
+function folderName(cwd) {
+  const full = folder(cwd);
+  return `\u2060${full.split(/[\\/]/).filter(Boolean).pop() ?? full}`;
 }
 
 function programInk(theme, background) {
@@ -36,8 +42,19 @@ function programInk(theme, background) {
 // 창 이름입니다. 제목을 정하지 않은 프로그램은 터미널 주소("t16")를 남기는데, 그것은 이름이 아닙니다.
 function label(p) {
   const title = p.title && p.title !== p.terminal && !/^t\d+$/.test(p.title) ? p.title : null;
-  return p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || "terminal";
+  // HERDR 한국어 판: 에이전트 CLI · 셸은 일하는 폴더의 이름으로 부릅니다(탭 줄 sheet-tabs 의 placeName 과 같음).
+  const own = p.program?.agent || p.program?.colors?.length || p.program?.shell;
+  return p.name || (own && (p.cwd ? folderName(p.cwd) : p.program.name)) || title || p.program?.name || "terminal";
 }
+
+// HERDR 한국어 판: 대화 창은 이름 앞의 에이전트 이름 대신 아이콘을 답니다(탭 줄 sheet-tabs 의 paneText 와 같음). 대화 이름은 번역표를 거치지 않게 합니다.
+const paneText = p => p.chat ? `\u2060${p.chat.mark}${p.chat.name}` : label(p);
+
+// HERDR 한국어 판: 대화 탭과 에이전트 CLI 탭의 밑줄은 그 에이전트의 대표색입니다(탭 줄 sheet-tabs 의 테두리와 같은 색). 색이 여럿이면 왼쪽부터 이어지는 그라데이션입니다.
+let square = null;
+const rect = () => square ??= PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
+const blend = colors => colors.length < 2 ? div().size_full().bg(colors[0])
+  : h_flex().size_full().children(colors.slice(1).map((color, i) => globalThis.window.paint_path(rect(), Background.linear_gradient(90, colors[i], color)).flex_1().h_full()));
 
 // HERDR 한국어 판: 그룹 탭이 줄어드는 가장 작은 폭입니다(아이콘 · 글 두세 자 · ✕). 다 안 들어가면 탭 줄을 가로로 스크롤합니다.
 const TAB_MIN = 88;
@@ -69,10 +86,11 @@ export default class Pane extends View {
 
   // HERDR 한국어 판: 그룹 탭 하나입니다. 누르면 그 창을 보이고 초점을 옮기며, 누른 채 끌면 다른 그룹 · 가장자리로 옮깁니다(pane.drag).
   tab(t, o, active, focused, dragging, reveal = null) {
-    const pic = icon(o.program, 13, active ? t.foreground : t.dim);
+    const pic = icon(o.chat ?? o.program, 13, active ? t.foreground : t.dim);
     const st = o.status;
     const closable = active || this.hoverTab === o.pane;
     const mark = dragging && this.dropAt?.pane === o.pane ? this.dropAt : null;
+    const colors = active ? (o.chat ?? o.program)?.colors ?? [] : [];
     return h_flex()
       .id(`ph-tab-${o.pane}`)
       .relative()
@@ -95,7 +113,8 @@ export default class Pane extends View {
       .gap(6)
       .items_center()
       .border_b(2)
-      .border_color(active ? (focused ? t.accent : t.dim) : "#00000000")
+      .border_color(active && !colors.length ? (focused ? t.accent : t.dim) : "#00000000")
+      .when(colors.length > 0, el => el.child(div().absolute().left(0).right(0).bottom(-2).h(2).opacity(focused ? 1 : 0.5).child(blend(colors))))
       .cursor_pointer()
       .on_hover((hovered, cx) => { this.hoverTab = hovered ? o.pane : (this.hoverTab === o.pane ? null : this.hoverTab); cx.notify(); })
       .on_mouse_down("left", (_e, cx) => {
@@ -109,7 +128,7 @@ export default class Pane extends View {
         openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "pane", target: { pane: o.pane, terminal: o.terminal } } });
       })
       .when(Boolean(pic), (el) => el.child(div().flex_none().opacity(active ? 1 : 0.6).child(pic)))
-      .child(div().min_w(0).truncate().font_medium().text_color(active ? (focused ? t.foreground : t.muted) : t.dim).child(label(o)))
+      .child(div().min_w(0).truncate().font_medium().text_color(active ? (focused ? t.foreground : t.muted) : t.dim).child(paneText(o)))
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(11).flex_none().text_color(t.working).spin(900)))
       .when(st === "blocked", el => el.child(div().size(7).flex_none().rounded(4).bg(t.blocked).tooltip("Needs you")))
       .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))

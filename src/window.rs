@@ -2553,12 +2553,15 @@ impl AppWindow {
                     };
                     // A mod pane: what it shows, no terminal.
                     if let Some(Content::Mod { name, .. }) = p.content() {
-                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id), "group": group, "order": order, "shown": shown, "dragging": dragging, "alone": alone, "lift": lift, "one_row": hide_alone, "recent": recent }));
+                        let chat = p.title.as_deref().filter(|_| name == "chat").and_then(model::chat_face);
+                        panes.push(json!({ "pane": p.id, "terminal": null, "mod": name, "tab": ctx.id, "title": name, "name": p.title, "chat": chat, "focused": focused, "zoomed": zoomed, "movable": self.pane_movable(&p.id), "group": group, "order": order, "shown": shown, "dragging": dragging, "alone": alone, "lift": lift, "one_row": hide_alone, "recent": recent }));
                         // HERDR 한국어 판: 대화 탭은 그 대화를 돌리는 중계 터미널의 상태로 에이전트 목록에 올립니다.
                         if let Some(addr) = m.relays.get(&p.id)
                             && let Some(status) = m.status(addr)
                         {
-                            agents.push(agent(addr, status, p.title.clone().unwrap_or_default()));
+                            let mut row = agent(addr, status, p.title.clone().unwrap_or_default());
+                            row["chat"] = json!(chat);
+                            agents.push(row);
                         }
                         continue;
                     }

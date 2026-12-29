@@ -163,6 +163,11 @@ export function run(name: string, args?: Record<string, unknown>): null;
 
 export type Status = "working" | "blocked" | "done" | "idle";
 
+/** HERDR ko: how a chat pane is drawn where there is room for an icon: the agent's icon, the chat's name without the agent
+ *  ("Claude: herdr" gives "herdr"), and the state mark before it ("● " needs you, "⋯ " working, or ""). Put U+2060 before the
+ *  name so a chat named like a menu item isn't translated. */
+export interface ChatFace { icon: string; name: string; mark: string; /** The agent's own colors, as `Program.colors`. */ colors: string[]; }
+
 /** A named piece of work in a space: shared through that machine's core doc.
  * Remote space/tab/pane ids have a machine/ prefix; labels on that machine omit it.
  * Selection, focus, zoom and settled state belong to this screen only. */
@@ -191,6 +196,8 @@ export interface TabInfo {
   working_since: number | null;
   /** HERDR ko: it is in an OS window of its own (tab.detach). The main window never draws it: leave it out of the main tab bar. */
   detached?: boolean;
+  /** HERDR ko: the chats in it, in pane order, when its name is the one its chats gave it; else null and `name` is what to show. */
+  chats?: ChatFace[] | null;
   /** HERDR ko: that window's state, for the tab bar the app draws in it (props().detached is this tab's id); null until that window has drawn once.
    *  `buttons`: the bar draws the caption buttons (window.minimize, window.maximize and window.close take `tab`). `focused`: the pane its keyboard goes to. */
   window?: { maximized: boolean; fullscreen: boolean; active: boolean; buttons: boolean; focused: string | null } | null;
@@ -238,6 +245,8 @@ export interface Program {
   tint: boolean;
   tile: string | null;
   color: string | null;
+  /** The agent's own colors for a tab's outline: one, or several to blend from the left. Empty for other programs. */
+  colors: string[];
   shell: boolean;
   agent: boolean;
 }
@@ -264,6 +273,8 @@ export interface AgentInfo {
   title: string;
   /** Its pane's name (`pane.rename`), or null. */
   pane_name: string | null;
+  /** HERDR ko: for a chat, its icon and name (see PaneInfo.chat). */
+  chat?: ChatFace | null;
   /** Higher = changed more recently. */
   seq: number;
   /** Pinned with `terminal.pin`, on any Herdr client. */
@@ -297,6 +308,8 @@ export interface PaneInfo {
   title: string;
   /** The name someone gave it (`pane.rename`), or null. */
   name: string | null;
+  /** HERDR ko: for a chat pane, its icon and name; else null. `name` keeps the agent's name for places without icons (alerts). */
+  chat?: ChatFace | null;
   /** Its live folder, and the git branch there. */
   cwd: string | null;
   branch: string | null;

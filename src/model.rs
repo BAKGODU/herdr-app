@@ -905,6 +905,30 @@ pub struct FolderInfo {
 
 /// A space as mods see it. `name` is what to call it; `named`: someone gave it
 /// (else it's Herdr's automatic name, which a mod may show its own way).
+/// HERDR 한국어 판: 대화 창 이름(`⋯ Claude: herdr`, defaults/mods/chat/main.js 의 retitle)을 탭 줄이 그릴 아이콘 · 이름으로 나눕니다.
+/// `mark` 는 앞의 상태 표시(승인 대기 `● `, 작업 중 `⋯ `, 없으면 빈 글)입니다. 아직 질문이 없는 대화(`Claude`)는 에이전트 이름을 그대로 씁니다.
+/// `colors` 는 탭 테두리에 쓰는 대표색입니다(`programs::brand`).
+/// 창 이름 자체는 그대로 두어, 아이콘을 못 다는 알림 · 이름 바꾸기에서 어느 에이전트인지 보입니다.
+pub fn chat_face(title: &str) -> Option<Value> {
+    let (mark, rest) = ["● ", "⋯ "].iter().find_map(|m| title.strip_prefix(m).map(|rest| (*m, rest))).unwrap_or(("", title));
+    [("Claude", "claude"), ("Codex", "codex"), ("Antigravity", "antigravity")].iter().find_map(|(agent, icon)| {
+        let tail = rest.strip_prefix(agent)?;
+        let name = if tail.is_empty() { agent } else { tail.strip_prefix(": ").filter(|name| !name.trim().is_empty())? };
+        Some(json!({ "icon": format!("icons/{icon}.svg"), "name": name, "mark": mark, "colors": crate::programs::brand(icon) }))
+    })
+}
+
+/// HERDR 한국어 판: 탭에 든 대화 창들의 아이콘 · 이름입니다. 대화 창이 없거나, 사람이 그 탭에 다른 이름을 붙였으면 None 입니다(그 이름을 그대로 씁니다).
+fn chat_faces(c: &Tab) -> Option<Vec<Value>> {
+    // 나란히 연 대화들의 탭 이름은 창 이름을 " | " 로 이은 것입니다(`Claude | Codex: 둘째`).
+    chat_face(c.name.split(" | ").next()?)?;
+    let faces: Vec<Value> = c.root.panes().iter()
+        .filter(|p| matches!(p.content(), Some(Content::Mod { name, .. }) if name == "chat"))
+        .filter_map(|p| chat_face(p.title.as_deref()?))
+        .collect();
+    (!faces.is_empty()).then_some(faces)
+}
+
 pub fn space_json(m: &Model, p: &Space, index: usize, branch: Option<&str>, home: &str) -> Value {
     let active = p.active_tab().map(|c| c.id.clone());
     let tabs: Vec<Value> = p
@@ -924,6 +948,7 @@ pub fn space_json(m: &Model, p: &Space, index: usize, branch: Option<&str>, home
                 "settled": c.settled.is_some(),
                 "settled_at": c.settled,
                 "detached": c.detached,
+                "chats": chat_faces(c),
                 "changed_at": m.changed_at(c),
                 "working_since": m.working_since(c),
             })
@@ -1512,6 +1537,37 @@ mod tests {
         let space = space_json(&m, &m.spaces[0], 0, None, "/home");
         assert_eq!(space["status"], "working");
         assert_eq!(space["tabs"][0]["status"], "working");
+    }
+
+    #[test]
+    fn a_chat_pane_shows_its_agent_as_an_icon() {
+        let face = |icon: &str, name: &str, mark: &str| Some(json!({ "icon": format!("icons/{icon}.svg"), "name": name, "mark": mark, "colors": crate::programs::brand(icon) }));
+        assert_eq!(crate::programs::brand("antigravity").len(), 4);
+        assert_eq!(chat_face("Claude: herdr"), face("claude", "herdr", ""));
+        assert_eq!(chat_face("⋯ Antigravity: REA"), face("antigravity", "REA", "⋯ "));
+        assert_eq!(chat_face("● Codex: 이름: 둘"), face("codex", "이름: 둘", "● "));
+        // 아직 질문이 없는 대화는 에이전트 이름을 그대로 씁니다.
+        assert_eq!(chat_face("Claude"), face("claude", "Claude", ""));
+        // 사람이 붙인 다른 이름은 나누지 않습니다.
+        for other in ["", "Claude Code", "Claudes: x", "Claude: ", "내 Claude: x", "Terminal"] {
+            assert_eq!(chat_face(other), None, "{other:?}");
+        }
+        // 탭은 그 이름을 대화 창들이 붙였을 때만 창마다 하나씩 줍니다.
+        let mut m = model_with_one();
+        let chats = |m: &Model| space_json(m, &m.spaces[0], 0, None, "/home")["tabs"][0]["chats"].clone();
+        assert_eq!(chats(&m), Value::Null);
+        for (after, id, title) in [("x1", "x2", "⋯ Claude: herdr"), ("x2", "x3", "Codex: 둘째")] {
+            let mut chat = Node::block(id, Content::Mod { name: "chat".into(), props: json!({}) });
+            chat.title = Some(title.into());
+            assert!(m.split_with(after, Axis::Row, chat));
+        }
+        m.tab_mut("c1").unwrap().name = "⋯ Claude: herdr | Codex: 둘째".into();
+        assert_eq!(chats(&m), json!([face("claude", "herdr", "⋯ "), face("codex", "둘째", "")]));
+        // 첫 대화에 아직 질문이 없어도 같습니다.
+        m.tab_mut("c1").unwrap().name = "Claude | Codex: 둘째".into();
+        assert_eq!(chats(&m).as_array().map(Vec::len), Some(2));
+        m.tab_mut("c1").unwrap().name = "내 탭".into();
+        assert_eq!(chats(&m), Value::Null);
     }
 
     #[test]

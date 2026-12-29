@@ -917,6 +917,71 @@ fn the_chat_list_menu_archives_and_deletes_on_a_second_click(cx: &mut TestAppCon
     assert!(tree.contains("보관한 대화") && !tree.contains("열린 대화"), "{tree}");
 }
 
+/// HERDR 한국어 판: 대화 탭은 이름 앞의 에이전트 이름 대신 아이콘을 답니다. 탭 줄 · 나눈 칸의 머리 · 최근 탭 목록 · 에이전트 목록이 같습니다.
+/// 에이전트 이름은 마우스를 올리면 나오고(tooltip), 대화 이름이 메뉴 글과 같아도 번역하지 않습니다.
+#[gpui::test]
+fn chat_tabs_show_the_agent_as_an_icon(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let mut values = fixture(true, props(), updates("current", "current"));
+    values.insert("checking".into(), json!(true));
+    let brand = crate::programs::brand;
+    let claude = json!({"icon":"icons/claude.svg","name":"Settings","mark":"⋯ ","colors":brand("claude")});
+    let google = json!({"icon":"icons/antigravity.svg","name":"REA","mark":"","colors":brand("antigravity")});
+    let pane = |id: &str, name: &str, chat: &Value, order: usize| json!({"pane":id,"terminal":null,"mod":"chat","tab":"tab1","title":"chat","name":name,"chat":chat,"status":null,"program":null,
+        "focused":order == 0,"zoomed":false,"alone":true,"shown":order == 0,"order":order,"group":"g1"});
+    values.insert("panes".into(), json!([pane("p1", "⋯ Claude: Settings", &claude, 0), pane("p2", "Antigravity: REA", &google, 1)]));
+    // 그려진 글만 봅니다(tooltip 은 뺌).
+    let shown = |tree: &str| { let mut out = tree.to_owned(); while let Some(a) = out.find(":tooltip[") { let b = out[a..].find(']').map_or(out.len(), |n| a + n + 1); out.replace_range(a..b, ""); } out };
+    let check = |tree: String, at: &str| {
+        let text = shown(&tree);
+        for want in ["icons/claude.svg", "icons/antigravity.svg", "REA"] { assert!(text.contains(want), "{at}, {want}: {tree}"); }
+        assert!(text.contains("⋯ Settings") && !text.contains("Claude: ") && !text.contains("Antigravity: "), "{at}: {tree}");
+        tree
+    };
+    let tree = check(describe_with_values(cx, &staged, "mods/sheet-tabs", values.clone(), Some("this.rowWidth = 1132;")).unwrap(), "group tabs");
+    assert!(tree.contains("⋯ Claude: Settings"), "the tooltip keeps the agent: {tree}");
+    // 테두리의 양 끝 색입니다(가운데 그라데이션은 그림이라 이 글에 안 나옴).
+    for color in ["#D97757", "#4285F4", "#EA4335"] { assert!(tree.contains(color), "{color}: {tree}"); }
+    // 에이전트 CLI 의 탭도 같은 색 테두리이고, 프로그램 이름 대신 일하는 폴더의 이름을 씁니다. 폴더를 모르면 프로그램 이름입니다.
+    let mut cli = values.clone();
+    let panes = cli.get_mut("panes").unwrap().as_array_mut().unwrap();
+    panes.push(panes[1].clone());
+    for (n, (pane, cwd)) in panes.iter_mut().zip([json!("/w/app"), json!("/Volumes/data/projects/woong/herdr-app"), Value::Null]).enumerate() {
+        for (key, value) in [("pane", json!(format!("p{}", n + 1))), ("order", json!(n)), ("name", Value::Null), ("chat", Value::Null), ("terminal", json!(format!("t{}", n + 7))),
+            ("title", json!("✳ 로그인 고치기")), ("cwd", cwd), ("program", crate::programs::of(None, &["claude".into()]))] { pane[key] = value; }
+    }
+    cli.insert("props".into(), json!({"pane":"p1"}));
+    for (name, setup) in [("mods/sheet-tabs", Some("this.rowWidth = 1132;")), ("mods/sheet-pane", None)] {
+        let mut values = cli.clone();
+        if name == "mods/sheet-tabs" { values.insert("props".into(), props()); }
+        let tree = describe_with_values(cx, &staged, name, values, setup).unwrap();
+        let text = shown(&tree);
+        for want in ["\\u{2060}app\"", "\\u{2060}herdr-app\"", "\"Claude Code\"", "#D97757"] { assert!(text.contains(want), "{name}, {want}: {tree}"); }
+        assert!(!text.contains("로그인 고치기"), "{name}: {tree}");
+        if setup.is_some() { assert!(tree.contains("Claude Code · 로그인 고치기 · /w/app"), "the tooltip has the title and the whole path: {tree}"); }
+    }
+    // 탭 줄의 탭 하나에 대화가 둘이면 아이콘과 이름을 하나씩 잇습니다.
+    let mut several = values.clone();
+    let tabs = several.get_mut("spaces").unwrap()[0]["tabs"].as_array_mut().unwrap();
+    tabs[0]["name"] = json!("⋯ Claude: Settings | Antigravity: REA");
+    tabs[0]["named"] = json!(true);
+    tabs[0]["chats"] = json!([claude, google]);
+    let mut second = tabs[0].clone();
+    for (key, value) in [("id", json!("tab2")), ("name", json!("Second")), ("active", json!(false)), ("chats", Value::Null)] { second[key] = value; }
+    tabs.push(second);
+    for pane in several.get_mut("panes").unwrap().as_array_mut().unwrap() { pane["alone"] = json!(false); }
+    for (name, setup) in [("mods/sheet-tabs", Some("this.rowWidth = 1132;")), ("mods/tabs", None)] {
+        let tree = check(describe_with_values(cx, &staged, name, several.clone(), setup).unwrap(), name);
+        assert!(tree.contains("Second"), "{tree}");
+    }
+    let mut head = several.clone();
+    head.insert("props".into(), json!({"pane":"p1"}));
+    check(describe_with_values(cx, &staged, "mods/sheet-pane", head, None).unwrap(), "sheet-pane");
+    several.insert("checking".into(), json!(false));
+    check(describe_with_values(cx, &staged, "mods/tab-switcher", several, None).unwrap(), "tab-switcher");
+}
+
 /// HERDR 한국어 판: 대화를 다른 대화로 전달합니다. 목록 메뉴 · 대화의 이어 하기 메뉴에 열린 대화와 탭이 닫힌 대화가 (자기는 빼고) 나오고,
 /// 받는 탭은 쓰던 글 · 표 칩을 두고 그 뒤에 붙입니다. 보내지는 않습니다.
 #[gpui::test]

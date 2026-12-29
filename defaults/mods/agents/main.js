@@ -290,6 +290,8 @@ export default class Agents extends View {
     const labels = new Map(list.map(a => {
       const tab = tabs.get(a.tab);
       const many = tabCounts.get(a.tab) > 1;
+      // HERDR 한국어 판: 대화는 줄 앞에 에이전트 아이콘이 있어 그 대화의 이름만 씁니다(sheet-side/agents.js 와 같음).
+      if (a.chat) return [a.address, `\u2060${a.chat.name}`];
       return [a.address, tab ? title(many ? { ...tab, named: false } : tab, many ? a : leads.get(a.tab)) : (a.title || a.program?.name || "")];
     }));
     const label = (a) => labels.get(a.address);
