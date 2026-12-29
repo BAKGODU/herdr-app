@@ -2,6 +2,17 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.29] - 2026-12-29
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Added
+- `Leave out` in Settings › Models, under By tier, stops agents delegating to that one model. The company's other models stay in use, and `Put back` brings it back.
+- When the model you leave out is that CLI's default, role templates such as `codex-review` start with the company's standard model instead.
+
+### Changed
+- The `Send to another tab…` list now includes chats whose tab is closed. Choosing one opens it in a new tab with the text in its input.
+
 ## [0.1.21-ko.0.1.28] - 2026-12-29
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
