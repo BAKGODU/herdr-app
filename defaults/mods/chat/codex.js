@@ -579,7 +579,7 @@ export class Codex {
         return;
       }
       case "commandExecution": {
-        const t = this.entry(item.id, () => tool("Run", firstLine(unwrap(item.command)), fence(unwrap(item.command), "bash")));
+        const t = this.entry(item.id, () => { const [verb, target] = commandLabel(item); return tool(verb, target, fence(unwrap(item.command), "bash")); });
         // HERDR 한국어 판: Codex 가 나눠 알려 준 명령 종류(read · listFiles · search · unknown)입니다. 턴 기록이 읽기 명령을 가려내는 데 씁니다.
         if (Array.isArray(item.commandActions)) t.actions = item.commandActions.map(a => a?.type).filter(Boolean);
         if (completed) {
@@ -688,7 +688,7 @@ export class Codex {
     for (const turn of r?.thread?.turns ?? []) {
       for (const it of turn.items ?? []) {
         if (it.type === "agentMessage" && it.text) steps.push({ kind: "text", text: it.text });
-        else if (it.type === "commandExecution") steps.push({ kind: "tool", text: `Run ${firstLine(unwrap(it.command ?? ""))}` });
+        else if (it.type === "commandExecution") steps.push({ kind: "tool", text: commandLabel(it).join(" ") });
         else if (it.type === "fileChange") steps.push({ kind: "tool", text: `Edit ${(it.changes ?? []).map(c => c.path).join(", ")}` });
         else if (it.type === "mcpToolCall") steps.push({ kind: "tool", text: `${it.server ?? ""}.${it.tool ?? ""}` });
         else if (it.type === "webSearch") steps.push({ kind: "tool", text: `Search ${it.query ?? ""}` });
@@ -723,6 +723,21 @@ export class Codex {
       t.open = false;
     }
   }
+}
+
+// HERDR 한국어 판: 명령 줄에 보일 [하는 일, 글]입니다. Codex 는 Claude · Antigravity 와 달리 명령의 설명을 보내지 않습니다.
+// 대신 읽기 · 찾기만 하는 명령은 나눠서 알려 주므로(commandActions) 파일 이름 · 찾는 말로 보이고, 하나라도 모르는 명령이 섞이면 명령 그대로 보입니다.
+// 폰이 쓰는 src/chat_host.rs 의 codex_label 과 같은 규칙입니다.
+export function commandLabel(item) {
+  const raw = ["Run", firstLine(unwrap(item.command ?? ""))];
+  const actions = Array.isArray(item.commandActions) ? item.commandActions : [];
+  if (!actions.length || !actions.every(a => ["read", "search", "listFiles"].includes(a?.type))) return raw;
+  const of = type => actions.filter(a => a.type === type), once = list => [...new Set(list.filter(Boolean))];
+  const reads = once(of("read").map(a => a.name)), finds = once(of("search").map(a => (a.query ? [`"${a.query}"`, a.path].filter(Boolean).join(" ") : a.path)));
+  const lists = once(of("listFiles").map(a => a.path));
+  if (reads.length) return ["Read", [reads.join(", "), ...finds].join(" · ")];
+  if (finds.length) return ["Search", finds.join(" · ")];
+  return lists.length ? ["Find files", lists.join(", ")] : raw;
 }
 
 function tool(verb, target, detail) {

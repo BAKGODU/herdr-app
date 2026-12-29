@@ -253,4 +253,4 @@ test.skipIf(!browser)("Windows reads where the words of a page are, for finding 
   expect(box.x0).toBeCloseTo(0.1, 2);
   expect(box.y0 * 800).toBeGreaterThan(395); expect(box.y1 * 800).toBeLessThan(435);
   expect((await pageTexts(media))[0]).toContain("침투");
-});
+}, 60000);

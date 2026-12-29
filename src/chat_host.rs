@@ -190,6 +190,54 @@ fn from_child(id: &str) -> bool {
     id.split_once(':').is_some_and(|(chat, _)| chat.len() == 36 && chat.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() }))
 }
 
+/// HERDR 한국어 판: Antigravity 도구 호출의 한 줄입니다. 앞 낱말은 Claude 의 도구 이름으로 맞춰, 폰이 "실행" · "읽기" 처럼 화면 언어로 보입니다(src/phone/page.html 의 TOOL).
+/// agy 는 명령마다 무엇을 하는지 한 줄(rawInput.toolSummary)을 같이 보내, about 이면 명령 대신 그 글을 씁니다(antigravity.js 의 tool 과 같음).
+fn acp_label(u: &Value, about: bool) -> String {
+    let title = first_line(u["title"].as_str().unwrap_or(""));
+    let summary = u["rawInput"]["toolSummary"].as_str().map(|s| first_line(s.trim())).filter(|s| about && !s.is_empty());
+    let what = summary.unwrap_or_else(|| title.strip_prefix("File ").unwrap_or(&title).to_owned());
+    let name = match (u["name"].as_str().unwrap_or(""), u["kind"].as_str().unwrap_or("")) {
+        ("search_web", _) => "WebSearch",
+        ("write_file", _) => "Write",
+        (_, "execute") => "Bash",
+        (_, "read") => "Read",
+        (_, "edit") => "Edit",
+        (_, "search") => "Grep",
+        (_, "fetch") => "WebFetch",
+        _ => return title,
+    };
+    format!("{name} {what}")
+}
+
+/// HERDR 한국어 판: Codex 명령의 한 줄입니다. Codex 는 명령의 설명을 보내지 않지만, 읽기 · 찾기만 하는 명령은 나눠서 알려 줍니다(commandActions, 세션 파일은 parsed_cmd).
+/// 그런 명령은 파일 이름 · 찾는 말로 보이고, 하나라도 모르는 명령이 섞이면 None 이라 명령 그대로 보입니다(codex.js 의 commandLabel 과 같은 규칙).
+pub(crate) fn codex_label(actions: &Value) -> Option<String> {
+    let actions = actions.as_array().filter(|a| !a.is_empty())?;
+    let (mut reads, mut finds, mut lists) = (Vec::<String>::new(), Vec::<String>::new(), Vec::<String>::new());
+    for a in actions {
+        let text = |key: &str| a[key].as_str().filter(|s| !s.is_empty());
+        let (list, line) = match a["type"].as_str()? {
+            "read" => (&mut reads, text("name").map(str::to_owned)),
+            "search" => (&mut finds, text("query").map(|q| [format!("\"{q}\"")].into_iter().chain(text("path").map(str::to_owned)).collect::<Vec<_>>().join(" ")).or_else(|| text("path").map(str::to_owned))),
+            "listFiles" | "list_files" => (&mut lists, text("path").map(str::to_owned)),
+            _ => return None,
+        };
+        if let Some(line) = line.filter(|l| !list.contains(l)) {
+            list.push(line);
+        }
+    }
+    let line = if !reads.is_empty() {
+        format!("Read {}", [reads.join(", ")].into_iter().chain(finds).collect::<Vec<_>>().join(" · "))
+    } else if !finds.is_empty() {
+        format!("Grep {}", finds.join(" · "))
+    } else if !lists.is_empty() {
+        format!("Glob {}", lists.join(", "))
+    } else {
+        return None;
+    };
+    Some(first_line(&line))
+}
+
 /// 도구 입력에서 한 줄 요약(명령 · 파일 · 찾는 말)을 고릅니다.
 fn summary(input: &Value) -> String {
     for key in ["command", "file_path", "notebook_path", "path", "pattern", "url", "query", "description"] {
@@ -487,8 +535,9 @@ impl Host {
                         show(&format!("\n{}\n", clip(item["text"].as_str().unwrap_or("").trim(), SHOW_MAX)));
                     }
                     "commandExecution" => {
-                        record("tool", &trf("Command {}", &[&first_line(item["command"].as_str().unwrap_or(""))]));
-                        show(&format!("  ▸ {}\n", trf("Command {}", &[&first_line(item["command"].as_str().unwrap_or(""))])));
+                        let line = codex_label(&item["commandActions"]).unwrap_or_else(|| trf("Command {}", &[&first_line(item["command"].as_str().unwrap_or(""))]));
+                        record("tool", &line);
+                        show(&format!("  ▸ {line}\n"));
                     }
                     "fileChange" => {
                         let paths: Vec<&str> = item["changes"].as_array().into_iter().flatten().filter_map(|c| c["path"].as_str()).collect();
@@ -517,7 +566,8 @@ impl Host {
                 // 에이전트의 요청(승인 등): 대화 탭이 답할 때까지 둡니다.
                 self.pending.push((id, v.to_string()));
                 if method == "session/request_permission" {
-                    let title = v["params"]["toolCall"]["title"].as_str().map(first_line).unwrap_or_default();
+                    // 허용을 묻는 줄에는 요약이 아니라 실제 명령을 보입니다.
+                    let title = first_line(&acp_label(&v["params"]["toolCall"], false));
                     record("wait", &title);
                     show(&format!("  ⏸ {}\n", trf("Waiting for approval: {}", &[&title])));
                     self.report(State::Blocked);
@@ -595,7 +645,7 @@ impl Host {
                         let input = &u["rawInput"];
                         trf("Subagent {} {}", &[&first_line(input["Role"].as_str().unwrap_or("")), &input["Model"].as_str().filter(|m| *m != "inherit").unwrap_or("")])
                     } else {
-                        u["title"].as_str().unwrap_or("").to_owned()
+                        acp_label(u, true)
                     };
                     record("tool", &title);
                     if !replay {
@@ -2182,6 +2232,33 @@ fn resumed(argv: &[String]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// agy 가 실제로 보내는 모양입니다(agy 1.6.1). 도구 줄에는 요약을, 허용을 묻는 줄에는 실제 명령을 보입니다.
+    #[test]
+    fn an_antigravity_command_is_shown_by_its_summary_but_asked_for_by_the_command() {
+        let run = json!({ "name": "run_command", "kind": "execute", "title": "mkdir a && touch a/b", "rawInput": { "CommandLine": "mkdir a && touch a/b", "toolSummary": "시험 폴더 만들기" } });
+        assert_eq!(acp_label(&run, true), "Bash 시험 폴더 만들기");
+        assert_eq!(acp_label(&run, false), "Bash mkdir a && touch a/b");
+        let plain = json!({ "name": "run_command", "kind": "execute", "title": "ls -1", "rawInput": { "CommandLine": "ls -1", "toolSummary": " " } });
+        assert_eq!(acp_label(&plain, true), "Bash ls -1", "no summary: the command itself");
+        let file = |name: &str, kind: &str| acp_label(&json!({ "name": name, "kind": kind, "title": "File docs/a.md", "rawInput": { "Path": "/w/docs/a.md" } }), true);
+        assert_eq!((file("read_file", "read"), file("edit_file", "edit"), file("write_file", "edit")), ("Read docs/a.md".into(), "Edit docs/a.md".into(), "Write docs/a.md".into()));
+        assert_eq!(acp_label(&json!({ "name": "manage_task", "kind": "other", "title": "Run manage_task" }), true), "Run manage_task");
+    }
+
+    /// Codex 는 명령의 설명을 보내지 않아, 읽기 · 찾기만 하는 명령을 파일 이름 · 찾는 말로 보입니다. 모르는 명령이 섞이면 명령 그대로 둡니다.
+    #[test]
+    fn a_codex_command_that_only_reads_is_shown_by_what_it_reads() {
+        let label = |v: Value| codex_label(&v);
+        let read = |name: &str| json!({ "type": "read", "cmd": "cat x", "name": name, "path": format!("src/{name}") });
+        assert_eq!(label(json!([read("main.js"), read("codex.js"), read("main.js")])).as_deref(), Some("Read main.js, codex.js"));
+        assert_eq!(label(json!([{ "type": "search", "cmd": "rg x", "query": "limited|reset", "path": "chat" }])).as_deref(), Some("Grep \"limited|reset\" chat"));
+        assert_eq!(label(json!([{ "type": "search", "cmd": "rg x", "query": "a", "path": null }, read("b.rs")])).as_deref(), Some("Read b.rs · \"a\""));
+        assert_eq!(label(json!([{ "type": "list_files", "cmd": "rg --files docs", "path": "docs" }])).as_deref(), Some("Glob docs"));
+        assert_eq!(label(json!([{ "type": "listFiles", "command": "ls", "path": null }])), None, "nothing to name");
+        assert_eq!(label(json!([read("a.md"), { "type": "unknown", "cmd": "rm a.md" }])), None, "one unknown part: show the command");
+        assert_eq!((label(json!([])), label(Value::Null)), (None, None));
+    }
 
     fn events(bytes: &[u8]) -> Vec<String> {
         let mut input = Input::default();

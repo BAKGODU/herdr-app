@@ -10,6 +10,7 @@
 //   HC_SESSION=hct node scripts/chat/try.mjs claude relay,queue,stop,reattach,resumeattach,move   (hc send · hc interrupt · 다시 붙기 · 옆으로 옮기기)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude midturn,picture,question   (일하는 중에 보내기 · 그림 보내기 · 질문 도구)
 //   HC_SESSION=hct node scripts/chat/try.mjs codex subagent   (하위 에이전트의 모델 표시 · 메인 턴 끝, claude · antigravity 도 됨)
+//   HC_SESSION=hct node scripts/chat/try.mjs antigravity commands   (명령 줄에 보이는 글: 대화 탭 · 중계 기록 · 이어 연 뒤, claude · codex 도 됨)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude fork   (대화 목록의 복제: 같은 기록 · 다른 세션 id, codex 도 됨)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude forkat   (답에서 갈래 치기: 그 답까지의 기록만, codex 도 됨)
 //   HC_SESSION=hct node scripts/chat/try.mjs codex delegate   (hc 로 다른 회사 검토 템플릿에 맡기기, claude 도 됨. 두 회사 사용량이 듭니다)
@@ -342,6 +343,27 @@ const SCENARIOS = {
     dump(c);
     out(`a.txt ${exists("a.txt")} | asks ${c.ui.asks}`);
     c.chat.end();
+  },
+  // 명령 줄에 명령 대신 요약(Codex 는 읽은 파일 이름)이 나오는지 봅니다. 중계가 쓴 기록이 폰에 보이는 글입니다. 이어 열면 중계가 새로 떠 지난 명령을 다시 씁니다.
+  async commands() {
+    const file = chat => chat.relay.sock.replace(/\.sock$/, ".events.jsonl");
+    const lines = chat => !fs.existsSync(file(chat)) ? [] : fs.readFileSync(file(chat), "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(e => e.k === "tool").map(e => e.t);
+    fs.writeFileSync(path.join(WORK, "memo.md"), "하나\n둘\n");
+    const c = await open("commands");
+    await turn(c, "셸 명령 두 개를 차례로 하나씩 실행하세요: `cat memo.md`, 그다음 `sleep 5 && echo done`. 파일은 고치지 말고, 끝나면 '끝' 이라고만 답하세요.");
+    for (const e of c.ui.entries.filter(e => e.kind === "tool")) out(`  [tab] ${e.verb} | ${e.target} | command ${JSON.stringify(e.command ?? null)} | detail ${JSON.stringify(e.detail)}`);
+    out(`  [relay] ${JSON.stringify(lines(c.chat))}`);
+    const id = c.chat.session ?? c.chat.thread;
+    c.chat.end();
+    await sleep(1500);
+    // 대화 목록에서 여는 것처럼, 새 대화를 만들지 않고 바로 이어 엽니다.
+    const d = make("commands");
+    await d.chat.resume(id, cx);
+    await until(() => d.chat.pid !== null && d.ui.entries.some(e => e.kind === "tool"));
+    await sleep(1500);
+    for (const e of d.ui.entries.filter(e => e.kind === "tool")) out(`  [tab, resumed] ${e.verb} | ${e.target}`);
+    out(`  [relay, resumed] ${JSON.stringify(lines(d.chat))}`);
+    d.chat.end();
   },
   async deny() {
     const c = await open("deny");

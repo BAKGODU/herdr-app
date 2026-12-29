@@ -711,6 +711,16 @@ Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적
   - 중계(`src/chat_host.rs`)도 메인 스레드의 알림만 상태와 `hc read` 화면에 씁니다.
   - 하위 에이전트를 띄운 턴은 메인 턴 끝(`turn/completed`)이 오지 않은 적이 있습니다.
   - 그래서 메인 스레드가 쉬는 상태(`thread/status/changed` 의 `idle`)가 되면 대화 탭은 1.5초 뒤, 중계는 바로 턴을 끝냅니다.
+- **명령 줄에는 명령 대신 무엇을 하는지를 보입니다.**
+  | 에이전트 | 보이는 글 |
+  |---|---|
+  | Claude | 명령의 설명(`description`) |
+  | Antigravity | 명령의 요약(`rawInput.toolSummary`) |
+  | Codex | 읽기 · 찾기만 하는 명령은 파일 이름 · 찾는 말, 그 밖은 명령 |
+  - 실제 명령은 줄을 펴면 나오고, 허용을 물을 때는 펼쳐져 있습니다.
+  - Codex 는 명령의 설명을 보내지 않아, 명령을 나눠 알려 주는 `commandActions` 로 만듭니다.(`defaults/mods/chat/codex.js` 의 `commandLabel`)
+  - 폰과 `hc read` 화면의 글은 중계가 같은 규칙으로 씁니다.(`src/chat_host.rs` 의 `acp_label` · `codex_label`)
+  - Antigravity 의 대화 기록은 중계가 쓰므로, 앱을 올리기 전부터 떠 있던 대화는 탭을 닫았다가 다시 연 뒤부터 폰에 요약이 나옵니다.
 - **Antigravity 의 하위 에이전트(invoke_subagent)도 에이전트 줄로 보입니다.**
   - `agy` 는 띄우자마자 끝난 도구로 알리고, 하위 에이전트가 언제 끝났는지는 알려 주지 않습니다.
   - 그래서 대화 탭이 2초마다 `~/.gemini/antigravity-cli/conversation_summaries.db` 를 읽어, 부모가 이 대화인 하위 대화가 아직 도는지(`not_fully_idle`) 봅니다.(`defaults/mods/chat/antigravity.js` 의 `watchAgents`)
@@ -1008,7 +1018,7 @@ Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적
 |---|---|---|
 | 모델 · 권한 모드 | `set_model` · `set_permission_mode` | 다음 `turn/start` |
 | 컨텍스트 | 턴이 끝날 때 `get_context_usage` | `thread/tokenUsage/updated` |
-| 작업 | `task_started` · `task_updated` 등 | 없음 |
+| 작업 | `task_started` · `task_updated` 등 | 3초 넘게 도는 명령 |
 | 추론 수준 | `get_settings` 의 `applied.effort` | `reasoningEffort` |
 
 <br>
@@ -1021,6 +1031,8 @@ Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적
   - 작업이 모두 끝나면 접은 것을 잊어, 다음 작업은 다시 펼쳐 보입니다.
   - 종류(명령 · 에이전트) · 설명 · 걸린 시간 · `중지` 단추를 둡니다.
   - `중지` 는 Claude 에 `stop_task` 제어 요청을 보냅니다.
+  - Codex · Antigravity 는 오래 도는 명령을 따로 알리지 않아, 3초 넘게 도는 명령 항목을 이 목록에 둡니다.(`defaults/mods/chat/main.js` 의 `watchCommands`)
+    - 두 에이전트는 명령 하나만 멈추는 요청이 없어, 그 줄의 `중지` 는 지금 턴을 멈춥니다.
   - 턴 안에서 돈 작업은 턴이 끝나면 지웁니다.
   - 백그라운드 작업은 `background_tasks_changed` 의 목록에서 빠질 때 지웁니다.
 - **돌고 있는 하위 에이전트는 왼쪽 에이전트 목록의 그 대화 줄 아래에도 나옵니다.**

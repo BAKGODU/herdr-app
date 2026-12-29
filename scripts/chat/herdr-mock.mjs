@@ -89,6 +89,7 @@ export function run(command, args) {
   globalThis.LOG?.(`RUN ${command} ${JSON.stringify(args ?? {})}`);
   return null;
 }
+export function openOverlay(name) { globalThis.LOG?.(`OVERLAY ${name}`); }
 
 export function writeProcess(id, line) {
   const p = procs.get(id);

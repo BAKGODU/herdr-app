@@ -1708,7 +1708,7 @@ fn codex_item(it: &Value, at: u64) -> Vec<Value> {
             let (out, cut) = tail(it["aggregated_output"].as_str().unwrap_or(""));
             let failed = it["exit_code"].as_i64().is_some_and(|c| c != 0) || it["status"] == "failed";
             vec![
-                json!({ "k": "tool", "t": crate::i18n::trf("Command {}", &[&command.lines().next().unwrap_or("")]), "at": at, "id": id }),
+                json!({ "k": "tool", "t": crate::chat_host::codex_label(&it["parsed_cmd"]).unwrap_or_else(|| crate::i18n::trf("Command {}", &[&command.lines().next().unwrap_or("")])), "at": at, "id": id }),
                 json!({ "k": "out", "id": id, "t": out, "err": failed, "cut": cut }),
             ]
         }

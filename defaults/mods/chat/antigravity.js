@@ -797,11 +797,17 @@ export class Antigravity {
     }
     this.stream = null;
     if (u.kind) t.verb = VERBS[u.kind] ?? "Tool";
-    if (u.title) t.target = firstLine(u.title);
+    // HERDR 한국어 판: agy 는 명령마다 무엇을 하는지 한 줄(toolSummary)을 같이 보냅니다. Claude 의 명령 설명처럼 그 글을 보이고,
+    // 실제 명령은 펼친 칸에 둡니다. 승인을 물을 때는 칸이 펼쳐져 있어, 요약만 보고 허용하는 일이 없습니다.
+    // command 는 턴 기록이 읽기 · 고치기 · 맡기기 명령을 가려내는 데도 씁니다.
+    const input = u.rawInput ?? {}, command = input.CommandLine ?? input.command;
+    if (typeof command === "string") t.command = command;
+    if (typeof input.toolSummary === "string" && input.toolSummary.trim()) t.about = firstLine(input.toolSummary.trim());
+    if (t.about) t.target = t.about;
+    // 파일 도구의 제목은 "File <경로>" 입니다. 앞에 읽기 · 고치기가 붙으므로 경로만 보입니다.
+    else if (u.title) t.target = firstLine(u.title).replace(/^File (?=\S)/, "");
     else if (!t.target && u.locations?.length) t.target = u.locations.map(l => relative(l.path, this.folder)).join(", ");
-    if (u.rawInput && !t.detail) t.detail = fence(JSON.stringify(u.rawInput, null, 2), "json");
-    // HERDR 한국어 판: 셸 도구는 실제 명령을 따로 둡니다(detail 은 JSON). 턴 기록이 읽기 · 고치기 명령을 가려내는 데 씁니다.
-    if (typeof u.rawInput?.command === "string") t.command = u.rawInput.command;
+    if (u.rawInput && !t.detail) t.detail = typeof command === "string" ? fence(command, "bash") : fence(JSON.stringify(u.rawInput, null, 2), "json");
     for (const c of u.content ?? []) {
       if (c.type === "diff") {
         const path = relative(c.path ?? "", this.folder);

@@ -119,3 +119,37 @@ test("Claude's record of a background subagent is found by its task id, with the
   expect([tool.since, listed.length]).toEqual([Date.parse("2026-12-29T02:00:00Z"), 1]);
   expect(await self.subagentLog({})).toBeNull();
 });
+
+// Codex · Antigravity 는 오래 도는 명령을 따로 알리지 않습니다. 3초 넘게 도는 것을 작업 줄에 두고, 끝나면 뺍니다.
+test("a command that keeps running gets a task line in Codex and Antigravity chats", () => {
+  const take = (name: string) => { const at = source.indexOf(`  ${name} {`); expect(at).toBeGreaterThan(0); return source.slice(at, source.indexOf("\n  }\n", at) + 4).trim(); };
+  const methods = new Function(`return { ${take("taskStarted(task)")}, ${take("taskEnded(id)")}, ${take("watchCommands()")} };`)();
+  const began = Date.now() - 5000;
+  const long: any = { kind: "tool", verb: "Run", key: 1, target: "그림 여백 검사", status: "running", since: began };
+  const self = { ...methods, busy: true, chat: { kind: "antigravity" }, tasks: [{ id: "b1", kind: "local_agent", background: true }] as any[], entries: [long,
+    { kind: "tool", verb: "Run", key: 2, target: "방금 시작", status: "running" },
+    { kind: "tool", verb: "Run", key: 3, target: "허용을 기다림", status: "running", since: began, ask: { picked: null } },
+    { kind: "tool", verb: "Read", key: 4, target: "a.md", status: "running", since: began }] };
+  expect(self.watchCommands()).toBe(true);
+  expect(self.tasks.slice(1)).toEqual([{ id: "run-1", kind: "local_bash", description: "그림 여백 검사", started: began }]);
+  expect(self.watchCommands()).toBe(false);
+  long.status = "done";
+  expect(self.watchCommands()).toBe(true);
+  expect(self.tasks.map(x => x.id)).toEqual(["b1"]);
+  // Claude 는 스스로 알리므로 두 번 넣지 않습니다.
+  Object.assign(long, { status: "running" });
+  self.chat.kind = "claude";
+  expect(self.watchCommands()).toBe(false);
+});
+
+test("Codex commands that only read or search are named by what they read; anything else stays the command", async () => {
+  const codex = await readFile(new URL("../defaults/mods/chat/codex.js", import.meta.url), "utf8");
+  const at = codex.indexOf("export function commandLabel(item) {"), body = codex.slice(at, codex.indexOf("\n}\n", at) + 3).replace("export ", "");
+  const label = new Function("firstLine", "unwrap", `${body}; return commandLabel;`)((x: string) => x.split("\n")[0], (x: string) => x);
+  const read = (name: string) => ({ type: "read", command: "cat x", name, path: `src/${name}` });
+  expect(label({ command: "nl main.js", commandActions: [read("main.js"), read("codex.js"), read("main.js")] })).toEqual(["Read", "main.js, codex.js"]);
+  expect(label({ command: "rg x", commandActions: [{ type: "search", query: "limited|reset", path: "chat" }] })).toEqual(["Search", '"limited|reset" chat']);
+  expect(label({ command: "rg x", commandActions: [{ type: "search", query: "a", path: null }, read("b.rs")] })).toEqual(["Read", 'b.rs · "a"']);
+  expect(label({ command: "rg --files docs", commandActions: [{ type: "listFiles", path: "docs" }] })).toEqual(["Find files", "docs"]);
+  for (const commandActions of [[read("a.md"), { type: "unknown" }], [{ type: "listFiles", path: null }], [], undefined]) expect(label({ command: "cat a.md && rm a.md", commandActions })).toEqual(["Run", "cat a.md && rm a.md"]);
+});

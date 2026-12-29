@@ -210,3 +210,20 @@ test("a Herdr note sent into a turn comes back as a note, not as the user's word
   await a.c.loadSession(PARENT);
   expect(a.entries.map(e => e.kind)).toEqual(["user", "tool", "notice"]);
 });
+
+// agy 1.6.1 이 실제로 보내는 모양입니다. 명령은 rawInput.CommandLine 에, 무엇을 하는지는 rawInput.toolSummary 에 실려 옵니다.
+test("a command is shown by its summary, with the real command inside and in the turn record", () => {
+  const { c, entries } = open();
+  const rawInput = { CommandLine: "python3 -I - <<'PY'\nprint(1)\nPY", WaitMsBeforeAsync: 5000, toolSummary: "그림 여백 검사" };
+  const send = (type: string, more: any) => c.update({ sessionUpdate: type, toolCallId: "call_9", name: "run_command", kind: "execute", title: "python3 -I - <<'PY' print(1) PY", ...more });
+  send("tool_call", { status: "in_progress", rawInput });
+  expect(entries[0]).toMatchObject({ verb: "Run", target: "그림 여백 검사", command: rawInput.CommandLine, status: "running" });
+  expect(entries[0].detail).toContain("print(1)");
+  expect(entries[0].detail).not.toContain("toolSummary");
+  // 요약 없이 온 갱신이 요약을 명령으로 되돌리지 않습니다.
+  send("tool_call_update", { status: "completed" });
+  expect(entries[0]).toMatchObject({ target: "그림 여백 검사", status: "done" });
+  c.update({ sessionUpdate: "tool_call", toolCallId: "call_10", name: "run_command", kind: "execute", title: "ls -1", status: "completed", rawInput: { CommandLine: "ls -1" } });
+  c.update({ sessionUpdate: "tool_call", toolCallId: "call_11", name: "read_file", kind: "read", title: "File docs/a.md", status: "completed", rawInput: { Path: "/work/docs/a.md" } });
+  expect(entries.slice(1).map((e: any) => [e.verb, e.target])).toEqual([["Run", "ls -1"], ["Read", "docs/a.md"]]);
+});

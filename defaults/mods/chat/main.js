@@ -92,6 +92,7 @@ export default class Chat extends View {
         if (!this.tasksFolded && this.tasks.length) cx.notify();
         // HERDR 한국어 판: 하위 에이전트가 끝난 것을 알려 주지 않는 에이전트(Antigravity)는 도는지 살펴봅니다.
         this.chat.watchAgents?.().then(changed => { if (changed) cx.notify(); }, () => {});
+        if (this.watchCommands()) cx.notify();
         // HERDR 한국어 판: 펼친 하위 에이전트 기록을 읽습니다(처음 한 번, 도는 동안 3초마다).
         for (const e of this.entries) {
           if (e.logOpen && !e.logLoading && (!e.log || (e.status === "running" && Date.now() - (e.logAt ?? 0) > 3000))) {
@@ -614,7 +615,29 @@ export default class Chat extends View {
 
   // 작업(백그라운드 명령 · 하위 에이전트)이 시작 · 끝났습니다. 같은 작업이 두 번 와도 하나로 둡니다.
   taskStarted(task) {
-    if (!this.tasks.some(x => x.id === task.id)) this.tasks.push({ ...task, started: Date.now() });
+    if (!this.tasks.some(x => x.id === task.id)) this.tasks.push({ started: Date.now(), ...task });
+  }
+
+  // HERDR 한국어 판: 3초 넘게 도는 명령을 작업 줄(걸린 시간 · 중지)에 둡니다. Claude 는 스스로 알리고(claude.js 의 task_started),
+  // Codex · Antigravity 는 도구 항목이 끝날 때까지 도는 중으로만 알려 여기서 봅니다. 1초마다 부르고, 바뀐 것이 있으면 true 입니다.
+  // 명령 하나만 멈추는 길이 없어 background 를 두지 않습니다(중지를 누르면 턴을 멈춤). 허용을 기다리는 명령은 아직 도는 것이 아닙니다.
+  watchCommands() {
+    if (this.chat.kind === "claude") return false;
+    const on = new Set();
+    let changed = false;
+    // 백그라운드로 돌린 명령은 그 뒤 항목에 밀려 있을 수 있어 끝에서 300개까지 봅니다.
+    if (this.busy) for (const e of this.entries.slice(-300)) {
+      if (e.kind !== "tool" || e.verb !== "Run" || e.status !== "running" || (e.ask && !e.ask.picked)) continue;
+      e.since ??= Date.now();
+      if (Date.now() - e.since < 3000) continue;
+      const id = `run-${e.key}`;
+      on.add(id);
+      if (this.tasks.some(x => x.id === id)) continue;
+      this.taskStarted({ id, kind: "local_bash", description: e.target, started: e.since });
+      changed = true;
+    }
+    for (const x of this.tasks) if (String(x.id).startsWith("run-") && !on.has(x.id)) { this.taskEnded(x.id); changed = true; }
+    return changed;
   }
 
   taskEnded(id) {

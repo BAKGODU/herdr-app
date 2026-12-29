@@ -1574,9 +1574,9 @@
 
   // 도구 이름을 PC 대화 탭과 같은 우리말 이름으로 바꿉니다. Codex 는 "명령 …" · "파일 수정 …" · "하위 에이전트 …" 로 옵니다.
   const TOOL = { Bash: T("Run"), Read: T("Read"), Edit: T("Edit"), MultiEdit: T("Edit"), Write: T("Write"), Grep: T("Search"), Glob: T("Find files"), LS: T("List"),
-    WebFetch: T("Fetch web page"), WebSearch: T("Web search"), Agent: T("Agent"), Task: T("Agent"), TodoWrite: T("To-do"), NotebookEdit: T("Edit notebook"), Skill: T("Skill"), ToolSearch: T("Find tools") };
+    WebFetch: T("Fetch web page"), WebSearch: T("Web search"), Run: T("Run"), Search: T("Search"), Agent: T("Agent"), Task: T("Agent"), TodoWrite: T("To-do"), NotebookEdit: T("Edit notebook"), Skill: T("Skill"), ToolSearch: T("Find tools") };
   function toolParts(t) {
-    for (const [head, label] of [["\uba85\ub839 ", T("Run")], ["\ud30c\uc77c \uc218\uc815 ", T("Edit")], ["\ud558\uc704 \uc5d0\uc774\uc804\ud2b8 ", T("Agent")]]) if (t.startsWith(head)) return [label, t.slice(head.length)];
+    for (const [head, label] of [["\uba85\ub839 ", T("Run")], ["\ud30c\uc77c \uc218\uc815 ", T("Edit")], ["\ud558\uc704 \uc5d0\uc774\uc804\ud2b8 ", T("Agent")], ["Find files ", T("Find files")]]) if (t.startsWith(head)) return [label, t.slice(head.length)];
     const m = t.match(/^(\S+)\s*([\s\S]*)$/);
     if (m && TOOL[m[1]]) return [TOOL[m[1]], m[2]];
     if (m && /^mcp__/.test(m[1])) return [m[1].split("__").pop(), m[2]];
