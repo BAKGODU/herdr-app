@@ -193,7 +193,8 @@ export default class Chat extends View {
     this.follow = true;
     this.stick = true;
     this.lastY = 0;
-    // HERDR 한국어 판: 사람이 마지막으로 위로 굴렸는지와, 다시 보인 탭에서 되돌릴 자리입니다(judgeScroll).
+    // HERDR 한국어 판: 마지막으로 본 대화 높이, 사람이 마지막으로 위로 굴렸는지, 다시 보인 탭에서 되돌릴 자리입니다(judgeScroll).
+    this.lastHeight = 0;
     this.wentUp = false;
     this.keepY = null;
     this.input = TextareaState.new({ placeholder: `Ask ${this.chat.name}`, submit_on_enter: true });
@@ -1414,10 +1415,25 @@ export default class Chat extends View {
 
   // 대화 줄의 높이가 바뀌었습니다(새 글, 마크다운 · 표를 다 잼, 숨었다 다시 보임). 따라가는 중이면 맨 아래에, 다시 보인 탭이면 읽던 자리에 다시 맞춥니다.
   grew(cx) {
+    if (this.wasVisible && this.slipped()) this.keepPlace();
     if (!this.wasVisible || (!this.stick && this.keepY === null)) return;
     if (this.stick) this.scroll.scroll_to_item(1);
     else this.scroll.set_offset({ y: this.keepY });
     cx.notify();
+  }
+
+  // 위로 올려 읽던 대화가 짧아지면서 자리가 위로 당겨졌는지 봅니다. 당겨진 자리는 늘 짧아진 대화의 맨 아래입니다.
+  // 탭에 돌아온 것은 이것으로 압니다. 앱이 안 보이는 탭을 그리지 않아, wasVisible 은 그동안에도 참으로 남습니다.
+  slipped() {
+    const y = this.scroll.offset().y, height = this.scroll.content_size().height;
+    return !this.stick && height < this.lastHeight - 1 && y < this.lastY - 1 && y + this.scroll.viewport_size().height >= height - 1;
+  }
+
+  // 마지막으로 읽던 자리로 되돌립니다. 정말로 짧아진 대화(접기 등)에 되풀이하지 않게 지금 높이를 적어 둡니다.
+  keepPlace() {
+    this.keepY = this.lastY;
+    this.lastHeight = this.scroll.content_size().height;
+    this.pinUntil = Date.now() + 1500;
   }
 
   // 사람이 대화를 굴리거나 끌었습니다. 바로 다시 그려 위로 올렸는지 봅니다.
@@ -1438,7 +1454,7 @@ export default class Chat extends View {
 
   // 다시 그릴 때마다 맨 아래를 따라갈지 정합니다. 사용자가 위로 굴리면 멈추고, 다시 맨 아래로 오면 이어 갑니다.
   // 다른 탭을 보는 동안에도 새 글마다 그려지는데, 그때 읽는 위치 · 크기는 화면에 없는 값이라 따라가기를 바꾸지 않습니다.
-  // 다시 보이면 글 높이를 새로 재는 동안(1.5초) 맨 아래에, 위로 올려 읽던 중이었으면 읽던 자리에 다시 맞춥니다.
+  // 다시 보이면 글 높이를 새로 재는 동안 맨 아래에, 위로 올려 읽던 중이었으면 읽던 자리에 다시 맞춥니다.
   // 4KB 넘는 글은 다시 보일 때 늦게 해석되어 대화가 잠깐 짧아지고, 그때 위치가 위로 당겨집니다.
   // shown 은 찾기 · 활동에서 연 답을 보이는 중인지입니다. 그동안은 그 답 줄로 스크롤해 두고 따라가지 않습니다.
   judgeScroll(visible, shown, cx) {
@@ -1446,14 +1462,15 @@ export default class Chat extends View {
     this.wasVisible = visible;
     if (!visible) return;
     const off = this.scroll.offset(), view = this.scroll.viewport_size(), all = this.scroll.content_size();
-    if (back) {
-      this.pinUntil = Date.now() + 1500;
-      this.keepY = this.stick || shown ? null : off.y;
-    }
-    if (shown || this.follow || Date.now() >= this.pinUntil) this.keepY = null;
+    if (back && this.stick) this.pinUntil = Date.now() + 1500;
+    else if (back || this.slipped()) this.keepPlace();
+    // 1.5초 동안 되돌립니다. 긴 글이 아직 해석되지 않아 그 자리까지 못 가면 10초까지 기다리고, 그동안은 높이가 바뀔 때(grew)만 다시 맞춥니다.
+    const pinned = Date.now() < this.pinUntil;
+    const short = this.keepY > all.height - view.height + 1 && Date.now() < this.pinUntil + 8500;
+    if (shown || this.follow || !(pinned || short)) this.keepY = null;
     if (this.keepY !== null) {
       this.scroll.set_offset({ y: this.keepY });
-      cx?.timer.after(100, cx => cx.notify());
+      if (pinned) cx?.timer.after(100, cx => cx.notify());
       return;
     }
     const bottom = off.y + view.height >= all.height - 24;
@@ -1469,6 +1486,7 @@ export default class Chat extends View {
     if (this.stick) this.scroll.scroll_to_item(1);
     // 따라가는 중이면 맨 아래에 맞춘 뒤의 자리를 적어 둡니다. 맞추기 전 자리를 적으면, 답이 늘어나는 동안 위로 끈 것을 알아보지 못합니다.
     this.lastY = this.stick ? Math.max(off.y, all.height - view.height - 24) : off.y;
+    this.lastHeight = all.height;
     this.follow = this.stick && Date.now() < this.pinUntil;
     if (this.follow) cx?.timer.after(100, cx => cx.notify());
   }

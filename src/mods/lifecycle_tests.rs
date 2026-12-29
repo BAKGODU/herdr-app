@@ -1119,6 +1119,7 @@ export default class extends View {
     this.scroll = ScrollHandle.new();
     this.follow = this.stick = true;
     this.lastY = 0;
+    this.lastHeight = 0;
     this.wentUp = false;
     this.keepY = null;
     this.shown = true;
@@ -1128,10 +1129,14 @@ export default class extends View {
   }
 METHODS
   render(cx) {
-    this.judgeScroll(this.shown, false, cx);
+    // 앱은 안 보이는 탭을 그리지 않습니다(quiet). 그동안 답이 오면 안 보이는 채로 그릴 때도 있습니다.
+    if (this.shown || !this.quiet) this.judgeScroll(this.shown, false, cx);
     return div().size_full().track_focus(this.focus)
       .on_key_down((e, cx) => {
-        if (e.key === "h") this.shown = !this.shown;
+        if (e.key === "h" || e.key === "q") {
+          this.shown = !this.shown;
+          this.quiet = e.key === "q";
+        }
         if (e.key === "g") this.texts.push(long(this.texts.length));
         if (e.key === "n") note(this.scroll.offset().y, this.scroll.content_size().height - this.scroll.viewport_size().height);
         else cx.notify();
@@ -1142,7 +1147,7 @@ METHODS
           .children(this.texts.map((text, i) => TextView.markdown(`t${i}`, text).scrollable(false))))
         .child(div().h(1).flex_none())));
   }
-}"#.replace("METHODS", &["grew(cx)", "touch(cx, up = 0)", "judgeScroll(visible, shown, cx)"].map(method).join("\n")));
+}"#.replace("METHODS", &["grew(cx)", "slipped()", "keepPlace()", "touch(cx, up = 0)", "judgeScroll(visible, shown, cx)"].map(method).join("\n")));
     let notes = Rc::new(RefCell::new(Vec::new()));
     let calls = notes.clone();
     herdr_shell::policy::set_default(Policy::new().with_host_module(
@@ -1200,10 +1205,13 @@ METHODS
     // 가운데를 읽다가 다른 탭에 다녀옵니다.
     wheel(&mut visual, 300., 5);
     let (read, _) = place(&mut visual);
-    press(&mut visual, "h");
-    press(&mut visual, "h");
-    let (back, _) = place(&mut visual);
-    assert!((back - read).abs() < 2., "a chat comes back where it was read: {read} to {back}");
+    // 앞의 되돌리기가 남아 있으면 다음 것이 그 덕에 통과하므로, 그리지 않는 쪽을 먼저 봅니다.
+    for key in ["q", "h"] {
+        press(&mut visual, key);
+        press(&mut visual, key);
+        let (back, _) = place(&mut visual);
+        assert!((back - read).abs() < 2., "a chat comes back where it was read ({key}): {read} to {back}");
+    }
 
     // 맨 아래로 내려오면 다시 따라갑니다.
     wheel(&mut visual, -2000., 8);
