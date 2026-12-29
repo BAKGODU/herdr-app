@@ -2,6 +2,17 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.28] - 2026-12-29
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Added
+- A chat can be passed on to another chat tab that is already open. Choose `Send to another tab…` in the chat list's `⋯` menu or under `Continue in…` below the input, then pick a tab. The text only goes into that tab's input; you send it yourself.
+
+### Fixed
+- Scrolling a chat up slowly no longer snaps back to the end. While an answer was coming in, this could happen with fast scrolling too.
+- A chat you had scrolled up to read no longer moves to another place after you visit another tab.
+
 ## [0.1.21-ko.0.1.27] - 2026-12-29
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
