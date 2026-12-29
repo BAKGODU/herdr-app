@@ -9,7 +9,7 @@ import { when, raw } from "./common.js";
 import { saved, markMoving, remember } from "./relay.js";
 import { coreReady } from "./roster.js";
 import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAccount, activate, autoSwitch, setAutoSwitch, clearLimited } from "./accounts.js";
-import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeLogin, codexLogin, antigravityLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv, installed, missing, ANTIGRAVITY_INSTALL, antigravitySessions } from "./sessions.js";
+import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeLogin, codexLogin, antigravityLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, deliver, openChats, CONTINUE_IN, terminalArgv, installed, missing, ANTIGRAVITY_INSTALL, antigravitySessions } from "./sessions.js";
 import { ACCOUNTS, readLimits } from "./limits.js";
 import { GROUPS, groupsOf, sections, addGroup, moveToGroup, renameGroup, forgetChat } from "./groups.js";
 import { phoneListPlan } from "./phonelist.js";
@@ -403,6 +403,8 @@ export class SessionPanel {
       .child(entry(`menu-group-${key}`, "Move to group…", cx => { this.groupPick = this.groupPick === key ? null : key; cx.notify(); }))
       .when(this.groupPick === key, el => el.child(this.groupPicker(t, item, key)))
       .children(chatTargets(item.kind).map(k => entry(`menu-handoff-${k}-${key}`, CONTINUE_IN[k], cx => this.handOff(item, k, cx))))
+      .child(entry(`menu-send-${key}`, "Send to another tab…", cx => { this.sendPick = this.sendPick === key ? null : key; cx.notify(); }))
+      .when(this.sendPick === key, el => el.child(this.sendPicker(t, item, key, title)))
       // HERDR 한국어 판: 보관 · 보관 풀기 · 지우기입니다. 지우기는 한 번 더 눌러야 지웁니다.
       .child(div().my(4).h(1).bg(t.border))
       .child(entry(`menu-archive-${key}`, archived ? "Unarchive" : "Archive", cx => this.archive(item, !archived, cx)))
@@ -532,6 +534,29 @@ export class SessionPanel {
     });
   }
 
+  // HERDR 한국어 판: "다른 탭으로 전달하기" 를 누르면 그 아래에 펴지는 열린 대화 탭 목록입니다. 고르면 이 대화의 질문 · 답을 그 탭의 입력 칸에 넣습니다(sessions.js 의 deliver).
+  sendPicker(t, item, key, title) {
+    const chats = openChats(openInHerdr().get(key)?.pane ?? null);
+    return v_flex().id(`send-pick-${key}`).max_h(220).overflow_y_scroll().pt(2).border_t_1().border_color(t.border)
+      .children(chats.map(c => h_flex().id(`send-to-${key}-${c.pane}`).h(26).flex_none().pl(18).pr(10).gap(6).items_center().rounded(6).cursor_pointer().text_size(12)
+        .hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); this.sendTo(item, title, c.pane, cx); })
+        .child(image(AGENTS[c.kind].icon).size(13).flex_none()).child(div().flex_1().min_w(0).truncate().child(raw(c.title)))))
+      .when(!chats.length, el => el.child(div().pl(18).pr(10).py(4).text_size(11.5).text_color(t.dim).child("No other chat tab is open")));
+  }
+
+  sendTo(item, title, to, cx) {
+    this.menu = null;
+    this.sendPick = null;
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        await deliver(item.kind, this.folder, item.id, title, to);
+      } catch (e) {
+        await this.flash(String(e?.message ?? e), cx);
+      }
+    });
+  }
+
   // ---- 묶음(Herdr 쪽) ----
 
   // 저장값의 사본을 고쳐 저장합니다. 규칙은 groups.js 에 있습니다.
@@ -547,6 +572,7 @@ export class SessionPanel {
     this.saveGroups(store => moveToGroup(store, this.folder, item.kind, this.baseGroups(item.kind), item.id, name));
     this.menu = null;
     this.groupPick = null;
+    this.sendPick = null;
     cx.notify();
   }
 

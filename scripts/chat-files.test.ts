@@ -71,7 +71,7 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
   Object.assign(herdr, { translate }, extra);
   const names = ["exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "withAccount", "splitEnv", "translate"];
   const values = names.map(n => herdr[n] ?? (() => { throw new Error(`${n} is not in this test`); }));
-  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, entriesTalk, handoffParts, handoffTask, writeHandoff, recentTalk, terminalArgv, codexAccount };`)(...values);
+  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, entriesTalk, handoffParts, handoffTask, writeHandoff, recentTalk, terminalArgv, codexAccount, deliver, handOff, openChats };`)(...values);
   return { api, calls };
 }
 
@@ -373,6 +373,28 @@ test("handing off writes the talk in 40000-character parts, newest first, withou
   expect(task).toContain("폴더: `" + dir + "`");
   expect(task).toContain("모두 1개");
   expect(task).not.toContain("python");
+});
+
+// HERDR 한국어 판: 이미 열린 대화 탭으로 전달하면, 새 탭을 열지 않고 그 창의 입력 칸에 넣을 글을 공유 값에 둔 뒤 그 창으로 옮깁니다.
+test("passing a chat on leaves a draft for the open tab instead of opening a new one", async () => {
+  const file = `${DIR}/aaaaaaaa-1111.jsonl`;
+  const files = new Map<string, File>([[file, { text: JSON.stringify({ parentUuid: null, type: "user", message: { role: "user", content: "첫 질문" } }) + "\n", modified: 1 }]]);
+  const store: Record<string, any> = { "chat.deliveries": { p7: { text: "남의 것", at: 1 } }, "chat.relays": { p1: { kind: "claude", title: "Claude: 보내는 대화" }, p2: { kind: "codex", title: "Codex: 받는 대화" }, p3: { kind: "gemini", title: "옛 것" } } };
+  const ran: any[] = [];
+  const m = machine(files, {
+    appHome: () => "/app", window: () => ({ platform: "macos" }), shared: (k: string) => store[k], setShared: (k: string, v: any) => { store[k] = v; },
+    run: (name: string, args: any) => { ran.push([name, args]); }, panes: () => [{ pane: "p1", mod: "chat" }, { pane: "p2", mod: "chat" }, { pane: "p3", mod: "chat" }, { pane: "p4", mod: null }],
+  });
+  expect(m.api.openChats("p1")).toEqual([{ pane: "p2", kind: "codex", title: "받는 대화" }]);
+  await m.api.deliver("claude", "C:/work/app", "aaaaaaaa-1111", "보내는 대화", "p2");
+  expect(ran).toEqual([["pane.focus", { pane: "p2" }]]);
+  expect(Object.keys(store["chat.deliveries"])).toEqual(["p7", "p2"]);
+  const { text } = store["chat.deliveries"].p2;
+  expect(text).toStartWith("다른 Claude 대화의 내용을 전달합니다: 보내는 대화\n");
+  expect(text).toContain("폴더: `/app/data/chat/handoff/");
+  expect(text).toContain(`원래 기록 파일: \`${file}\``);
+  expect(text).toEndWith("\n\n");
+  expect([...files.keys()].some(k => k.startsWith("/app/data/chat/handoff/") && k.endsWith("/1.md"))).toBe(true);
 });
 
 // 기록이 몇 GB 인 대화도 넘길 수 있어야 합니다. 한꺼번에 읽으면 스크립트 메모리를 넘고(12-28), 앞에서부터 읽으면 가장 오래된 글이 넘어갑니다.

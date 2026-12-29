@@ -14,7 +14,7 @@ import { SessionPanel } from "./panel.js";
 import { GROUPS } from "./groups.js";
 import { recordTurn, statsView } from "./stats.js";
 import { END, appendRecord, axisOf, cleanModel, delegationTally, launchesIn, signalsOf } from "./turnlog.js";
-import { chatTargets, checkTargets, handOff, CONTINUE_IN, terminalArgv, claudeDir, claudeAccount, codexAccount, claudeLogin, codexLogin } from "./sessions.js";
+import { chatTargets, checkTargets, handOff, deliver, openChats, DELIVERIES, AGENT_NAMES, CONTINUE_IN, terminalArgv, claudeDir, claudeAccount, codexAccount, claudeLogin, codexLogin } from "./sessions.js";
 import { refreshRoster, refreshRanking, rankingStale, coreReady, unloggedNote, TURNLOG_OFF, TURNLOG_ERROR } from "./roster.js";
 import { menuModels } from "./strengths.js";
 import { capture, changedSince, restore } from "./checkpoints.js";
@@ -1059,6 +1059,7 @@ export default class Chat extends View {
 
   openMenu(name, cx) {
     this.menu = this.menu === name ? null : name;
+    this.sendPick = false;
     if (this.menu === "handoff") cx.spawn(async cx => { await checkTargets(); cx.notify(); });
     cx.notify();
   }
@@ -1220,6 +1221,7 @@ export default class Chat extends View {
     add("Context", "Mention file", "Pick a file or folder with @", cx => this.startMention(cx), "@ file");
     if (!this.busy && this.started && this.canRewind() && asked.length) add("Context", "Rewind", "Go back to your last message", cx => this.askRewind(asked.at(-1), cx), "undo checkpoint");
     if (id && asked.length) add("Context", "Continue in another agent", "Hand this chat to Claude, Codex or Antigravity", cx => this.openMenu("handoff", cx), "handoff");
+    if (id && asked.length) add("Context", "Send to another tab", "Put this chat's questions and answers in another open chat's input", cx => { this.openMenu("handoff", cx); this.sendPick = this.menu === "handoff"; }, "deliver pass tab");
     const argv = this.terminalCopy();
     if (argv) add("Context", "Open in terminal", "A copy of this chat in the CLI, for screens like /mcp, /hooks and /permissions", () => run("tab.new", { name: this.title, folder: this.folder, argv }), "terminal cli mcp hooks permissions config plugin");
     add("Context", "New chat", `A new ${this.chat.name} chat in this folder`, () => run("tab.new", { mod: "chat", name: this.chat.name, props: { agent: this.chat.kind, folder: this.folder } }), "clear session");
@@ -1854,6 +1856,7 @@ export default class Chat extends View {
     this.persistDraft();
     if (this.panel) return this.panel.render(theme());
     this.publishSubagents();
+    if (this.pane && shared(DELIVERIES)?.[this.pane]) cx?.timer.after(0, cx => this.takeDelivery(cx));
     // 대화 목록에서 이 대화의 이름을 바꾸면(panel.js 의 chat.renamed) 탭 · 창 이름도 따라 바꿉니다.
     const renamed = shared("chat.renamed");
     if (renamed && renamed.at !== this.renamedAt && renamed.key === `${this.chat.kind}:${this.chat.session ?? this.chat.thread}`) {
@@ -2009,11 +2012,41 @@ export default class Chat extends View {
           this.menu = null;
           run("tab.new", { name: this.title, folder: this.folder, argv });
           cx.notify();
-        }).child("Continue in terminal")));
+        }).child("Continue in terminal")))
+      // HERDR 한국어 판: 새 탭을 여는 대신, 이미 열린 대화 탭의 입력 칸에 이 대화의 질문 · 답을 넣습니다(sessions.js 의 deliver).
+      .child(h_flex().id("handoff-send").h(28).px(8).items_center().rounded(6).flex_none().cursor_pointer()
+        .hover(s => s.bg(t.selected)).on_click((_e, cx) => { this.sendPick = !this.sendPick; cx.notify(); }).child("Send to another tab…"))
+      .when(Boolean(this.sendPick), el => el.child(this.sendPicker(t)));
   }
 
-  handOff(target, cx) {
+  sendPicker(t) {
+    const chats = openChats(this.pane);
+    return v_flex().id("handoff-send-pick").max_h(220).overflow_y_scroll().pt(2).border_t_1().border_color(t.border)
+      .children(chats.map(c => h_flex().id(`handoff-send-${c.pane}`).h(26).flex_none().pl(20).pr(8).gap(6).items_center().rounded(6).cursor_pointer().text_size(12)
+        .hover(s => s.bg(t.selected)).on_click((_e, cx) => this.handOff(null, cx, c.pane))
+        .child(image(`icons/${c.kind}.svg`).size(13).flex_none()).child(div().flex_1().min_w(0).truncate().child(raw(c.title)))))
+      .when(!chats.length, el => el.child(div().pl(20).py(4).text_size(11.5).text_color(t.dim).child("No other chat tab is open")));
+  }
+
+  // 다른 대화에서 전달한 글을 입력 칸에 넣습니다. 쓰던 글이 있으면 그 뒤에 붙이고, 보내지는 않습니다. 1분이 지난 것은 버립니다.
+  takeDelivery(cx) {
+    const { [this.pane]: got, ...rest } = shared(DELIVERIES) ?? {};
+    if (!got) return;
+    setShared(DELIVERIES, rest);
+    if (!got.text || Date.now() - (got.at ?? 0) > 60000) return;
+    // 표 칩이 있으면 글자로 바꾸지 않게 칩째(content) 이어 붙입니다.
+    const c = this.tables.size ? this.input.content?.() : null, typed = c?.text ?? this.input.value() ?? "";
+    const text = typed.trim() ? `${typed.replace(/\s+$/, "")}\n\n${got.text}` : got.text;
+    this.input.set_value(c?.tokens?.length && typed.trim() ? { ...c, text } : text);
+    this.input.set_selected_range({ start: text.length, end: text.length });
+    this.input.focus();
+    cx.notify();
+  }
+
+  // target 에이전트의 새 탭으로 넘깁니다. to(창)가 있으면 새 탭 대신 그 대화 탭에 전달합니다.
+  handOff(target, cx, to = null) {
     this.menu = null;
+    this.sendPick = false;
     // Antigravity 는 화면의 항목을 넘기므로, 일하는 중에 다시 붙어 지난 글이 아직 없으면 넘기지 않습니다.
     if (this.chat.missed) {
       this.notice("The earlier messages of this chat load when this turn ends. Continue in another agent after that.", "dim");
@@ -2023,7 +2056,9 @@ export default class Chat extends View {
     cx.notify();
     cx.spawn(async cx => {
       try {
-        await handOff(this.chat.kind, this.folder, this.chat.session ?? this.chat.thread, target, this.pane, this.chat.kind === "antigravity" ? this.entries : null);
+        const id = this.chat.session ?? this.chat.thread, entries = this.chat.kind === "antigravity" ? this.entries : null, head = `${AGENT_NAMES[this.chat.kind]}: `;
+        if (to) await deliver(this.chat.kind, this.folder, id, this.title.startsWith(head) ? this.title.slice(head.length) : this.title, to, entries);
+        else await handOff(this.chat.kind, this.folder, id, target, this.pane, entries);
       } catch (e) {
         this.notice(String(e?.message ?? e), "error");
         cx.notify();

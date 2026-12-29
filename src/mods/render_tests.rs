@@ -917,6 +917,58 @@ fn the_chat_list_menu_archives_and_deletes_on_a_second_click(cx: &mut TestAppCon
     assert!(tree.contains("보관한 대화") && !tree.contains("열린 대화"), "{tree}");
 }
 
+/// HERDR 한국어 판: 대화를 열린 다른 대화 탭으로 전달합니다. 목록 메뉴 · 대화의 이어 하기 메뉴에 열린 대화가 (자기는 빼고) 나오고,
+/// 받는 탭은 쓰던 글 · 표 칩을 두고 그 뒤에 붙입니다. 보내지는 않습니다.
+#[gpui::test]
+fn a_chat_is_passed_on_to_another_open_tab(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let mut values = fixture(true, props(), updates("current", "current"));
+    let pane = |id: &str| json!({"pane":id,"terminal":null,"mod":"chat","tab":"tab1","title":"Claude","cwd":"/w","branch":null,"status":"idle","app":null,"program":null,"focused":false,"zoomed":false});
+    values.insert("paneId".into(), json!("p1"));
+    values.insert("panes".into(), json!([pane("p1"), pane("p2"), pane("p3"), {"pane":"p9","terminal":"t1","tab":"tab1","title":"zsh"}]));
+    values.insert("clipboardText".into(), json!("이름\t메모\nA\tB\n"));
+    let relays = r#"herdr.setShared("chat.relays", { p1: { kind: "claude", session: "aaaaaaaa-1111", title: "Claude: 보내는 대화" }, p2: { kind: "codex", session: "cccccccc-1111", title: "Codex: 받는 대화" }, p3: { kind: "claude", title: "Claude" }, gone: { kind: "claude", session: "x", title: "닫힌 대화" } });"#;
+    let mut show = |setup: &str, panel: bool| {
+        let mut values = values.clone();
+        if panel {
+            let mut p = props();
+            p["panel"] = json!("sessions");
+            values.insert("props".into(), p);
+        }
+        describe_with_values(cx, &staged, "mods/chat", values, Some(&format!("{relays} {setup}"))).unwrap()
+    };
+    let tree = show(r#"this.started = true; this.menu = "handoff";"#, false);
+    assert!(tree.contains("handoff-send") && !tree.contains("handoff-send-pick"), "{tree}");
+    let tree = show(r#"this.started = true; this.menu = "handoff"; this.sendPick = true;"#, false);
+    assert!(tree.contains("handoff-send-p2") && tree.contains("받는 대화") && tree.contains("handoff-send-p3") && !tree.contains("handoff-send-p1") && !tree.contains("닫힌 대화"), "{tree}");
+    let list = r#"const p = this.panel; p.folder = "/w"; p.codex = { threads: [], sections: [] };
+      p.claude = { vs: { groups: [], hidden: [], unread: [] }, list: [{ kind: "claude", id: "aaaaaaaa-1111", at: 1, title: "보내는 대화" }] };
+      p.menu = p.sendPick = "claude:aaaaaaaa-1111";"#;
+    let tree = show(list, true);
+    assert!(tree.contains("send-to-claude:aaaaaaaa-1111-p2") && tree.contains("send-to-claude:aaaaaaaa-1111-p3") && !tree.contains("send-to-claude:aaaaaaaa-1111-p1"), "{tree}");
+    let tree = show(&format!(r#"{list} herdr.setShared("chat.relays", {{}});"#), true);
+    assert!(tree.contains("No other chat tab is open"), "{tree}");
+
+    let take = r#"const send = (text, at = Date.now()) => { herdr.setShared("chat.deliveries", { p1: { text, at }, p2: { text: "남의 것", at } }); this.takeDelivery(cx); };
+      const same = (got, want) => { if (got !== want) throw new Error(JSON.stringify(got)); };
+      send("전달 1\n\n");
+      same(this.input.value(), "전달 1\n\n");
+      if (this.entries.some(e => e.kind === "user")) throw new Error("it must not be sent");
+      if (JSON.stringify(Object.keys(herdr.shared("chat.deliveries"))) !== '["p2"]') throw new Error("only its own is taken");
+      this.input.set_value("쓰던 글 ");
+      send("전달 2\n\n");
+      same(this.input.value(), "쓰던 글\n\n전달 2\n\n");
+      this.input.set_value("");
+      this.paste(cx);
+      send("전달 3");
+      same(this.composed(), "| 이름 | 메모 |\n| --- | --- |\n| A | B |\n\n전달 3");
+      this.input.set_value("그대로");
+      send("늦은 것", Date.now() - 120000);
+      same(this.input.value(), "그대로");"#;
+    show(take, false);
+}
+
 /// HERDR 한국어 판: 대화 목록은 세 에이전트(Claude · Codex · Antigravity)를 같은 모양으로 보입니다. 머리줄에 새 묶음 단추가 있고,
 /// VS Code 에서 만든 묶음에도 이름 바꾸기 · 지우기 메뉴가 뜨며, 지우기는 한 번 더 눌러야 합니다. Antigravity 는 설치하지 않았으면 머리줄에 설치 안내만 둡니다.
 #[gpui::test]

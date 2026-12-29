@@ -345,6 +345,15 @@ export function openInHerdr() {
   return out;
 }
 
+// Herdr 에 열린 대화 탭 가운데 except(창)를 뺀 것입니다: [{ pane, kind, title }]. 제목은 앞의 "Claude: " 를 뺀 이름입니다.
+export function openChats(except = null) {
+  const relays = shared("chat.relays") ?? {};
+  return panes().filter(p => p.mod === "chat" && p.pane !== except && AGENT_NAMES[relays[p.pane]?.kind]).map(p => {
+    const { kind, title } = relays[p.pane], head = `${AGENT_NAMES[kind]}: `;
+    return { pane: p.pane, kind, title: String(title ?? "").startsWith(head) ? title.slice(head.length) : title || AGENT_NAMES[kind] };
+  });
+}
+
 // 중계 터미널의 상태입니다: 이름 → working · blocked · done · idle.
 export async function relayStatus() {
   const r = await hc(["ls", "--json"]).catch(() => null);
@@ -523,6 +532,8 @@ export async function codexUsage(id) {
 export const AGENT_NAMES = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
 // 메뉴 글자입니다. 번역표가 글자 그대로 찾도록 이름을 끼워 만들지 않습니다.
 export const CONTINUE_IN = { claude: "Continue in Claude", codex: "Continue in Codex", antigravity: "Continue in Antigravity" };
+// 다른 대화 탭으로 전달한 글입니다: 받는 창 → { text, at }. 그 탭이 입력 칸에 넣고 지웁니다(main.js 의 takeDelivery).
+export const DELIVERIES = "chat.deliveries";
 // 새 메뉴(new-menu)가 knownAgents() 결과를 남기는 공유 값입니다. 이 컴퓨터는 "" 칸입니다.
 const KNOWN = "new-menu.agents";
 
@@ -698,10 +709,9 @@ export async function writeHandoff(from, id, file, now = Date.now(), given = nul
   return { dir, count: parts.length };
 }
 
-// from 에이전트의 세션을 target 에이전트의 새 대화 탭으로 넘깁니다.
-// near(그 세션이 열린 창)가 있으면 그 창의 묶음에, 없으면 지금 초점 창의 묶음에 탭으로 넣습니다.
-// entries(그 대화 탭의 항목)가 있으면 기록 파일 대신 그것을 넘깁니다.
-export async function handOff(from, folder, id, target, near = null, entries = null) {
+// 세션의 질문 · 답을 넘길 파일로 씁니다: { file(원래 기록 파일, 없으면 null), dir, count }.
+// entries(그 대화 탭의 항목)가 있으면 기록 파일 대신 그것을 씁니다.
+async function talkFiles(from, folder, id, entries) {
   // HERDR 한국어 판: Antigravity 는 기록 파일 모양이 정해져 있지 않아, 대화 목록에서 넘길 때는 agy 가 다시 보내는 지난 글을 씁니다.
   if (!entries && from === "antigravity") {
     entries = await agyAsk(folder, async (call, updates) => {
@@ -711,7 +721,33 @@ export async function handOff(from, folder, id, target, near = null, entries = n
   }
   const file = entries ? null : await historyFile(from, folder, id);
   if (!file && !entries) throw new Error("Could not find the history file");
-  const { dir, count } = await writeHandoff(from, id, file, Date.now(), entries && entriesTalk(entries, AGENT_NAMES[from] ?? from));
+  return { file, ...await writeHandoff(from, id, file, Date.now(), entries && entriesTalk(entries, AGENT_NAMES[from] ?? from)) };
+}
+
+// 다른 대화 탭의 입력 칸에 넣는 글입니다. 끝의 빈 줄 뒤에 사용자가 시킬 일을 이어 씁니다.
+export function deliveryText(from, title, file, dir, count) {
+  return [
+    L("I'm passing on another {} chat: {}", AGENT_NAMES[from] ?? from, title),
+    L("From the earlier chat I split only the questions · answers and one line per tool call into the folder below (tool output · thinking are left out)."),
+    L("Folder: {}", `\`${dir}\``),
+    L("1.md is the most recent part. Read 1.md first, and if you need earlier text, read 2.md onward in order ({} files in all).", count),
+    ...(file ? [L("Original history file: {}", `\`${file}\``)] : []),
+  ].join("\n") + "\n\n";
+}
+
+// HERDR 한국어 판: 세션의 질문 · 답을 이미 열린 대화 탭(to 창)에 전달합니다. 그 탭으로 옮겨 가 입력 칸에 글을 넣어 두고, 보내지는 않습니다.
+// 받는 대화가 하던 일이 있으므로, 무엇을 시킬지는 사용자가 이어 쓰고 보냅니다.
+export async function deliver(from, folder, id, title, to, entries = null) {
+  const { file, dir, count } = await talkFiles(from, folder, id, entries);
+  setShared(DELIVERIES, { ...(shared(DELIVERIES) ?? {}), [to]: { text: deliveryText(from, title, file, dir, count), at: Date.now() } });
+  run("pane.focus", { pane: to });
+}
+
+// from 에이전트의 세션을 target 에이전트의 새 대화 탭으로 넘깁니다.
+// near(그 세션이 열린 창)가 있으면 그 창의 묶음에, 없으면 지금 초점 창의 묶음에 탭으로 넣습니다.
+// entries(그 대화 탭의 항목)가 있으면 기록 파일 대신 그것을 넘깁니다.
+export async function handOff(from, folder, id, target, near = null, entries = null) {
+  const { file, dir, count } = await talkFiles(from, folder, id, entries);
   if (near) run("pane.focus", { pane: near });
   run("tab.new", { mod: "chat", name: AGENT_NAMES[target] ?? target, group: true, props: { agent: target, folder, task: handoffTask(from, file, dir, count) } });
 }
