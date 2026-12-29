@@ -193,6 +193,9 @@ export default class Chat extends View {
     this.follow = true;
     this.stick = true;
     this.lastY = 0;
+    // HERDR 한국어 판: 사람이 마지막으로 위로 굴렸는지와, 다시 보인 탭에서 되돌릴 자리입니다(judgeScroll).
+    this.wentUp = false;
+    this.keepY = null;
     this.input = TextareaState.new({ placeholder: `Ask ${this.chat.name}`, submit_on_enter: true });
     this.input.set_auto_grow(1, 12);
     // ⌘Enter(secondary)는 일하는 중에도 지금 턴에 보태고, Enter 는 일하는 중이면 대기열에 넣습니다.
@@ -1407,17 +1410,65 @@ export default class Chat extends View {
     cx.notify();
   }
 
-  // 대화 줄의 높이가 바뀌었습니다(새 글, 마크다운 · 표를 다 잼, 숨었다 다시 보임). 따라가는 중이면 맨 아래에 다시 맞춥니다.
+  // 대화 줄의 높이가 바뀌었습니다(새 글, 마크다운 · 표를 다 잼, 숨었다 다시 보임). 따라가는 중이면 맨 아래에, 다시 보인 탭이면 읽던 자리에 다시 맞춥니다.
   grew(cx) {
-    if (!this.stick || !this.wasVisible) return;
-    this.scroll.scroll_to_item(1);
+    if (!this.wasVisible || (!this.stick && this.keepY === null)) return;
+    if (this.stick) this.scroll.scroll_to_item(1);
+    else this.scroll.set_offset({ y: this.keepY });
     cx.notify();
   }
 
   // 사람이 대화를 굴리거나 끌었습니다. 바로 다시 그려 위로 올렸는지 봅니다.
-  touch(cx) {
+  // HERDR 한국어 판: 휠 · 트랙패드로 위로 굴리면(up 이 양수) 조금만 움직여도 바로 따라가기를 끕니다.
+  // 위치만 보면 천천히 굴리는 동안에는 늘 맨 아래 근처라 다시 맨 아래로 끌려갑니다. 다 보이는 짧은 대화는 굴릴 것이 없어 그대로 따라갑니다.
+  touch(cx, up = 0) {
     this.touchedAt = Date.now();
+    this.keepY = null;
+    if (up > 0 && this.scroll.content_size().height > this.scroll.viewport_size().height + 1) {
+      this.wentUp = true;
+      this.stick = this.follow = false;
+      this.pinUntil = 0;
+      // 마지막으로 그린 뒤에 답이 늘어 맨 아래로 내려왔을 수 있습니다. 그것을 사람이 내린 것으로 읽지 않게 지금 자리에서 다시 셉니다.
+      this.lastY = this.scroll.offset().y;
+    } else if (up < 0) this.wentUp = false;
     cx.notify();
+  }
+
+  // 다시 그릴 때마다 맨 아래를 따라갈지 정합니다. 사용자가 위로 굴리면 멈추고, 다시 맨 아래로 오면 이어 갑니다.
+  // 다른 탭을 보는 동안에도 새 글마다 그려지는데, 그때 읽는 위치 · 크기는 화면에 없는 값이라 따라가기를 바꾸지 않습니다.
+  // 다시 보이면 글 높이를 새로 재는 동안(1.5초) 맨 아래에, 위로 올려 읽던 중이었으면 읽던 자리에 다시 맞춥니다.
+  // 4KB 넘는 글은 다시 보일 때 늦게 해석되어 대화가 잠깐 짧아지고, 그때 위치가 위로 당겨집니다.
+  // shown 은 찾기 · 활동에서 연 답을 보이는 중인지입니다. 그동안은 그 답 줄로 스크롤해 두고 따라가지 않습니다.
+  judgeScroll(visible, shown, cx) {
+    const back = visible && !this.wasVisible;
+    this.wasVisible = visible;
+    if (!visible) return;
+    const off = this.scroll.offset(), view = this.scroll.viewport_size(), all = this.scroll.content_size();
+    if (back) {
+      this.pinUntil = Date.now() + 1500;
+      this.keepY = this.stick || shown ? null : off.y;
+    }
+    if (shown || this.follow || Date.now() >= this.pinUntil) this.keepY = null;
+    if (this.keepY !== null) {
+      this.scroll.set_offset({ y: this.keepY });
+      cx?.timer.after(100, cx => cx.notify());
+      return;
+    }
+    const bottom = off.y + view.height >= all.height - 24;
+    // 위로 올라간 것은 사람이 굴리거나 끈 직후(touched)에만 따라가기를 끕니다. 글 높이를 새로 재거나 탭이 다시 보일 때 바뀌는 위치로는 끄지 않습니다.
+    const touched = Date.now() - (this.touchedAt ?? 0) < 1000;
+    // 스크롤 막대를 끌어 내려온 것은 아래로 굴린 것과 같습니다.
+    if (touched && off.y > this.lastY + 1) this.wentUp = false;
+    if (shown) this.stick = false;
+    else if (this.follow || (bottom && !this.wentUp)) {
+      this.stick = true;
+      this.wentUp = false;
+    } else if (touched && off.y < this.lastY - 1) this.stick = false;
+    if (this.stick) this.scroll.scroll_to_item(1);
+    // 따라가는 중이면 맨 아래에 맞춘 뒤의 자리를 적어 둡니다. 맞추기 전 자리를 적으면, 답이 늘어나는 동안 위로 끈 것을 알아보지 못합니다.
+    this.lastY = this.stick ? Math.max(off.y, all.height - view.height - 24) : off.y;
+    this.follow = this.stick && Date.now() < this.pinUntil;
+    if (this.follow) cx?.timer.after(100, cx => cx.notify());
   }
 
   // 모델 메뉴에서 고르면 메뉴를 열어 두어 모델을 이어서 고를 수 있게 하고, 입력 칸 위 줄에서 고르면 닫습니다.
@@ -1891,30 +1942,12 @@ export default class Chat extends View {
           .child(div().text_size(11.5).text_color(t.dim).child("A long chat can take several minutes. It then continues where it left off."))
         : row("Working…", this.busySince));
     }
-    // 맨 아래를 따라가는 중이면 새 줄 · 늘어난 글을 따라 내려갑니다. 사용자가 위로 굴리면 멈추고, 다시 맨 아래로 오면 이어 갑니다.
-    // 다른 탭을 보는 동안에도 새 글마다 그려지는데, 그때 읽는 위치 · 크기는 화면에 없는 값이라 따라가기를 바꾸지 않습니다.
-    // 다시 보이면 글 높이를 새로 재는 동안(1.5초) 맨 아래에 다시 맞춥니다.
     const visible = this.onScreen();
-    if (visible && !this.wasVisible) this.pinUntil = Date.now() + 1500;
-    this.wasVisible = visible;
-    if (visible) {
-      const off = this.scroll.offset(), view = this.scroll.viewport_size(), all = this.scroll.content_size();
-      const bottom = off.y + view.height >= all.height - 24;
-      // 위로 올라간 것은 사람이 굴리거나 끈 직후(touched)에만 따라가기를 끕니다. 글 높이를 새로 재거나 탭이 다시 보일 때 바뀌는 위치로는 끄지 않습니다.
-      const touched = Date.now() - (this.touchedAt ?? 0) < 1000;
-      // 찾기 · 활동에서 연 답을 보이는 동안은 맨 아래로 따라가지 않습니다(그 답 줄로 스크롤해 둠).
-      if (this.finding || revealAt >= 0) this.stick = false;
-      else if (this.follow || bottom) this.stick = true;
-      else if (touched && off.y < this.lastY - 1) this.stick = false;
-      if (this.stick) this.scroll.scroll_to_item(1);
-      this.lastY = off.y;
-      this.follow = this.stick && Date.now() < this.pinUntil;
-      if (this.follow) cx?.timer.after(100, cx => cx.notify());
-      // 지난 시간을 늘리려고 1초 뒤에 다시 그립니다. 한 번에 하나만 걸어 둡니다.
-      if (this.busy && !this.ticking) {
-        this.ticking = true;
-        cx?.timer.after(1000, cx => { this.ticking = false; if (this.busy) cx.notify(); });
-      }
+    this.judgeScroll(visible, Boolean(this.finding) || revealAt >= 0, cx);
+    // 지난 시간을 늘리려고 1초 뒤에 다시 그립니다. 한 번에 하나만 걸어 둡니다.
+    if (visible && this.busy && !this.ticking) {
+      this.ticking = true;
+      cx?.timer.after(1000, cx => { this.ticking = false; if (this.busy) cx.notify(); });
     }
     return v_flex().id("chat").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .on_drop((e, cx) => this.drop(e.paths, cx))
@@ -1924,7 +1957,7 @@ export default class Chat extends View {
       .when(Boolean(this.finding), el => el.child(this.findBar(t, matches)))
       .when(!this.finding && Boolean(this.revealing), el => el.child(this.revealBar(t, revealAt >= 0)))
       .child(v_flex().id("chat-log").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).px(16).py(12)
-        .on_scroll_wheel((_e, cx) => this.touch(cx))
+        .on_scroll_wheel((e, cx) => this.touch(cx, Math.abs(e.delta.y) > Math.abs(e.delta.x) ? e.delta.y : 0))
         .on_mouse_move((e, cx) => { if (e.pressed_button === "left") this.touch(cx); })
         // 글 높이는 그린 뒤에도 마크다운 · 표를 재며 늘어납니다. 줄 전체를 한 상자에 담아 높이가 바뀔 때마다 맨 아래에 다시 맞춥니다.
         .when(!found, el => el.child(v_flex().id("chat-rows").w_full().gap(10).on_size_change((_size, cx) => this.grew(cx)).children(rows))

@@ -1097,3 +1097,119 @@ export default class extends View {
     cx.run_until_parked();
     window.update(cx, |_, window, _| window.remove_window()).unwrap();
 }
+
+/// HERDR 한국어 판: 대화 탭의 따라가기(defaults/mods/chat/main.js 의 grew · touch · judgeScroll)를 실제 배치 · 휠 · 긴 마크다운으로 봅니다.
+/// 천천히 위로 굴려도 맨 아래로 끌려가지 않고, 가려졌다 다시 보이면 읽던 자리(맨 아래였으면 맨 아래)로 돌아옵니다.
+#[gpui::test]
+fn a_chat_lets_go_of_the_end_and_keeps_its_place_across_tabs(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let chat = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("defaults/mods/chat/main.js")).unwrap();
+    let method = |head: &str| {
+        let at = chat.find(&format!("\n  {head} {{\n")).unwrap_or_else(|| panic!("no {head}")) + 1;
+        &chat[at..at + chat[at..].find("\n  }\n").unwrap() + 5]
+    };
+    let fixture = Fixture::new(&r#"
+import { View, div } from "gpui-kit";
+import { v_flex, ScrollHandle, TextView } from "gpui-base";
+import { note } from "fixture";
+// 4KB 가 넘는 글이라 그린 뒤에 해석됩니다.
+const long = i => Array.from({ length: 60 }, (_, n) => `답 ${i} 의 ${n} 번째 문단입니다. 한글이 이어지는 **보통 길이의** 글 한 줄입니다.`).join("\n\n");
+export default class extends View {
+  init(_, cx) {
+    this.scroll = ScrollHandle.new();
+    this.follow = this.stick = true;
+    this.lastY = 0;
+    this.wentUp = false;
+    this.keepY = null;
+    this.shown = true;
+    this.texts = [0, 1, 2, 3].map(long);
+    this.focus = cx.focus_handle();
+    this.focus.focus();
+  }
+METHODS
+  render(cx) {
+    this.judgeScroll(this.shown, false, cx);
+    return div().size_full().track_focus(this.focus)
+      .on_key_down((e, cx) => {
+        if (e.key === "h") this.shown = !this.shown;
+        if (e.key === "g") this.texts.push(long(this.texts.length));
+        if (e.key === "n") note(this.scroll.offset().y, this.scroll.content_size().height - this.scroll.viewport_size().height);
+        else cx.notify();
+      })
+      .when(this.shown, el => el.child(v_flex().id("log").w(400).h(300).overflow_y_scrollbar().track_scroll(this.scroll).py(12)
+        .on_scroll_wheel((e, cx) => this.touch(cx, e.delta.y))
+        .child(v_flex().id("rows").w_full().gap(10).on_size_change((_size, cx) => this.grew(cx))
+          .children(this.texts.map((text, i) => TextView.markdown(`t${i}`, text).scrollable(false))))
+        .child(div().h(1).flex_none())));
+  }
+}"#.replace("METHODS", &["grew(cx)", "touch(cx, up = 0)", "judgeScroll(visible, shown, cx)"].map(method).join("\n")));
+    let notes = Rc::new(RefCell::new(Vec::new()));
+    let calls = notes.clone();
+    herdr_shell::policy::set_default(Policy::new().with_host_module(
+        HostModule::new("fixture").function("note", move |a| {
+            calls.borrow_mut().push((a.number(0)?, a.number(1)?));
+            Ok(HostValue::Null)
+        })
+    ).unwrap());
+    let runtime = ShellRuntime::new_isolated().unwrap();
+    let window = cx.add_window(|window, cx| Mounted(runtime.try_load(&fixture.0, window, cx).unwrap()));
+    let mut visual = VisualTestContext::from_window(*window.deref(), cx);
+    let frames = |visual: &mut VisualTestContext, count: usize| for _ in 0..count {
+        visual.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            window.draw(cx).clear(cx);
+        });
+        visual.run_until_parked();
+    };
+    let press = |visual: &mut VisualTestContext, key: &str| {
+        visual.simulate_keystrokes(key);
+        frames(visual, 6);
+    };
+    // (지금 자리, 끝 자리)입니다.
+    let place = |visual: &mut VisualTestContext| {
+        visual.simulate_keystrokes("n");
+        *notes.borrow().last().unwrap()
+    };
+    let wheel = |visual: &mut VisualTestContext, y: f32, times: usize| for _ in 0..times {
+        visual.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(gpui::px(100.), gpui::px(100.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(y))),
+            ..Default::default()
+        });
+        frames(visual, 1);
+    };
+    frames(&mut visual, 8);
+    let (start, end) = place(&mut visual);
+    assert!(end > 3000. && end - start < 24., "the chat opens at its end: {start} of {end}");
+
+    // 맨 아래를 보다가 다른 탭에 다녀옵니다. 그사이 답이 늘었습니다.
+    press(&mut visual, "h");
+    press(&mut visual, "g");
+    press(&mut visual, "h");
+    let (y, end) = place(&mut visual);
+    assert!(end - y < 24., "a chat left at its end comes back to it: {y} of {end}");
+
+    // 한 번에 5px 씩 천천히 위로 굴립니다.
+    wheel(&mut visual, 5., 20);
+    let (slow, _) = place(&mut visual);
+    assert!((y - slow - 100.).abs() < 2., "a slow scroll up moves: {y} to {slow}");
+    press(&mut visual, "g");
+    let (kept, grown) = place(&mut visual);
+    assert!((kept - slow).abs() < 2. && grown > end + 1000., "a new answer leaves the reading place alone: {slow} to {kept}");
+
+    // 가운데를 읽다가 다른 탭에 다녀옵니다.
+    wheel(&mut visual, 300., 5);
+    let (read, _) = place(&mut visual);
+    press(&mut visual, "h");
+    press(&mut visual, "h");
+    let (back, _) = place(&mut visual);
+    assert!((back - read).abs() < 2., "a chat comes back where it was read: {read} to {back}");
+
+    // 맨 아래로 내려오면 다시 따라갑니다.
+    wheel(&mut visual, -2000., 8);
+    press(&mut visual, "g");
+    let (y, end) = place(&mut visual);
+    assert!(end - y < 24., "scrolling down to the end follows again: {y} of {end}");
+    visual.update(|window, _| window.remove_window());
+    visual.run_until_parked();
+}
