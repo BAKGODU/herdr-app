@@ -153,7 +153,10 @@ test("account usage is shown in whole percents, like the app's own menu", () => 
 
 test("the service worker stays on this computer and the device key can't leave the browser", async () => {
   const sw = await readFile(new URL("../src/phone/sw.js", import.meta.url), "utf8");
-  expect(sw).not.toMatch(/https?:\/\/|importScripts|fetch\(/);
+  expect(sw).not.toMatch(/https?:\/\/|importScripts/);
+  // 받아 두는 것은 이 컴퓨터의 화면 파일(FILES)뿐이고, 다른 주소나 대화 내용은 부르지 않습니다.
+  expect(sw.match(/fetch\([^)]*\)/g)).toEqual(['fetch(path, { cache: "no-store" })']);
+  expect(sw).toContain("url.origin === self.location.origin && !url.search && FILES.includes(path)");
   expect(sw).toContain("showNotification");
   // 기기 키의 비밀키 원문은 저장하지 않습니다. pkcs8 은 내보낼 수 없는 AES-GCM 키로 암호화해서만 IndexedDB 에 두고(WebKit 은 X25519 CryptoKey 를 저장하지 못함),
   // 다시 들일 때는 내보낼 수 없는 키로 들입니다. 비밀키를 localStorage · 주소에 싣지 않습니다.
@@ -167,4 +170,205 @@ test("the service worker stays on this computer and the device key can't leave t
   expect(page).toContain("const carry = httpOnly && /^#[pt]=/.test(location.hash) ? location.hash : \"\";");
   expect(page).toContain("location.replace(`https://${host}/${carry}`)");
   expect(page).toContain("if (httpOnly) startHttp(); else connect();");
+});
+
+// ---- 퍼블릭 접근 ----
+
+// 화면의 한 덩어리를 떼어 와 가짜 자리(scope)로 돌립니다.
+function piece(from: string, to: string, scope: Record<string, unknown>, out: string) {
+  const at = page.indexOf(from), end = page.indexOf(to, at);
+  expect(at).toBeGreaterThan(0);
+  expect(end).toBeGreaterThan(at);
+  // 덩어리가 고치는 바깥 변수들은 앞에 선언해 둡니다.
+  const outer = "let route = location.host, dials = new Map(), closed = false, timer = 0, probeTimer = 0, sent = 0, received = 0, ready = false, session = null, retry = 0;";
+  return new Function(...Object.keys(scope), `${outer}\n${page.slice(at, end)}\nreturn ${out};`)(...Object.values(scope));
+}
+
+test("a paired device keeps the public address it was told, and only a Cloudflare one", async () => {
+  const kept = new Map<string, any>();
+  const open = (host: string) => piece('  const PUBLIC = "public:"', "  if (secure && saved) await readPublic();", {
+    location: { host }, secure: true,
+    pairStore: async (_mode: string, use: (st: any) => unknown) => use({ get: (k: string) => kept.get(k), put: (v: unknown, k: string) => kept.set(k, v), delete: (k: string) => kept.delete(k) }),
+  }, "{ setPublic, readPublic, away: () => away, onPublic }");
+  const home = open("herdr.local:8789");
+  const until = Date.now() + 3600000;
+  home.setPublic({ host: "quiet-river-moon.trycloudflare.com", until });
+  expect(kept.get("public:herdr.local:8789")).toEqual({ host: "quiet-river-moon.trycloudflare.com", until });
+  // 다시 열어도 QR 없이 그 주소를 압니다.
+  const again = open("herdr.local:8789");
+  await again.readPublic();
+  expect(again.away().host).toBe("quiet-river-moon.trycloudflare.com");
+  for (const host of ["evil.example.com", "a.trycloudflare.com.evil.com", "a.b.trycloudflare.com", "x.trycloudflare.com/ws?", "", null]) {
+    again.setPublic({ host, until });
+    expect(again.away()).toBeNull();
+  }
+  again.setPublic({ host: "kept-name.trycloudflare.com", until: 0 });
+  expect(again.away()).toEqual({ host: "kept-name.trycloudflare.com", until: 0 });
+  again.setPublic({ host: "old-name.trycloudflare.com", until: Date.now() - 2 * 86400000 });
+  expect(again.away()).toBeNull();
+  again.setPublic(null);
+  expect(kept.size).toBe(0);
+  // 임시 주소에서 연 화면은 그 주소를 기억하지 않습니다(닫히면 끝나는 짝).
+  const temporary = open("quiet-river-moon.trycloudflare.com");
+  expect(temporary.onPublic).toBe(true);
+  temporary.setPublic({ host: "quiet-river-moon.trycloudflare.com", until });
+  expect(kept.size).toBe(0);
+});
+
+function dialer(away: { host: string } | null, hostname = "herdr.local:8789") {
+  const sockets: any[] = [], timers: { at: number; run: () => void; on: boolean }[] = [], used: string[] = [], waits: number[] = [];
+  class Socket {
+    onopen: any; onclose: any; closed = false;
+    constructor(readonly url: string) { sockets.push(this); }
+    close() { this.closed = true; }
+  }
+  const api = piece("  const routes = () => {", "  const unreachable = () => onPublic", {
+    location: { host: hostname, protocol: "https:" }, away, WebSocket: Socket,
+    setTimeout: (run: () => void, at: number) => timers.push({ at, run, on: true }), clearTimeout: (id: number) => { if (timers[id - 1]) timers[id - 1].on = false; },
+    use: (_s: unknown, host: string) => used.push(host), later: () => waits.push(1), ws: null, cleanUp: () => {},
+  }, "{ connect: r => { if (r) route = r; connect(); } }");
+  return { sockets, timers, used, waits, connect: api.connect };
+}
+
+test("a paired device tries its own address first and the public one next, and takes the first to answer", () => {
+  // 같은 네트워크: 이 화면의 주소만 열립니다.
+  let d = dialer({ host: "a-b.trycloudflare.com" });
+  d.connect();
+  expect(d.sockets.map(s => s.url)).toEqual(["wss://herdr.local:8789/ws"]);
+  d.sockets[0].onopen();
+  expect(d.used).toEqual(["herdr.local:8789"]);
+  d.timers.find(t => t.at === 1200)!.run();
+  expect(d.sockets.length).toBe(1);
+  // 다른 네트워크: 답이 없으면 1.2초 뒤 임시 주소도 열고, 열린 쪽만 남깁니다.
+  d = dialer({ host: "a-b.trycloudflare.com" });
+  d.connect();
+  d.timers.find(t => t.at === 1200)!.run();
+  expect(d.sockets.map(s => s.url)).toEqual(["wss://herdr.local:8789/ws", "wss://a-b.trycloudflare.com/ws"]);
+  d.sockets[1].onopen();
+  expect(d.used).toEqual(["a-b.trycloudflare.com"]);
+  expect(d.sockets[0].closed).toBe(true);
+  // 바로 실패하면 기다리지 않고 다음 주소로, 둘 다 실패하면 잠시 뒤 다시 봅니다.
+  d = dialer({ host: "a-b.trycloudflare.com" });
+  d.connect();
+  d.sockets[0].onclose();
+  expect(d.sockets.length).toBe(2);
+  d.sockets[1].onclose();
+  expect(d.waits.length).toBe(1);
+  // 지난번에 임시 주소로 붙었으면 그쪽부터 봅니다.
+  d = dialer({ host: "a-b.trycloudflare.com" });
+  d.connect("a-b.trycloudflare.com");
+  expect(d.sockets[0].url).toBe("wss://a-b.trycloudflare.com/ws");
+  // 알려 준 주소가 없으면 이 화면의 주소만 씁니다.
+  d = dialer(null);
+  d.connect();
+  d.sockets[0].onclose();
+  expect(d.sockets.length).toBe(1);
+  expect(d.waits.length).toBe(1);
+});
+
+test("a connection that opens but never signs in doesn't end the reconnecting", () => {
+  const HOME = "herdr.local:8789", AWAY = "a-b.trycloudflare.com";
+  const start = (cred = {}) => {
+    const sockets: any[] = [], timers: { at: number; run: () => void; on: boolean }[] = [], notes: string[] = [], hooks: Record<string, () => void> = {};
+    class Socket {
+      onopen: any; onclose: any; onmessage: any; closed = false;
+      constructor(readonly url: string) { sockets.push(this); }
+      close() { this.closed = true; }
+    }
+    const api = piece("  const routes = () => {", "  // 퍼블릭 접근의 주소가 바뀌거나 꺼졌다고", {
+      location: { host: HOME, protocol: "https:" }, onPublic: false, WebSocket: Socket, T: (s: string) => s, cred, items: [], heardAt: 0,
+      setTimeout: (run: () => void, at: number) => timers.push({ at, run, on: true }), clearTimeout: (id: number) => { if (timers[id - 1]) timers[id - 1].on = false; },
+      note: (_w: string, text: string) => notes.push(text), dropHash: () => {}, cleanUp: () => {}, ws: null, away: { host: AWAY },
+      setPublic: () => hooks.forget(), lost: () => hooks.again(), hooks,
+    }, "(hooks.forget = () => { away = null; }, hooks.again = () => { ws = null; connect(); }, { connect })");
+    api.connect();
+    timers.find(t => t.at === 1200)!.run();
+    sockets[1].onopen();
+    return { sockets, timers, notes, api };
+  };
+  // 임시 주소가 거절하면 그 주소만 버리고, 이 화면의 주소로 다시 봅니다.
+  let d = start();
+  expect(d.sockets[1].url).toBe(`wss://${AWAY}/ws`);
+  d.sockets[1].onmessage({ data: JSON.stringify({ t: "denied" }) });
+  d.timers.filter(t => t.on).at(-1)!.run();
+  expect(d.sockets.at(-1).url).toBe(`wss://${HOME}/ws`);
+  d.sockets.at(-1).onopen();
+  d.sockets.at(-1).onmessage({ data: JSON.stringify({ t: "denied" }) });
+  expect(d.notes.at(-1)).toContain("removed from paired devices");
+  // 답이 없으면 12초 뒤 버리고 이 화면의 주소부터 다시 봅니다.
+  d = start();
+  d.timers.filter(t => t.on && t.at === 12000).at(-1)!.run();
+  expect(d.sockets.length).toBe(3);
+  expect(d.sockets[2].url).toBe(`wss://${HOME}/ws`);
+  // 기다리는 동안 새 주소를 받아 다시 붙으면, 앞 연결이 늦게 닫혀도 새 연결을 지우지 않습니다.
+  d = start();
+  const old = d.sockets[1];
+  d.api.connect();
+  expect(old.closed && old.onclose === null).toBe(true);
+});
+
+test("a public code is paired at its own address, and a network code right here", () => {
+  const run = (host: string, text: string) => {
+    const location: any = { host, pathname: "/", reloads: 0, reload() { this.reloads++; } }, history = { state: null, at: "", replaceState(_s: unknown, _t: string, url: string) { this.at = url; } };
+    const ok = piece("  function pairFrom(text) {", "  const note = (where, text)", {
+      location, history, publicName: (h: string) => /^[a-z0-9-]+\.trycloudflare\.com$/.test(h), onPublic: host.endsWith(".trycloudflare.com"),
+    }, "pairFrom")(text);
+    return { ok, href: location.href, at: history.at, reloads: location.reloads };
+  };
+  expect(run("herdr.local:6790", "https://a-b.trycloudflare.com/#p=1.k.t")).toMatchObject({ ok: true, href: "https://a-b.trycloudflare.com/#p=1.k.t", reloads: 0 });
+  expect(run("herdr.local:6790", "http://192.168.0.5:6790/#p=1.k.t")).toMatchObject({ ok: true, href: undefined, at: "/#p=1.k.t", reloads: 1 });
+  expect(run("a-b.trycloudflare.com", "http://192.168.0.5:6790/#p=1.k.t")).toMatchObject({ ok: true, href: "http://192.168.0.5:6790/#p=1.k.t" });
+  expect(run("herdr.local:6790", "#p=1.k.t")).toMatchObject({ ok: true, at: "/#p=1.k.t" });
+  expect(run("herdr.local:6790", "javascript:alert(1)//https://a-b.trycloudflare.com/").ok).toBe(false);
+  expect(run("herdr.local:6790", "https://example.com/").ok).toBe(false);
+});
+
+test("closing public access asks for a new QR code only on a device that paired through it", () => {
+  const run = (host: string, route: string) => {
+    const notes: string[] = [], why = { textContent: "" };
+    const got = piece("  function publicChanged(v) {", "  function receive(body) {", {
+      location: { host }, onPublic: host.endsWith("trycloudflare.com"), items: [], T: (s: string) => s,
+      $: () => why, note: (_w: string, text: string) => notes.push(text), toast: (text: string) => notes.push(text), setPublic: () => {},
+      box: { route, closed: false },
+    }, "(v => { route = box.route; closed = false; publicChanged(v); return { route, closed }; })");
+    return { ...got(null), notes };
+  };
+  const paired = run("herdr.local:8789", "a-b.trycloudflare.com");
+  expect(paired).toMatchObject({ route: "herdr.local:8789", closed: false });
+  expect(paired.notes.join()).toContain("This device reconnects by itself");
+  const temporary = run("a-b.trycloudflare.com", "a-b.trycloudflare.com");
+  expect(temporary.closed).toBe(true);
+  expect(temporary.notes.join()).toContain("scan the new QR code");
+  expect(run("herdr.local:8789", "herdr.local:8789").notes).toEqual([]);
+});
+
+test("the service worker opens the kept page when the computer can't be reached", async () => {
+  const source = await readFile(new URL("../src/phone/sw.js", import.meta.url), "utf8");
+  const listeners: Record<string, (e: any) => void> = {}, store = new Map<string, any>();
+  const net = { up: true, calls: [] as string[] };
+  const answer = (body: string) => ({ ok: true, body, clone() { return this; } });
+  const self = { location: { origin: "https://herdr.local:8789", host: "herdr.local:8789" }, addEventListener: (n: string, f: any) => { listeners[n] = f; }, skipWaiting() {}, clients: { claim() {} } };
+  const timers = new Set<unknown>();
+  const later = (f: () => void, ms: number) => { const id = setTimeout(() => { timers.delete(id); f(); }, ms); timers.add(id); return id; };
+  new Function("self", "caches", "fetch", "setTimeout", "clearTimeout", source)(self, {
+    open: async () => ({ addAll: async (all: string[]) => { for (const p of all) store.set(p, answer(`kept ${p}`)); }, match: async (p: string) => store.get(p), put: async (p: string, r: any) => store.set(p, r) }),
+  }, async (p: string) => { net.calls.push(p); if (!net.up) throw new Error("offline"); return answer(`new ${p}`); }, later, (id: any) => { timers.delete(id); clearTimeout(id); });
+  let done: Promise<unknown> = Promise.resolve();
+  listeners.install({ waitUntil: (p: Promise<unknown>) => { done = p; } });
+  await done;
+  const get = async (url: string, method = "GET") => {
+    let reply: any = null;
+    listeners.fetch({ request: { url, method }, waitUntil() {}, respondWith: (p: Promise<any>) => { reply = p; } });
+    return reply && (await reply).body;
+  };
+  expect(await get("https://herdr.local:8789/")).toBe("new /");
+  // 답이 왔으면 기다리던 타이머를 거둬, 뒤늦게 "닿지 않음" 으로 적지 않습니다.
+  expect(timers.size).toBe(0);
+  net.up = false;
+  // 떠 있을 때 받은 화면이 나오고, 이어지는 파일은 기다리지 않습니다.
+  expect(await get("https://herdr.local:8789/#t=1")).toBe("new /");
+  expect(await get("https://herdr.local:8789/nacl.js")).toBe("kept /nacl.js");
+  // 대화 · 정보 · 인증서 주소와 다른 곳은 건드리지 않습니다.
+  for (const url of ["https://herdr.local:8789/info", "https://herdr.local:8789/ca.cer", "https://herdr.local:8789/ws", "https://herdr.local:8789/?v=1", "https://a-b.trycloudflare.com/"]) expect(await get(url)).toBeNull();
+  expect(await get("https://herdr.local:8789/", "POST")).toBeNull();
 });

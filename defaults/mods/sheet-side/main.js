@@ -233,7 +233,7 @@ export default class SheetSide extends View {
       props: { menu: "machines" } });
     const { app, mode } = updates();
     // HERDR 한국어 판: 폰에서 보기 팝업(phone.js)을 엽니다. 머신 메뉴처럼 바로 켜기 · 네트워크 · QR · 연결된 기기를 봅니다.
-    const openPhone = () => openOverlay({ mod: "sheet-side", kind: "popup", width: 340, height: 620, props: { menu: "phone" } });
+    const openPhone = () => openOverlay({ mod: "sheet-side", kind: "popup", width: 340, height: 700, props: { menu: "phone" } });
     const update = el => el.when(Boolean(app.ready || (app.available && !(mode === "auto" && app.downloading))), el => el.child(div().absolute().top(3).right(3).size(5).rounded_full().bg(t.accent)));
     if (narrow) return v_flex().size_full().items_center().gap(2)
       .child(this.railButton(t, "sheet-machines", `mods/workspace-chrome/${machine ? "server" : "monitor"}`, label, openMachines))

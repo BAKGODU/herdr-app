@@ -1483,7 +1483,8 @@ export function languages(): { code: string; name: string }[];";
 /// HERDR 한국어 판: 폰에서 보기(src/phone.rs)는 설정 화면만 켜고 끄고 짝을 맺습니다.
 pub(crate) const PHONE_DECLARATIONS: &str = "export type PhoneStatus = { enabled: boolean; running: boolean; port: number; error: string | null; \
 https: boolean; ca: { name: string; fingerprint: string } | null; \
-addresses: { ip: string; name: string; virtual: boolean }[]; devices: { key: string; name: string; paired: number; seen: number; online: boolean; push: boolean; host: string | null }[] };
+addresses: { ip: string; name: string; virtual: boolean }[]; devices: { key: string; name: string; paired: number; seen: number; online: boolean; push: boolean; host: string | null }[]; \
+public: { installed: boolean; state: \"off\" | \"starting\" | \"on\"; host: string | null; until: number | null; minutes: number; choices: number[]; error: string | null } };
 /** Phone access: whether it is on, the port, this computer's LAN addresses and the paired phones. */
 export function phoneStatus(): PhoneStatus;
 /** Turns phone access on or off; it stays that way across restarts. */
@@ -1493,7 +1494,9 @@ export function phonePair(ip: string): { url: string; expires: number; qr: { siz
 /** Removes a paired phone; its connection ends. */
 export function phoneForget(key: string): PhoneStatus;
 /** Turns HTTPS (this computer's own certificate authority, installed once on each device) and web push on or off. Restarts the server if it runs. */
-export function phoneHttps(on: boolean): PhoneStatus;";
+export function phoneHttps(on: boolean): PhoneStatus;
+/** Public access: opens or closes a temporary Cloudflare address for devices outside this network; it stays that way across restarts, each time with a new address. minutes: how long it stays open (saved; 0 is until turned off); extend: counts again from now. until is null when no time is set. */
+export function phonePublic(change: { on?: boolean; minutes?: number; extend?: boolean }): PhoneStatus;";
 
 fn module(inst: Instance, copy: u64, slot: Option<&str>, project: Option<String>) -> HostModule {
     let send = move |req| match &project {
@@ -2003,6 +2006,7 @@ fn module(inst: Instance, copy: u64, slot: Option<&str>, project: Option<String>
             .function("phonePair", |a| crate::phone::pair(a.string(0)?).map(|v| to_host(&v)).map_err(HostError::new))
             .function("phoneForget", |a| Ok(to_host(&crate::phone::forget(a.string(0)?))))
             .function("phoneHttps", |a| Ok(to_host(&crate::phone::set_https(from_host(a.value(0)?) == Value::Bool(true)))))
+            .function("phonePublic", |a| Ok(to_host(&crate::phone::set_public(&from_host(a.value(0)?)))))
     };
     if settings_frame {
         phone(module.function("unavailableLayoutOptions", reader(reads, "unavailableLayoutOptions", |s| &s.unavailable_layout_options)))

@@ -65,6 +65,17 @@ impl LineProcess {
     /// HERDR 한국어 판: start 에 환경 변수를 더합니다(startProcess 의 env 옵션).
     /// 윈도우: npm 이 깐 claude.cmd · codex.cmd 도 찾고(src/launch.rs), 프로그램을 작업 개체에 넣어 끝낼 때 하위 프로세스까지 끝냅니다.
     pub(crate) fn start_env(command: &str, args: &[String], cwd: Option<String>, env: &[(String, String)]) -> Result<Self, String> {
+        Self::spawn(command, args, cwd, env, false)?.ok_or_else(|| format!("cannot start {command}"))
+    }
+
+    /// HERDR 한국어 판: 앱이 갑자기 끝나도 같이 끝나게 작업 개체에 넣어 띄웁니다(퍼블릭 접근의 cloudflared). 넣지 못하면 남기지 않고 None 입니다.
+    #[cfg(windows)]
+    pub(crate) fn start_tied(command: &str, args: &[String]) -> Result<Option<Self>, String> {
+        Self::spawn(command, args, None, &[], true)
+    }
+
+    /// tied: 작업 개체(윈도우)에 넣지 못하면 바로 끝내고 None 을 돌려줍니다. 다른 시스템에서는 쓰지 않습니다.
+    fn spawn(command: &str, args: &[String], cwd: Option<String>, env: &[(String, String)], tied: bool) -> Result<Option<Self>, String> {
         let mut cmd = crate::spawn::line_command(command, args, env);
         cmd.current_dir(cwd.map(PathBuf::from).unwrap_or_else(super::home))
             .stdin(Stdio::piped())
@@ -77,10 +88,21 @@ impl LineProcess {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW | crate::chat_host::launch::CREATE_SUSPENDED);
         });
+        #[cfg(windows)]
+        if tied && job.is_none() {
+            return Ok(None);
+        }
+        #[cfg(not(windows))]
+        let _ = tied;
         let mut child = cmd.spawn().map_err(|e| format!("cannot run {command}: {e}"))?;
         #[cfg(windows)]
-        if let Some(job) = &job {
-            job.adopt(&mut child).map_err(|e| format!("cannot start {command}: {e}"))?;
+        if let Some(job) = &job
+            && job.adopt(&mut child).map_err(|e| format!("cannot start {command}: {e}"))?.is_some()
+            && tied
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
         }
         if let Ok(mut live) = LIVE.lock() {
             live.push(child.id());
@@ -114,7 +136,7 @@ impl LineProcess {
             }
         });
 
-        Ok(Self {
+        Ok(Some(Self {
             child: Some(child),
             input: Some(input),
             lines,
@@ -122,7 +144,7 @@ impl LineProcess {
             socket: None,
             #[cfg(windows)]
             job,
-        })
+        }))
     }
 
     /// 유닉스 소켓(윈도우는 uds_windows 의 유닉스 소켓)에 붙어 같은 방식(한 줄씩)으로 주고받습니다. 대화 중계(src/chat_host.rs)에 붙을 때 씁니다.

@@ -93,7 +93,10 @@ The linked docs under `docs/` are in Korean.
 - The browser has the same Agents, Chats, Activity and Models tabs as the PC, with full history, model, effort and mode changes, the queue, attachments, approvals and stop.
 - Each finished turn shows its time, tokens and cost, as on the PC.
 - The page always opens over https; once the certificate is installed, the device gets Input needed and Work finished notifications even with the page closed.
-- Nothing is installed on the device and messages are encrypted. It works only on the same network; connections through a Tailscale address are refused.
+- To use it away from that network, turn on Public access in the same popup. It opens a temporary Cloudflare address until you turn it off (or for 1 to 24 hours) and needs `cloudflared` on the PC.
+  - Devices you already paired connect without a new QR code. A new device scans the code, which changes each time.
+  - The address is a Cloudflare Quick Tunnel: free, meant for testing, with no uptime guarantee, and Cloudflare's terms apply.
+- Nothing is installed on the device, and messages are encrypted between the PC and the device. With Public access off it works only on the same network, and connections through a Tailscale address are refused.
 - More in [docs/phone-ko.md](docs/phone-ko.md) (Korean).
 
 ### Review and CI

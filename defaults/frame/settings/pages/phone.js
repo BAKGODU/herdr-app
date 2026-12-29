@@ -1,10 +1,11 @@
 // HERDR 한국어 판: 설정 › 폰입니다. 같은 와이파이 · 테더링의 폰 브라우저로 에이전트를 보고 시키는 서버(src/phone.rs)를 켜고 끄고,
 // 일회용 QR 로 짝을 맺고, 짝 맺은 폰을 지웁니다. 상태는 phoneStatus() 로 읽고, 이 화면을 보는 동안 3초마다 다시 읽습니다(main.js).
 // 켜져 있으면 화면을 열 때 첫 주소의 코드를 바로 보입니다. 주소를 바꾸면 그 주소의 코드를 새로 만듭니다.
+// 퍼블릭 접근은 네트워크 밖의 기기가 붙는 임시 주소를 정한 시간 동안 엽니다(src/phone/public.rs). 주소가 나오면 그 주소의 코드로 바꿉니다.
 // https 는 늘 켭니다. 이 컴퓨터가 만든 인증 기관을 기기마다 한 번 설치해 https 로 열고 웹 푸시를 받습니다(src/phone/tls.rs · push.rs).
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { phoneStatus, phoneSet, phonePair, phoneForget, window } from "herdr";
+import { phoneStatus, phoneSet, phonePair, phoneForget, phonePublic, window } from "herdr";
 import { MONO } from "../ui.js";
 
 // QR 둘레 여백 칸 수(QR 규격 4칸)와, 칸 크기를 정할 때 쓰는 QR 전체 폭(px)입니다. 폭 안에서 칸을 가장 크게(6~10px) 그립니다.
@@ -28,6 +29,15 @@ export const phonePage = {
     const count = this.phoneState.devices?.length ?? 0;
     if (this.phoneQr && count > (this.phoneDevices ?? count)) this.phoneQr = null;
     this.phoneDevices = count;
+    // 퍼블릭 접근의 주소가 나오거나 닫히면 앞 주소의 코드를 버리고 새 주소의 코드를 만듭니다.
+    const host = this.phoneState.public?.host ?? null;
+    if (host !== (this.phonePublicHost ?? null)) {
+      this.phonePublicHost = host;
+      this.phoneIp = null;
+      const ip = this.phoneAddress();
+      this.phoneQr = null;
+      if (this.phoneState.running && ip) this.showPhoneCode(ip);
+    }
   },
 
   // 화면을 열거나 켤 때 코드를 바로 만듭니다(이미 살아 있는 코드가 있으면 그대로).
@@ -50,7 +60,41 @@ export const phonePage = {
       this.phoneQr = null;
       this.phoneError = String(e?.message ?? e);
     }
+    cx?.notify();
+  },
+
+  // 퍼블릭 접근 바꾸기입니다: { on } · { minutes } · { extend }.
+  changePublic(change, cx) {
+    try {
+      phonePublic(change);
+      this.phoneError = null;
+    } catch (e) {
+      this.phoneError = String(e?.message ?? e);
+    }
+    this.loadPhone();
     cx.notify();
+  },
+
+  // 퍼블릭 접근 묶음: 스위치 · 열어 두는 시간 · 지금 상태 · cloudflared 설치 안내입니다.
+  publicAccess(t, p, platform) {
+    const on = p.state !== "off";
+    const install = platform === "windows" ? "winget install --id Cloudflare.cloudflared" : "brew install cloudflared";
+    const hours = m => m === 0 ? "Until turned off" : m === 60 ? "1 hour" : `${m / 60} hours`;
+    return this.group(t, "Public access", [
+      this.row(t, "Connect from outside this network",
+        "Opens a temporary Cloudflare address, so devices on mobile data or another Wi-Fi can connect. Paired devices connect without scanning; a new device scans the code.",
+        this.toggle(t, "st-phone-public", on, p.installed || on ? (_e, cx) => this.changePublic({ on: !on }, cx) : null)),
+      !p.installed ? this.row(t, "Install cloudflared", `Public access runs Cloudflare's cloudflared program. Install it with: ${install}`,
+        this.button(t, "st-phone-public-install", this.phoneCopied === install ? "Copied" : "Copy command", (_e, cx) => { cx.write_to_clipboard(install); this.phoneCopied = install; cx.notify(); })) : null,
+      p.error && p.installed && !on ? this.row(t, "Public access is off", p.error, null) : null,
+      this.row(t, "Keep it on", "Stays on when Herdr restarts, until this time is up or you turn it off. The address changes each time it opens again.",
+        this.segmented(t, "st-phone-public-for", (p.choices ?? []).map(m => [m, hours(m)]), p.minutes, (m, cx) => this.changePublic({ minutes: m }, cx))),
+      p.state === "starting" && p.error ? this.row(t, "Trying again by itself", p.error, null) : p.state === "starting" ? this.row(t, "Opening a temporary address", "This usually takes 10 seconds, sometimes up to two minutes. The code changes when the address is ready.", null) : null,
+      p.state === "on" && !p.until ? this.row(t, "On until you turn it off", p.host, null) : p.state === "on" ? this.row(t, `Turns off at ${when(p.until ?? 0).slice(6)}`, p.host, this.button(t, "st-phone-public-extend", "Extend", (_e, cx) => this.changePublic({ extend: true }, cx))) : null,
+      this.row(t, "For paired devices", "With notifications on, a device gets the new address in a notification and opens with one tap. Without them, open Herdr on it once on this network while public access is on.", null),
+      this.row(t, "What Cloudflare can see", "Messages are encrypted between this computer and the device, and Cloudflare only passes them on. A device you pair on the temporary address also loads the page itself through Cloudflare, so pair on this network when you can. Whoever scans a code can direct your agents, so show it only to your own devices.", null),
+      this.row(t, "Cloudflare's service", "The temporary address is a Cloudflare Quick Tunnel. It is free and needs no account, but Cloudflare offers it for testing with no uptime guarantee, and Cloudflare's terms apply.", null),
+    ]);
   },
 
   phone(t) {
@@ -60,6 +104,7 @@ export const phonePage = {
     const ip = this.phoneAddress();
     const code = this.phoneQr && this.phoneQr.expires > Date.now() ? this.phoneQr : null;
     const platform = window()?.platform;
+    const outside = Boolean(ip) && ip === (s.public?.host ?? null);
     const access = this.group(t, "Browser access", [
       this.row(t, "Open from another device",
         "A phone, tablet or another computer on the same Wi-Fi, hotspot or office network opens your agents in its browser: read the screen, send messages, stop, allow or deny. No app to install; each device installs this computer's certificate once.",
@@ -76,7 +121,8 @@ export const phonePage = {
         "Pick the address on the device's network. On an iPhone hotspot pick the long (IPv6) address or the .local name. The .local name stays the same when the address changes. Virtual adapters (VMs, VPN) are listed last.", null) : null,
       s.running && addresses.length > 1 ? this.phoneAddresses(t, addresses, ip) : null,
       s.running ? this.row(t, "Pair a device",
-        addresses.length ? "Put the device on the same Wi-Fi as this computer, or connect this computer to the device's hotspot, then scan the code with its camera. A code works once, for 5 minutes." : "This computer has no Wi-Fi or wired address. Join the device's network first.",
+        outside ? "Scan the code with the device's camera from any network. A code works once, for 5 minutes."
+          : addresses.length ? "Put the device on the same Wi-Fi as this computer, or connect this computer to the device's hotspot, then scan the code with its camera. A code works once, for 5 minutes." : "This computer has no Wi-Fi or wired address. Join the device's network first.",
         addresses.length ? this.button(t, "st-phone-pair", code ? "New code" : "Show code", (_e, cx) => this.showPhoneCode(ip, cx)) : null) : null,
       this.phoneError ? this.row(t, "Could not make a code", this.phoneError, null) : null,
       code ? this.phoneCode(t, code) : null,
@@ -101,7 +147,7 @@ export const phonePage = {
       platform === "windows" ? this.row(t, "Windows Firewall", "When Windows asks, allow Herdr on private networks. If this Wi-Fi is set to Public, change it to Private in Settings › Network & internet.", null) : null,
       this.row(t, "Keep this computer awake", "Sleep ends the connection. Set the cup at the bottom of the sidebar to keep awake always.", null),
     ]);
-    return v_flex().w_full().gap(26).child(access).child(paired).child(help);
+    return v_flex().w_full().gap(26).child(access).when(Boolean(s.running && s.public), el => el.child(this.publicAccess(t, s.public, platform))).child(paired).child(help);
   },
 
   // 주소 고르기입니다. IPv6 주소는 길어 한 줄에 하나씩 둡니다. 이름 옆에 인터페이스(en0 등)를 적습니다.
@@ -119,7 +165,7 @@ export const phonePage = {
         .hover(s => s.bg(t.controlHover))
         .on_click((_e, cx) => { this.phoneIp = a.ip; this.showPhoneCode(a.ip, cx); })
         .child(div().flex_1().min_w(0).truncate().text_size(12).font_family(MONO).text_color(selected ? t.foreground : t.muted).child(a.ip))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child(a.name === "bonjour" ? "This Mac's name (Bonjour)" : a.name));
+        .child(div().flex_none().text_size(11).text_color(t.dim).child(a.name === "bonjour" ? "This Mac's name (Bonjour)" : a.name === "public" ? "Public access" : a.name));
     }), ...toggle]);
   },
 

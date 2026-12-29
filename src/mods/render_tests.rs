@@ -292,7 +292,8 @@ fn fixture(populated: bool, props: Value, update: Value) -> BTreeMap<String, Val
     values
 }
 
-fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>, phone_mod: bool) -> HostModule {
+fn module(mut values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>, phone_mod: bool) -> HostModule {
+    let public_open = values.remove("phone.public").and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_else(|| "off".into());
     let settings_frame = values.contains_key("unavailableLayoutOptions");
     let mut module = HostModule::new("herdr");
     for (name, value) in values {
@@ -463,9 +464,27 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>, phone_mod:
         });
     }
     if settings_frame || phone_mod {
-        for name in ["phoneStatus", "phoneSet", "phoneForget", "phoneHttps"] {
-            let status = status.clone();
-            module = module.function(name, move |_| Ok(to_host(&status)));
+        // 퍼블릭 접근의 상태입니다: 값 phone.public 의 off · timed(시간을 정함) · kept(끌 때까지) · retry(다시 열기를 기다림). phonePublic({ on: true }) 을 부르면 timed 입니다.
+        let open = Rc::new(RefCell::new(public_open));
+        let answer = move |now: &str| {
+            let open = now == "timed" || now == "kept";
+            let mut status = status.clone();
+            let host = "calm-sample-name.trycloudflare.com";
+            status["public"] = json!({"installed":true,"state":if open { "on" } else if now == "retry" { "starting" } else { "off" },"host":open.then_some(host),
+                "until":(now == "timed").then_some(4102444800000i64),"minutes":0,"choices":[0,60,240,720,1440],"error":(now == "retry").then_some("no route to host")});
+            if open {
+                status["addresses"].as_array_mut().unwrap().insert(0, json!({"ip":host,"name":"public","virtual":false}));
+            }
+            to_host(&status)
+        };
+        for name in ["phoneStatus", "phoneSet", "phoneForget", "phoneHttps", "phonePublic"] {
+            let (open, answer) = (open.clone(), answer.clone());
+            module = module.function(name, move |a| {
+                if name == "phonePublic" && let Some(on) = from_host(a.value(0)?)["on"].as_bool() {
+                    *open.borrow_mut() = if on { "timed" } else { "off" }.into();
+                }
+                Ok(answer(&open.borrow()))
+            });
         }
         module = module.function("phonePair", |_| {
             Ok(to_host(&json!({"url":"http://192.168.0.5:6790/#p=x","expires":4102444800000i64,"qr":{"size":3,"rows":["101","010","101"]}})))
@@ -828,12 +847,28 @@ fn herdr_sidebar_renders_its_lists_and_menus(cx: &mut TestAppContext) {
         (json!({"menu":"phone"}), "phone-new-code"),
         (json!({"menu":"phone"}), "phone-copy-link"),
         (json!({"menu":"phone"}), "Browser settings"),
+        (json!({"menu":"phone"}), "phone-public"),
     ] {
         let mut values = fixture(true, props, updates("current", "current"));
         values.insert("checking".into(), json!(true));
         let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap();
         assert!(tree.contains(expected), "{tree}");
     }
+    // 퍼블릭 접근이 열려 있으면 그 주소와 끄는 시각 · 연장을 보이고, 네트워크 주소는 접습니다.
+    let mut popup = |public: &str| {
+        let mut values = fixture(true, json!({"menu":"phone"}), updates("current", "current"));
+        values.insert("checking".into(), json!(true));
+        values.insert("phone.public".into(), json!(public));
+        describe_with_values(cx, &staged, "mods/sheet-side", values, None).unwrap()
+    };
+    let tree = popup("timed");
+    assert!(tree.contains("calm-sample-name.trycloudflare.com") && tree.contains("Turns off at") && tree.contains("phone-public-extend"), "{tree}");
+    assert!(tree.contains("Other addresses (2)") && !tree.contains("192.168.0.5"), "{tree}");
+    // 끌 때까지 열어 두면 끄는 시각 · 연장이 없고, 다시 열기를 기다리는 동안은 까닭을 보입니다.
+    let tree = popup("kept");
+    assert!(tree.contains("On until you turn it off") && !tree.contains("Turns off at") && !tree.contains("phone-public-extend"), "{tree}");
+    let tree = popup("retry");
+    assert!(tree.contains("no route to host") && tree.contains("Trying again by itself") && !tree.contains("Opening a temporary address"), "{tree}");
 }
 
 /// HERDR 한국어 판: 그리는 중에는 InputState 를 만들 수 없습니다(새로 만들면 그리기가 실패해 화면이 굳습니다).
@@ -983,41 +1018,6 @@ export default class Demo extends View {{
     }
 }
 
-/// HERDR 한국어 판: 대화 목록 줄의 오른쪽 클릭 메뉴에 보관 · 보관 풀기 · 지우기가 있고, 지우기는 한 번 더 눌러야 지웁니다.
-/// Claude 의 보관은 VS Code 쪽 보관 목록에 Herdr 쪽 보관 · 보관 풀기를 덮어 봅니다.
-#[gpui::test]
-fn the_chat_list_menu_archives_and_deletes_on_a_second_click(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
-    let staged = Staged::new();
-    let mut panel = props();
-    panel["panel"] = json!("sessions");
-    let list = r#"const p = this.panel; p.folder = "/w"; p.collapsed.set("claude-archived", false);
-      p.claude = { vs: { groups: [], hidden: ["bbbbbbbb-2222"], unread: [] }, list: [
-        { kind: "claude", id: "aaaaaaaa-1111", at: 1, title: "열린 대화" }, { kind: "claude", id: "bbbbbbbb-2222", at: 1, title: "보관한 대화" }] };
-      p.codex = { threads: [], sections: [] };"#;
-    let menu = |extra: &str| format!("{list} {extra}");
-    let tree = describe(cx, &staged, "mods/chat", true, panel.clone(), updates("current", "current"), Some(&menu(r#"this.panel.menu = "claude:aaaaaaaa-1111";"#))).unwrap();
-    assert!(tree.contains("menu-archive-claude:aaaaaaaa-1111") && tree.contains("\"Archive\"") && tree.contains("\"Delete\""), "{tree}");
-    let tree = describe(cx, &staged, "mods/chat", true, panel.clone(), updates("current", "current"),
-        Some(&menu(r#"this.panel.menu = "claude:aaaaaaaa-1111"; this.panel.confirmDelete = "claude:aaaaaaaa-1111";"#))).unwrap();
-    assert!(tree.contains("Click again to delete"), "{tree}");
-    let tree = describe(cx, &staged, "mods/chat", true, panel.clone(), updates("current", "current"), Some(&menu(r#"this.panel.menu = "claude:bbbbbbbb-2222";"#))).unwrap();
-    assert!(tree.contains("Unarchive"), "{tree}");
-    // Herdr 에서 보관을 풀면 VS Code 가 보관한 대화도 목록에 돌아오고, Herdr 에서 보관하면 보관됨으로 갑니다. 지우는 중인 줄은 숨깁니다.
-    let over = r#"herdr.setShared("chat.groups", { archived: { "claude:bbbbbbbb-2222": false, "claude:aaaaaaaa-1111": true } });
-      const h = this.panel.chatsOf("claude").filter(x => x.archived).map(x => x.id);
-      if (h.includes("bbbbbbbb-2222") || !h.includes("aaaaaaaa-1111")) throw new Error(`archived: ${h}`);
-      this.panel.gone.add("claude:aaaaaaaa-1111");"#;
-    let tree = describe(cx, &staged, "mods/chat", true, panel, updates("current", "current"), Some(&menu(over))).unwrap();
-    assert!(tree.contains("보관한 대화") && !tree.contains("열린 대화"), "{tree}");
-}
-
-/// HERDR 한국어 판: 대화 탭은 이름 앞의 에이전트 이름 대신 아이콘을 답니다. 탭 줄 · 나눈 칸의 머리 · 최근 탭 목록 · 에이전트 목록이 같습니다.
-/// 에이전트 이름은 마우스를 올리면 나오고(tooltip), 대화 이름이 메뉴 글과 같아도 번역하지 않습니다.
-#[gpui::test]
-fn chat_tabs_show_the_agent_as_an_icon(cx: &mut TestAppContext) {
-    cx.update(herdr_shell::init);
-    let staged = Staged::new();
 /// HERDR 한국어 판: 대화 입력 칸에서 실제로 누른 ↑↓ 입니다. / 목록이 열려 있으면 고른 줄을 옮기고, 빈 칸에서는 보낸 질문을 되부르고,
 /// 글을 쓰는 중에는 입력 칸이 커서를 옮깁니다(`arrows_out`, vendor B37). 여러 줄 입력 칸이 ↑↓ 를 먼저 써 버리면 목록까지 오지 않습니다.
 #[gpui::test]
@@ -1099,6 +1099,41 @@ export default class Scenario extends Real {
     context.run_until_parked();
 }
 
+/// HERDR 한국어 판: 대화 목록 줄의 오른쪽 클릭 메뉴에 보관 · 보관 풀기 · 지우기가 있고, 지우기는 한 번 더 눌러야 지웁니다.
+/// Claude 의 보관은 VS Code 쪽 보관 목록에 Herdr 쪽 보관 · 보관 풀기를 덮어 봅니다.
+#[gpui::test]
+fn the_chat_list_menu_archives_and_deletes_on_a_second_click(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    let mut panel = props();
+    panel["panel"] = json!("sessions");
+    let list = r#"const p = this.panel; p.folder = "/w"; p.collapsed.set("claude-archived", false);
+      p.claude = { vs: { groups: [], hidden: ["bbbbbbbb-2222"], unread: [] }, list: [
+        { kind: "claude", id: "aaaaaaaa-1111", at: 1, title: "열린 대화" }, { kind: "claude", id: "bbbbbbbb-2222", at: 1, title: "보관한 대화" }] };
+      p.codex = { threads: [], sections: [] };"#;
+    let menu = |extra: &str| format!("{list} {extra}");
+    let tree = describe(cx, &staged, "mods/chat", true, panel.clone(), updates("current", "current"), Some(&menu(r#"this.panel.menu = "claude:aaaaaaaa-1111";"#))).unwrap();
+    assert!(tree.contains("menu-archive-claude:aaaaaaaa-1111") && tree.contains("\"Archive\"") && tree.contains("\"Delete\""), "{tree}");
+    let tree = describe(cx, &staged, "mods/chat", true, panel.clone(), updates("current", "current"),
+        Some(&menu(r#"this.panel.menu = "claude:aaaaaaaa-1111"; this.panel.confirmDelete = "claude:aaaaaaaa-1111";"#))).unwrap();
+    assert!(tree.contains("Click again to delete"), "{tree}");
+    let tree = describe(cx, &staged, "mods/chat", true, panel.clone(), updates("current", "current"), Some(&menu(r#"this.panel.menu = "claude:bbbbbbbb-2222";"#))).unwrap();
+    assert!(tree.contains("Unarchive"), "{tree}");
+    // Herdr 에서 보관을 풀면 VS Code 가 보관한 대화도 목록에 돌아오고, Herdr 에서 보관하면 보관됨으로 갑니다. 지우는 중인 줄은 숨깁니다.
+    let over = r#"herdr.setShared("chat.groups", { archived: { "claude:bbbbbbbb-2222": false, "claude:aaaaaaaa-1111": true } });
+      const h = this.panel.chatsOf("claude").filter(x => x.archived).map(x => x.id);
+      if (h.includes("bbbbbbbb-2222") || !h.includes("aaaaaaaa-1111")) throw new Error(`archived: ${h}`);
+      this.panel.gone.add("claude:aaaaaaaa-1111");"#;
+    let tree = describe(cx, &staged, "mods/chat", true, panel, updates("current", "current"), Some(&menu(over))).unwrap();
+    assert!(tree.contains("보관한 대화") && !tree.contains("열린 대화"), "{tree}");
+}
+
+/// HERDR 한국어 판: 대화 탭은 이름 앞의 에이전트 이름 대신 아이콘을 답니다. 탭 줄 · 나눈 칸의 머리 · 최근 탭 목록 · 에이전트 목록이 같습니다.
+/// 에이전트 이름은 마우스를 올리면 나오고(tooltip), 대화 이름이 메뉴 글과 같아도 번역하지 않습니다.
+#[gpui::test]
+fn chat_tabs_show_the_agent_as_an_icon(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
     let mut values = fixture(true, props(), updates("current", "current"));
     values.insert("checking".into(), json!(true));
     let brand = crate::programs::brand;
@@ -2493,6 +2528,13 @@ fn settings_sections_and_updates(cx: &mut TestAppContext) {
     assert!(!tree.contains("st-phone-https") && tree.contains("SHA-256: AB:CD") && tree.contains("Notifications on"), "{tree}");
     // 다른 컴퓨터용 링크 복사 단추입니다(링크 글 자체는 화면에 그리지 않음).
     assert!(tree.contains("st-phone-copy") && tree.contains("Copy link"), "{tree}");
+    // 퍼블릭 접근을 켜면 주소 · 끄는 시각 · 연장이 나오고, 켜기 전에는 시간 고르기만 있습니다.
+    assert!(tree.contains("st-phone-public-for") && tree.contains("Until turned off") && !tree.contains("st-phone-public-extend"), "{tree}");
+    let mut p = props();
+    p["section"] = json!("phone");
+    let tree = describe(cx, &staged, "frame/settings", true, p, updates("current", "current"),
+        Some("this.selectSection(\"phone\", cx); this.changePublic({ on: true }, cx);")).unwrap();
+    assert!(tree.contains("st-phone-public-extend") && tree.contains("calm-sample-name.trycloudflare.com") && tree.contains("Turns off at"), "{tree}");
     for app in ["source", "current", "ready"] {
         for core in ["current", "ready", "error", "managed", "updating"] {
             let mut p = props();

@@ -124,6 +124,7 @@ mock.module("herdr", () => ({
   phoneStatus: () => ({ enabled: false, running: false, port: 6790, error: null, addresses: [], devices: [] }),
   phoneSet: () => ({ enabled: false, running: false, port: 6790, error: null, addresses: [], devices: [] }),
   phonePair: () => { throw new Error("Turn on browser access first"); },
+  phonePublic: () => ({ enabled: false, running: false, port: 6790, error: null, addresses: [], devices: [] }),
   phoneForget: () => ({ enabled: false, running: false, port: 6790, error: null, addresses: [], devices: [] }),
   languages: () => [{ code: "en", name: "English" }, { code: "ko", name: "한국어" }],
   phoneHttps: () => ({ enabled: false, running: false, port: 6790, error: null, https: false, ca: null, addresses: [], devices: [] }),

@@ -696,3 +696,5 @@ content=
 "PLANNER_RESPONSE"
 Herdr:
 command-help: {}
+brew install cloudflared
+winget install --id Cloudflare.cloudflared

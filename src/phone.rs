@@ -11,6 +11,7 @@
 //! - 저장: `<앱 폴더>/data/phone.json`(서버 비밀 키 · 포트 · 켜짐 · 짝 맺은 기기). 유닉스에서는 0600 입니다.
 //! - https(설정에서 고르면 켬): 같은 포트에서 첫 바이트로 TLS 를 가려 받습니다(src/phone/tls.rs). 이 컴퓨터가 만든 인증 기관(CA)을
 //!   기기에 설치하면 페이지가 https 로 옮기고, 웹 푸시로 입력 필요 · 작업 끝을 알립니다(src/phone/push.rs).
+//! - 퍼블릭 접근(고르면 켬): 같은 네트워크 밖에서도 붙게 임시 주소를 엽니다(src/phone/public.rs).
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
@@ -25,6 +26,7 @@ use crypto_box::{PublicKey, SalsaBox, SecretKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+mod public;
 mod push;
 mod tls;
 
@@ -168,6 +170,18 @@ struct Saved {
     ca: Option<tls::Ca>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     vapid: Option<String>,
+    /// 퍼블릭 접근을 켤 때 열어 두는 시간(분)입니다. 0 은 끌 때까지입니다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    public_minutes: Option<u32>,
+    /// 퍼블릭 접근을 켜 두었으면 닫을 시각(ms, 0 은 끌 때까지)입니다. 앱을 다시 켜면 이어 엽니다. 없으면 꺼짐입니다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    public_until: Option<u64>,
+}
+
+impl Saved {
+    fn public_minutes(&self) -> u32 {
+        self.public_minutes.filter(|m| public::MINUTES.contains(m)).unwrap_or(public::DEFAULT_MINUTES)
+    }
 }
 
 /// https 를 켠 서버의 인증 기관과, 발급해 둔 서버 인증서(주소가 바뀌면 다시 발급)입니다.
@@ -239,6 +253,8 @@ struct Shared {
     /// HERDR 한국어 판: 기기마다 마지막으로 화면을 본 뒤 알린 터미널입니다(기기 공개키 → 터미널 주소). 앱 아이콘 배지는 이 수입니다.
     /// 한 대화가 여러 번 끝나도 한 번만 세고, 기기가 화면을 보면 비웁니다.
     unseen: Mutex<HashMap<String, std::collections::HashSet<String>>>,
+    /// 퍼블릭 접근(임시 주소)의 상태입니다.
+    public: public::Slot,
 }
 
 struct Running {
@@ -295,6 +311,8 @@ fn load(path: &PathBuf) -> Saved {
     if saved.port == 0 {
         saved.port = DEFAULT_PORT;
     }
+    // 퍼블릭 접근의 임시 주소에서 맺은 기기는 그 주소가 사라지면 쓸 수 없습니다. 앱이 갑자기 끝나 남은 기록을 지웁니다.
+    saved.devices.retain(|d| !d.host.as_deref().is_some_and(public::is_public));
     one_per_browser(&mut saved.devices);
     saved
 }
@@ -357,6 +375,19 @@ pub fn start_if_enabled() {
             start(p);
         }
     });
+    resume_public();
+}
+
+/// 켜 둔 퍼블릭 접근을 새 서버에서 이어 엽니다(주소는 새로 받음). 정한 시간이 지났거나 열 수 없으면 꺼짐으로 적습니다.
+fn resume_public() {
+    let kept = with_phone(|p| Some((p.running.as_ref()?.shared.clone(), p.saved.public_until?, p.saved.public_minutes())));
+    let Some((shared, until, minutes)) = kept else { return };
+    if !public::Span::left(minutes, until).is_some_and(|span| public::open(&shared, span)) {
+        with_phone(|p| {
+            p.saved.public_until = None;
+            store(&p.path, &p.saved);
+        });
+    }
 }
 
 /// https 를 켰으면 인증 기관 · VAPID 키를 (없으면 만들어) 준비합니다. 만든 것은 저장합니다.
@@ -417,6 +448,7 @@ fn start(p: &mut Phone) {
         send_push: Arc::new(push::send),
         visible: Mutex::new(HashMap::new()),
         unseen: Mutex::new(HashMap::new()),
+        public: public::Slot::default(),
     });
     let https = shared.tls.is_some();
     match serve(p.saved.port, shared.clone()) {
@@ -447,7 +479,7 @@ fn serve(first: u16, shared: Arc<Shared>) -> Result<u16, String> {
             Ok(listeners) => {
                 for listener in listeners {
                     let shared = shared.clone();
-                    std::thread::spawn(move || accept_loop(listener, shared));
+                    std::thread::spawn(move || accept_loop(listener, shared, None));
                 }
                 return Ok(port);
             }
@@ -477,26 +509,32 @@ fn bind_all(port: u16) -> std::io::Result<Vec<TcpListener>> {
     Ok(listeners)
 }
 
-fn accept_loop(listener: TcpListener, shared: Arc<Shared>) {
-    while !shared.stop.load(Ordering::Relaxed) {
+/// 연결을 받습니다. tunnel 이 있으면 퍼블릭 접근의 루프백 포트이고, 연결 수를 같은 네트워크의 것과 따로 셉니다
+/// (인터넷에서 연결을 쌓아도 같은 네트워크의 기기는 그대로 붙음).
+fn accept_loop(listener: TcpListener, shared: Arc<Shared>, tunnel: Option<Arc<public::Tunnel>>) {
+    fn count<'a>(shared: &'a Shared, tunnel: Option<&'a Arc<public::Tunnel>>) -> &'a AtomicUsize {
+        tunnel.map_or(&shared.connections, |t| &t.connections)
+    }
+    while !shared.stop.load(Ordering::Relaxed) && !tunnel.as_ref().is_some_and(|t| t.stopped()) {
         match listener.accept() {
             Ok((stream, peer)) => {
                 let local = stream.local_addr().ok().map(|a| a.ip());
                 if via_tailscale(local) || (!allowed(peer.ip()) && !on_link(peer.ip())) {
                     continue;
                 }
-                if shared.connections.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
-                    shared.connections.fetch_sub(1, Ordering::SeqCst);
+                let open = count(&shared, tunnel.as_ref());
+                if open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    open.fetch_sub(1, Ordering::SeqCst);
                     continue;
                 }
                 let _ = stream.set_nonblocking(false);
-                let worker = shared.clone();
+                let (worker, via) = (shared.clone(), tunnel.clone());
                 let spawned = std::thread::Builder::new().name("phone".into()).spawn(move || {
-                    handle(stream, worker.clone());
-                    worker.connections.fetch_sub(1, Ordering::SeqCst);
+                    handle(stream, worker.clone(), via.clone());
+                    count(&worker, via.as_ref()).fetch_sub(1, Ordering::SeqCst);
                 });
                 if spawned.is_err() {
-                    shared.connections.fetch_sub(1, Ordering::SeqCst);
+                    open.fetch_sub(1, Ordering::SeqCst);
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(150)),
@@ -764,24 +802,16 @@ fn clean_host(host: Option<&str>) -> Option<&str> {
 
 /// 요청 하나를 받습니다. 첫 바이트가 TLS 핸드셰이크(0x16)면 https(켜져 있을 때만)로, 아니면 http 로 읽습니다.
 /// /ws 는 WebSocket 으로 넘기고, 나머지는 기기 화면 파일 · 인증서 · 서비스 워커를 줍니다.
-fn handle(stream: TcpStream, shared: Arc<Shared>) {
+/// tunnel 이 있으면 퍼블릭 접근으로 들어온 연결입니다. 기기와 Cloudflare 사이는 https 이고 여기까지는 루프백의 http 입니다.
+fn handle(stream: TcpStream, shared: Arc<Shared>, tunnel: Option<Arc<public::Tunnel>>) {
     // 기한 감시 스레드가 소켓 사본을 쥐고 있어, 다 처리하면 직접 닫습니다(사본이 남아 상대가 끝을 기다리지 않게).
     let _close = CloseOnDrop(stream.try_clone().ok());
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     // TLS 핸드셰이크 · 요청 머리는 조금씩 흘려 보내면 읽기마다의 기한으로는 끝나지 않아, 처음부터 10초 안에 머리를 다 받지 못하면 소켓을 닫습니다.
-    let headed = Arc::new(AtomicBool::new(false));
-    if let Ok(watched) = stream.try_clone() {
-        let headed = headed.clone();
-        let _ = std::thread::Builder::new().name("phone-head".into()).spawn(move || {
-            std::thread::sleep(HEAD_WITHIN);
-            if !headed.load(Ordering::SeqCst) {
-                let _ = watched.shutdown(std::net::Shutdown::Both);
-            }
-        });
-    }
+    let headed = close_after(&stream, HEAD_WITHIN);
     let mut first = [0u8; 1];
-    let tls_hello = matches!(stream.peek(&mut first), Ok(1) if first[0] == 0x16);
+    let tls_hello = tunnel.is_none() && matches!(stream.peek(&mut first), Ok(1) if first[0] == 0x16);
     let mut conn = if tls_hello {
         let Some(state) = &shared.tls else { return };
         let local = stream.local_addr().map_or(IpAddr::V4(Ipv4Addr::LOCALHOST), |a| unmap(a.ip()));
@@ -792,38 +822,38 @@ fn handle(stream: TcpStream, shared: Arc<Shared>) {
         Conn::Plain(stream)
     };
     let Some(head) = read_head(&mut conn) else { return };
-    headed.store(true, Ordering::SeqCst);
+    drop(headed);
+    // 퍼블릭 접근은 지금 열린 주소로 온 요청만 받습니다(여는 중 · 닫는 중이거나 다른 이름이면 답하지 않음).
+    if tunnel.as_ref().is_some_and(|t| t.host().is_none() || head.host.as_deref() != t.host()) {
+        return;
+    }
     if head.path == "/ws" && head.upgrade {
-        if shared.unauthenticated.fetch_add(1, Ordering::SeqCst) >= MAX_UNAUTHENTICATED {
-            shared.unauthenticated.fetch_sub(1, Ordering::SeqCst);
+        let waiting = tunnel.as_ref().map_or(&shared.unauthenticated, |t| &t.unauthenticated);
+        if waiting.fetch_add(1, Ordering::SeqCst) >= MAX_UNAUTHENTICATED {
+            waiting.fetch_sub(1, Ordering::SeqCst);
             return;
         }
-        let counted = Uncount(&shared.unauthenticated, AtomicBool::new(true), Arc::new(AtomicBool::new(false)));
+        let counted = Uncount(waiting, AtomicBool::new(true), std::cell::Cell::new(None));
         // 받는 쪽이 멈춘 폰이면 쓰기가 막히지 않게 합니다.
         let _ = conn.tcp().set_write_timeout(Some(Duration::from_secs(10)));
         // 읽기 시간 제한은 한 번 읽을 때마다라, 조금씩 흘려 보내는 연결은 인증 칸을 계속 쥘 수 있습니다. 기한이 지나도 인증하지 않았으면 소켓을 닫습니다.
-        if let Ok(watched) = conn.tcp().try_clone() {
-            let authed = counted.authed();
-            let _ = std::thread::Builder::new().name("phone-auth".into()).spawn(move || {
-                std::thread::sleep(AUTH_WITHIN + Duration::from_secs(2));
-                if !authed.load(Ordering::SeqCst) {
-                    let _ = watched.shutdown(std::net::Shutdown::Both);
-                }
-            });
-        }
+        counted.2.set(Some(close_after(conn.tcp(), AUTH_WITHIN + Duration::from_secs(2))));
         let config = tungstenite::protocol::WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE));
-        let host = clean_host(head.host.as_deref()).and_then(host_only);
+        // 임시 주소의 이름은 터널로 온 연결의 것만 적습니다(그 이름으로 맺은 기기는 주소가 닫힐 때 지우므로).
+        let host = clean_host(head.host.as_deref()).and_then(host_only).filter(|h| tunnel.is_some() || !public::is_public(h));
         if let Ok(ws) = tungstenite::accept_with_config(Replay { head: head.bytes, pos: 0, inner: conn }, Some(config)) {
-            session(ws, &shared, &counted, host);
+            session(ws, &shared, &counted, host, tunnel.as_deref());
         }
         return;
     }
-    let secure = conn.secure();
-    let ca = shared.tls.as_ref().map(|t| &t.ca);
+    let secure = conn.secure() || tunnel.is_some();
+    // 이 컴퓨터의 인증 기관 · 이름(.local)은 같은 네트워크에서만 쓰므로 퍼블릭 접근에는 주지 않습니다.
+    let tls = shared.tls.as_ref().filter(|_| tunnel.is_none());
+    let ca = tls.map(|t| &t.ca);
     // https 를 켰고 이 컴퓨터에 .local 이름(Bonjour)이 있으면, 페이지가 그 이름의 https 로 먼저 옮겨 봅니다(주소가 바뀌어도 짝 · 알림이 이어짐).
     let port = conn.tcp().local_addr().map_or(0, |a| a.port());
-    let local = shared.tls.as_ref().and_then(|t| t.names.first()).map(|n| format!("{n}:{port}"));
-    let info = json!({ "https": ca.is_some(), "ca": ca.map(|c| c.fingerprint()), "local": local }).to_string();
+    let local = tls.and_then(|t| t.names.first()).map(|n| format!("{n}:{port}"));
+    let info = json!({ "https": secure || ca.is_some(), "ca": ca.map(|c| c.fingerprint()), "local": local }).to_string();
     let ca_der = ca.map(|c| c.der()).unwrap_or_default();
     // HERDR 한국어 판: 화면은 지금 화면 언어로 옮겨 줍니다(page_for).
     let page = if matches!(head.path.as_str(), "/" | "/index.html") { page_for(&crate::i18n::language()) } else { String::new() };
@@ -867,6 +897,8 @@ fn handle(stream: TcpStream, shared: Arc<Shared>) {
     if let Some(l) = local.as_deref().filter(|l| clean_host(Some(l)).is_some()) {
         connect.push_str(&format!(" https://{l}"));
     }
+    // 같은 네트워크에서 짝을 맺은 화면은 밖에서 퍼블릭 접근의 임시 주소로 붙습니다. 이름이 켤 때마다 바뀌어 그 도메인으로 허용합니다.
+    connect.push_str(" wss://*.trycloudflare.com");
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
          Referrer-Policy: no-referrer\r\n{extra}Content-Security-Policy: default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; \
@@ -883,6 +915,19 @@ fn handle(stream: TcpStream, shared: Arc<Shared>) {
     }
 }
 
+/// 돌려준 값을 이 시간 안에 버리지 않으면 소켓을 닫습니다. 버리면 기다리던 스레드도 바로 끝나, 짧은 연결이 이어져도 스레드가 쌓이지 않습니다.
+fn close_after(stream: &TcpStream, within: Duration) -> std::sync::mpsc::Sender<()> {
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    if let Ok(watched) = stream.try_clone() {
+        let _ = std::thread::Builder::new().name("phone-late".into()).spawn(move || {
+            if wait.recv_timeout(within) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                let _ = watched.shutdown(std::net::Shutdown::Both);
+            }
+        });
+    }
+    done
+}
+
 /// 연결 처리가 끝나면 소켓을 닫습니다(같은 소켓의 사본이 다른 스레드에 남아 있어도).
 struct CloseOnDrop(Option<TcpStream>);
 
@@ -894,14 +939,10 @@ impl Drop for CloseOnDrop {
     }
 }
 
-/// 인증 전 연결 수를 세다가, 인증되거나 연결이 끝나면 한 번만 뺍니다. 인증되면 authed 를 켭니다(기한 감시가 봄).
-struct Uncount<'a>(&'a AtomicUsize, AtomicBool, Arc<AtomicBool>);
+/// 인증 전 연결 수를 세다가, 인증되거나 연결이 끝나면 한 번만 뺍니다. 셋째 값은 인증 기한(close_after)이고, 인증되면 버려 기한을 없앱니다.
+struct Uncount<'a>(&'a AtomicUsize, AtomicBool, std::cell::Cell<Option<std::sync::mpsc::Sender<()>>>);
 
 impl Uncount<'_> {
-    fn authed(&self) -> Arc<AtomicBool> {
-        self.2.clone()
-    }
-
     fn release(&self) {
         if self.1.swap(false, Ordering::SeqCst) {
             self.0.fetch_sub(1, Ordering::SeqCst);
@@ -909,7 +950,7 @@ impl Uncount<'_> {
     }
 
     fn authenticated(&self) {
-        self.2.store(true, Ordering::SeqCst);
+        self.2.take();
         self.release();
     }
 }
@@ -970,15 +1011,18 @@ fn open_box(boxed: &SalsaBox, v: &Value) -> Option<Value> {
 }
 
 /// 도전 값 → 인증(짝 맺기) → 요청 처리 · 밀어 주기 순서로 한 연결을 다룹니다.
-fn session(mut ws: Ws, shared: &Shared, counted: &Uncount<'_>, host: Option<String>) {
+fn session(mut ws: Ws, shared: &Shared, counted: &Uncount<'_>, host: Option<String>, tunnel: Option<&public::Tunnel>) {
     let challenge = random_bytes::<32>();
     let server_pub = shared.secret.public_key();
     if ws.send(json!({ "t": "hello", "v": 1, "k": b64().encode(server_pub.as_bytes()), "c": b64().encode(challenge) }).to_string().into()).is_err() {
         return;
     }
     let _ = ws.get_mut().set_read_timeout(Some(AUTH_WITHIN));
-    let Some((mut channel, device)) = authenticate(&mut ws, shared, &challenge, host) else {
-        let _ = ws.send(json!({ "t": "denied" }).to_string().into());
+    let Some((mut channel, device)) = authenticate(&mut ws, shared, &challenge, host, tunnel) else {
+        // 퍼블릭 접근이 닫히는 중이라 받지 않은 것이면 거절이라고 하지 않습니다(거절을 받은 기기는 다시 붙지 않음).
+        if !tunnel.is_some_and(public::Tunnel::stopped) {
+            let _ = ws.send(json!({ "t": "denied" }).to_string().into());
+        }
         let _ = ws.close(None);
         return;
     };
@@ -986,10 +1030,12 @@ fn session(mut ws: Ws, shared: &Shared, counted: &Uncount<'_>, host: Option<Stri
     let _live = Live::new(shared, &device.key);
     let _ = ws.get_mut().set_read_timeout(Some(Duration::from_millis(250)));
     // https 로 붙었고 웹 푸시 키가 있으면, 기기가 알림을 구독할 때 쓰는 공개키를 같이 보냅니다.
-    let vapid = shared.vapid.as_deref().filter(|_| ws.get_ref().inner.secure()).and_then(push::vapid_public);
+    let vapid = shared.vapid.as_deref().filter(|_| tunnel.is_some() || ws.get_ref().inner.secure()).and_then(push::vapid_public);
     let subscribed = shared.devices.lock().ok().and_then(|d| d.iter().find(|x| x.key == device.key).map(|x| x.push.is_some())).unwrap_or(false);
     // HERDR 한국어 판: 화면 코드 판(ver)을 같이 보내, 옛 판 화면이면 폰이 한 번 새로 읽습니다.
-    let ready = channel.seal(json!({ "op": "ready", "name": device.name, "push": vapid, "subscribed": subscribed, "ver": page_version() }));
+    // 퍼블릭 접근의 주소(public)도 같이 보내고, 바뀌면 다시 보냅니다. 기기는 이 주소를 기억해 두었다가 네트워크 밖에서 씁니다.
+    let mut address = shared.public.address();
+    let ready = channel.seal(json!({ "op": "ready", "name": device.name, "push": vapid, "subscribed": subscribed, "ver": page_version(), "public": address }));
     if ws.send(ready.into()).is_err() {
         return;
     }
@@ -1009,6 +1055,18 @@ fn session(mut ws: Ws, shared: &Shared, counted: &Uncount<'_>, host: Option<Stri
             let _ = ws.close(None);
             break;
         }
+        let now = shared.public.address();
+        if now != address {
+            address = now;
+            if ws.send(channel.seal(json!({ "op": "public", "public": address })).into()).is_err() {
+                break;
+            }
+        }
+        // 퍼블릭 접근으로 붙은 연결은 주소를 닫을 때 끝냅니다. 바로 위에서 꺼졌다고(null) 알린 뒤입니다.
+        if tunnel.is_some_and(public::Tunnel::stopped) {
+            let _ = ws.close(None);
+            break;
+        }
         if pinged.elapsed() >= PING_EVERY {
             pinged = Instant::now();
             if ws.send(tungstenite::Message::Ping(Default::default())).is_err() {
@@ -1021,6 +1079,10 @@ fn session(mut ws: Ws, shared: &Shared, counted: &Uncount<'_>, host: Option<Stri
         }
         match message {
             Ok(tungstenite::Message::Text(text)) => {
+                // 기다리는 사이에 끈 연결의 요청은 하지 않습니다. 위로 돌아가 닫습니다.
+                if shared.stop.load(Ordering::Relaxed) || tunnel.is_some_and(public::Tunnel::stopped) {
+                    continue;
+                }
                 let Some(request) = channel.open(&text) else { continue };
                 // 첨부 조각은 받을 때마다 답(file-ack)을 기다렸다 보내므로 요청 수 제한에서 뺍니다.
                 // HERDR 한국어 판: 확인 신호(ping)도 뺍니다. 제한을 차지해 그 뒤의 글 보내기가 버려지지 않게 합니다.
@@ -1756,7 +1818,8 @@ fn preview_of(source: &Source) -> (Option<String>, Option<u64>) {
 }
 
 /// 첫 메시지 상자를 열어 기기를 알아봅니다. 짝 맺은 기기이거나, 살아 있는 일회용 토큰을 낸 새 기기면 통과입니다.
-fn authenticate(ws: &mut Ws, shared: &Shared, challenge: &[u8; 32], host: Option<String>) -> Option<(Channel, Device)> {
+/// 퍼블릭 접근(tunnel)으로 온 새 기기는 그 주소의 QR 로 만든 토큰만 받습니다.
+fn authenticate(ws: &mut Ws, shared: &Shared, challenge: &[u8; 32], host: Option<String>, tunnel: Option<&public::Tunnel>) -> Option<(Channel, Device)> {
     let tungstenite::Message::Text(text) = ws.read().ok()? else { return None };
     let v: Value = serde_json::from_str(&text).ok()?;
     if v["t"] != "auth" {
@@ -1771,16 +1834,21 @@ fn authenticate(ws: &mut Ws, shared: &Shared, challenge: &[u8; 32], host: Option
     }
     let now = now_ms();
     let mut devices = shared.devices.lock().ok()?;
+    // 닫을 때의 정리(public 의 close_up)도 이 잠금을 잡고 지우므로, 닫힌 뒤에 기기가 새로 들어가 남지 않습니다.
+    if tunnel.is_some_and(public::Tunnel::stopped) {
+        return None;
+    }
     let device = if let Some(d) = devices.iter_mut().find(|d| d.key == key) {
         d.seen = now;
         // 이 기록을 넣기 전에 맺은 기기는 다음에 붙을 때 주소를 채웁니다(키가 주소마다라 그 주소가 곧 맺은 주소).
-        if d.host.is_none() {
+        // 퍼블릭 접근의 임시 주소는 맺은 주소가 아니라 채우지 않습니다(닫을 때 그 주소의 기기를 지우므로).
+        if d.host.is_none() && tunnel.is_none() {
             d.host = host;
         }
         d.clone()
     } else {
         let token = body["pair"].as_str()?;
-        let mut pairing = shared.pairing.lock().ok()?;
+        let mut pairing = tunnel.map_or(&shared.pairing, |t| &t.pairing).lock().ok()?;
         let valid = pairing.as_ref().is_some_and(|(t, until)| t == token && now <= *until);
         if !valid {
             return None;
@@ -1875,6 +1943,11 @@ fn transitions(before: &HashMap<String, String>, now: &[Terminal]) -> Vec<(Strin
         .collect()
 }
 
+/// 푸시를 보내기 바로 앞에 봅니다. https 를 껐거나(서버 멈춤) 그사이 기기 · 알림을 지웠으면 보내지 않습니다.
+fn still_wants_push(shared: &Shared, key: &str, sub: &push::PushSub) -> bool {
+    !shared.stop.load(Ordering::Relaxed) && shared.devices.lock().is_ok_and(|d| d.iter().any(|x| x.key == key && x.push.as_ref() == Some(sub)))
+}
+
 /// 바뀐 것을 알림을 켠 기기 가운데 지금 화면을 보고 있지 않은 기기로 보냅니다. 끝난 구독(404 · 410)은 지웁니다.
 fn notify(shared: &Shared, changes: &[(String, String, bool)]) {
     let Some(vapid) = shared.vapid.as_deref() else { return };
@@ -1883,8 +1956,7 @@ fn notify(shared: &Shared, changes: &[(String, String, bool)]) {
         shared.devices.lock().map(|d| d.iter().filter(|x| !visible.contains_key(&x.key)).filter_map(|x| Some((x.key.clone(), x.push.clone()?))).collect()).unwrap_or_default();
     for (t, title, blocked) in changes {
         for (key, sub) in &targets {
-            // https 를 껐거나(서버 멈춤) 그사이 기기를 지웠으면 보내지 않습니다.
-            if shared.stop.load(Ordering::Relaxed) || !shared.devices.lock().is_ok_and(|d| d.iter().any(|x| &x.key == key && x.push.as_ref() == Some(sub))) {
+            if !still_wants_push(shared, key, sub) {
                 continue;
             }
             // 배지: 이 기기가 화면을 본 뒤 알린 대화 수입니다(같은 대화는 한 번).
@@ -2708,6 +2780,12 @@ pub fn status() -> Value {
             .iter()
             .map(|d| json!({ "key": d.key, "name": d.name, "paired": d.paired, "seen": d.seen, "online": live.contains_key(&d.key), "push": d.push.is_some(), "host": d.host }))
             .collect();
+        let public = p.running.as_ref().map_or_else(|| public::Slot::default().status(p.saved.public_minutes()), |r| r.shared.public.status(p.saved.public_minutes()));
+        // 퍼블릭 접근이 열려 있으면 그 주소를 맨 앞에 둡니다(QR 이 먼저 그 주소로 보임).
+        let mut addresses = addresses();
+        if let Some(host) = public["host"].as_str() {
+            addresses.insert(0, json!({ "ip": host, "name": "public", "virtual": false }));
+        }
         json!({
             "enabled": p.saved.enabled,
             "https": true,
@@ -2715,7 +2793,8 @@ pub fn status() -> Value {
             "running": p.running.is_some(),
             "port": p.running.as_ref().map_or(p.saved.port, |r| r.port),
             "error": p.error,
-            "addresses": addresses(),
+            "addresses": addresses,
+            "public": public,
             "devices": devices,
         })
     })
@@ -2727,11 +2806,53 @@ pub fn set_enabled(on: bool) -> Value {
         p.saved.enabled = on;
         if on && p.running.is_none() {
             start(p);
-        } else if !on && let Some(r) = p.running.take() {
-            r.shared.stop.store(true, Ordering::Relaxed);
+        } else if !on {
+            // 퍼블릭 접근도 끈 것으로 적습니다(브라우저로 보기를 다시 켤 때 저절로 인터넷에 열리지 않게).
+            p.saved.public_until = None;
+            if let Some(r) = p.running.take() {
+                r.shared.stop.store(true, Ordering::Relaxed);
+            }
         }
         store(&p.path, &p.saved);
     });
+    status()
+}
+
+/// 퍼블릭 접근을 바꿉니다: { on } 은 켜고 끄기(앱을 다시 켜도 이어짐), { minutes } 는 열어 두는 시간(저장하고, 열려 있으면 지금부터 다시 셈),
+/// { extend } 는 지금부터 다시 세기입니다.
+pub fn set_public(change: &Value) -> Value {
+    let on = change["on"].as_bool();
+    let again = change["minutes"].is_number() || change["extend"] == true;
+    let (shared, minutes) = with_phone(|p| {
+        if let Some(m) = change["minutes"].as_u64().and_then(|m| u32::try_from(m).ok()).filter(|m| public::MINUTES.contains(m)) {
+            p.saved.public_minutes = Some(m);
+        }
+        let until = match on {
+            Some(true) if p.running.is_some() => Some(public::Span::from_now(p.saved.public_minutes()).until),
+            Some(_) => None,
+            None => p.saved.public_until.map(|was| if again { public::Span::from_now(p.saved.public_minutes()).until } else { was }),
+        };
+        p.saved.public_until = until;
+        store(&p.path, &p.saved);
+        (p.running.as_ref().map(|r| r.shared.clone()), p.saved.public_minutes())
+    });
+    if let Some(shared) = shared {
+        if again {
+            shared.public.keep(minutes);
+        }
+        match on {
+            Some(true) => {
+                if !public::open(&shared, public::Span::from_now(minutes)) {
+                    with_phone(|p| {
+                        p.saved.public_until = None;
+                        store(&p.path, &p.saved);
+                    });
+                }
+            }
+            Some(false) => shared.public.close(),
+            None => {}
+        }
+    }
     status()
 }
 
@@ -2750,6 +2871,7 @@ pub fn set_https(on: bool) -> Value {
             start(p);
         }
     });
+    resume_public();
     status()
 }
 
@@ -2758,11 +2880,16 @@ pub fn pair(ip: &str) -> Result<Value, String> {
     let (port, shared) = with_phone(|p| p.running.as_ref().map(|r| (r.port, r.shared.clone()))).ok_or("Turn on browser access first")?;
     let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(random_bytes::<18>());
     let until = now_ms() + PAIR_MS;
-    *shared.pairing.lock().map_err(|e| e.to_string())? = Some((token.clone(), until));
+    let tunnel = shared.public.tunnel().filter(|t| t.host() == Some(ip));
+    // 화면이 닫힌 것을 알기 전에 누른 것입니다. 같은 네트워크의 코드를 쓰지 않고 그렇다고 알립니다.
+    if tunnel.is_none() && public::is_public(ip) {
+        return Err(crate::i18n::tr("Public access is off"));
+    }
+    *tunnel.as_ref().map_or(&shared.pairing, |t| &t.pairing).lock().map_err(|e| e.to_string())? = Some((token.clone(), until));
     let host = if ip.contains(':') { format!("[{ip}]") } else { ip.to_owned() };
     // 짧은 꼴(#p=1.<서버 공개키 base64url>.<토큰>)로 넣어 QR 칸 수를 줄입니다(화면에서 칸이 커져 카메라가 잘 읽음). 기기는 예전 JSON 꼴도 읽습니다.
     let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(shared.secret.public_key().as_bytes());
-    let url = format!("http://{host}:{port}/#p=1.{key}.{token}");
+    let url = if tunnel.is_some() { format!("https://{ip}/#p=1.{key}.{token}") } else { format!("http://{host}:{port}/#p=1.{key}.{token}") };
     Ok(json!({ "url": url, "expires": until, "qr": qr(&url)? }))
 }
 
@@ -2796,14 +2923,14 @@ mod tests {
     use tungstenite::Message;
 
     /// 시험마다 따로 쓰는 임시 폴더입니다(대화 기록 · 첨부).
-    fn scratch(tag: &str) -> PathBuf {
+    pub(super) fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("herdr-phone-{tag}-{}", hex(&random_bytes::<4>())));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
     /// 대화 탭 claude-1a2b3c(t7)의 대화 기록은 dir/claude-1a2b3c.events.jsonl, 첨부는 dir/uploads 에 둡니다.
-    fn shared_in(hc: Hc, dir: PathBuf) -> Arc<Shared> {
+    pub(super) fn shared_in(hc: Hc, dir: PathBuf) -> Arc<Shared> {
         let events = dir.join("claude-1a2b3c.events.jsonl");
         Arc::new(Shared {
             secret: SecretKey::from([7u8; 32]),
@@ -2841,6 +2968,7 @@ mod tests {
             send_push: Arc::new(|_, _, _| push::Sent::Ok),
             visible: Mutex::new(HashMap::new()),
             unseen: Mutex::new(HashMap::new()),
+            public: public::Slot::default(),
         })
     }
 
@@ -3258,7 +3386,7 @@ mod tests {
             for _ in 0..2 {
                 let (stream, _) = listener.accept().unwrap();
                 let s = server.clone();
-                std::thread::spawn(move || handle(stream, s));
+                std::thread::spawn(move || handle(stream, s, None));
             }
         });
         let phone = SecretKey::from([9u8; 32]);
@@ -3441,7 +3569,7 @@ mod tests {
         // 앱과 같이 IPv4 · IPv6 로 엽니다(같은 네트워크 주소만 받음). 127.0.0.1 · [::1] · 이 컴퓨터의 LAN 주소로 열어 봅니다.
         for listener in bind_all(port).unwrap() {
             let server = shared.clone();
-            std::thread::spawn(move || accept_loop(listener, server));
+            std::thread::spawn(move || accept_loop(listener, server, None));
         }
         let fragment = json!({ "v": 1, "k": b64().encode(shared.secret.public_key().as_bytes()), "t": "tok" });
         println!("URL https://127.0.0.1:{port}/#p={}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(fragment.to_string()));
@@ -3570,7 +3698,7 @@ mod tests {
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let s = server.clone();
-                std::thread::spawn(move || handle(stream.unwrap(), s));
+                std::thread::spawn(move || handle(stream.unwrap(), s, None));
             }
         });
         let mut roots = rustls::RootCertStore::empty();
@@ -3605,7 +3733,7 @@ mod tests {
         // https: 페이지 · 연결 시험 · 서비스 워커. 보안 정책은 이 주소의 wss · https 만 엽니다.
         let page = get("/", true);
         assert!(page.starts_with("HTTP/1.1 200") && page.contains("<html"), "{page}");
-        assert!(page.contains(&format!("connect-src 'self' ws://test-mac.local:{port} wss://test-mac.local:{port} https://test-mac.local:{port} https://test-mac.local:{port};")), "{page}");
+        assert!(page.contains(&format!("connect-src 'self' ws://test-mac.local:{port} wss://test-mac.local:{port} https://test-mac.local:{port} https://test-mac.local:{port} wss://*.trycloudflare.com;")), "{page}");
         // 이 포트의 http 페이지(IP 로 연 페이지 포함)만 읽게 하고, 다른 출처에는 허락 머리를 주지 않습니다.
         let ping_from = |origin: &str| -> String {
             let mut c = tls_conn();
@@ -3663,7 +3791,7 @@ mod tests {
             String::from_utf8_lossy(&out).into_owned()
         };
         // 이상한 Host 는 빼고, 이 컴퓨터가 정한 .local 이름만 남깁니다.
-        assert!(odd.contains(&format!("connect-src 'self' https://test-mac.local:{port};")) && !odd.contains("script-src *"), "{odd}");
+        assert!(odd.contains(&format!("connect-src 'self' https://test-mac.local:{port} wss://*.trycloudflare.com;")) && !odd.contains("script-src *"), "{odd}");
         // wss 로 짝을 맺으면 푸시 공개키를 받습니다.
         let phone = SecretKey::from([9u8; 32]);
         let (mut ws, _) = tungstenite::client::client_with_config(format!("ws://test-mac.local:{port}/ws"), tls_conn(), None).unwrap();

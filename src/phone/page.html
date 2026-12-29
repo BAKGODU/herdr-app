@@ -11,7 +11,8 @@
      첨부: 사진은 긴 변 2048px JPEG 로 줄여 64KB 조각으로 올리고, 앱이 hc put 으로 에이전트 옆에 놓은 경로를 보낼 글 끝에 붙입니다.
      https 에서만 짝을 맺고 씁니다(WebCrypto 는 https 화면에서만 됨). http 로 열리면 짝을 맺지 않고, QR · 링크의 일회용 코드(#p=)를 들고 https 로 옮깁니다.
      https 로 붙지 못하면(인증서를 아직 믿지 않음) 인증서 설치 안내를 보입니다.
-     https 에서는 서비스 워커(/sw.js)를 두고, 알림 켜기를 누르면 웹 푸시를 구독해 컴퓨터에 넘깁니다. 화면을 보고 있는지(vis)도 알려, 보는 동안은 푸시가 오지 않습니다. -->
+     https 에서는 서비스 워커(/sw.js)를 두고, 알림 켜기를 누르면 웹 푸시를 구독해 컴퓨터에 넘깁니다. 화면을 보고 있는지(vis)도 알려, 보는 동안은 푸시가 오지 않습니다.
+     네트워크 밖에서는 서비스 워커가 기억해 둔 이 화면이 열리고, 컴퓨터가 알려 준 퍼블릭 접근 주소(src/phone/public.rs)로 붙습니다. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -345,7 +346,7 @@
 </style>
 </head>
 <body>
-<div id="offline"><div>Disconnected · Reconnecting</div><div class="why">Connect this device to the same network as the computer (Wi-Fi, tethering, office network, etc.).</div><div class="why">The computer must be on with Herdr open.</div><div class="why" id="offlineHost"></div></div>
+<div id="offline"><div id="offlineHead">Disconnected · Reconnecting</div><div class="why" id="offlineWhy">Connect this device to the same network as the computer, or turn on Public access in Browser on the computer.</div><div class="why">The computer must be on with Herdr open.</div><div class="why" id="offlineHost"></div></div>
 <div id="app">
   <section id="listPane" class="pane">
     <header>
@@ -556,6 +557,23 @@
     raw.fill(0);
     return k;
   }
+  // ---- 퍼블릭 접근 ----
+  // 컴퓨터가 네트워크 밖에서 쓸 임시 주소(<이름>.trycloudflare.com)를 알려 주면 이 주소의 IndexedDB(herdr.phone 의 pair)에 기억합니다.
+  // 붙어 있을 때는 컴퓨터가 바로(ready · public), 닫혀 있을 때는 웹 푸시로 서비스 워커(sw.js)가 같은 자리에 적습니다.
+  // 짝 맺은 키를 그대로 쓰므로 QR 을 다시 찍지 않습니다. 가운데의 Cloudflare 는 키가 없어 메시지를 풀지 못합니다.
+  const PUBLIC = "public:" + location.host;
+  const publicName = h => typeof h === "string" && /^[a-z0-9-]+\.trycloudflare\.com$/.test(h);
+  // 이 화면 자체가 임시 주소에서 열린 것인지입니다. 임시 주소에서 맺은 짝은 그 주소가 닫히면 끝나 QR 을 다시 찍습니다.
+  const onPublic = publicName(location.host);
+  let away = null;
+  // 닫을 시각(until)이 하루 넘게 지난 주소는 쓰지 않습니다. 0 은 끌 때까지 열어 두는 주소라, 새 주소나 꺼졌다는 말을 받을 때까지 기억합니다.
+  const keepPublic = v => { away = !onPublic && publicName(v?.host) && !(v.until && Date.now() > v.until + 86400000) ? { host: v.host, until: v.until || 0 } : null; };
+  const readPublic = async () => { try { keepPublic(await Promise.race([pairStore("readonly", st => st.get(PUBLIC)), new Promise((_, no) => setTimeout(no, 1500))])); } catch {} };
+  function setPublic(v) {
+    keepPublic(v);
+    if (secure && !onPublic) pairStore("readwrite", st => away ? st.put(away, PUBLIC) : st.delete(PUBLIC)).catch(() => {});
+  }
+  if (secure && saved) await readPublic();
   // http 로 열렸을 때 https 로 들고 갈 주소 꼬리(#p= 일회용 코드 · #t= 알림 대화)입니다.
   const carry = httpOnly && /^#[pt]=/.test(location.hash) ? location.hash : "";
   // 알림을 눌러 열린 화면(#t=<터미널 주소>)이면 목록을 받은 뒤 그 대화를 엽니다.
@@ -585,6 +603,16 @@
     if (keys) pending = { server: offer.k, keys, token: offer.t, fresh };
   }
   const dropHash = () => { if (location.hash) history.replaceState(history.state, "", location.pathname); };
+  // 짝 맺기 링크(찍은 QR · 붙여 넣은 글)로 다시 엽니다. 링크가 아니면 false 입니다.
+  // 같은 네트워크의 코드는 어느 주소로 열었든 통하므로 이 주소에서 맺고, 퍼블릭 접근의 코드는 그 주소에서만 통하므로 그 주소로 옮깁니다.
+  function pairFrom(text) {
+    const m = text.match(/^(?:(https?):\/\/([A-Za-z0-9.:[\]-]+)\/)?[^#]*#p=([A-Za-z0-9_.-]+)/);
+    if (!m) return false;
+    if (m[2] && m[2] !== location.host && (publicName(m[2]) || onPublic)) { location.href = `${m[1]}://${m[2]}/#p=${m[3]}`; return true; }
+    history.replaceState(history.state, "", `${location.pathname}#p=${m[3]}`);
+    location.reload();
+    return true;
+  }
   const note = (where, text) => $(where).replaceChildren(el("p", { className: "note-box", textContent: text }));
   const cred = pending || saved;
   // 짝이 없으면 QR 을 찍거나, 링크 복사로 받은 링크를 붙여 넣게 합니다(카메라 없는 컴퓨터, 아이폰 홈 화면 앱은 Safari 와 저장소가 따로라 다시 짝을 맺음).
@@ -599,10 +627,7 @@
     const input = el("input", { type: "url", placeholder: T("Pairing link (…/#p=…)"), autocomplete: "off", autocapitalize: "off", spellcheck: false });
     const go = el("button", { textContent: T("Pair") });
     go.onclick = () => {
-      const m = input.value.trim().match(/#(p)=([A-Za-z0-9_.-]+)/);
-      if (!m) { input.value = ""; input.placeholder = T("The link has no #p="); return; }
-      history.replaceState(history.state, "", `${location.pathname}#${m[1]}=${m[2]}`);
-      location.reload();
+      if (!pairFrom(input.value.trim())) { input.value = ""; input.placeholder = T("The link has no #p="); }
     };
     // QR 이 주된 길입니다. 카메라는 https 화면에서만 켜져(브라우저 규칙), http 화면은 폰 카메라 앱으로 찍습니다.
     // 링크 붙여넣기(카메라가 없는 컴퓨터 등)는 작은 글자를 눌러야 펼칩니다.
@@ -643,11 +668,14 @@
       return;
     }
   }
+  if (onPublic) $("offlineWhy").textContent = T("If public access was turned off on the computer, turn it on again there and scan the new QR code.");
   const ua = navigator.userAgent;
   const device = /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "iPad" : /iPhone/.test(ua) ? "iPhone" : /Android/.test(ua) ? (/Mobile/.test(ua) ? "Android" : "Android \ud0dc\ube14\ub9bf") : "\ube0c\ub77c\uc6b0\uc800";
 
   // 상자 키는 두 방향 · 모든 연결에 같아서, 본문에 이 연결의 도전 값(s)과 방향(d: 기기 "p", 앱 "s")을 넣고 맞는 것만 받습니다.
   let ws = null, session = null, sent = 0, received = 0, ready = false, retry = 0, timer = 0, everReady = false;
+  // route: 지금(또는 마지막으로) 붙은 주소, dials: 여는 중인 연결, closed: 이 화면의 임시 주소가 닫힘(다시 붙지 않음)입니다.
+  let route = location.host, dials = new Map(), closed = false;
   // open: 보고 있는 대화(터미널 주소 또는 "s:<종류>:<세션 id>"), past: 지난 대화 { kind, id, title, folder }, live: PC 대화 탭 상태.
   // 대화 목록에서 이름 바꾸기 · 보관 · 지우기를 컴퓨터가 처리하는 중인 줄("종류:id")입니다.
   const listBusy = new Set();
@@ -776,11 +804,64 @@
     connect();
   }
 
+  // 붙어 볼 주소입니다: 이 화면의 주소와, 컴퓨터가 알려 준 퍼블릭 접근 주소. 지난번에 붙은 주소를 먼저 봅니다.
+  const routes = () => {
+    const all = away ? [location.host, away.host] : [location.host];
+    return all.length > 1 && route === away.host ? all.reverse() : all;
+  };
+  // 첫 주소가 1.2초 안에 열리지 않거나 바로 실패하면 다음 주소도 같이 열어 보고, 먼저 열린 쪽을 씁니다.
   function connect() {
     clearTimeout(timer);
     clearTimeout(probeTimer); probeTimer = 0;
+    dropDials();
+    if (closed) return;
+    // 인증을 기다리던 앞 연결은 버립니다(늦게 온 닫힘 신호가 새 연결을 지우지 않게).
+    if (ws) { ws.onmessage = ws.onclose = null; try { ws.close(); } catch {} ws = null; cleanUp(); }
     sent = 0; received = 0; ready = false; session = null;
-    ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+    const mine = dials, hosts = routes();
+    let left = hosts.length;
+    const dial = host => {
+      if (dials !== mine || !host || mine.has(host)) return;
+      const s = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + host + "/ws");
+      mine.set(host, s);
+      s.onopen = () => {
+        if (dials !== mine) return;
+        mine.delete(host);
+        dropDials();
+        use(s, host);
+      };
+      s.onclose = () => {
+        if (dials !== mine) return;
+        if (--left > 0) dial(hosts[1]); else { dropDials(); later(); }
+      };
+    };
+    dial(hosts[0]);
+    if (hosts.length > 1) {
+      setTimeout(() => dial(hosts[1]), 1200);
+      // 답 없이 매달린 주소를 오래(브라우저 기본 1분쯤) 기다리지 않습니다.
+      timer = setTimeout(() => { if (dials === mine) { dropDials(); later(); } }, 12000);
+    }
+  }
+  function dropDials() {
+    for (const s of dials.values()) { s.onopen = s.onclose = null; try { s.close(); } catch {} }
+    dials = new Map();
+  }
+  const unreachable = () => onPublic
+    ? T("If public access was turned off on the computer, turn it on again there and scan the new QR code.")
+    : T("Could not connect to the computer. Check that both devices use the same Wi-Fi or hotspot and that the computer is on. Retrying.");
+  function later() {
+    clearTimeout(timer);
+    const wait = [1000, 2000, 5000][Math.min(retry++, 2)];
+    if (!items.length) note("list", unreachable());
+    timer = setTimeout(connect, wait);
+  }
+  function use(s, host) {
+    clearTimeout(timer);
+    ws = s;
+    const moved = route !== host;
+    route = host;
+    // 열리기만 하고 인증 답이 없는 연결은 버리고, 다음에는 이 화면의 주소부터 봅니다.
+    timer = setTimeout(() => { if (ws === s && !ready) { route = location.host; lost(); } }, 12000);
     ws.onmessage = e => {
       heardAt = Date.now();
       if (probeTimer) { clearTimeout(probeTimer); probeTimer = 0; }
@@ -788,7 +869,11 @@
       try { v = JSON.parse(e.data); } catch { return; }
       if (v.t === "hello") {
         // 인증 상자는 QR 에서 받은 컴퓨터 키로 만듭니다. 중간에서 키를 바꿔 끼워도 그 키로는 열 수 없습니다.
-        if (v.k !== cred.server) { note("list", T("The computer's key differs from the one used for pairing. Scan the QR code again in Herdr Settings › Browser on the computer.")); ws.close(); ws = null; return; }
+        if (v.k !== cred.server) {
+          // 퍼블릭 접근 주소에 다른 컴퓨터가 답하면 그 주소만 버리고 다시 봅니다(짝은 그대로).
+          if (host !== location.host) { setPublic(null); route = location.host; ws.onclose = null; ws.close(); ws = null; later(); return; }
+          note("list", T("The computer's key differs from the one used for pairing. Scan the QR code again in Herdr Settings › Browser on the computer.")); ws.close(); ws = null; return;
+        }
         session = v.c;
         const n = nacl.randomBytes(24);
         const body = { c: v.c, name: device };
@@ -797,20 +882,49 @@
         return;
       }
       if (v.t === "denied") {
+        // 퍼블릭 접근 주소의 거절은 그 주소만 버리고 이 화면의 주소로 다시 봅니다. 짝이 지워졌으면 거기서 알게 됩니다.
+        if (host !== location.host) { setPublic(null); route = location.host; ws.onclose = null; ws.close(); ws = null; later(); return; }
         note("list", cred.token ? T("The code has expired or already been used. Show a new QR code on the computer and scan it again.") : T("This device was removed from paired devices. Show a new QR code on the computer and scan it again."));
         dropHash(); ws.close(); ws = null; return;
       }
       const body = v.n ? unseal(v) : null;
+      if (body?.op === "ready" && moved) toast(host === location.host ? T("Connected over the same network") : T("Connected over public access"));
       if (body) receive(body);
     };
     ws.onclose = () => {
       cleanUp();
       if (!ws) return;
       ws = null;
-      const wait = [1000, 2000, 5000][Math.min(retry++, 2)];
-      if (!items.length) note("list", T("Could not connect to the computer. Check that both devices use the same Wi-Fi or hotspot and that the computer is on. Retrying."));
-      timer = setTimeout(connect, wait);
+      if (!closed) later();
     };
+  }
+  // 퍼블릭 접근의 주소가 바뀌거나 꺼졌다고 컴퓨터가 알렸습니다. 이 연결이 그 주소를 쓰고 있었으면 곧 끊깁니다.
+  function publicChanged(v) {
+    const was = route !== location.host || onPublic;
+    setPublic(v);
+    if (v || !was) return;
+    if (onPublic) {
+      closed = true;
+      const text = T("Public access was turned off. Turn it on again on the computer and scan the new QR code.");
+      // 이 화면의 주소는 없어졌으므로 다시 붙는 중이라는 말과 그 주소를 뺍니다.
+      $("offlineHead").textContent = T("Disconnected");
+      $("offlineWhy").textContent = text;
+      $("offlineHost").textContent = "";
+      if (!items.length) note("list", text); else toast(text);
+    } else {
+      route = location.host;
+      toast(T("Public access was turned off. This device reconnects by itself when it is on again or when you are back on the same network."));
+    }
+  }
+
+  // 새 판의 화면을 서비스 워커가 기억하는 자리(sw.js 의 SHELL)에 먼저 넣습니다. 느린 연결에서 새로 읽어도 옛 화면이 다시 나오지 않습니다.
+  // 물음표가 붙은 주소는 서비스 워커가 건드리지 않아 컴퓨터에서 바로 받습니다.
+  async function freshen() {
+    if (!("caches" in window)) return;
+    try {
+      const r = await fetch(`/?v=${Date.now()}`, { cache: "no-store", signal: AbortSignal.timeout?.(8000) });
+      if (r.ok) await (await caches.open("herdr-shell-1")).put("/", r);
+    } catch {}
   }
 
   function receive(body) {
@@ -818,16 +932,21 @@
     if (op === "ready") {
       // 앱이 바뀌어 화면 코드 판이 다르면 한 번 새로 읽습니다. 같은 판으로 두 번 새로 읽지 않습니다(새로 읽어도 그대로면 되풀이하지 않음).
       // 새 짝 · 넘겨받은 짝(token · moved)은 아직 저장 전이라 새로 읽지 않습니다.
-      if (body.ver && body.ver !== PAGE_VER && !cred.token) {
+      // 네트워크 밖에서는 새로 읽어도 기억해 둔 화면이 다시 열리므로, 이 화면의 주소로 붙었을 때만 합니다.
+      if (body.ver && body.ver !== PAGE_VER && !cred.token && route === location.host) {
         let tried = null;
         try { tried = sessionStorage.getItem("herdr.reloaded"); } catch {}
         if (tried !== body.ver) {
           try { sessionStorage.setItem("herdr.reloaded", body.ver); } catch {}
-          location.reload();
+          clearTimeout(timer);
+          freshen().finally(() => location.reload());
           return;
         }
       }
+      clearTimeout(timer);
       ready = true; everReady = true; retry = 0; setLive(true);
+      setPublic(body.public);
+      keepShell();
       // 새 짝은 이제 저장하고, 토큰은 다시 쓰지 않습니다. 앞의 짝 키를 다시 쓴 것(fresh 아님)은 저장된 기록을 그대로 둡니다.
       // HERDR 한국어 판: 저장한 뒤 다시 읽어 키가 되살아나는지 보고, 안 되면 알립니다(조용히 넘기면 다음에 열 때 QR 을 다시 찍게 됨).
       if (cred.token) {
@@ -851,6 +970,8 @@
       setupPush(body.push, body.subscribed);
       maybeHomeSteps();
       maybeLocalHint();
+    } else if (op === "public") {
+      publicChanged(body.public);
     } else if (op === "diff") {
       if (body.t === open) drawDiff(body);
     } else if (op === "list") {
@@ -2118,8 +2239,10 @@
     if (document.hidden) { clearTimeout(probeTimer); probeTimer = 0; return; }
     // 인증서 설치 안내를 보는 중이면(설정에 다녀옴) 다시 https 를 봅니다.
     if (holding) recheck(true);
-    if (!httpOnly && !ws) { retry = 0; connect(); }
-    // HERDR 한국어 판: 돌아오면 열린 채로 보이는 연결도 살아 있는지 확인합니다(끊긴 연결이면 바로 다시 붙음).
+    // 닫혀 있는 동안 서비스 워커가 새 퍼블릭 접근 주소를 받았을 수 있어 다시 읽고 붙습니다.
+    const read = httpOnly ? null : readPublic();
+    if (!httpOnly && !ws) { retry = 0; read.then(() => { if (!ws) connect(); }); }
+    // HERDR 한국어 판: 돌아오면 열린 채로 보이는 연결도 살아 있는지 확인합니다(끊긴 연결이면 바로 다시 붙음. 그때는 위에서 읽은 주소도 봄).
     else if (!httpOnly) probe(PROBE_WAIT);
     if (!httpOnly) tidyNotifications();
     // HERDR 한국어 판: 화면을 보면 앱 아이콘 배지를 비웁니다(컴퓨터도 이 기기의 알린 대화 목록을 비움).
@@ -2231,6 +2354,8 @@
   let pushKey = null, pushOn = false, pushHidden = false, justEnabled = false, swReg = null;
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   const pushReady = () => location.protocol === "https:" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  // 네트워크 밖에서도 이 화면이 열리게 서비스 워커를 둡니다(알림을 쓸 수 없는 브라우저도).
+  function keepShell() { if (secure && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {}); }
   function sendVisible() { if (isLive()) ws.send(seal({ op: "vis", visible: !document.hidden })); }
   // 브라우저의 구독을 기준으로 맞춥니다. 구독이 있고 키가 같으면 컴퓨터에 다시 넘기고(주소가 바뀌었을 수 있음),
   // 다른 키(컴퓨터가 푸시 키를 새로 만듦)로 만든 구독은 지우고, 브라우저에 구독이 없는데 컴퓨터에 남아 있으면 컴퓨터 쪽도 지웁니다.
@@ -2266,14 +2391,14 @@
     let text = "", go = null;
     // http 화면은 https 로 옮기는 길목이라(설치 안내는 시트로 띄움) 위 줄을 두지 않습니다.
     if (httpOnly) { /* 위 줄 없음 */ }
-    else if (pushKey && /iPhone|iPad/.test(device) && !standalone()) {
+    else if (pushKey && /iPhone|iPad/.test(device) && !standalone() && !onPublic) {
       // 아이폰은 홈 화면에 추가한 앱에서만 알림을 받습니다. 방법은 시트로 단계별로 보입니다.
       text = T("Add to the home screen as an app to receive notifications");
       go = [T("How"), showHomeSteps];
     }
     else if (pushKey && !pushOn && pushReady()) { text = T("Receive work finished and input needed notifications on this device"); go = [T("Enable"), enablePush]; }
     // 안드로이드 Chrome 은 앱처럼 설치할 수 있으면 설치 단추를 둡니다(알림은 설치하지 않아도 옴).
-    else if (installPrompt && !standalone()) { text = T("Install as an app to open directly from the home screen"); go = [T("Install"), installApp]; }
+    else if (installPrompt && !standalone() && !onPublic) { text = T("Install as an app to open directly from the home screen"); go = [T("Install"), installApp]; }
     bar.classList.toggle("on", Boolean(text) && !pushHidden);
     $("pushText").textContent = text;
     $("pushGo").style.display = go ? "" : "none";
@@ -2295,7 +2420,8 @@
   // 아이폰 Safari 로 https 에 처음 왔으면 홈 화면에 추가하는 방법을 한 번 띄웁니다(그 뒤로는 위 줄의 방법).
   function maybeHomeSteps() {
     const KEY_SEEN = "herdr.phone.homeSteps";
-    if (location.protocol !== "https:" || !/iPhone|iPad/.test(device) || standalone() || localStorage.getItem(KEY_SEEN)) return;
+    // 퍼블릭 접근의 임시 주소는 닫히면 사라지므로 홈 화면에 추가하라고 하지 않습니다.
+    if (location.protocol !== "https:" || onPublic || !/iPhone|iPad/.test(device) || standalone() || localStorage.getItem(KEY_SEEN)) return;
     try { localStorage.setItem(KEY_SEEN, "1"); } catch {}
     showHomeSteps();
   }
@@ -2354,6 +2480,10 @@
     document.body.append(wrap);
   }
   // 알림을 눌렀을 때 서비스 워커가 그 대화를 열라고 알려 줍니다.
+  // 새 퍼블릭 접근 주소(public)를 받았다고 알리면, 끊겨 있을 때 바로 그 주소로 붙습니다.
+  navigator.serviceWorker?.addEventListener?.("message", e => {
+    if (e.data?.public) { setPublic(e.data.public); if (!httpOnly && !isLive()) { retry = 0; connect(); } }
+  });
   navigator.serviceWorker?.addEventListener?.("message", e => { if (e.data?.open) { if (items.some(it => it.t === e.data.open)) show(e.data.open); else openFirst = e.data.open; } });
 
   // ---- QR 찍기(화면 안 카메라) ----
@@ -2384,13 +2514,8 @@
         canvas.height = Math.round(video.videoHeight * scale);
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const m = window.jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" })?.data?.match(/#(p)=([A-Za-z0-9_.-]+)/);
-        if (m) {
-          close();
-          history.replaceState(history.state, "", `${location.pathname}#${m[1]}=${m[2]}`);
-          location.reload();
-          return;
-        }
+        const found = window.jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" })?.data;
+        if (found && pairFrom(found)) { close(); return; }
       }
       requestAnimationFrame(tick);
     };
