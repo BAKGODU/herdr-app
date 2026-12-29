@@ -2,6 +2,30 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.31] - 2026-12-29
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Changed
+- Chat tabs show the agent's icon instead of the text `Claude:`, `Codex:` or `Antigravity:`. Pane headers, the tab switcher and the agent list on the left do the same. Hovering a tab shows the full name, and notifications keep the text.
+- Chat tabs and agent CLI tabs are outlined in the agent's own color: orange for Claude, blue for Codex, and a four-color gradient for Antigravity. Names and usage bars in the chat list, and usage bars in the browser view, use the same colors.
+- Agent CLI tabs and terminal tabs show the name of the folder they work in instead of the program's name, such as `Claude Code` or `zsh`. Hovering one shows the program, the conversation's title and the whole path. Names you gave stay.
+- What Claude says while it works now shows as normal text instead of inside a collapsed `Thinking` row, so the answer to a question you send mid-task is no longer hidden. The browser view does the same, and this text is included when you continue in another agent or send the chat to another tab.
+- Descriptions of commands and skills in the `/` menu are translated into Korean when Herdr is in Korean: the built-in commands of Claude, Codex and Antigravity, and widely used skills such as Figma's. Other skills keep their original text.
+- In Settings › Models you can leave out every model of a tier. Agents then don't delegate that tier's jobs, and the chat does them itself.
+- `Leave out` and `Put back` in Settings › Models move the row and its button at once, and the choice of model follows right away. Before, the button was gone for about 30 seconds. `Use sparingly` and `Use first` also take effect right away.
+- The model to delegate to is chosen per kind of work: coding by results of coding jobs, images by results of image jobs. A model with fewer than 5 results of that kind has the missing ones filled in from public figures. Before, a model that had only checked images could lead at coding.
+- Two new upstream features. Go to finds tabs by pane and terminal names too, and when a repository ships mods in `.herdr/mods/`, Herdr asks whether to use them. Nothing is copied or run before you agree.
+
+### Fixed
+- Upstream fixes:
+  - On macOS, a window keeps drawing after its display sleeps and wakes.
+  - Very long lines and complex code no longer freeze the editor.
+  - On Windows, paging with the mouse wheel no longer freezes a terminal.
+  - Floating windows stay still while you select text.
+  - Clipboard shortcuts work in text fields and on text selected in mods.
+  - Mods no longer crash the app while freeing memory.
+
 ## [0.1.21-ko.0.1.30] - 2026-12-29
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
