@@ -2,6 +2,25 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.32] - 2026-12-29
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Added
+- Public access for the browser view. It opens a temporary Cloudflare address, so devices on mobile data or another Wi-Fi can read chats and send messages too.
+  - Turn it on in the Browser popup or in Settings › View in browser. It is off by default, and once on it stays open until you turn it off. You can also have it turn off after 1, 4, 12 or 24 hours.
+  - If it was on when Herdr quit, it opens again with a new address the next time Herdr starts. It also opens again by itself when the address stops working.
+  - The address usually appears after 10 seconds, sometimes after up to two minutes.
+  - Devices you already paired don't scan a new QR code. With notifications on, a device gets the new address in a notification and opens with one tap. Without them, open Herdr on it once on the same network while public access is on.
+  - A device you haven't paired scans the code. A device paired on the temporary address has to scan again when the address changes, so pair the ones you keep using on the same network.
+  - It needs `cloudflared` on the PC, and shows the install command when it is missing. The address is a free Cloudflare service meant for testing, so it may drop, and Cloudflare's terms apply.
+  - After updating to this version, open the page once on the same network on each device so that it keeps the new page.
+
+### Fixed
+- Up and Down pick items in the `/`, `@` and `$` lists of the chat input, and Up in an empty input recalls earlier messages. The multi-line input used to take those keys for its caret.
+- The browser page no longer hangs on a connection that never signs in. It reconnects after 12 seconds.
+- After an update, a slow connection no longer opens the old page again.
+
 ## [0.1.21-ko.0.1.31] - 2026-12-29
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
