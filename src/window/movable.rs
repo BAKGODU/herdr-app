@@ -7,6 +7,26 @@
 
 use super::*;
 
+// A surface without mods has no selection layer to reset the last input's press.
+// Capture here because the floating surface occludes the app root.
+pub(super) fn prepare_drag(ev: &MouseDownEvent, _: &mut Window, cx: &mut App) {
+    if ev.button == MouseButton::Left {
+        gpui_base::GlobalState::reset_text_selection_suppression(cx);
+    }
+}
+
+pub(super) fn claim_drag(at: Point<Pixels>, window: &mut Window, cx: &mut App) -> bool {
+    // Inputs handle selection themselves and suppress the shared selection layer.
+    if gpui_base::GlobalState::is_text_selection_suppressed(cx) || gpui_base::TextSelection::is_selectable_at(at, window, cx) {
+        return false;
+    }
+    // The layer tracks blank presses too. Moving a header over text must not select it.
+    gpui_base::TextSelection::end(window, cx);
+    // A layer behind a floating block may still receive this press during bubbling.
+    gpui_base::GlobalState::suppress_text_selection(cx);
+    true
+}
+
 /// How far the pointer moves before a press becomes a drag.
 const DRAG_START: f32 = 4.0;
 /// How much of a window stays on screen however far it's dragged, px.
@@ -115,13 +135,16 @@ impl AppWindow {
         let body = body
             .relative()
             .child(measure)
+            .capture_any_mouse_down(prepare_drag)
             // Pressed anywhere, even on the mod's own controls: to the front.
             .capture_any_mouse_down(cx.listener(move |this, _, _, cx| this.raise_window(&raise, cx)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.window_press(&press, ev.position, cx);
+                    if claim_drag(ev.position, window, cx) {
+                        this.window_press(&press, ev.position, cx);
+                    }
                 }),
             );
         div().absolute().left(x).top(y).when(measured.is_none(), |d| d.opacity(0.0)).child(body).into_any_element()
@@ -184,8 +207,10 @@ impl AppWindow {
     }
 
     /// While a window is pressed: follows the pointer anywhere in the app.
-    pub(super) fn window_tracker(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.win_drag.as_ref()?;
+    /// HERDR 한국어 판: host 는 그리는 창입니다(None 은 메인 창). 그 창에 뜬 겹창을 끌 때만 따라가, 다른 창의 좌표가 섞이지 않게 합니다.
+    pub(super) fn window_tracker(&self, host: Option<&str>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let drag = self.win_drag.as_ref()?;
+        self.overlays.iter().find(|o| o.id == drag.id).filter(|o| o.host.as_deref() == host)?;
         let this = cx.entity().downgrade();
         Some(
             canvas(

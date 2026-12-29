@@ -2220,7 +2220,19 @@
     "This chat runs on an older relay, so answer on the computer, or reopen the chat there first.": "이 대화는 옛 중계에서 돌아 여기서 답할 수 없습니다. 컴퓨터에서 답하거나, 먼저 컴퓨터에서 대화를 다시 열어 주세요.",
     "Click again to close the tab and delete": "한 번 더 누르면 탭을 닫고 지웁니다",
     "Tap again to close the tab on the computer and delete": "한 번 더 누르면 컴퓨터의 탭을 닫고 지웁니다",
-    "Herdr (no tab)": "Herdr(탭 없음)"
+    "Herdr (no tab)": "Herdr(탭 없음)",
+    "Project": "프로젝트",
+    "Project mods changed. Update?": "프로젝트 모드가 바뀌었습니다. 업데이트할까요?",
+    "This project has 1 mod. Use it?": "이 프로젝트에 모드가 1개 있습니다. 쓸까요?",
+    "Remove all project mods": "프로젝트 모드를 모두 지웁니다",
+    "These mods can run programs as you.": "이 모드는 내 권한으로 프로그램을 실행할 수 있습니다.",
+    "Use mods": "모드 쓰기",
+    "Cannot read project mods": "프로젝트 모드를 읽을 수 없습니다",
+    "Kept previous project mods": "앞서 쓰던 프로젝트 모드를 따로 남겨 두었습니다",
+    "Could not save project mods": "프로젝트 모드를 저장하지 못했습니다",
+    "Kept edited project mod": "고친 프로젝트 모드를 따로 남겨 두었습니다",
+    "Could not clean up project mods": "프로젝트 모드를 정리하지 못했습니다",
+    "Skipped project mod": "프로젝트 모드를 건너뛰었습니다"
   },
   "pieces": {
     "left": "왼쪽",
@@ -2797,7 +2809,9 @@
     "Could not open a new chat: {}": "새 대화를 열지 못했습니다: {}",
     "Could not make the file for the attachment: {}": "첨부를 받을 파일을 만들지 못했습니다: {}",
     "Could not open the chat: {}": "대화를 열지 못했습니다: {}",
-    "Could not change it: {}": "바꾸지 못했습니다: {}"
+    "Could not change it: {}": "바꾸지 못했습니다: {}",
+    "This project has {} mods. Use them?": "이 프로젝트에 모드가 {}개 있습니다. 쓸까요?",
+    "{} belongs to another project. Switch to that project first.": "{} 모드는 다른 프로젝트의 것입니다. 먼저 그 프로젝트로 바꾸세요."
   },
   "commands": {
     "Free up context by summarizing the conversation so far": "지금까지의 대화를 요약해 컨텍스트를 비웁니다",

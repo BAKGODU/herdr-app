@@ -297,7 +297,8 @@ impl AppWindow {
     /// 초점 창이 mod 면 그 입력 칸이 키보드를 가졌을 수 있어, 터미널이 가졌거나(`held`) 가진 것이 사라졌을 때(`lost`)만 틀에 줍니다.
     pub(super) fn restore_detached_focus(&mut self, tab: &str, lost: bool, window: &mut Window, cx: &mut Context<Self>) {
         let frame = self.detached_frame(tab, cx);
-        let dialog = self.overlays.iter().rev().find(|o| o.kind.modal_keys() && o.host.as_deref() == Some(tab)).map(|o| o.focus.clone());
+        // 다른 프로젝트의 것이라 숨은 겹창(shown_overlays 에서 빠짐)은 초점을 받지 않습니다.
+        let dialog = self.shown_overlays().rev().find(|o| o.kind.modal_keys() && o.host.as_deref() == Some(tab)).map(|o| o.focus.clone());
         if dialog.as_ref().is_some_and(|d| d.contains_focused(window, cx)) {
             return;
         }
@@ -315,7 +316,7 @@ impl AppWindow {
         let Some(t) = self.model.tab(tab) else { return };
         let (pane, held) = (t.focused_pane(), self.detached_held(tab, window));
         if self.detached_keys.get(tab).is_some_and(|k| k.pane != pane) {
-            if self.overlays.iter().any(|o| o.kind.modal_keys() && o.host.as_deref() == Some(tab)) {
+            if self.shown_overlays().any(|o| o.kind.modal_keys() && o.host.as_deref() == Some(tab)) {
                 return;
             }
             self.restore_detached_focus(tab, false, window, cx);
@@ -620,6 +621,7 @@ impl AppWindow {
         let (on_shell, on_command, on_press, release_tab) = (tab.to_owned(), tab.to_owned(), tab.to_owned(), tab.to_owned());
         let app = cx.entity().downgrade();
         let hint = self.drag_outside_hint(true);
+        let win_tracker = self.window_tracker(Some(tab), cx);
         let frame = self.detached_frame(tab, cx);
         div()
             .id("herdr-detached")
@@ -681,6 +683,8 @@ impl AppWindow {
             }))
             .child(tree)
             .children(overlays)
+            // 이 창에 뜬 겹창(설정 등)을 끌면 따라가고 놓은 자리를 기억합니다(메인 창과 같음).
+            .children(win_tracker)
             // 끄는 포인터가 이 창 밖으로 나가면 놓았을 때 메인 창으로 되돌린다고 보입니다.
             .children(hint)
             // 이 창에서 시작한 끌기를 따라가고, 놓으면 받습니다(창 밖에 놓으면 메인 창으로 돌려보냄).

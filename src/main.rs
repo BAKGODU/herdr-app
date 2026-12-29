@@ -37,6 +37,7 @@ mod mod_files;
 mod notify_access;
 mod process_cwd;
 mod programs;
+mod project_mods;
 mod remote_shell;
 mod settings;
 mod setup;

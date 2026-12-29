@@ -1,7 +1,7 @@
 //! HERDR 한국어 판: 탭 · 창을 OS 창 밖으로 끄는 동안, 놓으면 새 창이 열릴 자리에 반투명 창을 보입니다.
 //!
 //! 창 밖은 그 창이 그릴 수 없어, 포인터가 지나가는 작은 OS 창(PopUp)을 따로 띄우고 포인터를 따라 옮깁니다.
-//! macOS 의 옮기기는 vendor 패치 G14 · M12 의 `Window::set_origin`, 윈도우의 옮기기는 titlebar.rs 의 `win::move_to_pointer` 를 씁니다.
+//! macOS 의 옮기기는 vendor 패치 G14 · K1 의 `Window::set_origin`, 윈도우의 옮기기는 titlebar.rs 의 `win::move_to_pointer` 를 씁니다.
 //! 리눅스는 창을 옮길 수 없어(Wayland) 띄우지 않고, 끄는 창의 테두리만 보입니다.
 
 use super::*;
