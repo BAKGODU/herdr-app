@@ -2,6 +2,13 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.30] - 2026-12-29
+
+Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
+
+### Changed
+- The hint on `Leave out` in Settings › Models is clearer: agents stop delegating to that model after about 30 seconds.
+
 ## [0.1.21-ko.0.1.29] - 2026-12-29
 
 Built on upstream 0.1.21 plus the three fixes that followed it, up to December 22.
