@@ -674,7 +674,7 @@ export function byMerit(a, b, use = {}, useRel = false) {
 // summary: summarize 의 값, manual: 설정에서 축마다 고른 회사({ agent: "codex" }).
 // 칸의 state: pinned(사용자 지정) · only(후보 하나) · explore(그 등급 탐색 중) · refill(창 안 결과가 모자란 후보 채우는 중) · mine(기록으로 고름) · check(아래 순위 확인 차례),
 // basis: 기록으로 고를 때 쓴 기록(axis 그 축 · tier 그 등급의 모든 축). 후보의 delegations 등은 basis 의 값입니다(탐색 중이면 tier).
-// saved: 아끼는 회사라 cands 에서 뺀 모델들입니다(cands 와 같은 모양, roster.js 의 withoutSaving). 고르는 데는 쓰지 않고, 등급마다 기록만 붙여 tiers[].saved 로 화면에 보입니다.
+// saved: 아끼는 회사이거나 하나씩 빼서(off: true) cands 에 없는 모델들입니다(cands 와 같은 모양, roster.js 의 withoutSaving · withoutOff). 고르는 데는 쓰지 않고, 등급마다 기록만 붙여 tiers[].saved 로 화면에 보입니다.
 // explore: 전체 탐색 진행 { need, got, settled, total, per(모델별 건수) }. 회사를 지정해 탐색하지 않는 칸만 남은 등급은 셈에서 뺍니다.
 export function rank(cands, summary, manual = {}, now = Date.now(), resets = {}, saved = []) {
   const candidateIds = new Set([...cands, ...saved].map(c => `${c.kind}:${c.id}`));
@@ -752,7 +752,8 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {},
   // 등급마다 후보와 그 등급(모든 축)의 맡긴 결과입니다. 왼쪽 메뉴 · 설정의 등급별 탐색에 씁니다.
   // state 는 탐색을 마친 등급에서 지정하지 않은 축 칸의 상태가 모두 같을 때 그 상태(check 이면 아래 순위 확인 차례), 갈리면 null 입니다.
   // next 는 탐색 중이면 그 등급의 다음(모든 축이 같음), 탐색을 마쳤으면 지정하지 않은 축 칸의 다음이 모두 같을 때 그 모델, 갈리면 null 입니다.
-  const rowOf = (c, st) => ({ kind: c.kind, launch: c.launch, id: c.id, name: c.name, ...st, explored: st.allDelegations, reset: resets?.[`${c.kind}:${c.id}`]?.at ?? null });
+  // family 는 설정 › 모델에서 하나씩 뺄 때 쓰는 계열이고, off 는 그렇게 뺀 모델인지입니다.
+  const rowOf = (c, st) => ({ kind: c.kind, launch: c.launch, id: c.id, name: c.name, family: familyOf(c.id).family, ...(c.off ? { off: true } : {}), ...st, explored: st.allDelegations, reset: resets?.[`${c.kind}:${c.id}`]?.at ?? null });
   const tierView = tierInfo.filter(ti => ti.pool.length).map(ti => {
     const rows = ti.pool.map(c => rowOf(c, ti.stats.get(c)));
     let next = null, state = null;

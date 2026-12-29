@@ -21,6 +21,10 @@ const STATE = { explore: "Exploring", refill: "Refilling records", check: "Reche
 const stateOf = tier => (tier.state === "mine" ? (tier.basis === "axis" ? "By this axis" : "By the whole tier") : STATE[tier.state] ?? tier.state);
 // 아껴 쓰기를 켠 회사의 모델을 등급 아래에 따로 보일 때의 머리 글자입니다(왼쪽 메뉴 모델 탭과 같은 글자).
 const SAVED = "Used sparingly · not picked automatically";
+// HERDR 한국어 판: 하나씩 뺀 모델입니다(["codex:astra"], mods/chat/roster.js 의 MODELS_OFF). 등급별 탐색의 줄 끝 "빼기" 가 씁니다.
+const LEFT_OUT = "chat.models-off";
+// 하나씩 뺀 모델을 등급 아래에 따로 보일 때의 머리 글자입니다(왼쪽 메뉴 모델 탭과 같은 글자).
+const REMOVED = "Left out by you · not picked automatically";
 // HERDR 한국어 판: 다시 쌓기를 누른 모델입니다(왼쪽 메뉴 모델 탭과 같은 값, mods/chat/roster.js 의 MODEL_RESET).
 const RESET = "chat.model-reset";
 // 아래 순위 확인 차례인 칸의 설명입니다(왼쪽 메뉴 모델 탭의 recheckNote 와 같은 글자).
@@ -57,7 +61,7 @@ export const modelsPage = {
         setShared(SAVING, next.length ? next : null);
         cx.notify();
       }))),
-      "Agents don't delegate to a company that is on here, not even to explore or compare. They use it only when you ask, or for a job only its models can do. Chats you open with it yourself are not affected.");
+      "Agents don't delegate to a company that is on here, not even to explore or compare. They use it only when you ask, or for a job only its models can do. Chats you open with it yourself are not affected. To stop only one model, use Leave out under By tier.");
     if (!auto?.axes?.[0]?.tiers) {
       return v_flex().w_full().gap(26).child(this.group(t, "Model priority", [
         this.row(t, "No ranking yet", "Open a chat tab once. Herdr ranks models from public benchmarks and, as you use them, from your own records.", div()),
@@ -87,8 +91,8 @@ export const modelsPage = {
     // 등급별 탐색입니다. 등급마다 이름 · 맡기는 일 · 상태와 후보별 진행(그 등급의 모든 축 기록)입니다.
     const per = perOf(auto);
     const tiers = this.group(t, "By tier", (auto.tiers ?? []).map(x => this.tierRow(t, `st-tier-${x.id}`, x.id,
-      x.exploring ? "Exploring" : x.needed === false && x.order.length > 1 ? "Chosen by you" : x.state === "check" ? STATE.check : x.order.length > 1 ? "Explored" : "Only candidate", t.muted, x.order, m => m.id === x.next, x.exploring, per, null, x.saved ?? [])),
-      "Next marks the model to delegate to next in that tier. Squares count results; 10 ends exploring. % is how often its results were accepted. ↻ rebuilds a model's records from now after it changes (earlier records stay but are not used).");
+      x.exploring ? "Exploring" : x.needed === false && x.order.length > 1 ? "Chosen by you" : x.state === "check" ? STATE.check : x.order.length > 1 ? "Explored" : "Only candidate", t.muted, x.order, m => m.id === x.next, x.exploring, per, null, x.saved ?? [], true)),
+      "Next marks the model to delegate to next in that tier. Squares count results; 10 ends exploring. % is how often its results were accepted. ↻ rebuilds a model's records from now after it changes (earlier records stay but are not used). Leave out stops delegating to that one model.");
     // 고를 수 있는 회사는 순위에 모델이 하나라도 있는 회사이고, 이미 고른 회사가 빠졌으면 "쓸 수 없음" 으로 둡니다.
     const present = new Set(auto.axes.flatMap(a => a.tiers.flatMap(x => x.order.map(m => m.kind))));
     const axes = auto.axes.map(a => {
@@ -139,8 +143,13 @@ export const modelsPage = {
   // 조각마다 따로 그려야 번역표가 맞습니다.
   // 줄 끝의 ↻ 는 그 모델의 기록을 지금부터 다시 쌓습니다(다시 누르면 취소). 누른 날은 이름 옆에 적습니다.
   // note 는 후보 아래에 적는 설명입니다(아래 순위 확인 차례의 까닭).
-  // saved 는 아껴 쓰기를 켠 회사의 모델입니다. 후보 아래에 흐리게 두고 기록만 보입니다(10건을 채웠으면 받아들임 비율, 아니면 맡긴 결과 칸).
-  tierRow(t, id, tierId, state, color, order, isNext, exploring, per, note = null, saved = []) {
+  // saved 는 아껴 쓰기를 켠 회사의 모델과 하나씩 뺀 모델(off)입니다. 후보 아래에 머리 글자를 따로 붙여 흐리게 두고 기록만 보입니다(10건을 채웠으면 받아들임 비율, 아니면 맡긴 결과 칸).
+  // choose 가 참이면 줄 끝에 빼기 · 다시 넣기를 둡니다(그 모델 하나만, 등급별 탐색에서만). 그 등급에 하나 남은 모델은 뺄 수 없습니다.
+  tierRow(t, id, tierId, state, color, order, isNext, exploring, per, note = null, saved = [], choose = false) {
+    const out = Array.isArray(shared(LEFT_OUT)) ? shared(LEFT_OUT) : [];
+    const isOut = m => out.includes(`${m.kind}:${m.family}`);
+    const last = order.filter(m => !isOut(m)).length < 2;
+    const removed = saved.filter(m => m.off), sparing = saved.filter(m => !m.off);
     const model = (m, kept = false) => {
       const next = !kept && isNext(m);
       const judged = !(kept ? (m.explored ?? 0) < per : exploring) && (m.delegations ?? 0) > 0;
@@ -148,9 +157,10 @@ export const modelsPage = {
       const key = `${m.kind}:${m.id}`;
       // 다시 쌓기 표시는 공유 값을 바로 따릅니다(순위는 30초 안에 다시 매겨짐).
       const reset = shared(RESET)?.[key]?.at ?? null;
-      return h_flex().gap(8).items_center()
+      const gone = isOut(m), safe = key.replace(/[^\w-]/g, "-");
+      return h_flex().gap(8).items_center().when(gone && !kept, el => el.opacity(0.6))
         .when(!exploring && Boolean(m.rank), el => el.child(div().w(22).flex_none().text_color(t.dim).child(`No. ${m.rank}`)))
-        .child(div().w(150).flex_none().truncate().text_color(next ? t.foreground : t.muted).when(next, el => el.font_medium()).child(m.name))
+        .child(div().w(126).flex_none().truncate().text_color(next ? t.foreground : t.muted).when(next, el => el.font_medium()).child(m.name))
         .child(judged ? this.meter(t, m.accepted, 69) : this.steps(t, done, per))
         .child(div().w(40).flex_none().text_color(t.dim).child(judged ? pct(m.accepted) : `${done}/${per}`))
         .when(Boolean(reset), el => el.child(div().flex_none().text_color(t.dim).child(`Since ${day(reset)}`)))
@@ -159,7 +169,17 @@ export const modelsPage = {
         .when(Boolean(m.shifted), el => el.child(div().flex_none().text_color(t.blocked).child("Changed lately")))
         .when(next, el => el.child(this.pill(t, "Next", "accent")))
         .child(div().flex_1())
-        .child(div().id(`${id}-reset-${key.replace(/[^\w-]/g, "-")}`).flex_none().px(4).rounded(4).text_size(13)
+        .when(choose && Boolean(m.family) && (gone || (!kept && !last)), el => el.child(div().id(`${id}-out-${safe}`).flex_none().px(4).rounded(4).text_size(11.5)
+          .text_color(gone ? t.accent : t.dim).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+          .tooltip(gone ? "Let agents delegate to this model again." : "Agents stop delegating to this model within 30 seconds, and to other versions of it. Chats you open with it yourself are not affected.")
+          .on_click((_e, cx) => {
+            const now = Array.isArray(shared(LEFT_OUT)) ? shared(LEFT_OUT) : [], name = `${m.kind}:${m.family}`;
+            const next = now.includes(name) ? now.filter(k => k !== name) : [...now, name];
+            setShared(LEFT_OUT, next.length ? next : null);
+            cx.notify();
+          })
+          .child(gone ? "Put back" : "Leave out")))
+        .child(div().id(`${id}-reset-${safe}`).flex_none().px(4).rounded(4).text_size(13)
           .text_color(reset ? t.accent : t.dim).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
           .tooltip(reset ? "Rebuilding from this date. Click to use the earlier records again." : "Rebuild this model's records from now, after it changes. Earlier records stay but are not used.")
           .on_click((_e, cx) => {
@@ -178,8 +198,8 @@ export const modelsPage = {
         .child(div().text_size(11).text_color(color).child(state)))
       .child(v_flex().flex_1().min_w(0).gap(4).text_size(12).children(order.map(m => model(m)))
         .when(Boolean(note), el => el.child(div().text_size(11).text_color(t.dim).child(note)))
-        .when(saved.length > 0, el => el.child(v_flex().id(`${id}-saved`).pt(2).gap(4)
-          .child(div().text_size(11).text_color(t.dim).child(SAVED))
-          .children(saved.map(m => model(m, true).opacity(0.6))))));
+        .children([["saved", SAVED, sparing], ["left-out", REMOVED, removed]].filter(([, , list]) => list.length).map(([part, head, list]) => v_flex().id(`${id}-${part}`).pt(2).gap(4)
+          .child(div().text_size(11).text_color(t.dim).child(head))
+          .children(list.map(m => model(m, true).opacity(0.6))))));
   },
 };

@@ -1150,18 +1150,19 @@ fn hover_only_controls_render(cx: &mut TestAppContext) {
 fn model_priority_screens_render(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
-    let auto = r#"const terra = { kind: "codex", launch: "gpt-6.1-terra", id: "gpt-6.1-terra", name: "GPT-6.1 Terra", delegations: 2, explored: 2, accepted: 1, judged: 12, reliable: 0.95, cost: 0.12, values: [["Terminal-Bench 4.1", 56.6]], shifted: true, reset: new Date(2026, 11, 18).getTime() };
-      const sonnet = { kind: "claude", launch: "sonnet", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", delegations: 5, accepted: 0.8, judged: 0, values: [["Terminal-Bench 4.1", 65.2]] };
+    let auto = r#"const terra = { kind: "codex", launch: "gpt-6.1-terra", id: "gpt-6.1-terra", name: "GPT-6.1 Terra", family: "terra", delegations: 2, explored: 2, accepted: 1, judged: 12, reliable: 0.95, cost: 0.12, values: [["Terminal-Bench 4.1", 56.6]], shifted: true, reset: new Date(2026, 11, 18).getTime() };
+      const sonnet = { kind: "claude", launch: "sonnet", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", family: "sonnet", delegations: 5, accepted: 0.8, judged: 0, values: [["Terminal-Bench 4.1", 65.2]] };
       const astra = { kind: "codex", launch: "gpt-6.3-astra", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", delegations: 6, accepted: 0.83, judged: 0 };
       const fable = { kind: "claude", launch: "fable", id: "claude-fable-5-2", name: "Claude Fable 5.2", delegations: 5, accepted: 0.6, judged: 0 };
-      herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 7, since: "2026-12-01", stale: true, saving: ["antigravity"], delegatedTurns: 10, unlogged: 3, inherited: 6, unparsed: 2,
+      herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 7, since: "2026-12-01", stale: true, saving: ["antigravity"], off: [{ kind: "claude", launch: "haiku", id: "claude-haiku-5-5", name: "Claude Haiku 5.5" }], delegatedTurns: 10, unlogged: 3, inherited: 6, unparsed: 2,
       unknown: [{ kind: "codex", launch: "gpt-7-nova", id: "gpt-7-nova", name: "GPT-7 Nova" }],
       changes: [{ kind: "claude", from: "claude-opus-5-5", to: "claude-opus-5-6", at: 5, fromName: "Opus 5.5", toName: "Opus 5.6", numbersFrom: "Opus 5.5" },
         { kind: "codex", from: "gpt-6.2-astra", to: "gpt-6.3-astra", at: 6, fromName: "GPT-6.2 Astra", toName: "GPT-6.3 Astra", numbersFrom: null }],
       explore: { need: 20, got: 7, settled: 0, total: 1, per: 10 },
       tiers: [{ id: "light", exploring: true, needed: true, next: "gpt-6.1-terra", order: [terra, sonnet],
         saved: [{ kind: "antigravity", launch: "gemini-helium", id: "gemini-helium", name: "Gemini Helium", delegations: 8, explored: 8, accepted: 0.75, judged: 0 },
-          { kind: "antigravity", launch: "gemini-4-neon", id: "gemini-4-neon", name: "Gemini 4 Neon", delegations: 12, explored: 12, accepted: 0.92, judged: 0 }] }],
+          { kind: "antigravity", launch: "gemini-4-neon", id: "gemini-4-neon", name: "Gemini 4 Neon", delegations: 12, explored: 12, accepted: 0.92, judged: 0 },
+          { kind: "claude", launch: "haiku", id: "claude-haiku-5-5", name: "Claude Haiku 5.5", family: "haiku", off: true, delegations: 3, explored: 3, accepted: 1, judged: 0 }] }],
       axes: [
       { id: "agent", name: "Agent coding", share: 0.6, turns: 24, pinned: "claude", tiers: [
         { id: "heavy", state: "mine", basis: "axis", order: [astra, fable] },
@@ -1169,6 +1170,7 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
       { id: "image", name: "Image understanding", share: 0, turns: 0, pinned: null, tiers: [{ id: "light", state: "none", order: [] }] } ] });
       herdr.setShared("chat.model-priority", { agent: "claude" });
       herdr.setShared("chat.model-saving", ["antigravity"]);
+      herdr.setShared("chat.models-off", ["claude:haiku"]);
       herdr.setShared("chat.roster", { at: 1, agents: [{ kind: "claude", models: [], usage: [] }, { kind: "codex", models: [], usage: [] }] });
       herdr.setShared("chat.model-reset", { "codex:gpt-6.1-terra": { at: new Date(2026, 11, 18).getTime() } });
       herdr.setShared("chat.turnlog-error", { at: 1, message: "disk full" });"#;
@@ -1189,6 +1191,8 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
         "New version: Opus 5.5 → Opus 5.6 (public numbers from Opus 5.5)", "New version: GPT-6.2 Astra → GPT-6.3 Astra", "models-changes-ack", "Got it", "models-unknown",
         // HERDR 한국어 판: 아껴 쓰기를 켠 회사입니다.
         "models-saving", "Used sparingly: Antigravity",
+        // HERDR 한국어 판: 하나씩 뺀 모델은 이름으로 알리고, 아끼는 회사의 모델과 나눠 보입니다.
+        "models-off", "Left out: Claude Haiku 5.5", "models-left-out-light", "Left out by you · not picked automatically",
         // HERDR 한국어 판: 아끼는 회사의 모델은 등급 아래에 따로 남고, 10건을 채우기 전에는 칸(8/10), 채운 뒤에는 받아들임 비율(92%)로 보입니다.
         "models-saved-light", "Used sparingly · not picked automatically", "Gemini Helium", "8/10", "Gemini 4 Neon", "92%"] {
         assert!(tree.contains(text), "{text}: {tree}");
@@ -1230,9 +1234,17 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
         // HERDR 한국어 판: 아껴 쓰기 스위치는 쓸 수 있는 회사와, 목록에서 빠졌어도 이미 켠 회사(Antigravity)에 있습니다.
         "Use sparingly", "st-saving-claude", "st-saving-codex", "st-saving-antigravity",
         // HERDR 한국어 판: 아끼는 회사의 모델과 그 기록입니다.
-        "st-tier-light-saved", "Used sparingly · not picked automatically", "Gemini Helium", "8/10", "Gemini 4 Neon", "92%"] {
+        "st-tier-light-saved", "Used sparingly · not picked automatically", "Gemini Helium", "8/10", "Gemini 4 Neon", "92%",
+        // HERDR 한국어 판: 등급별 탐색의 후보마다 빼기가 있고, 뺀 모델은 따로 남아 다시 넣을 수 있습니다.
+        "st-tier-light-out-codex-gpt-6-1-terra", "st-tier-light-out-claude-claude-sonnet-5-5", "Leave out",
+        "st-tier-light-left-out", "Left out by you · not picked automatically", "Claude Haiku 5.5", "st-tier-light-out-claude-claude-haiku-5-5", "Put back"] {
         assert!(tree.contains(text), "{text}: {tree}");
     }
+    assert!(!tree.contains("st-model-agent-heavy-out-") && !tree.contains("st-tier-light-out-antigravity"), "{tree}");
+    // 그 등급에 하나 남은 모델에는 빼기가 없습니다. 방금 뺀 모델은 순위를 다시 매기기 전에도 다시 넣을 수 있습니다.
+    let one = format!("{auto} herdr.setShared(\"chat.models-off\", [\"claude:sonnet\"]); this.selectSection(\"models\", cx);");
+    let tree = describe(cx, &staged, "frame/settings", true, json!({"section":"models"}), updates("current", "current"), Some(&one)).unwrap();
+    assert!(!tree.contains("st-tier-light-out-codex-gpt-6-1-terra") && tree.contains("st-tier-light-out-claude-claude-sonnet-5-5") && !tree.contains("Leave out\""), "{tree}");
     assert!(tree.contains("st-model-agent") && tree.contains("Model priority"), "{tree}");
 }
 

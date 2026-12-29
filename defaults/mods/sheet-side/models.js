@@ -33,6 +33,8 @@ export function recheckNote(tier, auto) {
 }
 // 아껴 쓰기를 켠 회사의 모델을 등급 아래에 따로 보일 때의 머리 글자입니다(설정 › 모델과 같은 글자).
 const SAVED = "Used sparingly · not picked automatically";
+// 설정 › 모델에서 하나씩 뺀 모델의 머리 글자입니다(설정 › 모델과 같은 글자).
+const REMOVED = "Left out by you · not picked automatically";
 const RESET = "chat.model-reset";
 // 결과가 안 적힌 맡김을 넘긴 때입니다(mods/chat/roster.js 의 UNLOGGED_ACK). 덜 적힌 수는 그 뒤부터 다시 셉니다.
 // counting 은 defaults/mods/chat/roster.js 의 UNLOGGED_COUNTING 과 같게 둡니다(넘기기도 지금 세는 방식의 기준점).
@@ -143,13 +145,16 @@ function overview(t, auto, width) {
     // HERDR 한국어 판: 설정 › 모델에서 "아껴 쓰기" 를 켠 회사입니다. 다음 모델 · 탐색 · 짝 비교 후보에서 빠져 있습니다.
     .when(Boolean(auto.saving?.length), el => el.child(div().id("models-saving").text_size(11).text_color(t.muted)
       .child(`Used sparingly: ${auto.saving.map(k => COMPANY[k] ?? k).join(", ")}`)))
+    // HERDR 한국어 판: 설정 › 모델에서 하나씩 뺀 모델입니다.
+    .when(Boolean(auto.off?.length), el => el.child(div().id("models-off").text_size(11).text_color(t.muted)
+      .child(`Left out: ${auto.off.map(m => m.name).join(", ")}`)))
     .when(Boolean(auto.unknown?.length), el => el.child(div().id("models-unknown").text_size(11).text_color(t.blocked)
       .tooltip("Write its family and tier in ~/.config/herdr-core/strengths.json to rank it.")
       .child(`Not ranked (no tier yet): ${auto.unknown.map(m => m.name).join(", ")}`)));
 }
 
 // 등급별 탐색입니다. 등급마다 이름 · 맡기는 일 · 상태 한 줄, 후보마다 진행 한 줄입니다.
-// 아껴 쓰기를 켠 회사의 모델(tier.saved)은 그 아래에 흐리게 두고 기록만 보입니다. 다음 모델 · 순위 · 탐색 진행에는 들어가지 않습니다.
+// 아껴 쓰기를 켠 회사의 모델 · 하나씩 뺀 모델(tier.saved)은 그 아래에 흐리게 두고 기록만 보입니다. 다음 모델 · 순위 · 탐색 진행에는 들어가지 않습니다.
 function tierCard(t, auto) {
   const per = perOf(auto);
   return v_flex().flex_none().mx(10).mb(8).px(10).py(8).gap(8).rounded(7).bg(t.raised)
@@ -163,9 +168,10 @@ function tierCard(t, auto) {
         .child(div().flex_1())
         .child(div().flex_none().text_color(t.dim).child(tier.exploring ? "Exploring" : tier.needed === false && tier.order.length > 1 ? "Chosen by you" : tier.state === "check" ? STATE.check : tier.order.length > 1 ? "Explored" : "Only candidate")))
       .children(tier.order.map(m => candidate(t, m, m.id === tier.next, tier.exploring, per, `tier-${tier.id}`)))
-      .when(Boolean(tier.saved?.length), el => el.child(v_flex().id(`models-saved-${tier.id}`).pt(2).gap(3)
-        .child(div().pl(11).text_size(10.5).text_color(t.dim).child(SAVED))
-        .children(tier.saved.map(m => candidate(t, m, false, (m.explored ?? 0) < per, per, `saved-${tier.id}`).opacity(0.6)))))));
+      .children([["saved", SAVED, (tier.saved ?? []).filter(m => !m.off)], ["left-out", REMOVED, (tier.saved ?? []).filter(m => m.off)]].filter(([, , list]) => list.length)
+        .map(([part, head, list]) => v_flex().id(`models-${part}-${tier.id}`).pt(2).gap(3)
+          .child(div().pl(11).text_size(10.5).text_color(t.dim).child(head))
+          .children(list.map(m => candidate(t, m, false, (m.explored ?? 0) < per, per, `${part}-${tier.id}`).opacity(0.6)))))));
 }
 
 // 칸 지도입니다. 행은 축, 열은 등급이고, 칸마다 다음 모델의 짧은 이름과 진행 막대입니다. 행을 누르면 그 축을 아래에 펼칩니다.

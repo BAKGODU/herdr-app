@@ -89,7 +89,8 @@ test("Antigravity, whose model list hasn't been read yet, gets every Google mode
 // codexModels 는 부를 때마다 Codex CLI 가 알려 줄 모델 목록입니다.
 const RANKING = "/home/me/.config/herdr-core/model-ranking.md";
 const STRENGTHS_JSON = "/home/me/.config/herdr-core/strengths.json";
-function app(files: Record<string, string>, codexModels: () => string[], google = false) {
+// base 는 Codex CLI 의 기본 모델입니다.
+function app(files: Record<string, string>, codexModels: () => string[], google = false, base = "") {
   const store = new Map<string, unknown>();
   const written = new Map<string, string>();
   const values: Record<string, unknown> = {
@@ -101,7 +102,7 @@ function app(files: Record<string, string>, codexModels: () => string[], google 
     shared: (k: string) => (store.has(k) ? store.get(k) : null),
     setShared: (k: string, v: unknown) => { store.set(k, v == null ? null : JSON.parse(JSON.stringify(v))); },
     claudeAccount: async () => null, claudeFacts: async () => null,
-    codexAccount: async () => ({ plan: "Team", usage: [], models: codexModels().map(model) }),
+    codexAccount: async () => ({ plan: "Team", usage: [], models: codexModels().map(v => ({ ...model(v), ...(v === base ? { isDefault: true } : {}) })) }),
     antigravityAccount: async () => ({ email: "me@example.com", plan: "Free" }), antigravityUsage: async () => [{ label: "Weekly", percent: 18, resets: null }],
     translate: tr("ko"),
   };
@@ -222,6 +223,50 @@ test("a company the user is saving is left out of the next models, and the files
   expect(kinds()).toEqual(new Set(["codex", "antigravity"]));
   expect(saved()).toEqual({ heavy: [], medium: [], light: [] });
   expect(api.hcGuide("claude")).not.toContain("사용량을 아끼고 있습니다");
+});
+
+// HERDR 한국어 판: 설정 › 모델에서 하나씩 뺀 모델(chat.models-off, "회사:계열")은 그 회사의 다른 모델은 두고 혼자 빠집니다.
+// 뺀 모델이 그 CLI 의 기본 모델이면, 모델 없이 띄우는 역할 템플릿이 그 모델로 뜨지 않게 표준 모델을 적습니다.
+test("one model can be left out while the rest of its company stays", async () => {
+  const { api, store, written } = app({}, () => ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra"], true, "gpt-6.3-astra");
+  store.set("chat.antigravity-models", { at: 1, models: ["gemini-4-carbon", "gemini-4-neon", "gemini-helium"].map(value => ({ value, label: value, description: "" })) });
+  await api.refreshRoster(true);
+  await api.refreshRanking();
+  const auto = () => store.get("chat.model-priority-auto") as any;
+  const ids = () => auto().tiers.flatMap((x: any) => x.order.map((m: any) => m.id));
+  const template = () => [...written].find(([path]) => path.endsWith("/templates/codex-review.md"))![1];
+  expect(ids()).toContain("gpt-6.3-astra");
+  expect(auto().tiers[0].order.map((m: any) => `${m.kind}:${m.family}`)).toContain("codex:astra");
+  expect(template()).toContain("command: codex --no-daemon -s read-only -a never");
+  store.set("chat.models-off", ["codex:astra"]);
+  expect(await api.rankingStale()).toBe(true);
+  await api.refreshRanking();
+  expect(ids().filter((id: string) => id.startsWith("gpt-"))).toEqual(["gpt-6.2-sol", "gpt-6.1-terra"]);
+  expect(auto().tiers[0].order.map((m: any) => m.id)).toEqual(["gemini-4-carbon"]);
+  expect(auto().off).toEqual([{ kind: "codex", launch: "gpt-6.3-astra", id: "gpt-6.3-astra", name: "GPT-6.3 Astra" }]);
+  expect(auto().tiers[0].saved.map((m: any) => [m.id, m.off])).toEqual([["gpt-6.3-astra", true]]);
+  const line = "- 사용자가 뺀 모델입니다: Codex gpt-6.3-astra.";
+  expect(written.get(RANKING)).toContain(line);
+  expect(written.get(RANKING)).not.toContain("다음 Codex gpt-6.3-astra");
+  expect(api.hcGuide("claude")).toContain(line);
+  expect(api.hcGuide("claude")).toContain("역할 템플릿은 gpt-6.2-sol 로 뜹니다");
+  expect(template()).toContain("command: codex --no-daemon -m gpt-6.2-sol -s read-only -a never");
+  // 회사 아껴 쓰기와 같이 켜도, 아끼는 회사만 남은 등급에 뺀 모델이 되살아나지 않습니다.
+  store.set("chat.model-saving", ["antigravity"]);
+  await api.refreshRanking();
+  expect(auto().tiers.find((x: any) => x.id === "heavy").order.map((m: any) => m.id)).toEqual(["gemini-4-carbon"]);
+  store.set("chat.model-saving", null);
+  // 그 등급의 모델을 모두 빼면 등급이 비지 않게 그대로 둡니다.
+  store.set("chat.models-off", ["codex:astra", "antigravity:carbon"]);
+  await api.refreshRanking();
+  expect(auto().tiers.find((x: any) => x.id === "heavy").order.length).toBe(2);
+  expect(auto().off).toEqual([]);
+  // 다시 넣으면 후보 · 템플릿이 처음으로 돌아갑니다.
+  store.set("chat.models-off", null);
+  await api.refreshRanking();
+  expect(ids()).toContain("gpt-6.3-astra");
+  expect(template()).toContain("command: codex --no-daemon -s read-only -a never");
+  expect(api.hcGuide("claude")).not.toContain("사용자가 뺀 모델입니다");
 });
 
 // HERDR 한국어 판: Antigravity 가 함께 파는 Claude · GPT 모델용 한도(extra)가 차도 Gemini 는 쓸 수 있어, 한도에 닿은 회사로 보지 않습니다.

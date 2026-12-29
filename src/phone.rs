@@ -2482,7 +2482,7 @@ fn models(shared: &Shared) -> Value {
         .into_iter()
         .flatten()
         .map(|t| {
-            let rows = |key: &str| -> Vec<Value> { t[key].as_array().into_iter().flatten().map(|m| json!({ "name": m["name"], "kind": m["kind"], "id": m["id"], "delegations": m["delegations"], "accepted": m["accepted"] })).collect() };
+            let rows = |key: &str| -> Vec<Value> { t[key].as_array().into_iter().flatten().map(|m| json!({ "name": m["name"], "kind": m["kind"], "id": m["id"], "delegations": m["delegations"], "accepted": m["accepted"], "off": m["off"] })).collect() };
             json!({ "id": t["id"], "exploring": t["exploring"], "next": t["next"], "order": rows("order"), "saved": rows("saved") })
         })
         .collect();

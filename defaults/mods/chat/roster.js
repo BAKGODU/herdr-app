@@ -22,6 +22,13 @@ export const SAVING = "chat.model-saving";
 export const savingKinds = () => (Array.isArray(shared(SAVING)) ? shared(SAVING) : []).filter(k => NAMES[k]);
 // 아끼는 회사의 모델을 뺍니다. 같은 등급에 다른 회사 모델이 없으면 그 등급에서는 그대로 둡니다.
 export const withoutSaving = (cands, saving) => cands.filter(c => !saving.includes(c.kind) || !cands.some(o => o.tier === c.tier && !saving.includes(o.kind)));
+// HERDR 한국어 판: 하나씩 뺀 모델입니다(["codex:astra"], "회사:계열", 설정 › 모델의 "빼기"). 안 넣으면 뺀 모델이 없습니다.
+// 계열로 적어, 그 모델의 옛 판 · 새 판도 같이 빠집니다. 후보에서 빠지고, 사용자가 그 모델을 시켰을 때만 쓰라고 안내합니다.
+export const MODELS_OFF = "chat.models-off";
+export const modelsOff = () => (Array.isArray(shared(MODELS_OFF)) ? shared(MODELS_OFF) : []).filter(k => typeof k === "string");
+const isOff = (c, off) => off.includes(`${c.kind}:${familyOf(c.id).family}`);
+// 뺀 모델을 뺍니다. 그 등급에 다른 모델이 없으면 그대로 둡니다.
+export const withoutOff = (cands, off) => cands.filter(c => !isOff(c, off) || !cands.some(o => o.tier === c.tier && !isOff(o, off)));
 // HERDR 한국어 판: Antigravity 대화 탭이 세션을 열 때 받은 모델 목록입니다(antigravity.js). 받은 적이 있어야 구글 모델을 후보로 둡니다.
 export const ANTIGRAVITY_MODELS = "chat.antigravity-models";
 // HERDR 한국어 판: 턴 기록을 끄는 설정(설정 › 모델)과 마지막 저장 실패입니다.
@@ -184,7 +191,7 @@ export async function refreshRoster(force = false) {
     const noted = versionChanges(candidatesOf(agents, shared(ANTIGRAVITY_MODELS)?.models), shared(MODEL_VERSIONS), shared(MODEL_CHANGES), Date.now());
     setShared(MODEL_VERSIONS, noted.versions);
     setShared(MODEL_CHANGES, noted.changes.length ? noted.changes : null);
-    await writeTemplates(agents.map(a => a.kind));
+    await syncTemplates(agents, true);
   } finally {
     busy = false;
   }
@@ -230,13 +237,17 @@ export async function refreshRanking() {
       const googleRan = delegations.some(d => d.kind === "antigravity" && d.outcome > 0);
       const saving = savingKinds();
       const all = candidatesOf(agents, shared(ANTIGRAVITY_MODELS)?.models, googleRan);
-      const cands = withoutSaving(all, saving);
+      const off = modelsOff(), left = withoutOff(all, off);
+      const cands = withoutSaving(left, saving);
+      const dropped = all.filter(c => !left.includes(c));
+      await syncTemplates(agents).catch(() => {});
       // HERDR 한국어 판: 맡겨서 돈 일의 걸린 시간 · 금액을 세션 기록에서 잽니다(measure.js, 10분에 한 번 훑음).
       const measured = await measureDelegations(records).catch(() => []);
       const auto = {
-        ...rank(cands, summarize(records, delegations, Date.now(), resets, ack, measured), manual, Date.now(), resets, all.filter(c => !cands.includes(c))),
+        ...rank(cands, summarize(records, delegations, Date.now(), resets, ack, measured), manual, Date.now(), resets, all.filter(c => !cands.includes(c)).map(c => ({ ...c, off: dropped.includes(c) }))),
         unknown: unknownModels(agents, shared(ANTIGRAVITY_MODELS)?.models, googleRan).filter(m => !saving.includes(m.kind)),
         saving,
+        off: dropped.map(({ kind, launch, id, name }) => ({ kind, launch, id, name })),
         changes: recentChanges(shared(MODEL_CHANGES), cands, Date.now()),
       };
       // 순위 값은 먼저 넣고, 순위 파일을 못 쓰면 이 표시를 남기지 않아 30초 뒤 다시 매깁니다.
@@ -253,11 +264,11 @@ export async function refreshRanking() {
 }
 
 // HERDR 한국어 판: 순위에 들어가는 것 가운데 턴 기록 밖에서 바뀌는 것들의 표시입니다.
-// 설정에서 고른 회사 · 아끼는 회사 · Antigravity 모델 목록 · 에이전트 목록 · 맡긴 결과 파일의 크기 · 고친 시각(에이전트가 덧붙임) · 표를 덮는 파일을 다시 읽은 횟수 · 한도에 닿은 회사입니다.
+// 설정에서 고른 회사 · 아끼는 회사 · 뺀 모델 · Antigravity 모델 목록 · 에이전트 목록 · 맡긴 결과 파일의 크기 · 고친 시각(에이전트가 덧붙임) · 표를 덮는 파일을 다시 읽은 횟수 · 한도에 닿은 회사입니다.
 async function signature() {
   const path = homePath(DELEGATION_LOG), parent = path.replace(/\/[^/]*$/, "");
   const log = (await listDir(parent).catch(() => null))?.find(e => e.name === path.slice(parent.length + 1));
-  return JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, savingKinds(), shared(ANTIGRAVITY_MODELS)?.at ?? null, shared(KEY)?.at ?? null, log ? [log.size, log.modified] : null, shared(MODEL_RESET) ?? {}, shared(UNLOGGED_ACK) ?? null, tablesSeq, withLiveUsage(shared(KEY)).filter(full).map(a => a.kind)]);
+  return JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, savingKinds(), modelsOff(), shared(ANTIGRAVITY_MODELS)?.at ?? null, shared(KEY)?.at ?? null, log ? [log.size, log.modified] : null, shared(MODEL_RESET) ?? {}, shared(UNLOGGED_ACK) ?? null, tablesSeq, withLiveUsage(shared(KEY)).filter(full).map(a => a.kind)]);
 }
 
 // HERDR 한국어 판: 이 창에서 아직 순위를 매기지 않았거나, 위 표시가 바뀌었거나, 한 시간이 지났는지입니다(대화 탭이 30초마다 봄).
@@ -355,6 +366,9 @@ export function recentChanges(changes, cands, now) {
 // HERDR 한국어 판: 아끼는 회사를 어떻게 다룰지 알리는 줄입니다(순위 파일 · 에이전트 안내가 같이 씀).
 const savingLine = saving => L("- The user is saving {}'s usage. Do not delegate to it, even to explore or compare. Use it only when the user asks for it, or for a job only its models can do (such as listening to audio).", saving.map(k => NAMES[k]).join(" · "));
 
+// HERDR 한국어 판: 하나씩 뺀 모델을 어떻게 다룰지 알리는 줄입니다(순위 파일 · 에이전트 안내가 같이 씀).
+const offLine = models => L("- The user left out these models: {}. Do not delegate to them, even to explore or compare. Use one only when the user asks for it by name.", models.map(m => `${NAMES[m.kind]} ${m.launch}`).join(" · "));
+
 const AXIS_KO = Object.fromEntries(AXES.map(a => [a.id, a.ko]));
 const TIER_KO = Object.fromEntries(TIERS.map(t => [t.id, t.ko]));
 // 안내 · 순위 파일에 쓰는 축 · 등급 이름입니다(영어 원문을 사전으로 옮김).
@@ -415,6 +429,7 @@ export function rankingText(auto) {
     L("- Tier: Top tier (diagnosing a stuck cause · hard design calls), Standard tier (non-overlapping edits · diff review of risky changes), Light tier (fixed repetitive edits · tidying many files · reading screenshots), Mini tier (searching · short summaries · listing)."),
   ];
   if (auto.saving?.length) lines.push(savingLine(auto.saving));
+  if (auto.off?.length) lines.push(offLine(auto.off));
   if (auto.turns || auto.delegations) lines.push(L("My records since {}: {} turns · {} delegated results (last 90 days).", auto.since ?? "", auto.turns, auto.delegations));
   if (auto.explore?.total) lines.push(L("Exploration: {}% ({}/{} delegated results), tiers done exploring {}/{}.", Math.round(auto.explore.got / auto.explore.need * 100), auto.explore.got, auto.explore.need, auto.explore.settled, auto.explore.total));
   const exploring = (auto.tiers ?? []).filter(t => t.exploring).map(t => tierName(t.id));
@@ -510,24 +525,47 @@ async function writeNextFile(next) {
   if (!same) await writeTextFile(path, text, old);
 }
 
-// 설치된 에이전트마다 검토 · 작업 템플릿을 씁니다. 사람이 고친 템플릿(managed: herdr 줄을 지운 것)은 덮어쓰지 않습니다.
+// HERDR 한국어 판: 그 CLI 의 기본 모델을 사용자가 뺐으면 역할 템플릿이 대신 띄울 모델입니다(표준 등급부터). 기본 모델을 빼지 않았거나 모르면, 또는 남은 모델이 없으면 null 입니다.
+// left 는 뺀 모델을 거른 후보(withoutOff)입니다.
+function startModel(agent, left, off) {
+  const base = (agent.models ?? []).find(m => m.isDefault);
+  const id = base && (cleanModel(base.resolved) ?? resolveModel(agent.kind, base.value) ?? base.value);
+  if (!id || !isOff({ kind: agent.kind, id }, off)) return null;
+  const mine = left.filter(c => c.kind === agent.kind && !isOff(c, off));
+  return ["medium", "heavy", "light", "lightest"].map(tier => mine.find(c => c.tier === tier)).find(Boolean)?.launch ?? null;
+}
+
+// 역할 템플릿을 맞춰 씁니다. 에이전트 목록을 모을 때(force)와, 뺀 모델이 바뀌어 띄울 모델이 달라졌을 때 씁니다.
+let templated = null;
+async function syncTemplates(agents, force = false) {
+  const off = modelsOff(), left = withoutOff(candidatesOf(agents, shared(ANTIGRAVITY_MODELS)?.models), off);
+  const starts = Object.fromEntries(withGoogle(agents).map(a => [a.kind, startModel(a, left, off)]));
+  const sign = JSON.stringify(starts);
+  if (!force && sign === templated) return;
+  templated = sign;
+  await writeTemplates(starts);
+}
+
+// 설치된 에이전트마다 검토 · 작업 템플릿을 씁니다. starts: 에이전트 → 띄울 모델(null 이면 그 CLI 의 기본 모델). 사람이 고친 템플릿(managed: herdr 줄을 지운 것)은 덮어쓰지 않습니다.
 // 앱의 파일 기능으로 씁니다(sh 없이 macOS · 윈도우가 같음).
 // HERDR 한국어 판: 윈도우에서는 쓰지 않고, 예전에 쓴 것(managed: herdr)은 지웁니다.
 // 윈도우의 herdr-core(0.1.23)는 템플릿 명령을 sh 로 띄워 "cannot start \"sh\"" 로 멈춥니다. 그곳의 맡기기 안내는 명령을 바로 띄우게 합니다.
-async function writeTemplates(kinds) {
+async function writeTemplates(starts) {
   const windows = window()?.platform === "windows";
   const files = [];
-  for (const kind of kinds) {
+  for (const [kind, start] of Object.entries(starts)) {
     const c = COMMANDS[kind];
     if (!c) continue;
+    const bin = start ? `${c.bin} ${c.model} ${start}` : c.bin;
     for (const [role, body, about] of [["review", REVIEW, "read-only review"], ["work", WORK, "worker with a set scope"], ["work-wt", WORK_WT, "worker in a new git worktree"]]) {
       const name = `${kind}-${role}`;
       // work-wt 는 띄울 때 새 worktree(브랜치 herdr/<터미널 주소>, 레포 옆 .worktrees 폴더)를 만들고 그 안에서 작업자로 뜹니다. git 레포가 아니면 그 폴더에서 뜹니다.
       const command = role === "work-wt"
-        ? `top=$(git rev-parse --show-toplevel 2>/dev/null) && wt="$(dirname "$top")/.worktrees/$(basename "$top")-$HC_TERMINAL_ID" && git -C "$top" worktree add -q -b "herdr/$HC_TERMINAL_ID" "$wt" HEAD && cd "$wt"; exec ${c.bin} ${c.work}`
-        : `${c.bin} ${c[role]}`;
+        ? `top=$(git rev-parse --show-toplevel 2>/dev/null) && wt="$(dirname "$top")/.worktrees/$(basename "$top")-$HC_TERMINAL_ID" && git -C "$top" worktree add -q -b "herdr/$HC_TERMINAL_ID" "$wt" HEAD && cd "$wt"; exec ${bin} ${c.work}`
+        : `${bin} ${c[role]}`;
       files.push(name, [
-        "---", `name: ${name}`, "description: " + L("{} {} (the CLI's default model). Herdr writes one for each installed agent.", NAMES[kind], L(about)),
+        "---", `name: ${name}`, "description: " + (start ? L("{} {} ({}, because you left out the default model). Herdr writes one for each installed agent.", NAMES[kind], L(about), start)
+          : L("{} {} (the CLI's default model). Herdr writes one for each installed agent.", NAMES[kind], L(about))),
         `command: ${command}`, "managed: herdr", "---", ...body.map(l => L(l)), "",
       ].join("\n"));
     }
@@ -579,6 +617,7 @@ export function hcGuide(me) {
   if (me === "codex") lines.push(L("- hc cannot reach the core from inside the sandbox. Ask to run hc commands outside the sandbox, and run hc alone, not chained with other commands. If the user chooses \"allow hc for this chat\", the next hc commands are not asked about again."));
   lines.push("", L("## Delegating to other models"));
   const agents = withGoogle(withLiveUsage(roster));
+  const off = modelsOff(), all = off.length ? candidatesOf(agents, shared(ANTIGRAVITY_MODELS)?.models) : [], left = withoutOff(all, off), dropped = all.filter(c => !left.includes(c));
   if (agents.length) {
     lines.push(L("Agents you can call on this computer (installed and logged in, checked {}).", when(roster.at)));
     for (const a of agents) {
@@ -593,10 +632,13 @@ export function hcGuide(me) {
         lines.push("  - " + L("Its model list has not been read yet, because no Antigravity chat has been opened. `agy models` lists the models once you are logged in."));
       }
       if (c) {
+        // 기본 모델을 뺐으면 모델 없이 띄우는 명령이 그 모델로 뜨지 않게 합니다.
+        const instead = startModel(a, left, off), plain = mode => [c.bin, ...(instead ? [c.model, instead] : []), mode].join(" ");
         const start = mode => `${c.bin} ${c.model} ${L("<model>")}${c.effort ? ` ${L(c.effort)}` : ""} ${mode}`;
         // HERDR 한국어 판: 윈도우의 herdr-core 는 역할 템플릿을 띄우지 못해("cannot start \"sh\""), 명령을 바로 띄우게 안내합니다.
-        if (windows) lines.push("  - " + L("On Windows, hc can't start role templates, so start the command itself: review `{}`, work `{}`. To choose a model: review `{}`, work `{}`", `${c.bin} ${c.review}`, `${c.bin} ${c.work}`, start(c.review), start(c.work)));
+        if (windows) lines.push("  - " + L("On Windows, hc can't start role templates, so start the command itself: review `{}`, work `{}`. To choose a model: review `{}`, work `{}`", plain(c.review), plain(c.work), start(c.review), start(c.work)));
         else lines.push("  - " + L("Role templates: `{}-review` (read-only) · `{}-work` (work). They start with that CLI's default model. To choose a model, start it yourself: review `{}`, work `{}`", a.kind, a.kind, start(c.review), start(c.work)));
+        if (instead && !windows) lines.push("  - " + L("The user left out this CLI's default model, so its role templates start with {}. When you start it yourself, always give a model.", instead));
         // HERDR 한국어 판: 찾기 · 요약 · 짧은 검토처럼 한 번 답하고 끝나는 읽기 전용 일은 터미널 없이 돌립니다.
         if (c.once) lines.push("  - " + L("One-shot (read-only, answers once and ends, no terminal): `{}`. Use it for searching · summaries · short reviews; run it in the background when it may take long.", `${[c.once, L("<model>"), c.ask].filter(Boolean).join(" ")} "${L("<task>")}"`));
       }
@@ -627,6 +669,7 @@ export function hcGuide(me) {
     "  " + L("- If you end a turn without logging a delegation whose result you received in delegations.log, it is sent back once."),
     L("- Do not delegate to a company that has reached its limit until it resets."),
     ...(savingKinds().length ? [savingLine(savingKinds())] : []),
+    ...(dropped.length ? [offLine(dropped)] : []),
     L("- Even when tiers look alike, do not treat another company's model as the same model."),
     L("- Choosing the effort level: the level the user chose > a high level the model accepts for heavy work > a low level for light work > the default if unsure"),
     L("How to delegate and what to do after:"),

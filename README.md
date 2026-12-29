@@ -81,6 +81,7 @@ The linked docs under `docs/` are in Korean.
 - Role templates (`claude-review`, `codex-work` and others) are used on macOS, and Windows starts the commands directly.
 - Settings › Models picks which company to try first on each axis.
 - Turn on Use sparingly there for a company with a small plan, and agents delegate to it only when you ask.
+- To stop only one model, press Leave out beside it under By tier.
 - Measurements from your own tasks can go in `~/.config/herdr-core/measured.json`, and they are added to the agent's guidance.
 
 ### Browser access
