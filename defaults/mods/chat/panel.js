@@ -4,7 +4,7 @@
 // 같은 클래스가 왼쪽 메뉴의 사용량 칸(props {panel: "usage"})도 그립니다. 사용량 칸이 따로 있는 레이아웃은 목록에 {usage: false} 를 줍니다.
 import { div, image, svg, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, Popup, InputState, Input } from "gpui-base";
-import { spaces, run, layout, home, focused, panes, setShared, shared, settings, readTextFile, appHome } from "herdr";
+import { spaces, run, layout, home, focused, panes, setShared, shared, settings, readTextFile, appHome, window } from "herdr";
 import { when, raw } from "./common.js";
 import { saved, markMoving } from "./relay.js";
 import { coreReady } from "./roster.js";
@@ -13,7 +13,7 @@ import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHer
 import { ACCOUNTS, readLimits } from "./limits.js";
 import { sendPicker } from "./sendpick.js";
 import { GROUPS, groupsOf, sections, addGroup, moveToGroup, renameGroup, forgetChat } from "./groups.js";
-import { phoneListPlan } from "./phonelist.js";
+import { phoneListPlan, lastKnown } from "./phonelist.js";
 
 // 목록은 30초, 상태(점)는 4초마다 다시 읽습니다. 패널이 보일 때만 읽습니다.
 const LIST_MS = 30000;
@@ -60,6 +60,8 @@ export class SessionPanel {
     this.codex = null;
     // Antigravity 세션 목록입니다. 아직 못 읽었으면 null 입니다.
     this.antigravity = null;
+    // HERDR 한국어 판: 이번에 목록을 읽지 못한 에이전트입니다. 앞서 읽은 목록을 그대로 두고, 읽지 못했다는 줄을 보입니다.
+    this.failed = {};
     this.live = new Map();
     this.relays = new Map();
     this.collapsed = new Map();
@@ -203,7 +205,10 @@ export class SessionPanel {
     const stale = force || folder !== this.folder || Date.now() - this.listAt > LIST_MS;
     let google = null;
     if (stale) {
-      if (folder !== this.folder) this.antigravity = null;
+      const same = folder === this.folder;
+      // 다시 켠 뒤 아직 못 읽었으면 켜기 전에 내보낸 목록(chat.index)부터 보입니다. publishIndex 가 덮어쓰기 전에 꺼냅니다.
+      const known = same ? null : shared("chat.index");
+      if (!same) { this.antigravity = lastKnown(known, folder, "antigravity"); this.failed = {}; }
       this.folder = folder;
       this.listAt = Date.now();
       // Herdr 묶음에 든 대화는 오래돼 최근 목록에서 밀려도 읽습니다.
@@ -213,10 +218,11 @@ export class SessionPanel {
       const vs = await vscodeClaude(folder);
       const [claude, codex] = await Promise.all([
         claudeSessions(folder, [...vs.groups.flatMap(g => g.sessionIds ?? []), ...grouped("claude")]).catch(() => []),
-        codexSessions(folder, grouped("codex"), 60, cx).catch(() => ({ threads: [], sections: [] })),
+        codexSessions(folder, grouped("codex"), 60, cx).catch(() => ({ threads: [], sections: [], failed: true })),
       ]);
       this.claude = { vs, list: claude };
-      this.codex = codex;
+      this.failed.codex = Boolean(codex.failed) && installed("codex");
+      this.codex = !codex.failed ? codex : same && this.codex ? this.codex : { threads: lastKnown(known, folder, "codex") ?? [], sections: [] };
     }
     const [live, relays] = await Promise.all([claudeElsewhere(), relayStatus()]);
     this.live = live;
@@ -230,15 +236,22 @@ export class SessionPanel {
     }
   }
 
-  // 이 폴더의 Antigravity 세션을 읽습니다. 못 읽으면(로그인 안 됨 등) 앞서 읽은 목록을 둡니다. 목록이 바뀌었으면 true 입니다.
+  // 이 폴더의 Antigravity 세션을 읽습니다. 못 읽으면(로그인 안 됨 · 시간 초과 등) 앞서 읽은 목록을 두고 failed 에 적습니다. 목록이 바뀌었으면 true 입니다.
   async readAntigravity(folder, ids, cx) {
     // 설치하고 돌아온 때도 바로 알도록 늘 다시 확인합니다(코어가 1분 동안 결과를 재사용함).
     await checkTargets();
-    if (!installed("antigravity")) return false;
+    if (!installed("antigravity")) {
+      // 지운 것이 확실하면 켜기 전에 내보낸 목록도 보이지 않습니다.
+      if (!missing("antigravity") || !this.antigravity) return false;
+      this.antigravity = null;
+      return true;
+    }
     // 설치하기 전에 읽어 둔 계정 값에는 Antigravity 가 없어, 로그인 단추가 나오도록 새로 읽습니다.
     if (!this.accounts.antigravity) this.accountsTick(cx, { force: true });
     const list = await antigravitySessions(folder, ids, 60, cx).catch(() => null);
     if (this.folder !== folder) return false;
+    // 로그인하지 않아 못 읽은 것은 계정 줄이 이미 알립니다.
+    this.failed.antigravity = !list && !this.accounts.antigravity?.none;
     this.antigravity = list ?? this.antigravity ?? [];
     return true;
   }
@@ -274,10 +287,11 @@ export class SessionPanel {
   }
 
   // HERDR 한국어 판: 폰에서 보기(src/phone.rs)가 PC 와 같은 대화 목록을 보이도록, 이 목록을 공유 값 chat.index 로 둡니다(바뀌었을 때만).
-  // { folder, at, sections: [{ kind, groups: [{ name, archived, items: [{ id, title, at, unread }] }] }] }. 묶음 나누기는 화면(agentRows)과 같습니다.
+  // { folder, at, sections: [{ kind, failed, groups: [{ name, archived, items: [{ id, title, at, unread }] }] }] }. 묶음 나누기는 화면(agentRows)과 같습니다.
+  // failed 는 이번에 읽지 못해 앞서 읽은 목록이라는 뜻이고, 값은 이 컴퓨터의 OS("macos" 등)입니다. 읽었으면 없습니다.
   publishIndex() {
     const loaded = { claude: this.claude, codex: this.codex, antigravity: this.antigravity };
-    const all = KINDS.filter(kind => loaded[kind]).map(kind => ({ kind, groups: this.sectionsOf(kind).filter(g => g.items.length)
+    const all = KINDS.filter(kind => loaded[kind]).map(kind => ({ kind, ...(this.failed[kind] ? { failed: window()?.platform ?? "unknown" } : {}), groups: this.sectionsOf(kind).filter(g => g.items.length)
       .map(g => ({ name: g.name, archived: Boolean(g.archived), items: g.items.map(x => ({ id: x.id, title: x.title, at: (x.at ?? 0) * 1000, unread: Boolean(x.unread) })) })) }));
     const index = { folder: this.folder, sections: all };
     const text = JSON.stringify(index);
@@ -983,6 +997,12 @@ export class SessionPanel {
     const failed = this.loginError(t, kind);
     const rows = [this.heading(t, kind, this.accounts[kind], divided), ...(failed ? [div().px(12).pb(6).child(failed)] : []), ...this.usageRows(t, kind)];
     if (this.naming?.key === `add:${kind}`) rows.push(this.nameInput(`group-new-${kind}`));
+    // 읽지 못해 앞서 읽은 목록이면 알립니다. macOS 는 폴더 접근을 묻는 창에 답하기 전까지 읽지 못하는 일이 많아 같이 적습니다.
+    if (this.failed[kind]) {
+      const line = text => div().px(12).py(2).text_size(11.5).text_color(t.dim).child(text);
+      rows.push(line("Could not read this list. Showing the last one."));
+      if (window()?.platform === "macos") rows.push(line("If macOS is asking for folder access, click Allow."));
+    }
     if (kind === "antigravity" && this.antigravity === null) return [...rows, div().px(12).py(4).text_size(11.5).text_color(t.dim).child("Loading…")];
     return [...rows, ...this.sectionsOf(kind).flatMap(g => this.group(t, kind, g))];
   }

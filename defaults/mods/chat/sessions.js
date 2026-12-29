@@ -200,7 +200,8 @@ export async function codexSessions(folder, ids = [], limit = 60, cx = null) {
   const threads = [...recent, ...(grouped?.data ?? []).filter(t => t.preview && want.has(t.id) && !have.has(t.id)).map(t => [t, false])]
     .map(([t, archived]) => ({ kind: "codex", id: t.id, at: t.updatedAt, archived, pinned: pinned.has(t.id) || fixed.has(t.section?.id), section: t.section?.id ?? "",
       title: firstLine(t.name || t.preview || t.id, 80) }));
-  return { threads, sections: groups.map(x => ({ id: x.id, name: x.name })) };
+  // failed 는 답을 받지 못한 것입니다(시간 초과 · 띄우지 못함). 대화가 없는 것과 달라, 부르는 쪽이 앞서 읽은 목록을 둡니다.
+  return { threads, sections: groups.map(x => ({ id: x.id, name: x.name })), failed: !open };
 }
 
 // ---- Antigravity ----
