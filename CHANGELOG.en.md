@@ -2,6 +2,25 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.33] - 2026-12-29
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Added
+- In the browser view, tap a subagent to see what it is doing. You get its status, elapsed time, steps and report, refreshed every 3 seconds while it runs. `Subagents N` at the top of a chat opens it too.
+  - After updating to this version, open the page once on the same network on each device so that it keeps the new page.
+- In Codex and Antigravity chats, a command that runs for more than 3 seconds appears in the task list above the input with its elapsed time. Neither agent can stop a single command, so Stop on that line stops the current turn.
+
+### Changed
+- Command lines in Antigravity and Codex chats say what the command does instead of showing the command. Antigravity uses its own summary, and Codex shows file names and search words for commands that only read or search. Expand the line to see the real command. It is already expanded when you are asked for permission.
+  - For an Antigravity chat that was already open, close its tab and open it again from the list to see the summaries in the browser view too.
+- In the browser view, the Chats tab has a divider between Claude, Codex and Antigravity.
+
+### Fixed
+- Losing the internet connection no longer turns a signed-in account into "Not logged in". The account and usage you had stay on screen.
+- Running subagents show up in the browser view even when that chat tab isn't in front on the PC.
+- In the browser view, groups you collapsed in the Chats tab no longer open again by themselves.
+
 ## [0.1.21-ko.0.1.32] - 2026-12-29
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
