@@ -134,6 +134,11 @@
   #search { width: 100%; padding: 8px 12px; border-radius: 10px; }
   .section { margin: 16px 16px 6px; font-size: 12px; font-weight: 650; color: var(--muted); letter-spacing: .02em; display: flex; gap: 8px; align-items: baseline; }
   .section small { font-weight: 400; color: var(--dim); }
+  /* 대화 탭의 에이전트 구역입니다. 에이전트끼리는 선으로 나누고, 이름은 묶음 이름보다 크고 진하게 둡니다. */
+  .agent + .agent { border-top: 1px solid var(--line); }
+  .agent { padding: 10px 0; }
+  .agent > .section { margin: 4px 16px; align-items: center; font-size: 15px; letter-spacing: 0; color: var(--ink); }
+  .agent .group > summary .section { margin: 0; padding: 10px 16px; }
   .item { display: flex; gap: 12px; width: calc(100% - 20px); margin: 6px 10px; padding: 12px; text-align: left; border-radius: 14px; align-items: flex-start; }
   .item.selected { background: var(--sel); border-color: var(--accent); }
   .item.busy { opacity: .55; }
@@ -314,6 +319,13 @@
   .sheet { width: min(560px, 100%); max-height: calc(var(--vvh, 100dvh) * .88); overflow-y: auto; background: var(--bg); border-radius: 18px 18px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; }
   @media (min-width: 720px) { .sheet { border-radius: 18px; } }
   .sheet h3 { margin: 0; font-size: 17px; }
+  /* 하위 에이전트가 하는 일: 이름 · 모델 · 상태 · 걸린 시간 아래에 단계를 두고, 단계만 밀어서 봅니다. */
+  #subMeta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12.5px; color: var(--muted); }
+  #subSteps { display: flex; flex-direction: column; gap: 5px; min-height: 120px; max-height: calc(var(--vvh, 100dvh) * .62); overflow-y: auto; overscroll-behavior: contain; }
+  #subSteps .step { display: flex; gap: 8px; align-items: baseline; min-width: 0; font-size: 13px; color: var(--muted); }
+  #subSteps .step b { flex: none; font-weight: 600; color: var(--ink); }
+  #subSteps .step span { min-width: 0; font: 12px/1.45 ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
+  #subSteps .msg { max-width: none; }
   .sheet label { font-size: 12.5px; font-weight: 650; color: var(--muted); }
   .choices { display: flex; gap: 6px; flex-wrap: wrap; }
   .choices button.on, .options button.on, .folders button.on { border-color: var(--accent); color: var(--accent); font-weight: 650; }
@@ -403,6 +415,9 @@
 </div>
 <div id="picker" class="sheetWrap">
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="pickerTitle" tabindex="-1"><h3 id="pickerTitle"></h3><div class="options" id="pickerOptions"></div><div class="row"><button id="pickerClose">Close</button></div></div>
+</div>
+<div id="subSheet" class="sheetWrap">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="subTitle" tabindex="-1"><h3 id="subTitle"></h3><div id="subMeta"></div><div id="subSteps"></div><div class="row"><button id="subChat">Open chat</button><button id="subClose">Close</button></div></div>
 </div>
 <div id="editSheet" class="sheetWrap">
   <div class="sheet" role="dialog" aria-modal="true" aria-label="Edit queued message" tabindex="-1">
@@ -972,6 +987,8 @@
       maybeLocalHint();
     } else if (op === "public") {
       publicChanged(body.public);
+    } else if (op === "sub") {
+      drawSub(body);
     } else if (op === "diff") {
       if (body.t === open) drawDiff(body);
     } else if (op === "list") {
@@ -1020,6 +1037,8 @@
     } else if (["file-ok", "file-ack", "file"].includes(op) || (op === "error" && body.of === "file")) {
       const w = waiters.get(body.id);
       if (w) { waiters.delete(body.id); op === "error" ? w.reject(new Error(body.message)) : w.resolve(body); }
+    } else if (op === "error" && body.of === "sub") {
+      failSub(body.message);
     } else if (op === "error") {
       if (body.of === "chat-action") listAsked = Math.max(0, listAsked - 1);
       toast(body.message || T("Failed"));
@@ -1135,11 +1154,11 @@
     const shown = items.filter(it => !nested.has(it.t) && [it, ...(kids.get(it.t) ?? [])].some(x => matches(titleOf(x), x.folder, x.preview, x.name, x.model)));
     const groups = [[T("Needs input"), it => family(it) === "blocked"], [T("Working"), it => family(it) === "working"], [T("Other agents"), it => family(it) !== "blocked" && family(it) !== "working"]];
     const out = [];
-    const child = (name, model, status, kind, onclick) => {
+    const child = (name, model, status, kind, onclick, since) => {
       const b = el("button", { className: "item child" }, el("span", { className: "arrow", textContent: "↳" }), avatar(kind, true),
         el("div", { className: "body" }, el("div", { className: "top" }, el("span", { className: "title", textContent: name }),
           el("span", { className: "pill " + (STATUS[status] ? status : ""), textContent: STATUS[status] || status })),
-          model ? el("div", { className: "meta" }, el("span", { textContent: model })) : null));
+          model || since ? el("div", { className: "meta" }, model ? el("span", { textContent: model }) : null, since ? sinceView(since) : null) : null));
       b.onclick = onclick;
       return b;
     };
@@ -1160,7 +1179,7 @@
             it.preview ? el("div", { className: "preview", textContent: it.preview }) : null));
         b.onclick = () => show(it.t);
         out.push(b);
-        for (const sub of it.subs || []) out.push(child(sub.name || T("Subagent"), sub.model, "working", kindOf(it), () => show(it.t)));
+        for (const sub of it.subs || []) out.push(child(sub.name || T("Subagent"), sub.model, "working", kindOf(it), () => openSub(it.t, sub), sub.since));
         for (const k of kids.get(it.t) ?? []) out.push(child(titleOf(k), k.model, k.status, kindOf(k), () => show(k.t)));
       }
     }
@@ -1168,6 +1187,8 @@
     $("list").replaceChildren(...out);
   }
   // 대화: PC 대화 목록과 같은 묶음(묶음 이름 · 기본 · 보관됨)입니다. 열려 있는 대화는 "열림" 으로, 누르면 그 대화로 갑니다.
+  // 묶음을 접고 편 것을 기억합니다. 목록은 15초마다 다시 그려, 기억하지 않으면 접은 묶음이 다시 펼쳐집니다.
+  const groupOpen = new Map();
   function drawChats() {
     const data = tabData.chats;
     if (!data) { note("list", T("Loading.")); return; }
@@ -1175,13 +1196,17 @@
     const out = [];
     if (data.folder) out.push(el("div", { className: "small", style: "margin:10px 16px 0;text-align:left", textContent: T("{} · as of {}", data.folder, ago(data.at)) }));
     for (const sec of data.sections) {
-      out.push(el("div", { className: "section" }, avatar(sec.kind, true), el("span", { textContent: KINDS[sec.kind]?.[0] ?? sec.kind })));
+      const box = el("section", { className: "agent" }, el("div", { className: "section" }, avatar(sec.kind, true), el("span", { textContent: KINDS[sec.kind]?.[0] ?? sec.kind })));
+      out.push(box);
       for (const g of sec.groups) {
         const list = g.items.filter(x => matches(x.title));
         if (!list.length) continue;
         const name = g.archived ? T("Archived") : g.name === "Pinned" ? T("Pinned") : g.name || T("Default group");
-        const details = el("details", { className: "group", open: !g.archived || Boolean(query) },
+        const key = `${sec.kind}:${g.archived ? "archived" : g.name || ""}`;
+        const details = el("details", { className: "group", open: Boolean(query) || (groupOpen.get(key) ?? !g.archived) },
           el("summary", {}, el("div", { className: "section" }, el("span", { textContent: ` ${name}` }), el("small", { textContent: String(list.length) }))));
+        // 찾는 동안 저절로 펼친 것은 기억하지 않습니다.
+        details.addEventListener("toggle", () => { if (!query) groupOpen.set(key, details.open); });
         for (const x of list) {
           const busy = listBusy.has(`${sec.kind}:${x.id}`);
           const b = el("button", { className: "item slim" + (x.t && x.t === open ? " selected" : "") + (busy ? " busy" : "") },
@@ -1193,7 +1218,7 @@
           more.setAttribute("aria-label", T("Chat menu"));
           details.append(el("div", { className: "chatRow" }, b, more));
         }
-        out.push(details);
+        box.append(details);
       }
     }
     $("list").replaceChildren(...out);
@@ -1392,7 +1417,11 @@
     if (it && it.status !== "working") out.push(el("span", { className: "fact", textContent: STATUS[it.status] || it.status }));
     // 이 대화가 띄운 하위 에이전트 수입니다(대화 안 하위 에이전트 · hc 로 맡긴 터미널).
     const helpers = it ? (it.subs || []).length + items.filter(x => x.parent === it.t).length : 0;
-    if (helpers) out.push(el("span", { className: "fact", style: "color:var(--work)", textContent: T("Subagents {}", helpers) }));
+    if (helpers) {
+      const b = button(T("Subagents {}", helpers), () => openHelpers(it), "chip");
+      b.style.color = "var(--work)";
+      out.push(b);
+    }
     if (past) out.push(el("span", { className: "fact", textContent: T("Past chat") }));
     if (it) out.push(el("span", { className: "fact sid", textContent: [it.t, it.name].filter(Boolean).join(" · ") }));
     out.forEach((n, i) => { if (n.tagName === "BUTTON") n.dataset.focus = `s${i}`; });
@@ -1438,6 +1467,83 @@
     const b = $("busy");
     if (b) { b.textContent = busyText(); b.classList.toggle("timed", Boolean(live.busySince)); }
   }, 1000);
+  // ---- 하위 에이전트가 하는 일 ----
+  // 이름을 누르면 그 하위 에이전트가 한 일을 단계마다 보입니다(PC 의 에이전트 줄에서 「기록」 을 연 것과 같음).
+  // 보는 동안 3초마다 묻고, 끝난 것을 받으면 그만 묻습니다. 컴퓨터의 대화 탭은 묻는 동안에만 기록을 내보냅니다(op sub).
+  let subOpen = null;
+  const sinceView = since => { const n = el("span", { className: "since", textContent: clock(Date.now() - since) }); n.dataset.since = since; return n; };
+  function openSub(t, x) {
+    if (!x.key) { show(t); return; }
+    subOpen = { t, key: x.key, name: x.name, model: x.model, since: x.since, from: Date.now(), asked: 0, log: null, seen: "" };
+    $("subSteps").replaceChildren(el("p", { className: "small", textContent: T("Loading.") }));
+    drawSubHead();
+    openSheet("subSheet");
+    askSub();
+  }
+  function askSub() {
+    if (!subOpen || !isLive()) return;
+    subOpen.asked = Date.now();
+    ask({ op: "sub", t: subOpen.t, key: subOpen.key });
+  }
+  function drawSubHead() {
+    const s = subOpen, status = s.failed ? "stopped" : s.log?.status ?? "working", since = s.log?.since ?? s.since;
+    $("subTitle").textContent = s.log?.name || s.name || T("Subagent");
+    const model = s.log?.model || s.model;
+    $("subMeta").replaceChildren(...[el("span", { className: "pill " + (STATUS[status] ? status : ""), textContent: STATUS[status] || T("Stopped") }),
+      model ? el("span", { textContent: model }) : null, since && status === "working" ? el("span", { textContent: clock(Date.now() - since) }) : null].filter(Boolean));
+  }
+  // 그 대화가 닫혔거나 기록을 찾지 못한 때입니다. 3초마다 알림이 되풀이되지 않게 화면 안에 적고 그만 묻습니다.
+  function failSub(message) {
+    if (!subOpen) return;
+    subOpen.failed = true;
+    drawSubHead();
+    if (!subOpen.log?.steps) $("subSteps").replaceChildren(el("p", { className: "small", textContent: message || T("Failed") }));
+  }
+  function drawSub(body) {
+    const s = subOpen;
+    if (!s || body.t !== s.t || body.key !== s.key) return;
+    if (body.log) s.log = body.log;
+    drawSubHead();
+    const box = $("subSteps"), steps = s.log?.steps;
+    // 처음 부탁한 것은 컴퓨터가 몇 초 안에 씁니다. 15초가 지나도 없으면 기록이 없는 것으로 봅니다.
+    if (!steps) {
+      if (Date.now() - s.from > 15000) box.replaceChildren(el("p", { className: "small", textContent: T("No record of this subagent was found.") }));
+      return;
+    }
+    const seen = JSON.stringify([steps, s.log.report]);
+    if (seen === s.seen) return;
+    // 맨 아래를 보고 있을 때만 새 단계를 따라갑니다. 위를 읽는 중이면 그 자리를 지킵니다.
+    const stick = !s.seen || box.scrollHeight - box.scrollTop - box.clientHeight < 40, top = box.scrollTop;
+    s.seen = seen;
+    const last = [...steps].reverse().find(x => x.kind === "text")?.text;
+    const texts = s.log.report && s.log.report.trim() !== last?.trim() ? [...steps, { kind: "text", text: s.log.report }] : steps;
+    box.replaceChildren(...(texts.length ? texts.map(x => {
+      if (x.kind !== "tool") return el("div", { className: "msg answer" }, markdown(x.text));
+      const [label, what] = toolParts(x.text);
+      return el("div", { className: "step" }, el("b", { textContent: label }), el("span", { textContent: what }));
+    }) : [el("p", { className: "small", textContent: T("No steps yet") })]));
+    box.scrollTop = stick ? box.scrollHeight : top;
+  }
+  setInterval(() => {
+    if (document.hidden) return;
+    for (const n of document.querySelectorAll(".since")) n.textContent = clock(Date.now() - Number(n.dataset.since));
+    if (!subOpen) return;
+    drawSubHead();
+    if (!subOpen.failed && (subOpen.log?.status ?? "working") === "working" && Date.now() - subOpen.asked >= 3000) askSub();
+  }, 1000);
+  const closeSub = () => { subOpen = null; closeSheet("subSheet"); };
+  $("subClose").onclick = closeSub;
+  $("subChat").onclick = () => { const t = subOpen?.t; closeSub(); if (t && t !== open) show(t); };
+  $("subSheet").onclick = e => { if (e.target === $("subSheet")) closeSub(); };
+  // 대화 화면의 "하위 에이전트 N" 입니다. 대화 안 하위 에이전트는 한 일을, hc 로 맡긴 터미널은 그 터미널을 엽니다.
+  function openHelpers(it) {
+    const all = [...(it.subs || []).map(x => [[x.name || T("Subagent"), x.model].filter(Boolean).join(" · "), () => openSub(it.t, x)]),
+      ...items.filter(x => x.parent === it.t).map(x => [[titleOf(x), x.model, STATUS[x.status] || x.status].filter(Boolean).join(" · "), () => show(x.t)])];
+    if (all.length === 1) { all[0][1](); return; }
+    $("pickerTitle").textContent = T("Subagents {}", all.length);
+    $("pickerOptions").replaceChildren(...all.map(([name, go]) => button(name, () => { closeSheet("picker"); go(); })));
+    openSheet("picker");
+  }
   function openPicker(title, key, options, value) {
     if (!options?.length) return;
     $("pickerTitle").textContent = title;
@@ -2202,6 +2308,7 @@
   document.addEventListener("keydown", e => {
     if (e.key !== "Escape") return;
     if ($("editSheet").classList.contains("on")) closeSheet("editSheet");
+    else if (subOpen) closeSub();
     else if ($("picker").classList.contains("on")) closeSheet("picker");
     else if ($("sheet").classList.contains("on")) closeSheet("sheet");
     else if (open && !wide()) $("back").click();

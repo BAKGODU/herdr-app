@@ -4,7 +4,7 @@
 // 이 파일은 항목을 그립니다. 탭을 닫으면 중계를 끝내고, 앱을 끄면 중계를 두었다가 다시 켤 때 다시 붙습니다.
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle, InputState, Input, NumberInput } from "gpui-base";
-import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, nextCommand, paneId, quitting, clipboardImages, clipboardFiles, clipboardText, droppedFiles, translate, listDir, readTextFile, appHome } from "herdr";
+import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, nextCommand, paneId, quitting, clipboardImages, clipboardFiles, clipboardText, droppedFiles, translate, listDir, readTextFile, writeTextFile, removeFile, appHome } from "herdr";
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { Antigravity } from "./antigravity.js";
@@ -126,6 +126,7 @@ export default class Chat extends View {
         // HERDR 한국어 판: 폰에서 보기(src/phone.rs)용입니다. 이 탭의 상태를 내보내고, 폰이 바꾼 모델 · 추론 수준 · 권한 모드를 적용합니다.
         this.publishLive();
         if (await this.applyRemote(cx)) cx.notify();
+        this.writeSubLogs();
         // HERDR 한국어 판: 일하는 중인지가 바뀌면 저장해 둡니다. 앱이 꺼진 사이 중계가 사라지면 다시 열 때 끊긴 턴을 알립니다.
         // 한도가 풀리기를 기다리는 시각도 같이 저장해, 앱을 다시 켜도 그때 이어 합니다.
         if (this.started && (this.busy !== this.savedBusy || this.continueAt !== this.savedContinue)) {
@@ -394,6 +395,7 @@ export default class Chat extends View {
       delete subs[this.subagentsAt];
       setShared(SUBAGENTS, subs);
     }
+    if (this.subWanted?.size) removeFile(`${appHome()}/data/phone/sub-${this.pane}.json`).catch(() => {});
     if (this.pane && quitting()) {
       this.chat.detach();
       return;
@@ -950,8 +952,10 @@ export default class Chat extends View {
 
   // HERDR 한국어 판: 폰에서 보기용으로 이 탭의 상태를 공유 값 chat.live 에 창 id 로 둡니다(바뀌었을 때만, 닫히면 지움).
   // { name: 중계 터미널 이름, kind, model · modelLabel · models, effort · efforts, mode · modes, context: %, busy, title, at }
+  // 1초마다 부릅니다. 하위 에이전트 목록도 여기서 내보냅니다. 그릴 때만 내보내면 다른 탭을 보거나 컴퓨터가 잠긴 동안 폰과 왼쪽 목록에 안 나옵니다.
   publishLive() {
     if (!this.pane || !this.started) return;
+    this.publishSubagents();
     const info = this.chat.saved?.();
     const live = {
       name: info?.name ?? null, kind: this.chat.kind, title: this.title,
@@ -976,7 +980,7 @@ export default class Chat extends View {
     setShared("chat.live", { ...(shared("chat.live") ?? {}), [this.pane]: { ...live, at: Date.now() } });
   }
 
-  // 폰이 넘긴 요청입니다(src/phone.rs 가 <앱 폴더>/data/phone/remote.json 에 { requests: [{ seq, at, pane, model, effort, mode, stopTask, queue }] } 로 쌓음).
+  // 폰이 넘긴 요청입니다(src/phone.rs 가 <앱 폴더>/data/phone/remote.json 에 { requests: [{ seq, at, pane, model, effort, mode, stopTask, queue, subagent }] } 로 쌓음).
   // 이 창 것 가운데 처음 보는 seq 를 차례로 적용합니다. 설정 · 중지는 60초가 지났으면 버리고, 보낸 글(queue.add)은 잃지 않게 15분까지 받습니다.
   async applyRemote(cx) {
     if (!this.pane || !this.started) return false;
@@ -1002,6 +1006,12 @@ export default class Chat extends View {
     // 폰에서 누른 백그라운드 작업 중지입니다(PC 작업 목록의 Stop 과 같음).
     const task = r.stopTask ? this.tasks.find(x => x.id === r.stopTask) : null;
     if (task && !task.stopping) { this.chat.stopTask?.(task.id); task.stopping = true; }
+    // 폰에서 연 하위 에이전트입니다. 한 일을 45초 동안 내보냅니다(writeSubLogs). 처음 연 것은 바로 씁니다.
+    if (typeof r.subagent === "string") {
+      this.subWanted ??= new Map();
+      if (!this.subWanted.has(r.subagent)) this.subAt = 0;
+      this.subWanted.set(r.subagent, { ...this.subWanted.get(r.subagent), until: Date.now() + 45000 });
+    }
     // 폰에서 누른 대기열 동작입니다(PC 대기열의 Steer now · Edit · ✕ · Send all as one · Resume 과 같음).
     // add 는 폰에서 보낸 글을 이 탭의 대기열에 넣습니다. 쉬는 중이면 1초 반복이 바로 보냅니다.
     const q = r.queue ?? {};
@@ -1833,7 +1843,7 @@ export default class Chat extends View {
   // ---- 그리기 ----
 
   // HERDR 한국어 판: 지금 돌고 있는 하위 에이전트(Claude 의 Agent 도구 · Codex 의 spawn_agent)를 공유 값 chat.subagents 에
-  // 이 대화의 터미널 주소별로 둡니다: { t7: [{ key, name, model }] }. 왼쪽 에이전트 목록(sheet-side)이 이 대화 줄 아래에 그립니다.
+  // 이 대화의 터미널 주소별로 둡니다: { t7: [{ key, name, model, since }] }. since 는 시작한 때(ms)이고, 기록을 읽기 전에는 이 탭이 처음 본 때입니다. 왼쪽 에이전트 목록(sheet-side)이 이 대화 줄 아래에 그립니다.
   publishSubagents() {
     const address = this.chat?.terminal ?? null;
     // 도구 항목은 앞에서 도는 하위 에이전트이고, 백그라운드로 띄운 Claude 하위 에이전트는 작업 목록(local_agent)에만 남습니다.
@@ -1842,9 +1852,9 @@ export default class Chat extends View {
     const running = agentsRun.filter(e => e.status === "running");
     const modelOf = name => agentsRun.findLast?.(e => e.target === name)?.model ?? agentsRun.filter(e => e.target === name).at(-1)?.model ?? null;
     const list = address ? [
-      ...running.map(e => ({ key: `e${e.key}`, name: e.target || "Agent", model: e.model ?? null })),
+      ...running.map(e => ({ key: `e${e.key}`, name: e.target || "Agent", model: e.model ?? null, since: e.since ??= Date.now() })),
       ...this.tasks.filter(x => x.kind === "local_agent" && !running.some(e => e.target === x.description))
-        .map(x => ({ key: `k${x.id}`, name: x.description || x.agent || "Agent", model: x.model ?? modelOf(x.description) })),
+        .map(x => ({ key: `k${x.id}`, name: x.description || x.agent || "Agent", model: x.model ?? modelOf(x.description), since: x.since ?? x.started ?? null })),
     ] : [];
     const sig = JSON.stringify([address, list]);
     if (sig === this.subagentsSig) return;
@@ -1855,6 +1865,47 @@ export default class Chat extends View {
     this.subagentsSig = sig;
     this.subagentsAt = address;
     setShared(SUBAGENTS, all);
+  }
+
+  // HERDR 한국어 판: 폰이 보고 있는 하위 에이전트가 한 일을 <앱 폴더>/data/phone/sub-<창 id>.json 에 3초마다 둡니다(src/phone.rs 의 sub_log 가 읽음).
+  // { key: { name, model, status, since, at, steps, report } } 이고, key 는 publishSubagents 의 것입니다.
+  // 폰이 보는 동안 부탁(remote.json 의 subagent)이 이어지고, 45초 동안 없으면 그만두고 지웁니다. 공유 값은 바뀔 때마다 모든 창을 다시 그려 쓰지 않습니다.
+  async writeSubLogs() {
+    const now = Date.now();
+    if (!this.subWanted?.size || this.subWriting || now - (this.subAt ?? 0) < 3000) return;
+    this.subWriting = true;
+    this.subAt = now;
+    const file = `${appHome()}/data/phone/sub-${this.pane}.json`;
+    try {
+      const out = {};
+      for (const [key, want] of this.subWanted) {
+        if (want.until < now) this.subWanted.delete(key);
+        else out[key] = await this.subLog(key, want);
+      }
+      if (this.subWanted.size) await writeTextFile(file, JSON.stringify(out));
+      else await removeFile(file);
+    } catch {
+      // 다음 3초에 다시 씁니다.
+    } finally {
+      this.subWriting = false;
+    }
+  }
+
+  // 하위 에이전트 하나가 한 일입니다. 도구 항목(e…)은 그 항목으로, 작업 목록에만 있는 것(k…)은 작업 id 로 찾습니다.
+  // 끝나면 목록에서 빠지므로, 처음 찾은 것(이름 · 모델 · 항목)을 want 에 들고 있습니다.
+  async subLog(key, want) {
+    const id = key.slice(1), listed = (shared(SUBAGENTS)?.[this.chat?.terminal] ?? []).find(x => x.key === key);
+    const task = key[0] === "k" ? this.tasks.find(x => x.id === id) : null;
+    want.entry ??= key[0] === "e" ? this.entries.find(e => e.kind === "tool" && e.verb === "Agent" && String(e.key) === id) : { task: id };
+    const e = want.entry;
+    if (!e) return null;
+    if (listed) Object.assign(want, { name: listed.name, model: listed.model, since: listed.since });
+    const steps = await this.chat.subagentLog?.(e).catch(() => null) ?? null;
+    if (task && e.since) task.since = e.since;
+    const status = key[0] === "k" ? (task ? "working" : "done") : e.status === "running" ? "working" : e.status === "done" ? "done" : "stopped";
+    return { name: want.name ?? e.target ?? null, model: e.model ?? want.model ?? null, status, since: e.since ?? want.since ?? null, at: Date.now(),
+      steps: steps?.map(s => ({ kind: s.kind, text: s.text.length > 2000 ? `${s.text.slice(0, 2000)}…` : s.text })) ?? null,
+      report: status === "done" && e.output ? String(e.output).slice(0, 6000) : null };
   }
 
   // HERDR 한국어 판: 앱을 끄기 전에 쓰던 글 · 붙인 그림과 파일 · 대기열을 되살립니다. 되살린 대기열은 저절로 보내지 않고 이어 보내기를 기다립니다.

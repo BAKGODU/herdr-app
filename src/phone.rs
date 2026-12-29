@@ -2025,7 +2025,7 @@ fn act(shared: &Shared, request: &Value, state: &mut State) -> Option<Value> {
         Err(e) => json!({ "op": "error", "of": op, "message": e }),
     };
     // 터미널을 고르는 요청인데 주소가 맞지 않으면 조용히 버리지 않고 알립니다.
-    if matches!(op, "send" | "keys" | "stop" | "approve" | "answer" | "file-end" | "set") && target.is_none() {
+    if matches!(op, "send" | "keys" | "stop" | "approve" | "answer" | "file-end" | "set" | "sub") && target.is_none() {
         return Some(json!({ "op": "error", "of": op, "id": request["id"], "message": crate::i18n::tr("This terminal address can't be used.") }));
     }
     // hc 는 `--` 뒤를 옵션으로 읽지 않습니다(`-` 로 시작하는 글 · `-h` 를 그대로 보냄).
@@ -2109,6 +2109,7 @@ fn act(shared: &Shared, request: &Value, state: &mut State) -> Option<Value> {
             Some(done((shared.hc)(&args)))
         }
         "stop" => Some(done((shared.hc)(&["interrupt", "--", &target?]))),
+        "sub" => Some(sub_log(shared, request, &target?)),
         "approve" => {
             let t = target?;
             // 허용 · 거부는 대화 탭 중계만 알아듣습니다. 다른 터미널(화면 속 에이전트)에 치면 엉뚱한 답이 되므로 키로 답하게 합니다.
@@ -2377,7 +2378,7 @@ fn list(shared: &Shared) -> Option<Value> {
             // 모델: 대화 탭은 그 탭이 내보낸 값, hc 로 띄운 하위 터미널은 실행 인자(--model · --effort)에서 읽은 값입니다.
             let model = live.and_then(|l| l["modelLabel"].as_str().map(str::to_owned)).or_else(|| i.parent.as_ref().and_then(|_| child_model(shared, &values, &i.t)));
             // 대화 탭 안에서 도는 하위 에이전트(Claude Agent 도구 · Codex spawn_agent, chat mod 의 chat.subagents)입니다.
-            let subs: Vec<Value> = values["chat.subagents"][&i.t].as_array().into_iter().flatten().map(|x| json!({ "name": x["name"], "model": x["model"] })).collect();
+            let subs: Vec<Value> = values["chat.subagents"][&i.t].as_array().into_iter().flatten().map(|x| json!({ "key": x["key"], "name": x["name"], "model": x["model"], "since": x["since"] })).collect();
             json!({
                 "t": i.t, "name": i.name, "agent": i.agent, "folder": i.folder, "status": i.status, "parent": i.parent,
                 "chat": i.chat.as_ref().map(|c| c.kind.clone()), "title": i.chat.as_ref().map(|c| c.title.clone()),
@@ -2633,6 +2634,35 @@ fn set_remote(shared: &Shared, request: &Value, target: Option<String>) -> Value
         Ok(()) => json!({ "op": "done", "of": "set", "queue": queue.as_ref().map(|q| q["action"].clone()) }),
         Err(e) => fail(&crate::i18n::trf("Could not change it: {}", &[&e])),
     }
+}
+
+/// HERDR 한국어 판: 대화 안 하위 에이전트 하나가 한 일입니다. 그 대화 탭이 data/phone/sub-<창 id>.json 에 3초마다 쓰고(main.js 의 writeSubLogs), 여기서는 읽어 보내기만 합니다.
+/// 기기가 보는 동안 3초마다 물으므로, 대화 탭에 하는 부탁(remote.json 의 subagent)은 20초에 한 번만 쌓습니다. 1분 넘게 안 고쳐진 기록은 지난번 것이라 보내지 않습니다.
+fn sub_log(shared: &Shared, request: &Value, t: &str) -> Value {
+    static ASKED: Mutex<Option<HashMap<String, u64>>> = Mutex::new(None);
+    let fail = |message: &str| json!({ "op": "error", "of": "sub", "message": message });
+    let Some(key) = request["key"].as_str().filter(|k| !k.is_empty() && k.len() <= 120) else { return fail(&crate::i18n::tr("No record of this subagent was found.")) };
+    let Some(pane) = terminals(shared).and_then(|items| items.into_iter().find(|i| i.t == t)?.chat).map(|c| c.pane) else { return fail(&crate::i18n::tr("No record of this subagent was found.")) };
+    let now = now_ms();
+    let due = {
+        let mut asked = ASKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let asked = asked.get_or_insert_default();
+        asked.retain(|_, at| now.saturating_sub(*at) < 20_000);
+        let id = format!("{pane} {key}");
+        let due = !asked.contains_key(&id);
+        if due {
+            asked.insert(id, now);
+        }
+        due
+    };
+    if due {
+        // 앱을 다시 켠 뒤 안 연 탭은 켜져야 읽습니다.
+        wake(shared, &pane);
+        let _ = push_remote(shared, json!({ "pane": pane, "subagent": key }));
+    }
+    let log = shared.remote_file.parent().and_then(|dir| std::fs::read_to_string(dir.join(format!("sub-{pane}.json"))).ok()).and_then(|text| serde_json::from_str::<Value>(&text).ok()).map(|v| v[key].clone());
+    let log = log.filter(|l| l["at"].as_u64().is_some_and(|at| now.saturating_sub(at) < 60_000));
+    json!({ "op": "sub", "t": t, "key": key, "log": log })
 }
 
 /// HERDR 한국어 판: 브라우저로 보기의 대화 목록 동작입니다(이름 바꾸기 · 보관 · 보관 풀기 · 지우기). PC 의 대화 목록(defaults/mods/chat/panel.js 의 applyListRequests)이
@@ -3155,6 +3185,31 @@ mod tests {
         assert_eq!(claude_events(&agent)[0]["t"], "Agent 문서 정리 · haiku");
     }
 
+    /// 하위 에이전트가 한 일은 대화 탭에 부탁하고(20초에 한 번) 그 탭이 쓴 파일에서 읽습니다. 1분 넘게 안 고쳐진 기록 · 다른 하위 에이전트 · 대화 탭이 아닌 터미널은 보내지 않습니다.
+    #[test]
+    fn a_subagent_record_is_asked_for_and_read_from_the_chat_tab() {
+        let dir = scratch("sublog");
+        std::fs::write(dir.join("shared.json"), json!({ "chat.live": { "p1": { "at": now_ms() } } }).to_string()).unwrap();
+        let hc: Hc = Arc::new(|_| Ok(r#"{"terminals":[{"address":"t7","name":"claude-1a2b3c","state":"live"},{"address":"t9","name":"x","state":"live"}]}"#.into()));
+        let shared = shared_in(hc, dir.clone());
+        let ask = |t: &str, key: &str| sub_log(&shared, &json!({ "key": key }), t);
+        let first = ask("t7", "e-sublog-test");
+        assert_eq!((first["op"].as_str(), first["key"].as_str(), &first["log"]), (Some("sub"), Some("e-sublog-test"), &Value::Null), "nothing is written yet");
+        let write = |at: u64| std::fs::write(dir.join("sub-p1.json"), json!({ "e-sublog-test": { "name": "문서 검토", "at": at, "steps": [{ "kind": "tool", "text": "Read a.md" }] } }).to_string()).unwrap();
+        write(now_ms());
+        assert_eq!(ask("t7", "e-sublog-test")["log"]["steps"][0]["text"], "Read a.md");
+        assert_eq!(ask("t7", "e-other")["log"], Value::Null, "only the one that was asked for");
+        write(now_ms() - 61_000);
+        assert_eq!(ask("t7", "e-sublog-test")["log"], Value::Null, "an old record is from the last time it was open");
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("remote.json")).unwrap()).unwrap();
+        let asked: Vec<_> = v["requests"].as_array().unwrap().iter().map(|r| (r["pane"].as_str().unwrap(), r["subagent"].as_str().unwrap())).collect();
+        assert_eq!(asked, [("p1", "e-sublog-test"), ("p1", "e-other")], "asking every 3 seconds doesn't pile up");
+        assert_eq!(ask("t9", "e1")["op"], "error", "not a chat tab");
+        assert_eq!(ask("t7", "")["op"], "error");
+        assert_eq!(ask("t7", &"e".repeat(121))["op"], "error");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// 폰 요청은 목록으로 쌓여(연달아 눌러도 덮어쓰지 않음) 차례 번호가 늘고, 대화 탭이 아닌 터미널은 거절합니다.
     #[test]
     fn phone_requests_stack_up_for_the_chat_tab() {
@@ -3524,7 +3579,7 @@ mod tests {
         std::fs::write(dir.join("claude-1a2b3c.events.jsonl"), sample.iter().map(|e| format!("{e}\n")).collect::<String>()).unwrap();
         // PC 가 내보내는 공유 값입니다: 대화 탭 상태(chat.live) · 대화 목록(chat.index) · 활동 · 계정 사용량 · 모델 순위.
         let fixture = json!({
-            "chat.subagents": { "t7": [{ "key": "e1", "name": "문서 검토", "model": "haiku" }] },
+            "chat.subagents": { "t7": [{ "key": "e1", "name": "문서 검토", "model": "haiku", "since": now_ms() - 75_000 }] },
             "chat.live": { "p1": {
                 "kind": "claude", "model": "opus", "modelLabel": "Opus 5.5", "models": [{ "value": "opus", "label": "Opus 5.5" }, { "value": "sonnet", "label": "Sonnet 5.5" }],
                 "effort": "high", "efforts": [{ "value": "high", "label": "높음" }, { "value": "max", "label": "최대" }],
@@ -3535,6 +3590,10 @@ mod tests {
             "chat.index": { "folder": "/w", "at": now_ms(), "sections": [{ "kind": "claude", "groups": [
                 { "name": "WORK", "archived": false, "items": [{ "id": "aaaaaaaa-1111-2222", "title": "지난 대화 하나", "at": now_ms() - 3_600_000 }] },
                 { "name": null, "archived": true, "items": [{ "id": "bbbbbbbb-3333-4444", "title": "보관한 대화", "at": now_ms() - 86_400_000 }] },
+            ] }, { "kind": "codex", "groups": [
+                { "name": null, "archived": false, "items": [{ "id": "cccccccc-5555-6666", "title": "화면 시안 견주기", "at": now_ms() - 7_200_000 }] },
+            ] }, { "kind": "antigravity", "groups": [
+                { "name": "그림", "archived": false, "items": [{ "id": "dddddddd-7777-8888", "title": "이펙트 점검", "at": now_ms() - 9_000_000 }] },
             ] }] },
             "chat.activity": [{ "kind": "done", "title": "Claude: 지난 대화 하나", "preview": "정리를 마쳤습니다", "at": now_ms() - 3_600_000, "agent": "claude", "session": "aaaaaaaa-1111-2222", "folder": "/w" }],
             "chat.accounts": { "accounts": { "claude": { "email": "me@example.com", "plan": "Max" } }, "usage": { "claude": [{ "label": "Weekly", "percent": 100, "resets": now_ms() + 86_400_000 }] } },
@@ -3543,6 +3602,22 @@ mod tests {
                     "saved": [{ "name": "Gemini Helium", "id": "gemini-helium", "kind": "antigravity", "delegations": 8, "accepted": 0.92 }] }] },
         });
         std::fs::write(dir.join("shared.json"), fixture.to_string()).unwrap();
+        // 대화 탭이 쓰는 하위 에이전트 기록입니다. 3초마다 한 단계씩 늘고, PHONE_E2E_SUB 초(기본 40초) 뒤 끝납니다.
+        let (sub_file, sub_since) = (dir.join("sub-p1.json"), now_ms() - 75_000);
+        let sub_done = Duration::from_secs(std::env::var("PHONE_E2E_SUB").ok().and_then(|p| p.parse().ok()).unwrap_or(40));
+        std::thread::spawn(move || {
+            for n in 0u64.. {
+                let done = began.elapsed() > sub_done;
+                let mut steps = vec![json!({ "kind": "text", "text": "문서 세 개를 읽고 **어긋난 곳**을 찾겠습니다." })];
+                steps.extend((0..12 + n.min(20)).map(|i| if i % 4 == 3 { json!({ "kind": "tool", "text": format!("Bash grep -rn \"설치 절차\" docs/guide-{i}.md README.md scripts/install-macos --include=*.md") }) } else { json!({ "kind": "tool", "text": format!("Read docs/guide-{i}.md") }) }));
+                let log = json!({ "e1": { "name": "문서 검토", "model": "haiku", "status": if done { "done" } else { "working" }, "since": sub_since, "at": now_ms(), "steps": steps,
+                    "report": if done { json!("## 결과\n- 설치 절이 **두 문서에서 다릅니다**.\n- `README.md` 를 고치면 됩니다.") } else { Value::Null } } });
+                if std::fs::write(&sub_file, log.to_string()).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        });
         // 지난 대화의 Claude 세션 파일입니다. HOME 을 시험 폴더로 돌렸을 때만 씁니다(진짜 ~/.claude 는 건드리지 않음).
         let home = crate::mods::home();
         if home.to_string_lossy().contains("phone-e2e") {

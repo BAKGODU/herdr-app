@@ -41,6 +41,9 @@ const choices = o => (o?.options ?? []).flatMap(x => x.options ?? [x]);
 // 도구 종류(ACP 의 kind) → 대화 항목의 동사입니다.
 const VERBS = { read: "Read", edit: "Edit", delete: "Delete", move: "Move", search: "Search", execute: "Run", think: "Think", fetch: "Fetch", switch_mode: "Mode", other: "Tool" };
 
+// HERDR 한국어 판: 하위 에이전트 기록에 적힌 도구 이름을 대화의 도구 줄과 같은 말로 보입니다. 없는 것은 적힌 이름 그대로입니다.
+const STEPS = { run_command: "Run", read_file: "Read", edit_file: "Edit", write_file: "Write", search_web: "Search" };
+
 // HERDR 한국어 판: 하위 에이전트를 띄우는 도구입니다. 띄우자마자 끝난 것으로 오고, 하위 에이전트가 끝났는지는 알려 주지 않습니다.
 const SPAWN = "invoke_subagent";
 // agy 는 하위 에이전트마다 대화를 하나 만들어, 부모 대화 id 와 아직 도는지(not_fully_idle)를 이 DB 에 적습니다.
@@ -929,15 +932,21 @@ export class Antigravity {
 
   // 하위 에이전트 기록의 단계입니다: [{ kind: "tool" | "text", text }].
   async subagentLog(t) {
+    // 작업 목록에만 있는 것(t.task)은 작업 id 가 하위 대화의 id 입니다. 기록 첫 줄의 시각을 시작한 때(t.since)로 적습니다.
+    if (!t.child && t.task) t.child = t.task;
     if (!t.child) await this.link(await this.children() ?? []);
     if (!t.child) return null;
+    if (!t.dated) {
+      const first = parsed((await readLines(transcript(t.child), { count: 1 }).catch(() => null))?.[0] ?? "");
+      if (first) { t.dated = true; t.since = Date.parse(first.created_at) || t.since; }
+    }
     const steps = [];
     for (const l of await readLines(transcript(t.child), { from: "end", count: 200, contains: ['"PLANNER_RESPONSE"'] }).catch(() => null) ?? []) {
       const o = parsed(l);
       if (o?.content?.trim()) steps.push({ kind: "text", text: o.content.trim() });
       for (const c of o?.tool_calls ?? []) {
         const a = c.args ?? {};
-        steps.push({ kind: "tool", text: `${c.name} ${firstLine(plain(a.CommandLine ?? a.Path ?? a.Message ?? a.Role ?? a.toolSummary ?? ""))}`.trim() });
+        steps.push({ kind: "tool", text: `${STEPS[c.name] ?? c.name} ${firstLine(plain(a.toolSummary ?? a.CommandLine ?? a.Path ?? a.query ?? a.Message ?? a.Role ?? ""))}`.trim() });
       }
     }
     return steps.slice(-80);

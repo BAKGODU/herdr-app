@@ -37,3 +37,85 @@ test("children that block, finish or end leave a notice; the first look stays qu
   expect(c.added.map(e => e.text).slice(2)).toEqual(["worker has ended", "late has ended"]);
   expect(c.run()).toBe(false);
 });
+
+// 폰은 컴퓨터가 잠겼거나 다른 탭을 보는 동안에도 봅니다. 대화 탭을 그리지 않아도 1초 반복(publishLive)이 목록을 내보내야 합니다.
+test("running subagents reach the phone without the chat tab being drawn", () => {
+  const take = (name: string) => { const at = source.indexOf(`  ${name}() {`); return source.slice(at, source.indexOf("\n  }\n", at) + 4).trim(); };
+  const store = new Map<string, any>([["chat.subagents", { t9: [{ key: "e1", name: "다른 대화", model: null }] }]]);
+  const methods = new Function("shared", "setShared", "SUBAGENTS", "shownModel", "menuModels", "translate", `return { ${take("publishLive")}, ${take("publishSubagents")} };`)(
+    (k: string) => store.get(k) ?? null, (k: string, v: unknown) => { store.set(k, JSON.parse(JSON.stringify(v))); }, "chat.subagents", (x: unknown) => x, () => [], (x: unknown) => x);
+  const self = { ...methods, pane: "p1", started: true, title: "app", busy: true, tasks: [], queue: [],
+    chat: { kind: "antigravity", terminal: "t8k", model: "neon", models: [], modes: [], saved: () => ({ name: "antigravity-1" }) },
+    entries: [{ kind: "tool", verb: "Agent", key: 4, target: "그림 점검", model: "Gemini Neon", status: "running" }] };
+  self.publishLive();
+  expect(store.get("chat.subagents")).toEqual({ t9: [{ key: "e1", name: "다른 대화", model: null }], t8k: [{ key: "e4", name: "그림 점검", model: "Gemini Neon", since: expect.any(Number) }] });
+  expect(store.get("chat.live").p1.busy).toBe(true);
+  self.entries[0].status = "done";
+  self.publishLive();
+  expect(Object.keys(store.get("chat.subagents"))).toEqual(["t9"]);
+});
+
+// 폰이 하위 에이전트를 여는 동안에만 한 일을 파일로 내보내고, 그만 보면 지웁니다. 끝나 목록에서 빠진 것도 마지막 상태까지 내보냅니다.
+test("a subagent opened on the phone is written out while it is watched, and cleaned up after", async () => {
+  const take = (name: string) => { const at = source.indexOf(`  ${name} {`); expect(at).toBeGreaterThan(0); return source.slice(at, source.indexOf("\n  }\n", at) + 4).trim(); };
+  const files = new Map<string, any>(), store = { t7: [{ key: "e4", name: "그림 점검", model: "Gemini Neon", since: 5 }, { key: "kab12", name: "문서 검토", model: "haiku", since: null }] };
+  const methods = new Function("shared", "SUBAGENTS", "appHome", "writeTextFile", "removeFile", `return { ${take("async writeSubLogs()")}, ${take("async subLog(key, want)")} };`)(
+    () => store, "chat.subagents", () => "/app", async (p: string, text: string) => { files.set(p, JSON.parse(text)); }, async (p: string) => { files.delete(p); });
+  const long = "가".repeat(5000);
+  const entry: any = { kind: "tool", verb: "Agent", key: 4, target: "그림 점검", status: "running", output: "" };
+  const self = { ...methods, pane: "p1", entries: [entry], tasks: [{ id: "ab12", kind: "local_agent" }] as any[],
+    chat: { terminal: "t7", subagentLog: async (e: any) => { if (e.task) e.since = 7; return [{ kind: "tool", text: `Read ${e.task ?? e.target}` }, { kind: "text", text: long }]; } } };
+  const file = "/app/data/phone/sub-p1.json";
+  await self.writeSubLogs();
+  expect(files.size).toBe(0);
+  const watch = (...keys: string[]) => { self.subAt = 0; self.subWanted = new Map(keys.map(k => [k, { ...self.subWanted?.get(k), until: Date.now() + 45000 }])); };
+  watch("e4", "kab12", "e99");
+  await self.writeSubLogs();
+  const out = files.get(file);
+  expect(out.e4).toMatchObject({ name: "그림 점검", model: "Gemini Neon", status: "working", since: 5, report: null, steps: [{ kind: "tool", text: "Read 그림 점검" }, { kind: "text" }] });
+  expect(out.e4.steps[1].text.length).toBe(2001);
+  // 작업 목록에만 있는 것은 작업 id 로 기록을 찾고, 기록에서 읽은 시작 시각을 목록에도 남깁니다.
+  expect(out.kab12).toMatchObject({ name: "문서 검토", status: "working", since: 7, steps: [{ text: "Read ab12" }, {}] });
+  expect(self.tasks[0].since).toBe(7);
+  // 이 대화에 없는 것은 빈 값입니다.
+  expect(out.e99).toBeNull();
+  // 3초가 지나기 전에는 다시 쓰지 않습니다.
+  files.clear();
+  await self.writeSubLogs();
+  expect(files.size).toBe(0);
+  // 끝난 것은 공유 목록에서 빠져도 이름을 지키고, 보고를 같이 보냅니다.
+  Object.assign(entry, { status: "done", output: "모두 통과했습니다." });
+  self.tasks.length = 0;
+  store.t7 = [];
+  watch("e4", "kab12");
+  await self.writeSubLogs();
+  expect(files.get(file).e4).toMatchObject({ name: "그림 점검", status: "done", report: "모두 통과했습니다." });
+  expect(files.get(file).kab12).toMatchObject({ name: "문서 검토", status: "done", since: 7 });
+  // 45초 동안 다시 부탁하지 않으면 지웁니다.
+  self.subAt = 0;
+  for (const w of self.subWanted.values()) w.until = 0;
+  await self.writeSubLogs();
+  expect([files.size, self.subWanted.size]).toEqual([0, 0]);
+});
+
+test("Claude's record of a background subagent is found by its task id, with the time it began", async () => {
+  const claude = await readFile(new URL("../defaults/mods/chat/claude.js", import.meta.url), "utf8");
+  const at = claude.indexOf("  async subagentLog(t) {"), body = claude.slice(at, claude.indexOf("\n  }\n", at) + 4).trim();
+  const dir = "/home/.claude/projects/-w/s1/subagents", line = (text: string, timestamp: string) => JSON.stringify({ type: "assistant", timestamp, message: { content: [{ type: "text", text }] } });
+  const files = new Map([[`${dir}/agent-ab12.jsonl`, [line("시작", "2026-12-29T01:00:00Z"), line("끝", "2026-12-29T01:05:00Z")]], [`${dir}/agent-cd34.jsonl`, [line("다른 일", "2026-12-29T02:00:00Z")]]]);
+  const listed: string[] = [];
+  const names = [...new Set([...body.matchAll(/\b(exec|home|listDir|readTextFile|readLines|describe|firstLine|toolLine|short|summary)\(/g)].map(m => m[1]))];
+  const values: Record<string, unknown> = {
+    exec: async () => ({ stdout: "/w\n" }), home: () => "/home", listDir: async (d: string) => { listed.push(d); return [{ name: "agent-cd34.meta.json" }]; },
+    readTextFile: async () => `{"toolUseId":"toolu_1"}`, readLines: async (f: string, o: any) => { const l = files.get(f); if (!l) throw new Error("no file"); return o.from === "end" ? l.slice(-o.count) : l.slice(0, o.count); },
+  };
+  const self = { ...new Function(...names, `return { ${body} };`)(...names.map(n => values[n])), session: "s1", folder: "/w" };
+  const task: any = { task: "ab12" }, tool: any = { useId: "toolu_1" };
+  expect((await self.subagentLog(task)).map((x: any) => x.text)).toEqual(["시작", "끝"]);
+  expect([task.since, listed.length]).toEqual([Date.parse("2026-12-29T01:00:00Z"), 0]);
+  expect((await self.subagentLog(tool)).map((x: any) => x.text)).toEqual(["다른 일"]);
+  await self.subagentLog(tool);
+  // 한 번 찾은 기록은 다시 찾지 않습니다(폰이 보는 동안 3초마다 읽음).
+  expect([tool.since, listed.length]).toEqual([Date.parse("2026-12-29T02:00:00Z"), 1]);
+  expect(await self.subagentLog({})).toBeNull();
+});

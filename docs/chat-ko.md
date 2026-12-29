@@ -1028,6 +1028,7 @@ Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적
   - 백그라운드로 띄운 Claude 하위 에이전트는 작업 목록(`local_agent`)으로 찾습니다.
   - 앱을 다시 켜고 도는 턴에 붙은 Antigravity 대화도 작업 목록으로 보입니다.
   - 대화 탭이 공유 값 `chat.subagents` 에 대화 터미널 주소별로 두고, `defaults/mods/sheet-side/agents.js` 가 그립니다.
+  - 1초마다 내보내, 다른 탭을 보거나 컴퓨터가 잠겨 대화 탭을 그리지 않는 동안에도 목록과 폰에 나옵니다.(`publishLive`)
   - 줄을 누르면 그 대화 창으로 가서 그 하위 에이전트의 기록을 펼칩니다.(`chat.show-subagent`)
 - **하위 에이전트 도구 항목의 `기록` 을 누르면 그 하위 에이전트가 한 일을 단계마다 보입니다.**
   - Claude 는 `<기록 폴더>/subagents/` 의 기록 파일, Codex 는 하위 스레드의 `thread/read`, Antigravity 는 `~/.gemini/antigravity-cli/brain/<하위 대화 id>/.system_generated/logs/transcript.jsonl` 을 읽습니다.

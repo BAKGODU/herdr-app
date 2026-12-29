@@ -668,17 +668,23 @@ export class Claude {
 
   // HERDR 한국어 판: 하위 에이전트(Agent 도구) 기록의 단계입니다: [{ kind: "tool" | "text", text }].
   // 세션 폴더의 subagents/agent-*.meta.json 가운데 toolUseId 가 이 도구 사용 id 인 것의 짝 기록(.jsonl)을 읽습니다.
+  // 작업 목록에만 남은 것(t.task)은 작업 id 가 기록 이름(agent-<id>.jsonl)입니다. 기록 첫 줄의 시각을 시작한 때(t.since)로 적습니다.
   async subagentLog(t) {
-    if (!t.useId || !this.session) return null;
+    if ((!t.useId && !t.task) || !this.session) return null;
     const real = await exec("pwd", ["-P"], { cwd: this.folder }).then(r => r.stdout.trim(), () => this.folder);
     const dir = `${home()}/.claude/projects/${(real || this.folder).replace(/[^A-Za-z0-9]/g, "-")}/${this.session}/subagents`;
     // 앱의 파일 기능으로 찾고 읽습니다(sh 없이 macOS · 윈도우가 같음).
-    let lines = null;
-    for (const m of ((await listDir(dir).catch(() => null)) ?? []).filter(e => /^agent-.*\.meta\.json$/.test(e.name))) {
+    let file = t.task ? `${dir}/agent-${t.task}.jsonl` : t.logFile;
+    if (!file) for (const m of ((await listDir(dir).catch(() => null)) ?? []).filter(e => /^agent-.*\.meta\.json$/.test(e.name))) {
       const meta = await readTextFile(`${dir}/${m.name}`).catch(() => null);
       if (!meta?.includes(`"toolUseId":"${t.useId}"`)) continue;
-      lines = await readLines(`${dir}/${m.name.replace(/\.meta\.json$/, ".jsonl")}`, { from: "end", count: 400 }).catch(() => null);
+      file = t.logFile = `${dir}/${m.name.replace(/\.meta\.json$/, ".jsonl")}`;
       break;
+    }
+    const lines = file ? await readLines(file, { from: "end", count: 400 }).catch(() => null) : null;
+    if (lines?.length && !t.dated) {
+      t.dated = true;
+      try { t.since = Date.parse(JSON.parse((await readLines(file, { count: 1 }))[0]).timestamp) || t.since; } catch {}
     }
     const steps = [];
     for (const line of lines ?? []) {
@@ -687,7 +693,7 @@ export class Claude {
       if (o.type !== "assistant") continue;
       for (const b of o.message?.content ?? []) {
         const i = b.input ?? {};
-        if (b.type === "tool_use") steps.push({ kind: "tool", text: `${b.name} ${firstLine(String(i.command ?? i.file_path ?? i.pattern ?? i.path ?? i.url ?? i.query ?? i.description ?? ""))}`.trim() });
+        if (b.type === "tool_use") steps.push({ kind: "tool", text: `${b.name} ${firstLine(String(i.description ?? i.command ?? i.file_path ?? i.pattern ?? i.path ?? i.url ?? i.query ?? ""))}`.trim() });
         else if (b.type === "text" && b.text?.trim()) steps.push({ kind: "text", text: b.text.trim() });
         else if (b.type === "thinking" && b.thinking?.trim()) steps.push({ kind: "text", text: b.thinking.trim() });
       }

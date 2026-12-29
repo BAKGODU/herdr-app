@@ -75,7 +75,12 @@ test("sub-agents stay running until agy says they are done, each with its own re
   child(A); write(A, task(prompts.A));
   expect(await a.pass(10)).toBe(false);
   expect([first.child, second.child]).toEqual([A, B]);
-  expect(await a.c.subagentLog(second)).toEqual([{ kind: "tool", text: "read_file /work/5.jpg" }]);
+  expect(await a.c.subagentLog(second)).toEqual([{ kind: "tool", text: "Read /work/5.jpg" }]);
+  // 작업 목록에만 있는 것은 작업 id(하위 대화의 id)로 읽고, 기록 첫 줄의 시각을 시작한 때로 적습니다.
+  const listed: any = { task: B };
+  write(B, { ...task(prompts.B), created_at: "2026-12-28T13:59:00Z" }, says({ tool_calls: [{ name: "read_file", args: { Path: '"/work/5.jpg"' } }] }));
+  expect(await a.c.subagentLog(listed)).toEqual([{ kind: "tool", text: "Read /work/5.jpg" }]);
+  expect(listed.since).toBe(Date.parse("2026-12-28T13:59:00Z"));
   write(B, task(prompts.B), says({ tool_calls: [{ name: "send_message", args: { Message: '"5번은 통과입니다.\\n6번은 막습니다."', Recipient: `"${PARENT}"` } }] }), says({ content: "보고했습니다." }));
   status(B, 0);
   expect(await a.pass(6)).toBe(true);
