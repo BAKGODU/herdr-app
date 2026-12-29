@@ -1169,7 +1169,13 @@ fn session(mut ws: Ws, shared: &Shared, counted: &Uncount<'_>, host: Option<Stri
                         let start = if reset || restarted { json!(first) } else { Value::Null };
                         // 처음 보낼 때는 모델 단가(chat.prices, PC 대화 mod 가 내보냄)도 같이 보내, 폰이 턴 금액을 PC 처럼 셉니다.
                         let prices = if reset || restarted { shared_values(shared)["chat.prices"].clone() } else { Value::Null };
-                        Some(json!({ "op": "chat", "t": t, "reset": reset || restarted, "start": start, "events": events, "prices": prices }))
+                        let mut chat = json!({ "op": "chat", "t": t, "reset": reset || restarted, "start": start, "events": events, "prices": prices });
+                        // 처음 보내는 묶음은 끝부분이라, 폰이 보낸 글이 그 앞에 있으면 폰은 들어간 것을 모릅니다. 최근에 들어간 글과 이 컴퓨터의 시각을 같이 보냅니다.
+                        if (reset || restarted) && let Some(record) = &state.record {
+                            chat["entered"] = json!(entered(record));
+                            chat["now"] = json!(now_ms());
+                        }
+                        Some(chat)
                     }
                     Some((_, _, next, _)) => {
                         state.chat_from = Some(next);
@@ -1269,6 +1275,8 @@ struct State {
     watch: Option<String>,
     key: Option<String>,
     chat: Option<Source>,
+    /// 그 대화 탭 중계의 대화 기록입니다. 세션 파일을 그릴 때도, 최근에 들어간 글(entered)을 여기서 찾습니다.
+    record: Option<PathBuf>,
     chat_from: Option<u64>,
     /// 대화 탭 중계를 보고 있는지(세션 파일 · 대화 기록이 없으면 화면 글을 길게 보냄)와, 그 세션입니다.
     relay: bool,
@@ -1776,6 +1784,23 @@ fn read_source_at(source: &Source, from: Option<u64>) -> Option<(Vec<Value>, u64
     Some((events, start + skip as u64, start + end as u64, restarted))
 }
 
+/// 최근 한 시간 안에 대화에 들어간 글입니다: [{ t, at }], 오래된 것부터 20개까지. 중계의 대화 기록(4MB 까지)을 끝에서부터 모두 봅니다.
+fn entered(record: &std::path::Path) -> Vec<Value> {
+    let since = now_ms().saturating_sub(3_600_000);
+    let bytes = std::fs::read(record).unwrap_or_default();
+    let mut texts: Vec<Value> = bytes
+        .rsplit(|b| *b == b'\n')
+        // 도구 결과 줄이 대부분이라, 보낸 글일 수 있는 줄만 풉니다.
+        .filter(|line| line.windows(6).any(|w| w == b"\"user\""))
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+        .filter(|e| e["k"] == "user")
+        .map_while(|e| (e["at"].as_u64()? >= since).then(|| json!({ "t": e["t"].as_str().unwrap_or_default().chars().take(4000).collect::<String>(), "at": e["at"] })))
+        .take(20)
+        .collect();
+    texts.reverse();
+    texts
+}
+
 /// before 바이트 앞의 대화 기록을 FIRST_EVENTS 만큼 온전한 줄로 읽습니다. (사건들, 첫 사건이 시작하는 위치)입니다.
 fn read_events_before(path: &std::path::Path, before: u64) -> Option<(Vec<Value>, u64)> {
     read_source_before(&Source::Events(path.to_path_buf()), before)
@@ -2042,6 +2067,7 @@ fn act(shared: &Shared, request: &Value, state: &mut State) -> Option<Value> {
             // { kind, id } 는 열려 있지 않은 지난 대화입니다(세션 파일만 읽음).
             state.chat_from = None;
             state.resolved = None;
+            state.record = None;
             state.live.clear();
             if let (Some(kind), Some(id)) = (request["kind"].as_str(), request["id"].as_str()) {
                 state.watch = None;
@@ -2057,6 +2083,7 @@ fn act(shared: &Shared, request: &Value, state: &mut State) -> Option<Value> {
                 wake(shared, &chat.pane);
             }
             state.relay = chat.is_some();
+            state.record = chat.as_ref().and_then(|c| c.events.clone());
             state.session = chat.as_ref().and_then(|c| Some((c.kind.clone(), c.session.clone()?)));
             state.chat = state
                 .session
@@ -3047,6 +3074,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// 폰에서 보낸 글 뒤로 기록이 많이 쌓이면, 처음 보내는 묶음(끝부분)에는 그 글이 없습니다. entered 로는 찾아야 폰이 "보내는 중" 을 뺍니다.
+    #[test]
+    fn a_message_far_behind_the_first_batch_is_still_told_as_entered() {
+        let dir = scratch("entered");
+        let path = dir.join("a.events.jsonl");
+        assert!(entered(&path).is_empty(), "no file yet");
+        let now = now_ms();
+        let user = |t: &str, at: u64| format!("{}\n", json!({ "k": "user", "t": t, "at": at }));
+        let out = format!("{}\n", json!({ "k": "out", "id": "1", "t": "\"user\" ".repeat(500), "at": now }));
+        std::fs::write(&path, format!("{}{}{}{}", user("두 시간 전", now - 7_200_000), user("그림을 갱신해 줘", now - 300_000), out.repeat(300), "{\"k\":\"user\",\"t\":\"쓰는 중")).unwrap();
+        let (first, start, _, _) = read_events_at(&path, None).unwrap();
+        assert!(start > 0 && first.iter().all(|e| e["k"] == "out"), "the message is before the first batch");
+        assert_eq!(entered(&path), vec![json!({ "t": "그림을 갱신해 줘", "at": now - 300_000 })]);
+        // 오래된 것부터 최근 20개까지입니다.
+        std::fs::write(&path, (0..30).map(|n| user(&format!("글 {n}"), now - 1000 + n)).collect::<String>()).unwrap();
+        let texts = entered(&path);
+        assert_eq!((texts.len(), &texts[0]["t"], &texts[19]["t"]), (20, &json!("글 10"), &json!("글 29")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn chat_events_are_read_in_whole_lines_from_where_we_left() {
         let dir = scratch("events");
@@ -3509,6 +3556,9 @@ mod tests {
         let chat = next(Some(json!({ "op": "watch", "t": "t7" })), "chat");
         assert_eq!(chat["reset"], true, "{chat}");
         assert_eq!(chat["events"][1]["t"], "네");
+        // 처음 보내는 묶음에는 최근에 들어간 글과 이 컴퓨터의 시각이 같이 옵니다(폰이 "보내는 중" 을 뺌). 한 시간보다 오래된 글은 뺍니다.
+        assert_eq!(chat["entered"], json!([]), "{chat}");
+        assert!(chat["now"].as_u64().is_some_and(|at| at.abs_diff(now_ms()) < 60_000), "{chat}");
         // 첨부: 시작 → 조각 → 끝. 다 받으면 hc put 으로 놓고 그 경로를 돌려줍니다.
         assert_eq!(next(Some(json!({ "op": "file-begin", "id": "f1", "name": "../a b.png", "size": 5 })), "file-ok")["op"], "file-ok");
         assert_eq!(next(Some(json!({ "op": "file-part", "id": "f1", "data": b64().encode("hello") })), "file-ack")["got"], 5);

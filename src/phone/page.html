@@ -177,7 +177,9 @@
   #more { align-self: center; font-size: 13px; padding: 6px 12px; }
   .msg { max-width: 100%; word-break: break-word; }
   .msg.user { align-self: flex-end; max-width: 86%; background: var(--user); color: var(--user-ink); padding: 9px 13px; border-radius: 18px 18px 4px 18px; white-space: pre-wrap; }
-  .msg.user.queued { opacity: .55; }
+  /* 말풍선을 통째로 흐리게(opacity) 하면 아이폰에서 아래에 띠가 남은 일이 있어, 배경 · 글자색을 바탕과 섞습니다. 색 섞기를 모르는 브라우저만 opacity 를 씁니다. */
+  .msg.user.queued { background: color-mix(in srgb, var(--user) 55%, var(--bg)); color: color-mix(in srgb, var(--user-ink) 80%, var(--bg)); }
+  @supports not (color: color-mix(in srgb, red 50%, blue)) { .msg.user.queued { opacity: .55; } }
   .msg.user .q { display: block; font-size: 11.5px; opacity: .8; margin-top: 4px; }
   .msg.user .qa { display: flex; gap: 10px; margin-top: 7px; flex-wrap: wrap; }
   .msg.user .qa button { font-size: 12px; padding: 3px 9px; background: transparent; color: inherit; border-color: currentColor; }
@@ -1015,6 +1017,9 @@
       const keep = body.reset && $("chat") && !nearBottom() ? m.scrollHeight - m.scrollTop : null;
       if (body.reset) { events = []; uses = new Map(); outs.clear(); start = body.start ?? null; $("main").replaceChildren(...pastBanner(), el("div", { id: "chat" })); }
       if (body.prices) prices = body.prices;
+      // 처음 받는 묶음은 기록의 끝부분이라, 그 뒤로 기록이 많이 쌓였으면 폰에서 보낸 글이 그 앞에 있습니다. 컴퓨터가 알려 준 최근에 들어간 글로도 "보내는 중" 을 뺍니다.
+      if (body.now) skew = Date.now() - body.now;
+      for (const e of body.entered || []) dropPending(e.t, false, e.at);
       addEvents(body.events || [], body.reset);
       if (keep !== null) { m.scrollTop = Math.max(0, m.scrollHeight - keep); unseen = 0; drawJump(); }
     } else if (op === "older" && body.t === open) {
@@ -1678,7 +1683,7 @@
         continue;
       }
       // 들어간 글(user)은 그 앞의 대기 중 글을 대신합니다.
-      if (e.k === "user") { box.querySelectorAll(".queued").forEach(n => n.remove()); dropPending(e.t); }
+      if (e.k === "user") { box.querySelectorAll(".queued").forEach(n => n.remove()); dropPending(e.t, false, reset ? e.at : 0); }
       if (e.k === "queued") dropPending(e.t, true);
       events.push(e);
       const node = render(e, box.lastElementChild);
@@ -1727,12 +1732,15 @@
     }
   }
   // 폰에서 보냈지만 아직 기록에 없는 글(일하는 중이라 기다리는 글)을 흐리게 둡니다. 기록에 그 글이 들어오면 뺍니다.
-  function dropPending(text, queued) {
+  // at 은 그 글이 들어간 때(컴퓨터 시계, ms)입니다. 주면 폰에서 보내기 전에 들어간 같은 글("ㅇㅇ" 등)로는 빼지 않습니다. 두 시계의 차이(skew)를 더하고 1분까지 봐줍니다.
+  let skew = 0;
+  function dropPending(text, queued, at) {
     for (let i = pendingSent.length - 1; i >= 0; i--) {
       const p = pendingSent[i];
       // 끊긴 동안 쌓인 글(offline)은 보낼 때까지 남깁니다.
       if (p.offline) continue;
-      if (text.includes(p.text.slice(0, 200)) || Date.now() - p.at > 15 * 60000) pendingSent.splice(i, 1);
+      const before = at && at + skew < p.at - 60000;
+      if ((!before && text.includes(p.text.slice(0, 200))) || Date.now() - p.at > 15 * 60000) pendingSent.splice(i, 1);
       else if (queued && p.text === text) pendingSent.splice(i, 1);
     }
   }
@@ -1792,7 +1800,13 @@
     unsent = { t: p.t, text: p.text, files: [], message: p.text, kind: "send" };
     if ($("chat")) drawPending($("chat"));
   }
-  setInterval(() => { if (pendingSent.some(p => p.t === open && !p.offline) && $("chat")) drawPending($("chat")); }, 5000);
+  // 30초가 지나 "아직 안 들어감" 으로 바뀔 때만 다시 그립니다. 5초마다 지우고 새로 그리면 아이폰에서 앞에 그린 조각이 남을 수 있습니다.
+  let pendingDrawn = "";
+  setInterval(() => {
+    const mine = pendingSent.filter(p => p.t === open && !p.offline);
+    const key = JSON.stringify([open, ["working", "blocked"].includes(current()?.status), mine.map(p => [p.at, Date.now() - p.at > 30000])]);
+    if (mine.length && $("chat") && key !== pendingDrawn) { pendingDrawn = key; drawPending($("chat")); }
+  }, 5000);
   // 승인 카드는 마지막 사건이 그 승인일 때만 단추를 켭니다. 세션 파일에는 승인 요청이 없어, 입력 필요 상태에서 마지막 도구를 승인 카드로 보입니다.
   function waitCard(t) {
     const [label, what] = toolParts(t);

@@ -35,6 +35,13 @@ test("the phone page loads only its own scripts and never parses received text a
   expect([...page.matchAll(/src: "([^"]+)"/g)].map(m => m[1])).toEqual(["/jsqr.js"]);
 });
 
+// 이름이 겹친 선언 하나로도 화면 전체가 열리지 않습니다. 앱을 빌드하지 않아도 알 수 있게 스크립트를 풀어 봅니다.
+test("the phone page's own scripts have no syntax errors", () => {
+  const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1].replace("/*TR*/{}", "{}"));
+  expect(scripts.length).toBeGreaterThan(0);
+  for (const script of scripts) expect(() => new Function(script)).not.toThrow();
+});
+
 test("a failed read of the saved pairing is retried and never shown as not paired", () => {
   const at = page.indexOf("let saved = null, unread = false;");
   const block = page.slice(at, page.indexOf("// NaCl box.before", at));
@@ -371,4 +378,25 @@ test("the service worker opens the kept page when the computer can't be reached"
   // 대화 · 정보 · 인증서 주소와 다른 곳은 건드리지 않습니다.
   for (const url of ["https://herdr.local:8789/info", "https://herdr.local:8789/ca.cer", "https://herdr.local:8789/ws", "https://herdr.local:8789/?v=1", "https://a-b.trycloudflare.com/"]) expect(await get(url)).toBeNull();
   expect(await get("https://herdr.local:8789/", "POST")).toBeNull();
+});
+
+// 폰에서 보낸 글이 들어간 뒤에도 "보내는 중" 으로 남았습니다(12-29). 다시 연 대화는 기록의 끝부분만 받아, 그 앞에 들어간 글을 몰랐습니다.
+test("a sent message stops showing as sending once the computer says it entered the chat", () => {
+  const at = page.indexOf("  let skew = 0;\n"), end = page.indexOf("\n  }\n", page.indexOf("function dropPending(", at)) + 4;
+  expect(at).toBeGreaterThan(0);
+  const now = Date.now();
+  const run = (pending: any[], calls: [string, boolean, number?][], offset = 0) => {
+    new Function("pendingSent", "calls", "offset", `${page.slice(at, end)}; skew = offset; for (const c of calls) dropPending(...c);`)(pending, calls, offset);
+    return pending.map(p => p.text);
+  };
+  const sent = (text: string, ago = 300_000, more = {}) => ({ t: "t7", text, at: now - ago, ...more });
+  expect(run([sent("그림을 갱신해 줘")], [["그림을 갱신해 줘", false, now - 240_000]])).toEqual([]);
+  // 보내기 전에 들어간 같은 글로는 빼지 않습니다. 끊긴 동안 쌓인 글도 남깁니다.
+  expect(run([sent("ㅇㅇ")], [["ㅇㅇ", false, now - 900_000]])).toEqual(["ㅇㅇ"]);
+  expect(run([sent("ㅇㅇ", 1000, { offline: true })], [["ㅇㅇ", false, now]])).toEqual(["ㅇㅇ"]);
+  // 폰 시계가 컴퓨터보다 10분 빨라도 맞습니다(skew 는 폰 시각 - 컴퓨터 시각).
+  expect(run([sent("이어서 해", 0)], [["이어서 해", false, now - 590_000]], 600_000)).toEqual([]);
+  // 바로 이어 온 사건(시각을 주지 않음)은 전과 같습니다.
+  expect(run([sent("이어서 해")], [["이어서 해", false]])).toEqual([]);
+  expect(page).toContain("for (const e of body.entered || []) dropPending(e.t, false, e.at);");
 });
