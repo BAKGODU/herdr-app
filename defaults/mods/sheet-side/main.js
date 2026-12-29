@@ -198,7 +198,9 @@ export default class SheetSide extends View {
   // 윈도우는 앱이 막습니다(keepAwake, 앱이 끝나면 풀림). this.caffeine 이 null 이 아니면 막는 중입니다.
   keepAwake(cx) {
     const mode = shared(KEEP_AWAKE) ?? "agents";
-    const busy = agents().some(a => a.status === "working") || Object.keys(shared("chat.subagents") ?? {}).length > 0;
+    // 닫힌 터미널에 남은 하위 에이전트 기록은 세지 않습니다. 세면 일하는 것이 없어도 맥이 잠들지 않습니다.
+    const list = agents(), subagents = shared("chat.subagents") ?? {};
+    const busy = list.some(a => a.status === "working" || subagents[a.address]?.length > 0);
     const need = mode === "on" || (mode === "agents" && busy);
     if (need === (this.caffeine != null)) return;
     if (window()?.platform === "windows") {

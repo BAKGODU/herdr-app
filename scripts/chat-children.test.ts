@@ -153,3 +153,21 @@ test("Codex commands that only read or search are named by what they read; anyth
   expect(label({ command: "rg --files docs", commandActions: [{ type: "listFiles", path: "docs" }] })).toEqual(["Find files", "docs"]);
   for (const commandActions of [[read("a.md"), { type: "unknown" }], [{ type: "listFiles", path: null }], [], undefined]) expect(label({ command: "cat a.md && rm a.md", commandActions })).toEqual(["Run", "cat a.md && rm a.md"]);
 });
+
+// 닫힌 터미널에 남은 하위 에이전트 기록 때문에 일하는 것이 없어도 맥이 잠들지 않았습니다(12-29).
+test("only subagents of a terminal that is still open keep the computer awake", async () => {
+  const main = await readFile(new URL("../defaults/mods/sheet-side/main.js", import.meta.url), "utf8");
+  const at = main.indexOf("  keepAwake(cx) {"), body = main.slice(at, main.indexOf("\n  }\n", at) + 4).trim();
+  const awake = (list: any[], subagents: any) => {
+    const methods = new Function("shared", "agents", "window", "startProcess", "stopProcess", "KEEP_AWAKE", "keepAwake", `return { ${body} };`)(
+      (k: string) => (k === "chat.subagents" ? subagents : null), () => list, () => ({ platform: "macos" }), () => 7, () => {}, "keep", () => true);
+    const self = { ...methods, caffeine: null };
+    self.keepAwake({ notify: () => {} });
+    return self.caffeine != null;
+  };
+  const sub = [{ key: "e1", name: "점검" }];
+  expect(awake([{ address: "t8", status: "idle" }], { t6: sub })).toBe(false);
+  expect(awake([{ address: "t8", status: "idle" }], { t6: sub, t8: sub })).toBe(true);
+  expect(awake([{ address: "t8", status: "idle" }], { t8: [] })).toBe(false);
+  expect(awake([{ address: "t8", status: "working" }], null)).toBe(true);
+});
