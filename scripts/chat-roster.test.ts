@@ -88,6 +88,7 @@ test("Antigravity, whose model list hasn't been read yet, gets every Google mode
 // HERDR 한국어 판: refreshRoster 를 앱 기능 흉내로 돌립니다. 공유 값은 앱처럼 JSON 으로 복사해 두고, 파일은 files(읽기) · written(쓴 것)에 둡니다.
 // codexModels 는 부를 때마다 Codex CLI 가 알려 줄 모델 목록입니다.
 const RANKING = "/home/me/.config/herdr-core/model-ranking.md";
+const NEXT = "/home/me/.config/herdr-core/model-next.json";
 const STRENGTHS_JSON = "/home/me/.config/herdr-core/strengths.json";
 // base 는 Codex CLI 의 기본 모델입니다.
 function app(files: Record<string, string>, codexModels: () => string[], google = false, base = "") {
@@ -107,7 +108,7 @@ function app(files: Record<string, string>, codexModels: () => string[], google 
     translate: tr("ko"),
   };
   const names = Object.keys(values);
-  const api = new Function(...names, `${strengths}\n${turnlog}\n${measure}\n${roster}; return { refreshRoster, refreshRanking, rankingStale, hcGuide, nextModels, redirectNote, inheritedNote };`)(...names.map(n => values[n]));
+  const api = new Function(...names, `${strengths}\n${turnlog}\n${measure}\n${roster}; return { refreshRoster, refreshRanking, rankingStale, choicesChanged, hcGuide, nextModels, redirectNote, inheritedNote };`)(...names.map(n => values[n]));
   return { api, store, written, files };
 }
 
@@ -190,7 +191,6 @@ test("a model version missing from the figures table says whose figures it shows
 
 // HERDR 한국어 판: 설정 › 모델에서 "아껴 쓰기" 를 켠 회사(chat.model-saving)는 다음 모델 · 탐색 · 짝 비교 후보에서 빠지고, 순위 파일과 안내가 그 까닭을 알립니다.
 test("a company the user is saving is left out of the next models, and the files say so", async () => {
-  const NEXT = "/home/me/.config/herdr-core/model-next.json";
   const { api, store, written } = app({}, () => ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra"], true);
   store.set("chat.antigravity-models", { at: 1, models: ["gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-pro-orchestrator"].map(value => ({ value, label: value, description: "" })) });
   await api.refreshRoster(true);
@@ -238,9 +238,13 @@ test("one model can be left out while the rest of its company stays", async () =
   expect(ids()).toContain("gpt-6.3-astra");
   expect(auto().tiers[0].order.map((m: any) => `${m.kind}:${m.family}`)).toContain("codex:astra");
   expect(template()).toContain("command: codex --no-daemon -s read-only -a never");
+  // 누른 값은 30초를 기다리지 않고 바로 알아챕니다(대화 탭이 1초마다 봄).
+  expect(api.choicesChanged()).toBe(false);
   store.set("chat.models-off", ["codex:astra"]);
   expect(await api.rankingStale()).toBe(true);
+  expect(api.choicesChanged()).toBe(true);
   await api.refreshRanking();
+  expect(api.choicesChanged()).toBe(false);
   expect(ids().filter((id: string) => id.startsWith("gpt-"))).toEqual(["gpt-6.2-sol", "gpt-6.1-terra"]);
   expect(auto().tiers[0].order.map((m: any) => m.id)).toEqual(["gemini-4-carbon"]);
   expect(auto().off).toEqual([{ kind: "codex", launch: "gpt-6.3-astra", id: "gpt-6.3-astra", name: "GPT-6.3 Astra" }]);
@@ -256,11 +260,19 @@ test("one model can be left out while the rest of its company stays", async () =
   await api.refreshRanking();
   expect(auto().tiers.find((x: any) => x.id === "heavy").order.map((m: any) => m.id)).toEqual(["gemini-4-carbon"]);
   store.set("chat.model-saving", null);
-  // 그 등급의 모델을 모두 빼면 등급이 비지 않게 그대로 둡니다.
+  // 한 등급을 모두 빼면 그 등급의 일은 맡기지 않습니다. 등급은 남아 화면에서 다시 넣을 수 있고, 다른 등급은 그대로입니다.
   store.set("chat.models-off", ["codex:astra", "antigravity:carbon"]);
   await api.refreshRanking();
-  expect(auto().tiers.find((x: any) => x.id === "heavy").order.length).toBe(2);
-  expect(auto().off).toEqual([]);
+  const heavy = auto().tiers.find((x: any) => x.id === "heavy");
+  expect([heavy.order, heavy.next, heavy.exploring, heavy.pair]).toEqual([[], null, false, false]);
+  expect(heavy.saved.map((m: any) => [m.id, m.off]).sort()).toEqual([["gemini-4-carbon", true], ["gpt-6.3-astra", true]]);
+  expect(auto().off.map((m: any) => m.id).sort()).toEqual(["gemini-4-carbon", "gpt-6.3-astra"]);
+  const empty = "- 사용자가 모델을 모두 뺀 등급입니다: 최상위.";
+  expect(written.get(RANKING)).toContain(empty);
+  expect(written.get(RANKING)).not.toContain("- 최상위: 다음");
+  expect(written.get(RANKING)).toContain("- 표준: 다음");
+  expect(api.hcGuide("claude")).toContain(empty);
+  expect(JSON.parse(written.get(NEXT)!).tiers.heavy.next).toBe(null);
   // 다시 넣으면 후보 · 템플릿이 처음으로 돌아갑니다.
   store.set("chat.models-off", null);
   await api.refreshRanking();

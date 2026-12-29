@@ -1231,6 +1231,7 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
       axes: [
       { id: "agent", name: "Agent coding", share: 0.6, turns: 24, pinned: "claude", tiers: [
         { id: "heavy", state: "mine", basis: "axis", order: [astra, fable] },
+        { id: "medium", state: "mine", basis: "mixed", order: [{ kind: "codex", launch: "gpt-6.2-sol", id: "gpt-6.2-sol", name: "GPT-6.2 Sol", delegations: 0, explored: 12, short: 5, accepted: null, judged: 0 }] },
         { id: "light", state: "explore", basis: "tier", order: [terra, sonnet] } ] },
       { id: "image", name: "Image understanding", share: 0, turns: 0, pinned: null, tiers: [{ id: "light", state: "none", order: [] }] } ] });
       herdr.setShared("chat.model-priority", { agent: "claude" });
@@ -1244,7 +1245,7 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
     let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, Some(auto)).unwrap();
     // 전체 탐색 진행(백분율) · 결과가 빠진 맡김 · 등급별 탐색(n/10) · 칸 지도 · 많이 쓴 축(에이전트 코딩)의 탐색을 마친 등급 판정이 보입니다.
     for text in ["Exploration", "35%", "Explored tiers 0/1", "3 delegations have no result logged", "Not ranked (no tier yet): GPT-7 Nova", "By tier", "Light tier", "Repetitive work",
-        "2/10", "5/10", "models-row-agent", "models-cell-agent-light", "Terra", "Top tier", "By this axis", "83%", "GPT-6.3 Astra",
+        "2/10", "5/10", "models-row-agent", "models-cell-agent-light", "Terra", "Top tier", "By this axis", "83%", "GPT-6.3 Astra", "By this axis and public figures", "models-bare-agent-medium-codex", "By public figures",
         "Changed lately", "Chosen by you: Claude", "Public benchmarks are over 60 days old", "Could not save a turn record: disk full",
         // HERDR 한국어 판: 다시 쌓기(↻ · 누른 날), 못 읽은 결과 줄, 점 · 칸 · 막대의 뜻을 적은 줄입니다.
         "↻", "Since 12-18", "2 lines of the results log could not be read", "is the model to delegate to next", "Each cell is the model to delegate to next",
@@ -1273,18 +1274,18 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
       const sol = { kind: "codex", launch: "gpt-6.2-sol", id: "gpt-6.2-sol", name: "GPT-6.2 Sol", delegations: 19, accepted: 0.7, judged: 0, rank: 2 };
       herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 49, explore: { need: 20, got: 20, settled: 1, total: 1, per: 10 }, every: 10,
         tiers: [{ id: "medium", exploring: false, needed: true, state: "check", next: "gpt-6.2-sol", order: [opus, sol] }],
-        axes: [{ id: "reason", name: "Reasoning", share: 1, turns: 40, pinned: null, tiers: [{ id: "medium", state: "check", basis: "tier", order: [sol, opus] }] }] });"#;
+        axes: [{ id: "reason", name: "Reasoning", share: 1, turns: 40, pinned: null, tiers: [{ id: "medium", state: "check", basis: "mixed", order: [sol, opus] }] }] });"#;
     let note = "Claude Opus 5.6 ranks 1st. One in 10 goes to a lower rank to see whether the order still holds, and this time it is GPT-6.2 Sol.";
     let mut values = fixture(true, json!({"part":"models"}), updates("current", "current"));
     values.insert("checking".into(), json!(true));
     let left = describe_with_values(cx, &staged, "mods/sheet-side", values, Some(recheck)).unwrap();
     let page = describe(cx, &staged, "frame/settings", true, json!({"section":"models"}), updates("current", "current"), Some(&format!("{recheck} this.selectSection(\"models\", cx);"))).unwrap();
     for tree in [left, page] {
-        for text in [note, "No. 1", "No. 2", "Rechecking a lower rank", "By the whole tier"] {
+        for text in [note, "No. 1", "No. 2", "Rechecking a lower rank", "By this axis and public figures"] {
             assert!(tree.contains(text), "{text}: {tree}");
         }
         // 다음 차례가 앞에 오지 않고 순위대로 놓입니다.
-        let cell = &tree[tree.find("By the whole tier").unwrap()..];
+        let cell = &tree[tree.find("By this axis and public figures").unwrap()..];
         assert!(cell.find("Claude Opus 5.6").unwrap() < cell.find("GPT-6.2 Sol").unwrap(), "{cell}");
     }
     let settings = format!("{auto} this.selectSection(\"models\", cx);");
@@ -1293,7 +1294,7 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
     // 칸마다 판정 상태(탐색 중 · 다음 모델 · 맡긴 결과 n/5)와 탐색을 마친 칸 수가 보입니다.
     for text in ["st-tier-light", "st-model-agent-heavy", "Exploration", "35%", "Results not logged", "Not ranked", "GPT-7 Nova", "Exploring", "Next", "2/10", "5/10", "0/1",
         "Unreadable result lines", "Since 12-18", "↻", "Next marks the model to delegate to next",
-        "Use first", "ok 95%", "6 delegated", "By this axis", "Axis judgments appear once a tier finishes exploring.",
+        "Use first", "ok 95%", "6 delegated", "By this axis", "By this axis and public figures", "No records yet, by public figures", "Axis judgments appear once a tier finishes exploring.",
         // HERDR 한국어 판: 최근 새 판은 모델 탭에서 확인했어도 여기 남습니다.
         "New versions", "Opus 5.5 → Opus 5.6 (public numbers from Opus 5.5)", "GPT-6.2 Astra → GPT-6.3 Astra", "~/.config/herdr-core/strengths.json",
         // HERDR 한국어 판: 아껴 쓰기 스위치는 쓸 수 있는 회사와, 목록에서 빠졌어도 이미 켠 회사(Antigravity)에 있습니다.
@@ -1306,10 +1307,26 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
         assert!(tree.contains(text), "{text}: {tree}");
     }
     assert!(!tree.contains("st-model-agent-heavy-out-") && !tree.contains("st-tier-light-out-antigravity"), "{tree}");
-    // 그 등급에 하나 남은 모델에는 빼기가 없습니다. 방금 뺀 모델은 순위를 다시 매기기 전에도 다시 넣을 수 있습니다.
-    let one = format!("{auto} herdr.setShared(\"chat.models-off\", [\"claude:sonnet\"]); this.selectSection(\"models\", cx);");
-    let tree = describe(cx, &staged, "frame/settings", true, json!({"section":"models"}), updates("current", "current"), Some(&one)).unwrap();
-    assert!(!tree.contains("st-tier-light-out-codex-gpt-6-1-terra") && tree.contains("st-tier-light-out-claude-claude-sonnet-5-5") && !tree.contains("Leave out\""), "{tree}");
+    // 빼기 · 다시 넣기를 누르면 순위를 다시 매기기 전에도 줄과 단추가 바로 옮겨 갑니다. 이미 뺀 Haiku 는 다시 넣고, Sonnet 은 뺀 채입니다.
+    // 단추가 후보 쪽(뺀 모델 머리 글자 앞)에 있으면 빼기, 그 아래에 있으면 다시 넣기입니다.
+    let mut page = |off: &str| {
+        let set = format!("{auto} herdr.setShared(\"chat.models-off\", {off}); this.selectSection(\"models\", cx);");
+        describe(cx, &staged, "frame/settings", true, json!({"section":"models"}), updates("current", "current"), Some(&set)).unwrap()
+    };
+    let tree = page("[\"claude:sonnet\"]");
+    let at = |text: &str| tree.find(text).unwrap_or_else(|| panic!("{text}: {tree}"));
+    let head = at("st-tier-light-left-out");
+    for id in ["st-tier-light-out-codex-gpt-6-1-terra", "st-tier-light-out-claude-claude-haiku-5-5"] {
+        assert!(at(id) < head, "{id} is back among the candidates: {tree}");
+    }
+    assert!(at("st-tier-light-out-claude-claude-sonnet-5-5") > head && tree.contains("Leave out") && tree.contains("Put back"), "{tree}");
+    // 한 등급을 모두 뺄 수 있습니다. 그 등급은 맡기지 않는다고 적고, 모델마다 다시 넣기를 둡니다.
+    let tree = page("[\"claude:sonnet\", \"claude:haiku\", \"codex:terra\"]");
+    let head = tree.find("st-tier-light-left-out").unwrap();
+    for id in ["st-tier-light-out-codex-gpt-6-1-terra", "st-tier-light-out-claude-claude-sonnet-5-5", "st-tier-light-out-claude-claude-haiku-5-5"] {
+        assert!(tree.find(id).unwrap() > head, "{id}: {tree}");
+    }
+    assert!(tree.contains("st-tier-light-none") && tree.contains("Not delegated") && !tree.contains("Leave out\""), "{tree}");
     assert!(tree.contains("st-model-agent") && tree.contains("Model priority"), "{tree}");
 }
 

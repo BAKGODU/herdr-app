@@ -1154,6 +1154,8 @@
       const row = (m, cls, name) => el("div", { className: "m" + cls }, el("span", { textContent: name }),
         el("span", { textContent: typeof m.accepted === "number" ? T("Delegations {} · Accepted {}%", m.delegations ?? 0, Math.round(m.accepted * 100)) : T("Delegations {}", m.delegations ?? 0) }));
       for (const m of t.order || []) box.append(m.id === t.next ? row(m, " next", T("Next · {}", m.name)) : row(m, "", m.name));
+      if (!(t.order || []).length) box.append(el("div", { className: "m note", textContent: T("Every model is left out. The chat does this tier's jobs itself.") }));
+      else if (!t.exploring && !t.next && t.order.length > 1) box.append(el("div", { className: "m note", textContent: T("The next model differs by kind of work.") }));
       // 아껴 쓰기를 켠 회사의 모델과 하나씩 뺀 모델(off)은 아래에 흐리게 두고 기록만 보입니다(PC 의 모델 탭과 같음).
       const saved = (t.saved ?? []).filter(m => !m.off), left = (t.saved ?? []).filter(m => m.off);
       if (saved.length) box.append(el("div", { className: "m note", textContent: T("Used sparingly · not picked automatically") }), ...saved.map(m => row(m, " saved", m.name)));

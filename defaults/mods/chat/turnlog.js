@@ -15,7 +15,8 @@
 // 고르기: 같은 등급 안의 모델끼리만 견줍니다.
 // - 탐색: 등급마다, 모델별 맡긴 결과가 축과 상관없이 EXPLORE_DELEGATIONS 건이 될 때까지 가장 적게 맡긴 모델에 돌아가며 맡깁니다.
 //   축 × 등급 칸마다 따로 채우면 16칸 × 후보 × 건수가 필요해 드문 칸은 끝나지 않아, 탐색은 등급 단위(4등급 × 후보 × 건수)로 셉니다.
-// - 그 뒤 축 칸마다: 그 칸의 후보가 모두 그 축 결과 MIN_DELEGATIONS 건 이상이면 그 축 기록(basis "axis"), 아니면 그 등급의 모든 축 기록(basis "tier")으로
+// - 그 뒤 축 칸마다: 그 축 기록으로(basis "axis"), 그 축 결과가 MIN_DELEGATIONS 건이 안 되는 후보가 있으면 모자란 만큼을 그 축의 공개 수치로 채워(basis "mixed", expected)
+//   다른 축의 기록은 쓰지 않습니다. 맡긴 일의 종류가 달라, 그림 점검만 한 모델이 코딩을 한 모델보다 코딩에서 앞서는 일이 생깁니다.
 //   받아들임 비율(표본이 적으면 낮춰 봄) > 턴 안정성 > 환산 금액 > 그 축의 공개 수치 > 걸린 시간 순입니다.
 //   EXPLORE_EVERY 번에 한 번은 1위가 아닌 모델에 차례로 맡겨, 판이 바뀌거나 패치로 달라진 것을 봅니다. 창 안 결과가 모자란 후보는 먼저 채웁니다.
 import { appendTextFile, appHome, home, listDir, readLines, removeFile } from "herdr";
@@ -46,8 +47,10 @@ export const TIERS = [
 export const END = ["ok", "stopped", "limit", "refused", "error", "exited"];
 // 맡긴 결과의 값입니다.
 export const OUTCOMES = [["받아들임", 1], ["고쳐 씀", 0.5], ["버림", 0]];
-// 축 칸의 모델이 모두 그 축 맡긴 결과를 이만큼 가지면 그 축 기록으로 고릅니다. 받아들임 비율도 이만큼부터 봅니다.
+// 축 칸의 모델이 모두 그 축 맡긴 결과를 이만큼 가지면 그 축 기록만으로 고르고, 모자라면 공개 수치로 이만큼까지 채웁니다. 받아들임 비율도 이만큼부터 봅니다.
 export const MIN_DELEGATIONS = 5;
+// 공개 점수(publicScore, 0~1)의 차이를 받아들임 비율로 옮기는 비율입니다. 점수가 0.2 높으면 6%p 더 받아들일 것으로 봅니다(정한 값, 재어 본 것은 아님).
+export const PUBLIC_WEIGHT = 0.3;
 // 등급마다 모델별 맡긴 결과(축과 상관없이)가 이만큼 쌓이면 그 등급의 탐색을 마칩니다.
 // 10건이면 모두 받아들였을 때 하한이 72%(5건은 57%)라 받아들임 90% 와 60% 를 가를 수 있고, 4등급 × 후보 2개면 합 80건입니다.
 export const EXPLORE_DELEGATIONS = 10;
@@ -656,7 +659,7 @@ function candidateStats(c, models, candidateIds, fresh = false) {
 // use 는 rank 가 칸마다 정합니다: { cost, rel, pair, del }(del: 맡긴 일의 재어 둔 값을 씀). 예전처럼 (a, b, useCost, useRel) 로도 부릅니다.
 export function byMerit(a, b, use = {}, useRel = false) {
   if (typeof use !== "object" || use === null) use = { cost: Boolean(use), rel: useRel };
-  const q = x => (x.delegations >= MIN_DELEGATIONS ? Math.round(x.acceptedLow * 20) : -1);
+  const q = x => (x.expectedLow != null ? Math.round(x.expectedLow * 20) : x.delegations >= MIN_DELEGATIONS ? Math.round(x.acceptedLow * 20) : -1);
   const p = x => (use.pair && x.pairN ? Math.round((x.pairWins / x.pairN) * 10) : -1);
   const r = x => (use.rel && x.reliable != null ? Math.round(x.reliable * 20) : -1);
   const near = v => Math.round(Math.log(v) / Math.log(NEAR));
@@ -669,11 +672,27 @@ export function byMerit(a, b, use = {}, useRel = false) {
     || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
+// HERDR 한국어 판: 그 축 결과가 모자란 후보가 있는 칸(basis "mixed")에서 후보마다 볼 받아들임 비율의 하한입니다.
+// 그 축 결과(이 판의 것만)에, MIN_DELEGATIONS 건에서 모자란 만큼을 "등급 평균 + 공개 점수가 칸 평균보다 높은 만큼" 으로 채웁니다. 공개 수치가 없는 후보는 등급 평균으로 채웁니다.
+// rows: [{ pub(그 축 공개 점수 | null), n, sum(그 축 결과), tierN, tierSum(등급 결과) }]. 돌려주는 값: 후보마다 { low, short(채운 건수) }.
+export function expected(rows) {
+  const total = of => rows.reduce((a, r) => a + of(r), 0), count = total(r => r.tierN);
+  const mean = count ? total(r => r.tierSum) / count : 0.5;
+  const pubs = rows.map(r => r.pub).filter(p => p != null);
+  const avg = pubs.length ? pubs.reduce((a, b) => a + b, 0) / pubs.length : 0;
+  return rows.map(r => {
+    const short = Math.max(MIN_DELEGATIONS - r.n, 0);
+    const guess = Math.min(1, Math.max(0, mean + (r.pub == null ? 0 : PUBLIC_WEIGHT * (r.pub - avg))));
+    return { low: lowerBound(r.sum + short * guess, r.n + short), short };
+  });
+}
+
 // 축 · 등급마다 다음에 맡길 모델과 순서를 정합니다.
 // cands: 이 컴퓨터에서 쓸 수 있는 모델({ kind, launch, id, name, tier, bench, benchOther }, roster.js 의 candidatesOf),
 // summary: summarize 의 값, manual: 설정에서 축마다 고른 회사({ agent: "codex" }).
 // 칸의 state: pinned(사용자 지정) · only(후보 하나) · explore(그 등급 탐색 중) · refill(창 안 결과가 모자란 후보 채우는 중) · mine(기록으로 고름) · check(아래 순위 확인 차례),
-// basis: 기록으로 고를 때 쓴 기록(axis 그 축 · tier 그 등급의 모든 축). 후보의 delegations 등은 basis 의 값입니다(탐색 중이면 tier).
+// basis: 기록으로 고를 때 쓴 기록(axis 그 축 · mixed 그 축 + 모자란 만큼 공개 수치). 탐색 중이거나 후보가 하나면 tier(그 등급의 모든 축)입니다. 후보의 delegations 등은 그 기록의 값입니다.
+// mixed 칸의 후보에는 공개 수치로 채운 건수(short)와 견줄 때 쓴 하한(expectedLow)이 붙습니다.
 // saved: 아끼는 회사이거나 하나씩 빼서(off: true) cands 에 없는 모델들입니다(cands 와 같은 모양, roster.js 의 withoutSaving · withoutOff). 고르는 데는 쓰지 않고, 등급마다 기록만 붙여 tiers[].saved 로 화면에 보입니다.
 // explore: 전체 탐색 진행 { need, got, settled, total, per(모델별 건수) }. 회사를 지정해 탐색하지 않는 칸만 남은 등급은 셈에서 뺍니다.
 export function rank(cands, summary, manual = {}, now = Date.now(), resets = {}, saved = []) {
@@ -701,13 +720,22 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {},
     const tiers = tierInfo.map(ti => {
       if (!ti.pool.length) return { id: ti.id, state: "none", basis: null, order: [] };
       const own = new Map(ti.pool.map(c => [c, candidateStats(c, s?.models ?? [], candidateIds, fresh(c))]));
-      // 탐색을 마친 등급만, 칸의 모델이 모두 그 축 결과 MIN_DELEGATIONS 건 이상이면 그 축 기록으로 고릅니다.
-      const basis = !ti.exploring && ti.pool.length > 1 && ti.pool.every(c => own.get(c).delegations >= MIN_DELEGATIONS) ? "axis" : "tier";
+      // 탐색을 마친 등급만 그 축 기록으로 고릅니다. 그 축 결과가 모자란 후보가 있으면 모자란 만큼 공개 수치로 채웁니다.
+      const basis = ti.exploring || ti.pool.length < 2 ? "tier" : ti.pool.every(c => own.get(c).delegations >= MIN_DELEGATIONS) ? "axis" : "mixed";
+      const filled = new Map();
+      if (basis === "mixed") {
+        const of = (models, c) => models?.find(m => m.kind === c.kind && m.model === c.id) ?? EMPTY;
+        const out = expected(ti.pool.map(c => {
+          const mine = of(s?.models, c), all = of(summary?.overall, c);
+          return { pub: c.bench ? publicScore(axis, c.bench) : null, n: mine.delN, sum: mine.delSum, tierN: all.delN, tierSum: all.delSum };
+        }));
+        ti.pool.forEach((c, i) => filled.set(c, { expectedLow: out[i].low, short: out[i].short }));
+      }
       // 맡긴 일의 재어 둔 값 · 짝 비교는 축을 모르므로 등급 기록의 값을 씁니다.
       const tierOnly = c => { const t = ti.stats.get(c); return { measured: t.measured, dms: t.dms, dcost: t.dcost, pairN: t.pairN, pairWins: t.pairWins }; };
       const rows = ti.pool.map(c => ({
         ...c, public: c.bench ? publicScore(axis, c.bench) : null, values: c.bench ? publicValues(axis, c.bench) : [],
-        ...(basis === "axis" ? own.get(c) : ti.stats.get(c)), ...tierOnly(c),
+        ...(basis === "tier" ? ti.stats.get(c) : own.get(c)), ...tierOnly(c), ...filled.get(c),
         axisDelegations: own.get(c).delegations, tierDelegations: ti.stats.get(c).delegations,
         explored: ti.stats.get(c).allDelegations, reset: resets?.[`${c.kind}:${c.id}`]?.at ?? null,
       }));
@@ -754,7 +782,8 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {},
   // next 는 탐색 중이면 그 등급의 다음(모든 축이 같음), 탐색을 마쳤으면 지정하지 않은 축 칸의 다음이 모두 같을 때 그 모델, 갈리면 null 입니다.
   // family 는 설정 › 모델에서 하나씩 뺄 때 쓰는 계열이고, off 는 그렇게 뺀 모델인지입니다.
   const rowOf = (c, st) => ({ kind: c.kind, launch: c.launch, id: c.id, name: c.name, family: familyOf(c.id).family, ...(c.off ? { off: true } : {}), ...st, explored: st.allDelegations, reset: resets?.[`${c.kind}:${c.id}`]?.at ?? null });
-  const tierView = tierInfo.filter(ti => ti.pool.length).map(ti => {
+  // 모델을 모두 뺀 등급(후보 없이 saved 만 남음)도 넣어, 화면에서 다시 넣을 수 있게 합니다. order 가 비고 next 는 null 입니다.
+  const tierView = tierInfo.filter(ti => ti.pool.length || saved.some(c => c.tier === ti.id)).map(ti => {
     const rows = ti.pool.map(c => rowOf(c, ti.stats.get(c)));
     let next = null, state = null;
     // 지정하지 않은 축 칸들의 순위가 모두 같은 모델은 그 순위를 붙이고, 모두 붙으면 순위대로 놓습니다.

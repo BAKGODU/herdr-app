@@ -164,10 +164,11 @@ test("after exploring, accepted results decide, every tenth goes to the runner-u
 
 test("a runner-up check keeps the ranks apart from whose turn it is", () => {
   const cands = api.candidatesOf(agents, null);
-  const dels = [
-    ...Array.from({ length: 14 }, () => del("claude", "claude-sonnet-5-5", "agent", 1)),
-    ...Array.from({ length: 15 }, (_, i) => del("codex", "gpt-6.1-terra", "agent", i < 2 ? 1 : 0)),
-  ];
+  // 확인 차례는 축마다 그 축의 누적 건수로 셉니다. 네 축 모두 29건이라 모두 10번째 차례입니다.
+  const dels = api.AXES.flatMap((axis: any) => [
+    ...Array.from({ length: 14 }, () => del("claude", "claude-sonnet-5-5", axis.id, 1)),
+    ...Array.from({ length: 15 }, (_, i) => del("codex", "gpt-6.1-terra", axis.id, i < 2 ? 1 : 0)),
+  ]);
   const r = api.rank(cands, api.summarize([], dels, NOW), {}, NOW);
   const cell = r.axes.find((a: any) => a.id === "reason").tiers.find((t: any) => t.id === "light");
   // 다음은 terra 지만 순위는 2위이고, 1위는 sonnet 입니다.
@@ -270,7 +271,7 @@ test("the ranking file names the next model for each axis and tier with its reas
   expect(text).toContain("맡긴 결과 없음");
 });
 
-test("exploration counts per tier across axes, then each axis cell judges by its own records once it has enough, else by the tier's", () => {
+test("exploration counts per tier across axes, then each axis cell judges by its own records and fills the missing ones from public figures", () => {
   const cands = api.candidatesOf(agents, null);
   const dels = [
     ...Array.from({ length: 6 }, () => del("claude", "claude-sonnet-5-5", "agent", 1)),
@@ -279,12 +280,33 @@ test("exploration counts per tier across axes, then each axis cell judges by its
   ];
   const r = api.rank(cands, api.summarize([], dels, NOW), {}, NOW);
   const light = (axis: string) => r.axes.find((a: any) => a.id === axis).tiers.find((t: any) => t.id === "light");
-  // 경량 등급은 두 모델 모두 등급 전체 10건이라 탐색이 끝났고, 어느 축도 두 모델이 그 축 5건씩은 아니라 등급 기록으로 고릅니다.
-  expect(light("agent")).toMatchObject({ state: "mine", basis: "tier" });
-  expect(light("reason").order[0].delegations).toBe(10);
-  expect(light("agent").order.find((m: any) => m.launch === "sonnet").axisDelegations).toBe(6);
+  // 경량 등급은 두 모델 모두 등급 전체 10건이라 탐색이 끝났고, 어느 축도 두 모델이 그 축 5건씩은 아니라 모자란 만큼 공개 수치로 채웁니다.
+  const agent = light("agent");
+  expect([agent.state, agent.basis]).toEqual(["mine", "mixed"]);
+  expect(agent.order.map((m: any) => [m.launch, m.delegations, m.tierDelegations, m.short])).toEqual([["sonnet", 6, 10, 0], ["gpt-6.1-terra", 0, 10, 5]]);
+  // 두 모델 모두 기록이 없는 축은 공개 수치가 높은 쪽이 앞섭니다.
+  expect(light("reason").order.map((m: any) => [m.launch, m.delegations, m.short])).toEqual([["sonnet", 0, 5], ["gpt-6.1-terra", 0, 5]]);
+  const text = api.rankingText(r);
+  expect(text).toContain("- 경량: 다음 Claude sonnet [이 축 기록 + 공개 수치로 고름] (맡긴 결과 6건 · 받아들임 100%");
+  expect(text).toContain("  - 그다음 Codex gpt-6.1-terra (이 축의 맡긴 결과 없음, 모자란 5건은 공개 수치로 채워 봄");
   // 전체 진행은 4등급 × 2후보 × 10건 = 80건 가운데 20건, 탐색을 마친 등급 1/4 입니다.
   expect(r.explore).toEqual({ need: 80, got: 20, settled: 1, total: 4, per: 10 });
+});
+
+// HERDR 한국어 판: 받아들임 비율은 맡긴 일의 종류에 따라 달라, 다른 축의 기록으로 앞서지 않습니다.
+test("a model that only did easy work of another kind does not lead an axis it has no records on", () => {
+  const cands = api.candidatesOf(agents, null);
+  // Terra 는 그림 점검만 12건 모두 받아들였고, Sonnet 은 코딩 6건 중 하나, 추론 4건 중 둘을 고쳐 썼습니다(등급 전체로는 Terra 가 앞섬).
+  const dels = [
+    ...Array.from({ length: 12 }, () => del("codex", "gpt-6.1-terra", "image", 1)),
+    ...[1, 1, 1, 1, 1, 0.5].map(x => del("claude", "claude-sonnet-5-5", "agent", x)),
+    ...[1, 1, 0.5, 0.5].map(x => del("claude", "claude-sonnet-5-5", "reason", x)),
+  ];
+  const r = api.rank(cands, api.summarize([], dels, NOW), {}, NOW);
+  const first = Object.fromEntries(r.axes.map((a: any) => [a.id, a.tiers.find((t: any) => t.id === "light").order[0].launch]));
+  expect(first).toMatchObject({ agent: "sonnet", code: "sonnet", image: "gpt-6.1-terra" });
+  // 축마다 갈린 등급은 다음 모델 하나를 내지 않습니다.
+  expect(r.tiers.find((t: any) => t.id === "light").next).toBeNull();
 });
 
 test("an axis whose company is pinned is left out of exploration, and a tier left with only pinned cells drops out of the total", () => {

@@ -2,7 +2,7 @@
 // - 맨 위: 전체 탐색 진행 막대 · 백분율, 탐색을 마친 등급 수, 내 기록 건수, 결과가 적히지 않은 맡김 수, 새 판으로 바뀐 모델, 등급을 몰라 빠진 모델
 // - 등급별 탐색: 등급(최상위 · 표준 · 경량 · 초경량)마다 맡길 일, 후보마다 맡긴 결과 진행(n/10) 또는 받아들임 비율 막대
 // - 칸 지도: 축(행) × 등급(열). 칸마다 다음 모델의 짧은 이름과 그 칸의 진행 막대입니다. 행을 누르면 그 축을 아래에 펼칩니다.
-// - 축별 판정: 고른 축에서 탐색을 마친 등급의 후보별 받아들임 비율(그 축 기록 또는 등급 전체 기록). 탐색 중인 등급은 등급별 탐색에만 보입니다.
+// - 축별 판정: 고른 축에서 탐색을 마친 등급의 후보별 받아들임 비율(그 축 기록, 모자라면 공개 수치로 채워 봄). 탐색 중인 등급은 등급별 탐색에만 보입니다.
 // 점이 붙은 후보가 다음에 맡길 모델입니다. 색은 강조색 하나만 씁니다(찬 칸은 강조색, 빈 칸은 같은 색의 옅은 단계). 글자는 글자 색만 씁니다.
 // 후보 줄 끝의 ↻ 는 그 모델의 기록을 지금부터 다시 쌓습니다(공유 값 chat.model-reset, 다시 누르면 취소). 모델이 같은 이름으로 바뀌었을 때 씁니다.
 // 묶음마다 점 · 칸 · 막대 · 글자 모양의 뜻을 한 줄로 적습니다(설정 › 모델과 같은 글자).
@@ -23,9 +23,9 @@ const TIERS = ["heavy", "medium", "light", "lightest"];
 const AXIS = { agent: "Agent coding", code: "Code writing", image: "Image understanding", reason: "Reasoning" };
 // 칸 지도의 행 머리(짧은 축 이름)입니다.
 const AXIS_SHORT = { agent: "Agent", code: "Code", image: "Image", reason: "Reason" };
-// 칸의 판정 상태입니다(chat/turnlog.js 의 rank, 설정 › 모델과 같은 글자). 기록으로 고른 칸은 그 축 기록인지 등급 전체 기록인지 나눕니다.
+// 칸의 판정 상태입니다(chat/turnlog.js 의 rank, 설정 › 모델과 같은 글자). 기록으로 고른 칸은 그 축 기록만으로 골랐는지, 모자라 공개 수치로 채웠는지 나눕니다.
 const STATE = { explore: "Exploring", refill: "Refilling records", check: "Rechecking a lower rank", pinned: "Chosen by you", only: "Only candidate" };
-const stateOf = tier => (tier.state === "mine" ? (tier.basis === "axis" ? "By this axis" : "By the whole tier") : STATE[tier.state] ?? tier.state);
+const stateOf = tier => (tier.state === "mine" ? (tier.basis === "axis" ? "By this axis" : "By this axis and public figures") : STATE[tier.state] ?? tier.state);
 // 아래 순위 확인 차례인 칸의 설명입니다: 1위가 누구이고, 왜 이번에는 다른 모델이 다음인지(설정 › 모델과 같은 글자). 그 밖의 칸은 null 입니다.
 export function recheckNote(tier, auto) {
   const first = tier.state === "check" ? tier.order.find(m => m.rank === 1) : null;
@@ -35,6 +35,12 @@ export function recheckNote(tier, auto) {
 const SAVED = "Used sparingly · not picked automatically";
 // 설정 › 모델에서 하나씩 뺀 모델의 머리 글자입니다(설정 › 모델과 같은 글자).
 const REMOVED = "Left out by you · not picked automatically";
+// 모델을 모두 뺀 등급의 상태와 설명입니다(설정 › 모델과 같은 글자).
+const NONE = "Not delegated";
+const NONE_NOTE = "Every model is left out. The chat does this tier's jobs itself.";
+// 그 축 결과가 없어 공개 수치로만 본 후보의 글자와, 축마다 다음 모델이 갈린 등급의 설명입니다(설정 › 모델과 같은 글자).
+const PUBLIC_ONLY = "No records yet, by public figures";
+const SPLIT_NOTE = "The next model differs by kind of work.";
 const RESET = "chat.model-reset";
 // 결과가 안 적힌 맡김을 넘긴 때입니다(mods/chat/roster.js 의 UNLOGGED_ACK). 덜 적힌 수는 그 뒤부터 다시 셉니다.
 // counting 은 defaults/mods/chat/roster.js 의 UNLOGGED_COUNTING 과 같게 둡니다(넘기기도 지금 세는 방식의 기준점).
@@ -89,7 +95,7 @@ function steps(t, n, per) {
 
 // 후보 한 줄입니다: 다음 모델 점 · 순위(탐색을 마친 등급만) · 이름 · 진행(탐색 중이면 누적 n/per 칸, 마쳤으면 받아들임 비율 막대) · 숫자 · 다시 쌓기(↻).
 function candidate(t, m, next, exploring, per, where) {
-  const judged = !exploring && (m.delegations ?? 0) > 0;
+  const judged = !exploring && (m.delegations ?? 0) > 0, bare = !exploring && !judged && Boolean(m.short);
   const done = Math.min(m.explored ?? m.delegations ?? 0, per);
   // 다시 쌓기 표시는 공유 값을 바로 따릅니다(순위는 30초 안에 다시 매겨져, 그사이 다시 눌러 취소되지 않게).
   const reset = shared(RESET)?.[`${m.kind}:${m.id}`]?.at ?? null;
@@ -99,8 +105,9 @@ function candidate(t, m, next, exploring, per, where) {
     .child(div().flex_1().min_w(0).truncate().text_color(next ? t.foreground : t.muted).when(next, el => el.font_medium()).child(m.name))
     .when(Boolean(reset), el => el.child(div().flex_none().text_size(10).text_color(t.dim).child(`Since ${day(reset)}`)))
     .when(Boolean(m.shifted), el => el.child(div().flex_none().text_size(10).text_color(t.blocked).child("Changed lately")))
-    .child(judged ? bar(t, m.accepted, 59, 6) : steps(t, done, per))
-    .child(div().w(34).flex_none().text_size(11).text_color(t.dim).child(judged ? pct(m.accepted) : `${done}/${per}`))
+    .when(bare, el => el.child(div().id(`models-bare-${where}-${m.kind}`).flex_none().text_size(10.5).text_color(t.dim).tooltip(PUBLIC_ONLY).child("By public figures")))
+    .when(!bare, el => el.child(judged ? bar(t, m.accepted, 59, 6) : steps(t, done, per))
+      .child(div().w(34).flex_none().text_size(11).text_color(t.dim).child(judged ? pct(m.accepted) : `${done}/${per}`)))
     .child(div().id(`models-reset-${where}-${`${m.kind}-${m.id}`.replace(/[^\w-]/g, "-")}`).w(14).flex_none().text_size(12)
       .text_color(reset ? t.accent : t.dim).cursor_pointer().hover(s => s.text_color(t.foreground))
       .tooltip(reset ? "Rebuilding from this date. Click to use the earlier records again." : "Rebuild this model's records from now, after it changes. Earlier records stay but are not used.")
@@ -166,8 +173,10 @@ function tierCard(t, auto) {
         .child(div().flex_none().text_color(t.foreground).child(TIER[tier.id]))
         .child(div().flex_none().text_color(t.dim).child(TIER_JOB[tier.id]))
         .child(div().flex_1())
-        .child(div().flex_none().text_color(t.dim).child(tier.exploring ? "Exploring" : tier.needed === false && tier.order.length > 1 ? "Chosen by you" : tier.state === "check" ? STATE.check : tier.order.length > 1 ? "Explored" : "Only candidate")))
+        .child(div().flex_none().text_color(t.dim).child(!tier.order.length ? NONE : tier.exploring ? "Exploring" : tier.needed === false && tier.order.length > 1 ? "Chosen by you" : tier.state === "check" ? STATE.check : tier.order.length > 1 ? "Explored" : "Only candidate")))
       .children(tier.order.map(m => candidate(t, m, m.id === tier.next, tier.exploring, per, `tier-${tier.id}`)))
+      .when(!tier.order.length, el => el.child(div().id(`models-none-${tier.id}`).pl(11).text_size(11.5).text_color(t.muted).child(NONE_NOTE)))
+      .when(!tier.exploring && !tier.next && tier.order.length > 1, el => el.child(div().pl(11).text_size(10.5).text_color(t.dim).child(SPLIT_NOTE)))
       .children([["saved", SAVED, (tier.saved ?? []).filter(m => !m.off)], ["left-out", REMOVED, (tier.saved ?? []).filter(m => m.off)]].filter(([, , list]) => list.length)
         .map(([part, head, list]) => v_flex().id(`models-${part}-${tier.id}`).pt(2).gap(3)
           .child(div().pl(11).text_size(10.5).text_color(t.dim).child(head))
@@ -175,7 +184,7 @@ function tierCard(t, auto) {
 }
 
 // 칸 지도입니다. 행은 축, 열은 등급이고, 칸마다 다음 모델의 짧은 이름과 진행 막대입니다. 행을 누르면 그 축을 아래에 펼칩니다.
-// 탐색 중인 칸은 흐린 이름 · 채우는 중인 막대, 등급 전체 기록으로 고른 칸은 진한 이름 · 반투명 막대, 그 축 기록으로 고른 칸은 굵은 이름 · 강조색 막대입니다.
+// 탐색 중인 칸은 흐린 이름 · 채우는 중인 막대, 공개 수치로 채워 고른 칸은 진한 이름 · 반투명 막대, 그 축 기록으로 고른 칸은 굵은 이름 · 강조색 막대입니다.
 // 칸에 마우스를 올리면 상태 글자가 뜹니다(색만으로 나누지 않게).
 function grid(t, auto, selected, view, width) {
   const head = 52, gap = 4;
@@ -192,7 +201,7 @@ function grid(t, auto, selected, view, width) {
       .children(TIERS.map(id => {
         const tier = a.tiers.find(x => x.id === id);
         const next = tier?.order[0];
-        if (!next) return div().w(cellW).flex_none();
+        if (!next) return div().w(cellW).flex_none().truncate().text_size(11).text_color(t.dim).child("None");
         const p = progress(tier, perOf(auto));
         const own = tier.state === "mine" && tier.basis === "axis";
         return v_flex().id(`models-cell-${a.id}-${id}`).w(cellW).flex_none().gap(3).tooltip(stateOf(tier))

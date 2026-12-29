@@ -27,8 +27,10 @@ export const withoutSaving = (cands, saving) => cands.filter(c => !saving.includ
 export const MODELS_OFF = "chat.models-off";
 export const modelsOff = () => (Array.isArray(shared(MODELS_OFF)) ? shared(MODELS_OFF) : []).filter(k => typeof k === "string");
 const isOff = (c, off) => off.includes(`${c.kind}:${familyOf(c.id).family}`);
-// 뺀 모델을 뺍니다. 그 등급에 다른 모델이 없으면 그대로 둡니다.
-export const withoutOff = (cands, off) => cands.filter(c => !isOff(c, off) || !cands.some(o => o.tier === c.tier && !isOff(o, off)));
+// 뺀 모델을 뺍니다. 한 등급을 모두 뺄 수도 있고, 그러면 그 등급의 일은 맡기지 않습니다(emptied, emptyLine).
+export const withoutOff = (cands, off) => cands.filter(c => !isOff(c, off));
+// 후보를 모두 빼서 맡길 모델이 없는 등급들입니다. left 는 withoutOff 를 거친 후보입니다.
+const emptied = (all, left) => TIERS.map(t => t.id).filter(id => all.some(c => c.tier === id) && !left.some(c => c.tier === id));
 // HERDR 한국어 판: Antigravity 대화 탭이 세션을 열 때 받은 모델 목록입니다(antigravity.js). 받은 적이 있어야 구글 모델을 후보로 둡니다.
 export const ANTIGRAVITY_MODELS = "chat.antigravity-models";
 // HERDR 한국어 판: 턴 기록을 끄는 설정(설정 › 모델)과 마지막 저장 실패입니다.
@@ -198,7 +200,12 @@ export async function refreshRoster(force = false) {
   await refreshRanking();
 }
 
-let ranking = false, rerank = false, rankedSign = null, rankedAt = 0;
+let ranking = false, rerank = false, rankedSign = null, rankedAt = 0, rankedChoices = null;
+
+// HERDR 한국어 판: 설정 › 모델 · 모델 탭에서 사람이 눌러 바꾸는 값들입니다(먼저 쓸 회사 · 아껴 쓰기 · 빼기 · 다시 쌓기).
+// 마지막으로 순위를 매긴 뒤 바뀌었는지를 대화 탭이 1초마다 보고, 바뀌었으면 30초를 기다리지 않고 다시 매깁니다(main.js).
+const choices = () => JSON.stringify([shared(PRIORITY_MANUAL) ?? {}, savingKinds(), modelsOff(), Object.entries(shared(MODEL_RESET) ?? {}).map(([k, r]) => [k, r?.at])]);
+export const choicesChanged = () => rankedChoices !== null && rankedChoices !== choices();
 
 // HERDR 한국어 판: 턴 기록 · 맡긴 결과를 다시 읽어 축 · 등급마다 다음 모델을 고르고, 공유 값과 순위 파일에 씁니다.
 // 턴이 끝날 때 · 설정에서 회사를 고를 때 · 에이전트 목록을 다시 모을 때 부릅니다. 도는 중에 또 부르면 끝난 뒤 한 번 더 돕니다.
@@ -209,6 +216,7 @@ export async function refreshRanking() {
   try {
     do {
       rerank = false;
+      rankedChoices = choices();
       const agents = withLiveUsage(shared(KEY));
       // 에이전트 목록을 아직 못 모았으면(계정 조회가 잠깐 실패) 모델 없는 순위로 덮어쓰지 않습니다.
       if (!agents.length) break;
@@ -368,6 +376,8 @@ const savingLine = saving => L("- The user is saving {}'s usage. Do not delegate
 
 // HERDR 한국어 판: 하나씩 뺀 모델을 어떻게 다룰지 알리는 줄입니다(순위 파일 · 에이전트 안내가 같이 씀).
 const offLine = models => L("- The user left out these models: {}. Do not delegate to them, even to explore or compare. Use one only when the user asks for it by name.", models.map(m => `${NAMES[m.kind]} ${m.launch}`).join(" · "));
+// HERDR 한국어 판: 모델을 모두 뺀 등급을 어떻게 다룰지 알리는 줄입니다(순위 파일 · 에이전트 안내가 같이 씀).
+const emptyLine = tiers => L("- The user left out every model of this tier: {}. Do not delegate jobs that fit it, not to another tier's model either; this chat does them itself.", tiers.map(tierName).join(" · "));
 
 const AXIS_KO = Object.fromEntries(AXES.map(a => [a.id, a.ko]));
 const TIER_KO = Object.fromEntries(TIERS.map(t => [t.id, t.ko]));
@@ -378,7 +388,7 @@ const axisName = id => L(AXIS_NAME[id]);
 const tierName = id => L(TIER_NAME[id]);
 const lead = t => { const m = t.order.find(x => x.rank === 1) ?? t.order[0]; return `${NAMES[m.kind]} ${m.launch}`; };
 const stateText = t => {
-  if (t.state === "mine") return t.basis === "axis" ? L("Chosen by this axis's records") : L("Chosen by the whole tier's records");
+  if (t.state === "mine") return t.basis === "axis" ? L("Chosen by this axis's records") : L("Chosen by this axis's records and public figures");
   return { pinned: () => L("Set by user"), only: () => L("Only candidate"), explore: () => L("Exploring"), refill: () => L("Filling records (candidates with under 5 results in the last 90 days first)"), check: () => L("Rechecking a lower rank; 1st is {}", lead(t)) }[t.state]?.();
 };
 
@@ -395,7 +405,8 @@ const duration = ms => {
 function basis(m) {
   const pc = x => `${Math.round((x ?? 0) * 100)}%`;
   const parts = [];
-  parts.push(m.delegations ? L("{} delegated results · {} accepted", m.delegations, pc(m.accepted)) : L("no delegated results"));
+  parts.push(m.delegations ? L("{} delegated results · {} accepted", m.delegations, pc(m.accepted)) : m.short ? L("no delegated results on this axis") : L("no delegated results"));
+  if (m.short) parts.push(L("{} missing results filled in from public figures", m.short));
   if (m.axisDelegations != null && m.axisDelegations !== m.delegations) parts.push(L("{} of them on this axis", m.axisDelegations));
   if (m.judged) parts.push(L("{} turns · {} normal", m.judged, pc(m.reliable)));
   if (m.cost != null) parts.push(L("${} per turn", m.cost.toFixed(3)));
@@ -421,7 +432,7 @@ export function rankingText(auto) {
     L("Herdr rewrites this every time a turn ends. Pick the axis and tier of the piece you delegate, and give it to the \"next\" model in that cell."),
     L("If that company is at its limit or unavailable, go to the next model in the same cell. If the user picked a model, follow that."),
     L("- Exploring: until each model in a tier has {} delegated results on any axis, the model with the fewest in that tier is next.", EXPLORE_DELEGATIONS),
-    L("- Chosen by records: if every model in the cell has {} or more results on that axis, use that axis's records, otherwise all of the tier's records; the model with the higher accepted rate (lowered when samples are few) is next.", MIN_DELEGATIONS),
+    L("- Chosen by records: the model with the higher accepted rate on that axis (lowered when samples are few) is next. For a model with under {} results on that axis, the missing ones are filled in from the public figures for that axis. Records of other axes are not used.", MIN_DELEGATIONS),
     L("- One in every {} goes to a model below 1st place, to see whether the order still holds (rechecking a lower rank; in turn when there are three or more candidates).", EXPLORE_EVERY),
     L("- When accepted rates are close, pair comparison wins come next, then the measured cost of a delegation (differences within 25% count as equal), the public figures and the measured time."),
     L("- Pair comparison: once in every {} delegated results in a tier, give the same review or diagnosis job to both of its models and compare.", PAIR_EVERY),
@@ -430,6 +441,8 @@ export function rankingText(auto) {
   ];
   if (auto.saving?.length) lines.push(savingLine(auto.saving));
   if (auto.off?.length) lines.push(offLine(auto.off));
+  const none = (auto.tiers ?? []).filter(t => !t.order?.length).map(t => t.id);
+  if (none.length) lines.push(emptyLine(none));
   if (auto.turns || auto.delegations) lines.push(L("My records since {}: {} turns · {} delegated results (last 90 days).", auto.since ?? "", auto.turns, auto.delegations));
   if (auto.explore?.total) lines.push(L("Exploration: {}% ({}/{} delegated results), tiers done exploring {}/{}.", Math.round(auto.explore.got / auto.explore.need * 100), auto.explore.got, auto.explore.need, auto.explore.settled, auto.explore.total));
   const exploring = (auto.tiers ?? []).filter(t => t.exploring).map(t => tierName(t.id));
@@ -670,6 +683,7 @@ export function hcGuide(me) {
     L("- Do not delegate to a company that has reached its limit until it resets."),
     ...(savingKinds().length ? [savingLine(savingKinds())] : []),
     ...(dropped.length ? [offLine(dropped)] : []),
+    ...(emptied(all, left).length ? [emptyLine(emptied(all, left))] : []),
     L("- Even when tiers look alike, do not treat another company's model as the same model."),
     L("- Choosing the effort level: the level the user chose > a high level the model accepts for heavy work > a low level for light work > the default if unsure"),
     L("How to delegate and what to do after:"),
