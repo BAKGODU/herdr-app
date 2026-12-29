@@ -2,6 +2,21 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.34] - 2026-12-29
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Changed
+- The Mac app is signed with this fork's own certificate. Until now every version had a different signature, so macOS asked again for access to folders such as Documents each time you started a new version.
+  - Click Allow once more when you first start this version, and later versions won't ask again. Until you do, Herdr can't read files, changes or chat lists in that folder.
+  - The "unidentified developer" warning still appears the first time you open the app.
+- In the browser view, the Chats tab says "No chats" under an agent that has none.
+
+### Fixed
+- When the Antigravity or Codex chat list can't be read, it no longer looks empty. The last list stays, with a note that it could not be read.
+- In the browser view, a message that already reached the chat no longer stays as "Sending". It happened when a lot was added to the chat while you were looking at something else.
+- Leftover subagent records from closed chats no longer keep the computer awake when no agent is working.
+
 ## [0.1.21-ko.0.1.33] - 2026-12-29
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
