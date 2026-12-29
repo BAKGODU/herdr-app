@@ -4,13 +4,14 @@
 // 같은 클래스가 왼쪽 메뉴의 사용량 칸(props {panel: "usage"})도 그립니다. 사용량 칸이 따로 있는 레이아웃은 목록에 {usage: false} 를 줍니다.
 import { div, image, svg } from "gpui-kit";
 import { v_flex, h_flex, Popup, InputState, Input } from "gpui-base";
-import { spaces, run, openOverlay, layout, home, focused, panes, setShared, shared, settings, readTextFile, appHome } from "herdr";
+import { spaces, run, layout, home, focused, panes, setShared, shared, settings, readTextFile, appHome } from "herdr";
 import { when, raw } from "./common.js";
-import { saved, markMoving, remember } from "./relay.js";
+import { saved, markMoving } from "./relay.js";
 import { coreReady } from "./roster.js";
 import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAccount, activate, autoSwitch, setAutoSwitch, clearLimited } from "./accounts.js";
-import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeLogin, codexLogin, antigravityLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, deliver, openChats, CONTINUE_IN, terminalArgv, installed, missing, ANTIGRAVITY_INSTALL, antigravitySessions } from "./sessions.js";
+import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeLogin, codexLogin, antigravityLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, deliver, openChat, orphanRelay, CONTINUE_IN, terminalArgv, installed, missing, ANTIGRAVITY_INSTALL, antigravitySessions } from "./sessions.js";
 import { ACCOUNTS, readLimits } from "./limits.js";
+import { sendPicker } from "./sendpick.js";
 import { GROUPS, groupsOf, sections, addGroup, moveToGroup, renameGroup, forgetChat } from "./groups.js";
 import { phoneListPlan } from "./phonelist.js";
 
@@ -276,10 +277,8 @@ export class SessionPanel {
     return { agent: item.kind, folder: this.folder, resume: item.id, title: item.title };
   }
 
-  // Herdr 에서 열려 있으면 그 탭으로 가고, 아니면 지금 묶음의 새 탭(beside 면 지금 창 옆)에 엽니다.
+  // Herdr 에서 열려 있으면 그 탭으로 가고, 아니면 지금 묶음의 새 탭(beside 면 지금 창 옆)에 엽니다(sessions.js 의 openChat).
   // 다른 탭에 열린 대화를 beside 로 열면 그 창을 지금 창 옆으로 옮깁니다.
-  // 옆에 열 때는 VS Code 의 옆에 열기처럼 그 줄의 창 너비를 같게 맞춥니다(pane.split even).
-  // 다른 곳(VS Code · 터미널)에서 열린 Claude 세션은 묻고 엽니다.
   open(item, beside) {
     const here = openInHerdr().get(`${item.kind}:${item.id}`);
     const target = beside ? besideOf() : null;
@@ -288,38 +287,7 @@ export class SessionPanel {
       else run("pane.focus", { pane: here.pane });
       return;
     }
-    // HERDR 한국어 판: 탭은 없는데 Herdr 중계는 살아 있는 대화(앱을 다시 켜는 사이 탭만 사라진 것)는 새 탭을 그 중계에 다시 붙입니다.
-    // 다른 곳(터미널)에서 열린 것으로 묻지 않고, 돌던 답 · 승인 요청도 그대로 이어집니다. 옛 창 id 의 저장값은 새 창이 다시 씁니다.
-    const orphan = this.orphanRelay(item);
-    if (orphan) {
-      remember(orphan.pane, null);
-      const props = { ...this.props(item), attach: orphan.info };
-      if (target) run("pane.split", { pane: target, direction: "right", mod: "chat", even: true, props });
-      else run("tab.new", { mod: "chat", name: item.title, props });
-      return;
-    }
-    const command = target
-      ? { name: "pane.split", args: { pane: target, direction: "right", mod: "chat", even: true, props: this.props(item) } }
-      : { name: "tab.new", args: { mod: "chat", name: item.title, props: this.props(item) } };
-    const elsewhere = item.kind === "claude" ? this.live.get(item.id) : null;
-    if (elsewhere) {
-      openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 190, props: {
-        title: `Open a chat that is open in ${elsewhere.where}?`,
-        detail: "Questions and answers can mix if the same conversation continues in two places.\nWe recommend using it in only one place.",
-        command,
-      } });
-      return;
-    }
-    run(command.name, command.args);
-  }
-
-  // HERDR 한국어 판: 이 대화를 돌리는데 붙은 탭이 없는 Herdr 중계입니다({ pane(옛 창 id), info(chat.relays 값) }). 중계 터미널이 살아 있을 때만입니다.
-  orphanRelay(item) {
-    const live = new Set(panes().filter(p => p.mod === "chat").map(p => p.pane));
-    for (const [pane, info] of Object.entries(shared("chat.relays") ?? {})) {
-      if (info?.kind === item.kind && info.session === item.id && !live.has(pane) && info.name && this.relays.has(info.name)) return { pane, info };
-    }
-    return null;
+    openChat(item, this.folder, { live: this.live, relays: this.relays, target });
   }
 
   // 다른 탭의 대화 창을 target 옆으로 옮깁니다.
@@ -394,7 +362,7 @@ export class SessionPanel {
       .hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(label);
     const archived = Boolean(item.archived);
     const sure = this.confirmDelete === key;
-    return v_flex().id(`menu-${key}`).w(180).p(4).rounded(8).border_1().border_color(t.border).bg(t.popover).text_color(t.foreground)
+    return v_flex().id(`menu-${key}`).w(this.sendPick === key ? 250 : 180).p(4).rounded(8).border_1().border_color(t.border).bg(t.popover).text_color(t.foreground)
       .on_mouse_down_out((_e, cx) => { if (this.menu === key) { this.menu = null; this.confirmDelete = null; cx.notify(); } })
       .child(entry(`menu-rename-${key}`, "Rename", cx => this.startRename(item, key, title, cx)))
       .child(entry(`menu-open-${key}`, "Open chat", cx => { this.menu = null; this.open(item, false); cx.notify(); }))
@@ -404,7 +372,7 @@ export class SessionPanel {
       .when(this.groupPick === key, el => el.child(this.groupPicker(t, item, key)))
       .children(chatTargets(item.kind).map(k => entry(`menu-handoff-${k}-${key}`, CONTINUE_IN[k], cx => this.handOff(item, k, cx))))
       .child(entry(`menu-send-${key}`, "Send to another tab…", cx => { this.sendPick = this.sendPick === key ? null : key; cx.notify(); }))
-      .when(this.sendPick === key, el => el.child(this.sendPicker(t, item, key, title)))
+      .when(this.sendPick === key, el => el.child(sendPicker(t, { id: `send-to-${key}`, pane: openInHerdr().get(key)?.pane ?? null, key, hover: t.hover, pick: (to, cx) => this.sendTo(item, title, to, cx) })))
       // HERDR 한국어 판: 보관 · 보관 풀기 · 지우기입니다. 지우기는 한 번 더 눌러야 지웁니다.
       .child(div().my(4).h(1).bg(t.border))
       .child(entry(`menu-archive-${key}`, archived ? "Unarchive" : "Archive", cx => this.archive(item, !archived, cx)))
@@ -534,16 +502,7 @@ export class SessionPanel {
     });
   }
 
-  // HERDR 한국어 판: "다른 탭으로 전달하기" 를 누르면 그 아래에 펴지는 열린 대화 탭 목록입니다. 고르면 이 대화의 질문 · 답을 그 탭의 입력 칸에 넣습니다(sessions.js 의 deliver).
-  sendPicker(t, item, key, title) {
-    const chats = openChats(openInHerdr().get(key)?.pane ?? null);
-    return v_flex().id(`send-pick-${key}`).max_h(220).overflow_y_scroll().pt(2).border_t_1().border_color(t.border)
-      .children(chats.map(c => h_flex().id(`send-to-${key}-${c.pane}`).h(26).flex_none().pl(18).pr(10).gap(6).items_center().rounded(6).cursor_pointer().text_size(12)
-        .hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); this.sendTo(item, title, c.pane, cx); })
-        .child(image(AGENTS[c.kind].icon).size(13).flex_none()).child(div().flex_1().min_w(0).truncate().child(raw(c.title)))))
-      .when(!chats.length, el => el.child(div().pl(18).pr(10).py(4).text_size(11.5).text_color(t.dim).child("No other chat tab is open")));
-  }
-
+  // HERDR 한국어 판: "다른 탭으로 전달하기" 의 목록(sendpick.js)에서 고른 대화에 이 대화의 질문 · 답을 전달합니다(sessions.js 의 deliver).
   sendTo(item, title, to, cx) {
     this.menu = null;
     this.sendPick = null;
@@ -956,8 +915,8 @@ export class SessionPanel {
     }
     const title = this.titles.get(key) ?? item.title;
     const here = openInHerdr().get(key);
-    // HERDR 한국어 판: 탭 없이 도는 Herdr 중계는 터미널이 아니라 "Herdr(탭 없음)" 로 보이고, 누르면 새 탭이 다시 붙습니다(open 의 orphanRelay).
-    const orphan = here ? null : this.orphanRelay(item);
+    // HERDR 한국어 판: 탭 없이 도는 Herdr 중계는 터미널이 아니라 "Herdr(탭 없음)" 로 보이고, 누르면 새 탭이 다시 붙습니다(sessions.js 의 orphanRelay).
+    const orphan = here ? null : orphanRelay(item, this.relays);
     const elsewhere = item.kind === "claude" && !orphan ? this.live.get(item.id) : null;
     const status = here ? this.relays.get(here.name) ?? "idle" : orphan ? this.relays.get(orphan.info.name) ?? "idle" : elsewhere?.status ?? null;
     // Herdr 탭과 VS Code · 터미널에 함께 열려 있으면 둘 다 표시합니다.

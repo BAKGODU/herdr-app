@@ -917,7 +917,7 @@ fn the_chat_list_menu_archives_and_deletes_on_a_second_click(cx: &mut TestAppCon
     assert!(tree.contains("보관한 대화") && !tree.contains("열린 대화"), "{tree}");
 }
 
-/// HERDR 한국어 판: 대화를 열린 다른 대화 탭으로 전달합니다. 목록 메뉴 · 대화의 이어 하기 메뉴에 열린 대화가 (자기는 빼고) 나오고,
+/// HERDR 한국어 판: 대화를 다른 대화로 전달합니다. 목록 메뉴 · 대화의 이어 하기 메뉴에 열린 대화와 탭이 닫힌 대화가 (자기는 빼고) 나오고,
 /// 받는 탭은 쓰던 글 · 표 칩을 두고 그 뒤에 붙입니다. 보내지는 않습니다.
 #[gpui::test]
 fn a_chat_is_passed_on_to_another_open_tab(cx: &mut TestAppContext) {
@@ -947,8 +947,14 @@ fn a_chat_is_passed_on_to_another_open_tab(cx: &mut TestAppContext) {
       p.menu = p.sendPick = "claude:aaaaaaaa-1111";"#;
     let tree = show(list, true);
     assert!(tree.contains("send-to-claude:aaaaaaaa-1111-p2") && tree.contains("send-to-claude:aaaaaaaa-1111-p3") && !tree.contains("send-to-claude:aaaaaaaa-1111-p1"), "{tree}");
+    assert!(!tree.contains("Closed chats"), "{tree}");
     let tree = show(&format!(r#"{list} herdr.setShared("chat.relays", {{}});"#), true);
-    assert!(tree.contains("No other chat tab is open"), "{tree}");
+    assert!(tree.contains("There is no other chat"), "{tree}");
+    let closed = r#"herdr.setShared("chat.index", { folder: "/w", sections: [{ kind: "claude", groups: [{ name: null, archived: false, items: [{ id: "aaaaaaaa-1111", title: "보내는 대화", at: 9 }, { id: "bbbbbbbb-2222", title: "REA", at: 8 }] }] }] });"#;
+    let tree = show(&format!("{list} {closed}"), true);
+    assert!(tree.contains("send-to-claude:aaaaaaaa-1111-p2") && tree.contains("Closed chats") && tree.contains("send-to-claude:aaaaaaaa-1111-claude:bbbbbbbb-2222") && !tree.contains("send-to-claude:aaaaaaaa-1111-claude:aaaaaaaa-1111"), "{tree}");
+    let tree = show(&format!(r#"this.started = true; this.chat.session = "aaaaaaaa-1111"; this.menu = "handoff"; this.sendPick = true; {closed}"#), false);
+    assert!(tree.contains("handoff-send-p2") && tree.contains("handoff-send-claude:bbbbbbbb-2222") && !tree.contains("handoff-send-claude:aaaaaaaa-1111"), "{tree}");
 
     let take = r#"const send = (text, at = Date.now()) => { herdr.setShared("chat.deliveries", { p1: { text, at }, p2: { text: "남의 것", at } }); this.takeDelivery(cx); };
       const same = (got, want) => { if (got !== want) throw new Error(JSON.stringify(got)); };
@@ -965,7 +971,15 @@ fn a_chat_is_passed_on_to_another_open_tab(cx: &mut TestAppContext) {
       same(this.composed(), "| 이름 | 메모 |\n| --- | --- |\n| A | B |\n\n전달 3");
       this.input.set_value("그대로");
       send("늦은 것", Date.now() - 120000);
-      same(this.input.value(), "그대로");"#;
+      same(this.input.value(), "그대로");
+      this.input.set_value("");
+      this.delivery = "open-1";
+      herdr.setShared("chat.deliveries", { "open-1": { text: "열며 받은 것", at: Date.now() - 120000 }, "open-2": { text: "남의 것", at: Date.now() } });
+      this.takeDelivery(cx);
+      same(this.input.value(), "열며 받은 것");
+      this.takeDelivery(cx);
+      same(this.input.value(), "열며 받은 것");
+      if (JSON.stringify(Object.keys(herdr.shared("chat.deliveries"))) !== '["open-2"]') throw new Error("only its own is taken");"#;
     show(take, false);
 }
 

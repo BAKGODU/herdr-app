@@ -8,9 +8,10 @@
 // - 사용량: claude 의 get_usage 제어 요청, codex app-server 의 account/rateLimits/read(둘 다 모델을 부르지 않습니다)
 // - 다른 에이전트로 이어 하기(handOff): 세션의 기록 파일에서 질문 · 답만 뽑아 <앱 폴더>/data/chat/handoff 에 나눠 쓰고, 받는 에이전트의 첫 질문에 그 경로를 넣습니다
 // 계정 바꾸기(claudeLogin · codexLogin · antigravityLogin)만 로그인을 씁니다. 로그아웃하지 않고 새 로그인으로 덮어써서, 취소하면 지금 계정이 남습니다.
-import { exec, hc, home, appHome, coreConfigDir, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors, appendTextFile, listDir, readLines, readTextFile, readSqlite, translate, writeTextFile, removeFile, aliveProcesses } from "herdr";
+import { exec, hc, home, appHome, coreConfigDir, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors, appendTextFile, listDir, readLines, readTextFile, readSqlite, translate, writeTextFile, removeFile, aliveProcesses, openOverlay } from "herdr";
 import { firstLine, TITLE_LINES, GUIDE_URI, REFERENCED } from "./common.js";
 import { splitEnv, withAccount } from "./accounts.js";
+import { remember } from "./relay.js";
 
 // HERDR 한국어 판: 다른 에이전트로 이어 하기 글은 영어 원문이고, 화면 언어가 한국어면 사전(defaults/i18n/ko.json)의 번역으로 바뀝니다.
 // 첫 인자는 큰따옴표 글자 하나(점검 스크립트가 뽑아 사전과 맞춰 봄), 값이 들어갈 자리는 "{}" 입니다. 값은 한 번에 앞에서부터 채웁니다.
@@ -354,6 +355,57 @@ export function openChats(except = null) {
   });
 }
 
+// HERDR 한국어 판: 탭이 닫힌 대화입니다: [{ kind, id, title, at(초), folder }]. 대화 목록이 남긴 공유 값(chat.index, panel.js 의 publishIndex)에서
+// 보관한 것 · 탭에 열린 것 · except("<kind>:<id>")를 빼고, 최근 것부터 줍니다.
+export function closedChats(except = null) {
+  const { folder, sections } = shared("chat.index") ?? {};
+  const open = openInHerdr();
+  return (sections ?? []).filter(s => AGENT_NAMES[s.kind])
+    .flatMap(s => s.groups.filter(g => !g.archived).flatMap(g => g.items.map(x => ({ kind: s.kind, id: x.id, title: x.title, at: (x.at ?? 0) / 1000, folder }))))
+    .filter(x => `${x.kind}:${x.id}` !== except && !open.has(`${x.kind}:${x.id}`))
+    .sort((a, b) => b.at - a.at);
+}
+
+// HERDR 한국어 판: 이 대화를 돌리는데 붙은 탭이 없는 Herdr 중계입니다({ pane(옛 창 id), info(chat.relays 값) }). 중계 터미널이 살아 있을 때만입니다(relays 는 relayStatus 의 값).
+export function orphanRelay(item, relays) {
+  const live = new Set(panes().filter(p => p.mod === "chat").map(p => p.pane));
+  for (const [pane, info] of Object.entries(shared("chat.relays") ?? {})) {
+    if (info?.kind === item.kind && info.session === item.id && !live.has(pane) && info.name && relays.has(info.name)) return { pane, info };
+  }
+  return null;
+}
+
+// 닫힌 대화를 지금 묶음의 새 탭(target 창을 주면 그 옆)에 엽니다. live · relays 는 claudeElsewhere · relayStatus 의 값입니다.
+// 옆에 열 때는 VS Code 의 옆에 열기처럼 그 줄의 창 너비를 같게 맞춥니다(pane.split even).
+// 다른 곳(VS Code · 터미널)에서 열린 Claude 세션은 묻고 엽니다.
+// HERDR 한국어 판: delivery 는 그 탭의 입력 칸에 넣을 글의 표(chat.deliveries 의 이름, deliver)입니다.
+export function openChat(item, folder, { live, relays, target = null, delivery = null }) {
+  const props = { agent: item.kind, folder, resume: item.id, title: item.title, ...(delivery ? { delivery } : {}) };
+  const command = props => target
+    ? { name: "pane.split", args: { pane: target, direction: "right", mod: "chat", even: true, props } }
+    : { name: "tab.new", args: { mod: "chat", name: item.title, props } };
+  // HERDR 한국어 판: 탭은 없는데 Herdr 중계는 살아 있는 대화(앱을 다시 켜는 사이 탭만 사라진 것)는 새 탭을 그 중계에 다시 붙입니다.
+  // 다른 곳(터미널)에서 열린 것으로 묻지 않고, 돌던 답 · 승인 요청도 그대로 이어집니다. 옛 창 id 의 저장값은 새 창이 다시 씁니다.
+  const orphan = orphanRelay(item, relays);
+  if (orphan) {
+    remember(orphan.pane, null);
+    const { name, args } = command({ ...props, attach: orphan.info });
+    run(name, args);
+    return;
+  }
+  const elsewhere = item.kind === "claude" ? live.get(item.id) : null;
+  if (elsewhere) {
+    openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 190, props: {
+      title: `Open a chat that is open in ${elsewhere.where}?`,
+      detail: "Questions and answers can mix if the same conversation continues in two places.\nWe recommend using it in only one place.",
+      command: command(props),
+    } });
+    return;
+  }
+  const { name, args } = command(props);
+  run(name, args);
+}
+
 // 중계 터미널의 상태입니다: 이름 → working · blocked · done · idle.
 export async function relayStatus() {
   const r = await hc(["ls", "--json"]).catch(() => null);
@@ -532,7 +584,7 @@ export async function codexUsage(id) {
 export const AGENT_NAMES = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
 // 메뉴 글자입니다. 번역표가 글자 그대로 찾도록 이름을 끼워 만들지 않습니다.
 export const CONTINUE_IN = { claude: "Continue in Claude", codex: "Continue in Codex", antigravity: "Continue in Antigravity" };
-// 다른 대화 탭으로 전달한 글입니다: 받는 창 → { text, at }. 그 탭이 입력 칸에 넣고 지웁니다(main.js 의 takeDelivery).
+// 다른 대화로 전달한 글입니다: 받는 창(닫힌 대화면 새로 열 탭의 props.delivery) → { text, at }. 그 탭이 입력 칸에 넣고 지웁니다(main.js 의 takeDelivery).
 export const DELIVERIES = "chat.deliveries";
 // 새 메뉴(new-menu)가 knownAgents() 결과를 남기는 공유 값입니다. 이 컴퓨터는 "" 칸입니다.
 const KNOWN = "new-menu.agents";
@@ -735,12 +787,20 @@ export function deliveryText(from, title, file, dir, count) {
   ].join("\n") + "\n\n";
 }
 
-// HERDR 한국어 판: 세션의 질문 · 답을 이미 열린 대화 탭(to 창)에 전달합니다. 그 탭으로 옮겨 가 입력 칸에 글을 넣어 두고, 보내지는 않습니다.
+// HERDR 한국어 판: 세션의 질문 · 답을 다른 대화에 전달합니다. to 는 열린 대화 탭의 창 id, 또는 탭이 닫힌 대화(closedChats 의 값)입니다.
+// 그 탭으로 옮겨 가거나 탭을 열어 입력 칸에 글을 넣어 두고, 보내지는 않습니다.
 // 받는 대화가 하던 일이 있으므로, 무엇을 시킬지는 사용자가 이어 쓰고 보냅니다.
 export async function deliver(from, folder, id, title, to, entries = null) {
   const { file, dir, count } = await talkFiles(from, folder, id, entries);
-  setShared(DELIVERIES, { ...(shared(DELIVERIES) ?? {}), [to]: { text: deliveryText(from, title, file, dir, count), at: Date.now() } });
-  run("pane.focus", { pane: to });
+  // 파일을 쓰는 사이에 그 대화의 탭이 열렸으면 그 탭에 전달합니다.
+  const pane = typeof to === "string" ? to : openInHerdr().get(`${to.kind}:${to.id}`)?.pane ?? null;
+  const [live, relays] = pane ? [] : await Promise.all([claudeElsewhere(), relayStatus()]);
+  const now = Date.now(), slot = pane ?? `open-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  // 받을 탭이 닫혔거나 열기를 그만둬 한 시간 넘게 남은 글은 버립니다.
+  const kept = Object.entries(shared(DELIVERIES) ?? {}).filter(([, d]) => now - (d?.at ?? 0) < 3600000);
+  setShared(DELIVERIES, { ...Object.fromEntries(kept), [slot]: { text: deliveryText(from, title, file, dir, count), at: now } });
+  if (pane) run("pane.focus", { pane });
+  else openChat(to, to.folder, { live, relays, delivery: slot });
 }
 
 // from 에이전트의 세션을 target 에이전트의 새 대화 탭으로 넘깁니다.

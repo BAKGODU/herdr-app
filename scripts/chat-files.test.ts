@@ -69,9 +69,9 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
     },
   };
   Object.assign(herdr, { translate }, extra);
-  const names = ["exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "withAccount", "splitEnv", "translate"];
+  const names = ["exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "openOverlay", "remember", "withAccount", "splitEnv", "translate"];
   const values = names.map(n => herdr[n] ?? (() => { throw new Error(`${n} is not in this test`); }));
-  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, entriesTalk, handoffParts, handoffTask, writeHandoff, recentTalk, terminalArgv, codexAccount, deliver, handOff, openChats };`)(...values);
+  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, entriesTalk, handoffParts, handoffTask, writeHandoff, recentTalk, terminalArgv, codexAccount, deliver, handOff, openChats, closedChats };`)(...values);
   return { api, calls };
 }
 
@@ -379,7 +379,7 @@ test("handing off writes the talk in 40000-character parts, newest first, withou
 test("passing a chat on leaves a draft for the open tab instead of opening a new one", async () => {
   const file = `${DIR}/aaaaaaaa-1111.jsonl`;
   const files = new Map<string, File>([[file, { text: JSON.stringify({ parentUuid: null, type: "user", message: { role: "user", content: "첫 질문" } }) + "\n", modified: 1 }]]);
-  const store: Record<string, any> = { "chat.deliveries": { p7: { text: "남의 것", at: 1 } }, "chat.relays": { p1: { kind: "claude", title: "Claude: 보내는 대화" }, p2: { kind: "codex", title: "Codex: 받는 대화" }, p3: { kind: "gemini", title: "옛 것" } } };
+  const store: Record<string, any> = { "chat.deliveries": { p7: { text: "남의 것", at: Date.now() }, p8: { text: "아무도 받지 않은 것", at: 1 } }, "chat.relays": { p1: { kind: "claude", title: "Claude: 보내는 대화" }, p2: { kind: "codex", title: "Codex: 받는 대화" }, p3: { kind: "gemini", title: "옛 것" } } };
   const ran: any[] = [];
   const m = machine(files, {
     appHome: () => "/app", window: () => ({ platform: "macos" }), shared: (k: string) => store[k], setShared: (k: string, v: any) => { store[k] = v; },
@@ -395,6 +395,55 @@ test("passing a chat on leaves a draft for the open tab instead of opening a new
   expect(text).toContain(`원래 기록 파일: \`${file}\``);
   expect(text).toEndWith("\n\n");
   expect([...files.keys()].some(k => k.startsWith("/app/data/chat/handoff/") && k.endsWith("/1.md"))).toBe(true);
+});
+
+// HERDR 한국어 판: 탭이 닫힌 대화를 고르면 그 대화를 새 탭으로 열고, 글은 그 탭만 아는 이름(props.delivery)으로 건넵니다.
+test("passing a chat on to a closed chat opens it with the draft", async () => {
+  const file = `${DIR}/aaaaaaaa-1111.jsonl`;
+  const files = new Map<string, File>([[file, { text: JSON.stringify({ parentUuid: null, type: "user", message: { role: "user", content: "첫 질문" } }) + "\n", modified: 1 }]]);
+  const item = (id: string, title: string, at: number) => ({ id, title, at, unread: false });
+  const index = { folder: "C:/work/app", sections: [
+    { kind: "claude", groups: [{ name: "업무", archived: false, items: [item("aaaaaaaa-1111", "보내는 대화", 9000), item("bbbbbbbb-2222", "REA", 2000)] }, { name: null, archived: true, items: [item("dddddddd-4444", "보관한 대화", 8000)] }] },
+    { kind: "codex", groups: [{ name: null, archived: false, items: [item("cccccccc-3333", "열린 대화", 7000), item("eeeeeeee-5555", "코덱스", 5000)] }] },
+  ] };
+  const setup = (relays: any = {}, sessions: [string, File][] = [], terminals: string[] = []) => {
+    const store: Record<string, any> = { "chat.index": index, "chat.relays": { p2: { kind: "codex", session: "cccccccc-3333", name: "codex-1", title: "Codex: 열린 대화" }, ...relays } };
+    const ran: any[] = [], asked: any[] = [], forgot: string[] = [];
+    const m = machine(new Map([...files, ...sessions]), {
+      appHome: () => "/app", window: () => ({ platform: "macos" }), shared: (k: string) => store[k], setShared: (k: string, v: any) => { store[k] = v; },
+      run: (name: string, args: any) => { ran.push([name, args]); }, panes: () => [{ pane: "p2", mod: "chat" }, ...(relays.p5 ? [{ pane: "p5", mod: "chat" }] : [])],
+      aliveProcesses: (pids: number[]) => pids, hc: async () => ({ stdout: JSON.stringify({ terminals: terminals.map(name => ({ name, status: "working" })) }) }),
+      openOverlay: (spec: any) => { asked.push(spec); }, remember: (pane: string) => { forgot.push(pane); },
+    });
+    return { api: m.api, store, ran, asked, forgot };
+  };
+  const pass = async (m: ReturnType<typeof setup>) => m.api.deliver("claude", "C:/work/app", "aaaaaaaa-1111", "보내는 대화", rea);
+  const first = setup();
+  // 보내는 대화 · 열린 대화 · 보관한 대화는 빼고 최근 것부터입니다.
+  const list = first.api.closedChats("claude:aaaaaaaa-1111");
+  expect(list.map((c: any) => [c.kind, c.title, c.at])).toEqual([["codex", "코덱스", 5], ["claude", "REA", 2]]);
+  const rea = list[1];
+  await pass(first);
+  const [[slot, got]] = Object.entries<any>(first.store["chat.deliveries"]);
+  const props = { agent: "claude", folder: "C:/work/app", resume: "bbbbbbbb-2222", title: "REA", delivery: slot };
+  expect(first.ran).toEqual([["tab.new", { mod: "chat", name: "REA", props }]]);
+  expect(got.text).toStartWith("다른 Claude 대화의 내용을 전달합니다: 보내는 대화\n");
+  // 탭만 닫히고 중계가 살아 있으면 그 중계에 다시 붙습니다.
+  const relay = { kind: "claude", session: "bbbbbbbb-2222", name: "claude-9", title: "Claude: REA" };
+  const orphan = setup({ p4: relay }, [], ["claude-9"]);
+  await pass(orphan);
+  expect(orphan.ran[0][1].props).toEqual({ ...props, delivery: Object.keys(orphan.store["chat.deliveries"])[0], attach: relay });
+  expect(orphan.forgot).toEqual(["p4"]);
+  // 터미널에서 열려 있으면 먼저 묻고, 열기로 하면 같은 글을 받습니다.
+  const elsewhere = setup({}, [["C:/Users/me/.claude/sessions/7.json", { text: JSON.stringify({ sessionId: "bbbbbbbb-2222", entrypoint: "cli", pid: 7 }), modified: 1 }]]);
+  await pass(elsewhere);
+  expect(elsewhere.ran).toEqual([]);
+  expect(elsewhere.asked[0].props.command).toEqual({ name: "tab.new", args: { mod: "chat", name: "REA", props: { ...props, delivery: Object.keys(elsewhere.store["chat.deliveries"])[0] } } });
+  // 고르는 사이에 탭이 열렸으면 그 탭에 전달합니다.
+  const opened = setup({ p5: relay });
+  await pass(opened);
+  expect(opened.ran).toEqual([["pane.focus", { pane: "p5" }]]);
+  expect(Object.keys(opened.store["chat.deliveries"])).toEqual(["p5"]);
 });
 
 // 기록이 몇 GB 인 대화도 넘길 수 있어야 합니다. 한꺼번에 읽으면 스크립트 메모리를 넘고(12-28), 앞에서부터 읽으면 가장 오래된 글이 넘어갑니다.

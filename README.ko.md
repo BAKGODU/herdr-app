@@ -41,7 +41,7 @@
   - VS Code 의 Claude 확장처럼 Claude · Codex · Antigravity(구글 Gemini 모델을 쓰는 CLI) 대화를 탭마다 하나씩 엽니다.
   - 대화는 herdr-core 터미널에서 실행되는 중계 프로세스가 맡아, 앱을 종료했다가 다시 열어도 이어집니다.
   - Claude 에서 진행하던 대화를 Codex 나 Antigravity 로 넘겨줄 수 있습니다.(반대 방향도 됩니다)
-  - 대화 내용을 이미 열어 둔 다른 대화 탭으로 전달할 수도 있습니다.
+  - 대화 내용을 다른 대화로 전달할 수도 있습니다.(탭이 닫혀 있으면 열어서 전달합니다)
 
     ![대화 목록의 Codex 대화를 오른쪽 클릭해 Claude로 이어 하기 · Antigravity로 이어 하기가 보이는 메뉴](docs/images/continue.png)
   - 로그인하지 않은 에이전트는 입력 칸 위에 로그인 안내를 표시합니다.
