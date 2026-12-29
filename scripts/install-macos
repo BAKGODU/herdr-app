@@ -38,7 +38,7 @@ PLIST
 /usr/libexec/PlistBuddy -c "Add :LSEnvironment:PATH string $HOME/.local/bin:/opt/homebrew/bin:$PATH" "$app/Contents/Info.plist"
 # 한국어 판: 설정 > 업데이트가 새 커밋을 확인하고 다시 빌드할 수 있게, 소스 폴더와 빌드한 커밋을 남깁니다(src/update.rs 의 source_build).
 python3 -I -c 'import json, sys; print(json.dumps({"dir": sys.argv[1], "commit": sys.argv[2]}))' "$PWD" "$(git rev-parse HEAD 2>/dev/null || true)" > "$app/Contents/Resources/source.json"
-codesign --force --sign - "$app"
+scripts/sign-ko "$app"
 ln -sfn "$app/Contents/MacOS/Herdr" "$HOME/.local/bin/herdr-app"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
 echo "Installed $app. Quit and reopen Herdr to use the new build (scripts/restart-macos does it and checks the window)."

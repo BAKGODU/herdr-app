@@ -276,6 +276,7 @@ Get the file from the top of this repo's [Releases](../../releases) page.
 **Update and uninstall**
 
 - Settings › Updates tells you about a new version. Download the new file and install it the same way; settings and chats stay.
+- If macOS asks for access to a folder such as Documents, click Allow. Until you do, Herdr can't read files, changes or chat lists there. From 0.1.34 on, it doesn't ask again after an update.
 - To uninstall, remove Herdr in Settings › Apps › Installed apps on Windows, or move Herdr from Applications to the Trash on macOS.
 
 **Good to know**
@@ -331,6 +332,7 @@ scripts/install-macos
 
 - This builds a release and installs it as `/Applications/Herdr.app`.
 - That build keeps upstream's bundle id (`dev.herdr.app`), so remove upstream Herdr first.
+- Your own builds are signed differently each time, so macOS may ask for folder access again after each install.
 - For Windows builds and status, see [docs/windows/README.md](docs/windows/README.md) (Korean).
 
 ## More
