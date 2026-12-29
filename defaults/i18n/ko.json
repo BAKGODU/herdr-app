@@ -1673,7 +1673,7 @@
     "Leave out": "빼기",
     "Put back": "다시 넣기",
     "Let agents delegate to this model again.": "이 모델에 다시 맡길 수 있게 합니다.",
-    "Agents stop delegating to this model within 30 seconds, and to other versions of it. Chats you open with it yourself are not affected.": "30초 안에 이 모델에 맡기지 않게 됩니다. 같은 계열의 다른 판도 같이 빠집니다. 직접 여는 대화는 그대로입니다.",
+    "Agents stop delegating to this model after about 30 seconds, and to other versions of it. Chats you open with it yourself are not affected.": "약 30초 이후부터 이 모델에 맡기지 않습니다. 같은 계열의 다른 판도 같이 빠집니다. 직접 여는 대화는 그대로입니다.",
     "Agents don't delegate to a company that is on here, not even to explore or compare. They use it only when you ask, or for a job only its models can do. Chats you open with it yourself are not affected. To stop only one model, use Leave out under By tier.": "켠 회사에는 에이전트가 일을 맡기지 않습니다. 탐색 · 비교에서도 빠집니다. 직접 시켰을 때와 그 회사 모델만 할 수 있는 일에만 씁니다. 직접 여는 대화는 그대로입니다. 모델 하나만 빼려면 아래 등급별 탐색에서 빼기를 누르세요.",
     "Image": "그림",
     "Reason": "추론",

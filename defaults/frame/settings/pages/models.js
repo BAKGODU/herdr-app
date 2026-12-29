@@ -171,7 +171,7 @@ export const modelsPage = {
         .child(div().flex_1())
         .when(choose && Boolean(m.family) && (gone || (!kept && !last)), el => el.child(div().id(`${id}-out-${safe}`).flex_none().px(4).rounded(4).text_size(11.5)
           .text_color(gone ? t.accent : t.dim).cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
-          .tooltip(gone ? "Let agents delegate to this model again." : "Agents stop delegating to this model within 30 seconds, and to other versions of it. Chats you open with it yourself are not affected.")
+          .tooltip(gone ? "Let agents delegate to this model again." : "Agents stop delegating to this model after about 30 seconds, and to other versions of it. Chats you open with it yourself are not affected.")
           .on_click((_e, cx) => {
             const now = Array.isArray(shared(LEFT_OUT)) ? shared(LEFT_OUT) : [], name = `${m.kind}:${m.family}`;
             const next = now.includes(name) ? now.filter(k => k !== name) : [...now, name];
