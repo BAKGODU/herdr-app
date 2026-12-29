@@ -209,7 +209,8 @@ export default class Chat extends View {
     this.input.set_auto_grow(1, 12);
     // ⌘Enter(secondary)는 일하는 중에도 지금 턴에 보태고, Enter 는 일하는 중이면 대기열에 넣습니다.
     this.input.on("submit", (e, cx) => {
-      if (e.shift) return;
+      // Shift+Enter 줄바꿈은 change 를 내지 않아, 여기서 목록을 다시 보고 ↑↓ 를 입력 칸에 돌려줍니다.
+      if (e.shift) { this.updateSuggest(cx); return this.passArrows(); }
       // @ · / 목록이 열려 있으면 Enter 는 고른 항목을 넣습니다.
       if (this.suggest?.items?.length && this.acceptSuggest(cx)) return;
       this.submit(cx, null, Boolean(e.secondary));
@@ -217,7 +218,7 @@ export default class Chat extends View {
     // HERDR 한국어 판: 입력 칸의 @(파일 · 폴더) · /(명령 · 스킬) 목록입니다: { mode, start, end, items, at }.
     this.suggest = null;
     this.suggestScroll = ScrollHandle.new();
-    this.input.on("change", (_e, cx) => { this.updateSuggest(cx); this.persistDraft(); });
+    this.input.on("change", (_e, cx) => { this.updateSuggest(cx); this.passArrows(); this.persistDraft(); });
     // 글이 아닌 붙여 넣기는 첨부로 붙입니다. 스크린샷 · 그림 파일은 그림으로, 그 밖의 복사한 파일 · 폴더는 경로로 보냅니다.
     this.images = [];
     this.files = [];
@@ -1199,7 +1200,8 @@ export default class Chat extends View {
     let start = cursor;
     while (start > 0 && !/\s/.test(value[start - 1])) start--;
     const token = value.slice(start, cursor);
-    const mode = token.startsWith("@") ? "@" : start === 0 && (token.startsWith("/") || token.startsWith("$")) ? "/" : null;
+    // ↑ 로 되부른 글은 / 로 시작해도 목록을 열지 않습니다(열면 다음 ↑ 가 목록으로 감).
+    const mode = this.recalling(value) ? null : token.startsWith("@") ? "@" : start === 0 && (token.startsWith("/") || token.startsWith("$")) ? "/" : null;
     if (!mode) {
       if (this.suggest) { this.suggest = null; cx.notify(); }
       return;
@@ -1524,6 +1526,26 @@ export default class Chat extends View {
     cx.notify();
   }
 
+  // 입력 칸의 글이 ↑ 로 되부른 그대로인지입니다(고치면 되부르기를 끝냄).
+  recalling(value) {
+    return this.recallAt != null && value === this.recalled;
+  }
+
+  // HERDR 한국어 판: 여러 줄 입력 칸은 ↑↓ 를 커서에 먼저 써서 key() 까지 오지 않습니다.
+  // 목록이 열려 있거나 보낸 질문을 되부를 수 있을 때만 넘겨받고, 그 밖에는 입력 칸이 커서를 옮깁니다(vendor B37).
+  wantsArrows() {
+    const value = this.input.value();
+    return Boolean(this.suggest?.items?.length) || (!this.menu && (value === "" || this.recalling(value)));
+  }
+
+  // 그리는 동안(render)에는 입력 칸을 바꿀 수 없어, 거기서는 달라졌을 때만 다음 차례로 미뤄 부릅니다.
+  passArrows() {
+    const on = this.wantsArrows();
+    if (on === this.arrowsOut) return;
+    this.input.arrows_out?.(on);
+    this.arrowsOut = on;
+  }
+
   // HERDR 한국어 판: 입력 칸이 비었을 때 ↑ 는 전에 보낸 질문을, ↓ 는 더 나중 질문을 불러옵니다(셸 기록처럼).
   // 불러온 글을 고치면 거기서 멈춥니다. 수식 키를 같이 누르면 쓰지 않습니다.
   recall(e, cx) {
@@ -1537,12 +1559,17 @@ export default class Chat extends View {
       const at = this.recallAt == null ? sent.length - 1 : this.recallAt - 1;
       if (at < 0) return true;
       this.recallAt = at;
+      this.recalled = sent[at];
       this.input.set_value(sent[at]);
     } else {
       const at = this.recallAt + 1;
       this.recallAt = at < sent.length ? at : null;
+      this.recalled = sent[at];
       this.input.set_value(at < sent.length ? sent[at] : "");
     }
+    // 불러온 글 끝에서 이어 쓰게 커서를 끝에 둡니다.
+    const end = this.input.value().length;
+    this.input.set_selected_range({ start: end, end });
     cx.notify();
     return true;
   }
@@ -1880,7 +1907,9 @@ export default class Chat extends View {
   render(cx) {
     if (this.stats) return statsView(theme());
     this.persistDraft();
+    // 아래부터는 입력 칸이 있는 대화 탭입니다(대화 목록 · 통계는 위에서 끝남).
     if (this.panel) return this.panel.render(theme());
+    if (this.wantsArrows() !== this.arrowsOut) cx?.timer.after(0, () => this.passArrows());
     this.publishSubagents();
     if (this.deliverySlot()) cx?.timer.after(0, cx => this.takeDelivery(cx));
     // 대화 목록에서 이 대화의 이름을 바꾸면(panel.js 의 chat.renamed) 탭 · 창 이름도 따라 바꿉니다.

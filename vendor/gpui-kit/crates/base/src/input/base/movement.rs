@@ -375,12 +375,24 @@ impl<M: InputModeKind> InputBaseState<M> {
         if M::handle_context_menu_action(self, Box::new(action.clone()), window, cx) {
             return;
         }
+        // HERDR (B37): the host takes the arrow keys while its list is open, but not
+        // while an input method is composing.
+        if self.arrows_out && self.ime_marked_range.is_none() {
+            cx.propagate();
+            return;
+        }
 
         self.move_vertical(-1, true, window, cx);
     }
 
     pub(super) fn down(&mut self, action: &MoveDown, window: &mut Window, cx: &mut Context<Self>) {
         if M::handle_context_menu_action(self, Box::new(action.clone()), window, cx) {
+            return;
+        }
+        // HERDR (B37): the host takes the arrow keys while its list is open, but not
+        // while an input method is composing.
+        if self.arrows_out && self.ime_marked_range.is_none() {
+            cx.propagate();
             return;
         }
 

@@ -2860,6 +2860,7 @@
     "Renamed to /usage-credits": "/usage-credits 로 이름이 바뀌었습니다",
     "Generate a report analyzing your Claude Code sessions": "내 Claude Code 세션을 분석한 보고서를 만듭니다",
     "Generate a one-line session recap now": "지금까지의 세션을 한 줄로 요약합니다",
+    "Let Claude consult a stronger model at key moments": "중요한 순간에 Claude 가 더 뛰어난 모델에게 물어보게 합니다",
     "List subagents, teammates, and other Claude sessions": "메시지를 보낼 수 있는 하위 에이전트 · 팀원 · 다른 Claude 세션을 보여 줍니다",
     "Help teammates ramp on Claude Code": "내 사용 기록으로 팀원용 Claude Code 안내서를 만듭니다",
     "Makes, changes or fixes a Home Screen or lock screen widget for the Claude app on Android": "안드로이드 Claude 앱의 홈 · 잠금 화면 위젯을 만들거나 고칩니다",

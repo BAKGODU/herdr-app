@@ -780,6 +780,7 @@ Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적
   - 명령의 설명은 에이전트가 넘겨 준 원문의 앞부분으로 번역을 찾고, 표에 없으면 원문을 보입니다.(`defaults/mods/chat/main.js` 의 `commandHelp`)
   - `/mcp` · `/hooks` · `/permissions` 처럼 터미널 화면에서만 도는 명령은 `터미널에서 열기` 로 대화의 사본을 CLI 로 열어 씁니다.
 - **입력 칸이 비었을 때 ↑ 는 전에 보낸 질문을, ↓ 는 더 나중 질문을 불러옵니다.**
+  - 여러 줄 입력 칸은 ↑↓ 를 커서에 먼저 쓰므로, `/` · `@` 목록이 열려 있거나 보낸 질문을 불러올 수 있을 때만 대화 탭이 받습니다.(`passArrows`, vendor B37)
 - **답에 마우스를 올리면 `여기까지 대화 복제` 가 나옵니다.**
   - 그 답까지의 기록으로 새 대화 탭을 엽니다.(Claude `--resume-session-at <기록 줄 uuid> --fork-session`, Codex `thread/fork` 의 `lastTurnId`)
 - **쉬는 동안 질문에 마우스를 올리면 `이 시점으로 되돌리기` 가 나옵니다.**

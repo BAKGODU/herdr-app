@@ -302,6 +302,7 @@ export default class KitchenSink extends View {
       cx.notify();
     });
     this.input.paste_tables(false);
+    this.input.arrows_out(false);
     this.input.on("paste_other", (_ev, cx) => {
       this.events.push("input-paste-other");
       cx.notify();
@@ -314,6 +315,7 @@ export default class KitchenSink extends View {
 
     this.textarea = TextareaState.new({ placeholder: "Notes", value: "line 1", rows: 3 });
     this.textarea.paste_tables(false);
+    this.textarea.arrows_out(false);
     this.textarea.set_rows(3);
     this.textarea.set_auto_grow(2, 6);
     this.textarea.set_soft_wrap(true);

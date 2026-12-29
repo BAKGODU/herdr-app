@@ -526,6 +526,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) files_paste_other: bool,
     /// HERDR (B35): see [`Self::set_tables_paste_other`].
     pub(super) tables_paste_other: bool,
+    /// HERDR (B37): see [`Self::set_arrows_out`].
+    pub(super) arrows_out: bool,
     pub(super) clean_on_escape: bool,
     pub(super) submit_on_enter: bool,
     /// Overrides for [`Self::text_input_configuration`].
@@ -1057,6 +1059,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             masked: false,
             files_paste_other: false,
             tables_paste_other: false,
+            arrows_out: false,
             clean_on_escape: false,
             submit_on_enter: false,
             input_action: None,
@@ -1821,6 +1824,14 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// can show it as a table.
     pub fn set_tables_paste_other(&mut self, on: bool) {
         self.tables_paste_other = on;
+    }
+
+    /// HERDR (B37): when on, plain Up and Down in a multi-line input leave the caret
+    /// alone and propagate, so the host's key handler gets them (a suggestion list
+    /// over the input, or recalling earlier messages). Shift, word and page moves
+    /// are not affected.
+    pub fn set_arrows_out(&mut self, on: bool) {
+        self.arrows_out = on;
     }
 
     /// HERDR: Give up the keyboard when the field or one of its descendants has focus.

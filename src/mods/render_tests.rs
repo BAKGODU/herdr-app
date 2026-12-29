@@ -1018,6 +1018,87 @@ fn the_chat_list_menu_archives_and_deletes_on_a_second_click(cx: &mut TestAppCon
 fn chat_tabs_show_the_agent_as_an_icon(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
+/// HERDR 한국어 판: 대화 입력 칸에서 실제로 누른 ↑↓ 입니다. / 목록이 열려 있으면 고른 줄을 옮기고, 빈 칸에서는 보낸 질문을 되부르고,
+/// 글을 쓰는 중에는 입력 칸이 커서를 옮깁니다(`arrows_out`, vendor B37). 여러 줄 입력 칸이 ↑↓ 를 먼저 써 버리면 목록까지 오지 않습니다.
+#[gpui::test]
+fn arrows_move_the_slash_menu_and_recall_what_was_sent(cx: &mut TestAppContext) {
+    use gpui::VisualTestContext;
+
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    std::fs::write(staged.0.join("main.js"), r#"
+import Real from "./mods/chat/main.js";
+import { v_flex } from "gpui-base";
+import { div } from "gpui-kit";
+export default class Scenario extends Real {
+  init(props, cx) {
+    super.init(props, cx);
+    this.started = true;
+    this.add({ kind: "user", text: "첫 질문" });
+    this.add({ kind: "user", text: "/advisor 둘째" });
+    // 커서 이동과 줄바꿈은 모드에 알리지 않으므로, 아래 probe 를 읽으려고 계속 다시 그립니다.
+    cx.timer.every(1, cx => cx.notify());
+  }
+  render(cx) {
+    const probe = `at=${this.suggest?.items?.length ? this.suggest.at : "-"} caret=${this.input.selected_range()?.end} value=${JSON.stringify(this.input.value())}`;
+    return v_flex().size_full().child(super.render(cx)).child(div().child(probe));
+  }
+}
+"#).unwrap();
+    let calls = Rc::new(RefCell::new(Calls::default()));
+    let values = fixture(true, props(), updates("current", "current"));
+    herdr_shell::policy::set_default(Policy::new()
+        .with_storage_path(staged.0.join("store.json"))
+        .with_capabilities(Capabilities::new().storage(true).read_roots([staged.0.clone()]))
+        .with_host_module(module(values, calls, false)).unwrap());
+    let runtime = ShellRuntime::new_isolated().unwrap();
+    let window = cx.add_window(|window, cx| RootedView(runtime.try_load(&staged.0, window, cx).unwrap()));
+    let mut context = VisualTestContext::from_window(window.into(), cx);
+    let view: gpui::Entity<herdr_shell::ScriptView> = window
+        .root(&mut context)
+        .unwrap()
+        .read_with(&context, |root, cx| root.0.read(cx).content().clone().downcast().unwrap());
+    context.update(|window, cx| window.draw(cx).clear(cx));
+    context.executor().advance_clock(Duration::from_millis(1));
+    context.run_until_parked();
+    let mut press = |keys: &str, typed: &str, expected: &str| {
+        if !keys.is_empty() { context.simulate_keystrokes(keys); }
+        if !typed.is_empty() { context.simulate_input(typed); }
+        context.run_until_parked();
+        // 한 번은 미룬 passArrows 와 다시 그리기, 한 번은 그 뒤의 화면입니다.
+        for _ in 0..2 {
+            context.executor().advance_clock(Duration::from_millis(1));
+            context.run_until_parked();
+            context.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let tree = context.update(|_, cx| view.read(cx).snapshot().map(herdr_shell::RenderSnapshot::debug_tree).unwrap_or_default());
+        let probe = tree.lines().find(|line| line.contains("caret=")).unwrap_or(&tree).to_owned();
+        assert!(probe.contains(expected), "{keys:?} {typed:?} -> {expected}: {probe}");
+    };
+    // 빈 칸의 ↑ 는 마지막 질문부터 되부르고, 되부른 글이 / 로 시작해도 목록 대신 그 앞 질문으로 갑니다.
+    press("up", "", "at=- caret=11 value=\\\"/advisor 둘째\\\"");
+    press("up", "", "value=\\\"첫 질문\\\"");
+    press("down", "", "value=\\\"/advisor 둘째\\\"");
+    press("down", "", "value=\\\"\\\"");
+    // 빈 칸에서 줄을 바꾼 뒤의 ↑ 는 바로 커서를 옮깁니다.
+    press("shift-enter", "", "at=- caret=1");
+    press("up", "", "at=- caret=0");
+    press("delete", "", "value=\\\"\\\"");
+    // / 를 치면 목록이 열리고 ↑↓ 가 고른 줄을 옮깁니다.
+    press("", "/", "at=0");
+    press("down", "", "at=1");
+    press("down", "", "at=2");
+    press("up", "", "at=1");
+    // Esc 로 닫고 두 줄을 쓰면 ↑↓ 는 다시 입력 칸의 커서를 옮깁니다(글은 그대로).
+    press("escape", "", "at=- caret=1 value=\\\"/\\\"");
+    press("shift-enter", "", "at=- caret=2");
+    press("", "b", "at=- caret=3 value=\\\"/\\\\nb\\\"");
+    press("up", "", "at=- caret=1");
+    press("down", "", "at=- caret=3");
+    context.update(|window, _| window.remove_window());
+    context.run_until_parked();
+}
+
     let mut values = fixture(true, props(), updates("current", "current"));
     values.insert("checking".into(), json!(true));
     let brand = crate::programs::brand;

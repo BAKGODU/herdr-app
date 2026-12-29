@@ -3208,6 +3208,7 @@ const BASE: &str = r#"  /** A row. */
     replace(text: string): void;
     /** Hands a pasted whole table (spreadsheet or table-preview copy) to `paste_other` instead of inserting its tab-separated text. */
     paste_tables(on: boolean): void;
+    arrows_out(on: boolean): void;
     value(): string;
     /** Plain text, or a content snapshot to restore its tokens as well. */
     set_value(next: string | InputContent): void;
@@ -3287,6 +3288,7 @@ const BASE: &str = r#"  /** A row. */
     replace(text: string): void;
     /** Hands a pasted whole table (spreadsheet or table-preview copy) to `paste_other` instead of inserting its tab-separated text. */
     paste_tables(on: boolean): void;
+    arrows_out(on: boolean): void;
     value(): string;
     /** Plain text, or a content snapshot to restore its tokens as well. */
     set_value(next: string | InputContent): void;

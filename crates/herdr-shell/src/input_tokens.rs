@@ -235,6 +235,8 @@ pub(crate) const METHODS: &[(&str, &str, bool)] = &[
     ("replace", "(text: string): void", false),
     // HERDR 한국어 판: 켜면 통째로 표인 붙여 넣기(스프레드시트 · 표 미리보기 복사)를 글로 넣지 않고 paste_other 로 넘깁니다(vendor B35).
     ("paste_tables", "(on: boolean): void", false),
+    // HERDR 한국어 판: 켜면 여러 줄 입력 칸이 ↑↓ 를 커서에 쓰지 않고 모드의 on_key_down 으로 넘깁니다(vendor B37).
+    ("arrows_out", "(on: boolean): void", false),
 ];
 
 macro_rules! state_binding {
@@ -290,6 +292,11 @@ macro_rules! state_binding {
                 ("paste_tables", [Data::Boolean(on)]) => {
                     let on = *on;
                     entity.update(cx, |state, _| state.set_tables_paste_other(on));
+                    Ok(Data::Null)
+                }
+                ("arrows_out", [Data::Boolean(on)]) => {
+                    let on = *on;
+                    entity.update(cx, |state, _| state.set_arrows_out(on));
                     Ok(Data::Null)
                 }
                 _ => bail!("invalid arguments for input state operation `{name}`"),
