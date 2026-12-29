@@ -6,7 +6,7 @@
 | 작업 중 | 대화 끝에 `작업 중… 1:23`(턴을 시작한 뒤 지난 시간) |
 | 대화 요약 중 | 대화 끝에 `대화를 요약하는 중… 1:23` 과 안내 한 줄 |
 | 턴 끝 | 걸린 시간 · 입력 · 출력 토큰 · 금액(그 턴만) |
-| 생각 | 접힌 한 줄, 누르면 펼침 |
+| 생각 | Claude 는 답과 같은 보통 글, 그 밖은 접힌 한 줄 |
 | 도구 | 한 줄 제목, 누르면 명령 · 출력 · diff |
 | 하위 에이전트 | 에이전트 줄 끝에 그 에이전트가 쓴 모델(`Sonnet 5.6`) |
 | 파일 편집 | 바뀐 줄과 앞뒤 3줄을 펼친 채로 보임 |
@@ -524,7 +524,8 @@ Claude 에서 진행하던 대화를 Codex 나 Antigravity 로 넘겨줄 수 있
   - 글은 공유 값 `chat.deliveries` 로 건네고, 받는 탭이 꺼내면 지웁니다.(`defaults/mods/chat/main.js` 의 `takeDelivery`)
   - 새로 여는 탭에는 그 글의 이름을 `props.delivery` 로 줍니다.
 - **뽑은 글은 질문 · 답과 도구 호출 한 줄만입니다.**
-  - 도구 출력 · 생각 · `<system-reminder>` 같은 주입 글은 뺍니다.
+  - 도구 출력 · `<system-reminder>` 같은 주입 글과 Codex · Antigravity 의 생각은 뺍니다.
+  - Claude 의 생각 글은 일하는 중에 사용자에게 한 설명 · 답이라 같이 넘깁니다.
   - 하위 에이전트 기록(`isSidechain`) · Codex 규약 안내(`# AGENTS.md instructions`)도 뺍니다.
   - 형식은 줄마다 알아봐, 한 함수(`talkText`)로 Claude · Codex 의 기록을 읽습니다.
   - Antigravity 는 기록 파일 대신 대화 탭에 보이는 글을 넘깁니다.(`entriesTalk`)
@@ -776,6 +777,7 @@ Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적
   | 명령 | 에이전트가 알려 준 명령 전부 |
   - VS Code Claude 확장처럼 갈래로 나눠 보이고, 길면 스크롤합니다.(`defaults/mods/chat/main.js` 의 `slashActions`)
   - 동작은 고르면 입력 칸의 `/` 낱말을 지우고 그 동작을 하며, 명령은 입력 칸에 넣습니다.
+  - 명령의 설명은 에이전트가 넘겨 준 원문의 앞부분으로 번역을 찾고, 표에 없으면 원문을 보입니다.(`defaults/mods/chat/main.js` 의 `commandHelp`)
   - `/mcp` · `/hooks` · `/permissions` 처럼 터미널 화면에서만 도는 명령은 `터미널에서 열기` 로 대화의 사본을 CLI 로 열어 씁니다.
 - **입력 칸이 비었을 때 ↑ 는 전에 보낸 질문을, ↓ 는 더 나중 질문을 불러옵니다.**
 - **답에 마우스를 올리면 `여기까지 대화 복제` 가 나옵니다.**

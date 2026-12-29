@@ -71,6 +71,8 @@ class Table:
         self.exact = d.get("exact", {})
         self.folded = {k.lower(): v for k, v in self.exact.items()}
         self.pieces = d.get("pieces", {})
+        # 명령 · 스킬 설명(앞부분 → 번역). 긴 앞부분부터 봅니다
+        self.commands = sorted(d.get("commands", {}).items(), key=lambda kv: -len(kv[0].encode()))
         self.patterns = []
         for k, v in d.get("patterns", {}).items():
             parts, numbers = split_holes(k)
@@ -93,7 +95,15 @@ class Table:
                 out.append(at[:j]); at = at[j + len(part):]
         return out
 
+    def command_help(self, text):
+        """에이전트가 알려 준 명령 · 스킬 설명의 번역입니다. 앞에 붙은 묶음 이름(`(figma) `)은 떼고도 찾습니다."""
+        for s in (text, text.split(") ", 1)[1] if text.startswith("(") and ") " in text else None):
+            for start, to in self.commands:
+                if s and s.startswith(start): return to
+        return None
+
     def lookup(self, text, used=None):
+        if text.startswith("command-help: "): return self.command_help(text[len("command-help: "):].lstrip())
         if text in self.exact:
             if used is not None: used.add(("e", text))
             return self.exact[text]
@@ -233,7 +243,7 @@ def main(argv):
     for k in stale_p: print(f"- pattern\t{json.dumps(k, ensure_ascii=False)}")
 
     lint = []
-    for sec in ("exact", "patterns"):
+    for sec in ("exact", "patterns", "commands"):
         for k, v in d.get(sec, {}).items():
             holes = len(re.findall(r"\{#?\}", k))
             if sec == "patterns" and holes != v.count("{}") + v.count("{#}"):
@@ -250,7 +260,7 @@ def main(argv):
     ext_total = sum(1 for s in ext if not ignored(s))
     print(f"\n요약: 코드의 화면 글자 {total}개 중 번역 {total - len([m for m in missing if m[1] != '실행 중'])}개, "
           f"따로 설치한 모드 {ext_total}개 중 번역 {ext_total - len(ext_missing)}개, "
-          f"사전 정확 일치 {len(table.exact)}개 · 틀 {len(table.patterns)}개")
+          f"사전 정확 일치 {len(table.exact)}개 · 틀 {len(table.patterns)}개 · 명령 설명 {len(table.commands)}개")
     return 1 if problems else 0
 
 

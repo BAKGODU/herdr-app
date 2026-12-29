@@ -695,3 +695,4 @@ select conversation_id, not_fully_idle, killed from conversation_summaries where
 content=
 "PLANNER_RESPONSE"
 Herdr:
+command-help: {}

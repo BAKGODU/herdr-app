@@ -1448,6 +1448,9 @@ fn machine_text(text: &str) -> bool {
     t.starts_with('<') && !t.starts_with("<hc ")
 }
 
+/// HERDR 한국어 판: 생각으로 온 Claude 의 글을 답으로 보이는 길이(글자)입니다. PC 대화 탭의 NOTE_LIMIT(defaults/mods/chat/main.js)와 같습니다.
+const NOTE_LIMIT: usize = 1500;
+
 /// Claude 세션 파일 한 줄 → 사건들입니다. 하위 에이전트(isSidechain) · 메타 줄은 뺍니다. 도구 결과만 든 user 줄은 사건이 없습니다.
 /// assistant 줄은 끝에 그 API 호출의 토큰(use)을 붙입니다. 한 호출이 내용 조각마다 여러 줄로 남아 같은 id 가 되풀이되므로, 폰은 id 마다 마지막 값만 씁니다.
 /// 폰이 턴마다 걸린 시간 · 입력 · 출력 토큰 · 금액을 PC 대화 탭처럼 턴 끝에 붙입니다(금액은 모델 단가 chat.prices 로 셈).
@@ -1533,11 +1536,13 @@ fn claude_events(v: &Value) -> Vec<Value> {
                     }
                     Some(e)
                 }
-                // HERDR 한국어 판: 글이 남은 생각은 PC 대화 탭처럼 접힌 "생각" 줄로 보냅니다(끝 4000자). 글 없이 서명만 남은 생각은 뺍니다.
+                // HERDR 한국어 판: 글이 남은 생각은 사용자에게 하는 짧은 설명 · 답이라 PC 대화 탭처럼 답으로 보냅니다.
+                // 1500자가 넘으면 접힌 "생각" 줄(끝 4000자)로 보내고, 글 없이 서명만 남은 생각은 뺍니다.
                 "thinking" => {
                     let t = c["thinking"].as_str()?.trim();
                     let chars: Vec<char> = t.chars().collect();
-                    (!t.is_empty()).then(|| json!({ "k": "think", "t": chars[chars.len().saturating_sub(4000)..].iter().collect::<String>(), "at": at }))
+                    let kind = if chars.len() > NOTE_LIMIT { "think" } else { "answer" };
+                    (!t.is_empty()).then(|| json!({ "k": kind, "t": chars[chars.len().saturating_sub(4000)..].iter().collect::<String>(), "at": at }))
                 }
                 _ => None,
             })
@@ -2922,12 +2927,14 @@ mod tests {
         let answer = json!({ "type": "assistant", "message": { "content": [
             { "type": "text", "text": "했습니다" },
             { "type": "tool_use", "name": "Bash", "input": { "command": "cargo build", "description": "빌드" } },
-            { "type": "thinking", "thinking": "..." },
+            { "type": "thinking", "thinking": "다음은 시험입니다" },
             { "type": "thinking", "thinking": "", "signature": "x" },
+            { "type": "thinking", "thinking": "가".repeat(NOTE_LIMIT + 1) },
         ] } });
         let e = claude_events(&answer);
-        // 글이 남은 생각은 "생각" 줄(think)이고, 글 없는 생각은 빠집니다.
-        assert_eq!((e.len(), e[0]["k"].as_str(), e[1]["t"].as_str(), e[2]["k"].as_str()), (3, Some("answer"), Some("Bash 빌드"), Some("think")));
+        // 글이 남은 생각은 답이고, 글 없는 생각은 빠지며, 아주 긴 생각은 접힌 "생각" 줄(think)입니다.
+        assert_eq!((e.len(), e[0]["k"].as_str(), e[1]["t"].as_str(), e[3]["k"].as_str()), (4, Some("answer"), Some("Bash 빌드"), Some("think")));
+        assert_eq!((e[2]["k"].as_str(), e[2]["t"].as_str()), (Some("answer"), Some("다음은 시험입니다")));
         // HERDR 한국어 판: 화면 번역은 T("…") 글과 스크립트 · 스타일 · 주석 밖 HTML 의 글 · 속성만 봅니다.
         let sample = r#"<html lang="en"><!-- 주석 --><style>.a{content:"x"}</style><button title="Back to the list">New chat</button>
             <input placeholder="Find &amp; open"><script>const a = T("Sent {}", 3) + T("Say \"hi\""); const b = "not this";</script></html>"#;

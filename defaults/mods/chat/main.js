@@ -30,6 +30,8 @@ const SHOWN = 300;
 const SENT = "chat.sent-tasks";
 // 한 도구 카드에 그리는 diff 줄 수입니다.
 const DIFF_LINES = 400;
+// HERDR 한국어 판: 생각으로 온 Claude 의 글을 답으로 보이는 길이(글자)입니다. 넘으면 접힌 "생각" 줄로 둡니다. 실제 글은 거의 다 200자 안쪽입니다.
+const NOTE_LIMIT = 1500;
 
 const MARK = { running: "…", done: "✓", error: "✗", denied: "⊘", stopped: "■" };
 const CHOICE = { allow: "Allow", deny: "Deny" };
@@ -1345,7 +1347,7 @@ export default class Chat extends View {
         .when(i === s.at, el => el.bg(t.selected)).hover(st => st.bg(t.hover))
         .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.acceptSuggest(cx, i); })
         .child(div().flex_none().max_w(260).truncate().text_color(t.foreground).child(raw(it.action ? translate(it.label) : it.label)))
-        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(raw(it.action ? translate(it.detail || "") : it.detail || ""))));
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(raw(it.action ? translate(it.detail || "") : commandHelp(it.detail)))));
     });
     return v_flex().id("chat-suggest").w_full().flex_none().max_h(320).overflow_y_scroll().track_scroll(this.suggestScroll).py(4).rounded(8).border_1().border_color(t.border).bg(t.popover ?? t.background)
       .children(rows);
@@ -2151,7 +2153,9 @@ export default class Chat extends View {
               .child(this.chip(t, `rewind-${e.key}`, "Rewind to here", cx => this.askRewind(e, cx))))));
       }
       case "assistant": {
-        if (!e.text) return null;
+        if (!e.text.trim()) return null;
+        // 생각으로 온 글이라도 아주 길면 속생각을 풀어 쓴 것이라 접어 둡니다.
+        if (e.note && e.text.length > NOTE_LIMIT) return this.thinkingRow(e, t, md);
         // HERDR 한국어 판: 답에 마우스를 올리면 "여기까지 대화 복제" 를 보입니다(그 답까지의 기록으로 새 대화 탭).
         const forkable = Boolean(e.at) && Boolean(this.chat.session ?? this.chat.thread) && (this.chat.kind === "claude" || this.chat.kind === "codex");
         // HERDR 한국어 판: 답에 마우스를 올리면 복사가 보입니다. 코드 블록이 있는 답은 코드 블록 안 글만(여럿이면 빈 줄로 이음),
@@ -2168,11 +2172,7 @@ export default class Chat extends View {
             .when(forkable, row => row.child(this.chip(t, `fork-${e.key}`, "Fork from here", () => this.forkFrom(e)))));
       }
       case "thinking":
-        if (!e.text.trim()) return null;
-        return v_flex().w_full().gap(4)
-          .child(this.toggle(e, t, h_flex().gap(6).items_center().text_size(12).text_color(t.dim)
-            .child(div().w(10).child(e.open ? "▾" : "▸")).child(div().child("Thinking"))))
-          .when(Boolean(e.open), el => el.child(div().pl(16).text_size(12).text_color(t.dim).child(md("t", e.text))));
+        return e.text.trim() ? this.thinkingRow(e, t, md) : null;
       case "tool":
         return this.tool(e, t, mono, md);
       case "notice":
@@ -2204,6 +2204,14 @@ export default class Chat extends View {
         return div().text_size(e.tone === "meta" ? 11 : 12).text_color(e.tone === "error" ? t.ansi1 : t.dim).child(e.text);
     }
     return null;
+  }
+
+  // 접힌 "생각" 줄입니다. 누르면 펼칩니다(Codex · Antigravity 의 생각과, 아주 긴 Claude 의 생각).
+  thinkingRow(e, t, md) {
+    return v_flex().w_full().gap(4)
+      .child(this.toggle(e, t, h_flex().gap(6).items_center().text_size(12).text_color(t.dim)
+        .child(div().w(10).child(e.open ? "▾" : "▸")).child(div().child("Thinking"))))
+      .when(Boolean(e.open), el => el.child(div().pl(16).text_size(12).text_color(t.dim).child(md("t", e.text))));
   }
 
   toggle(e, t, row) {
@@ -2737,6 +2745,14 @@ async function walkFiles(root, limit) {
     }
   }
   return out;
+}
+
+// HERDR 한국어 판: 에이전트가 알려 준 명령 · 스킬의 설명을 화면 언어로 옮깁니다. 설명은 에이전트마다 · 판마다 달라 앞부분으로 찾습니다
+// (defaults/i18n/<언어>.json 의 commands, src/i18n.rs 의 COMMAND_HELP). 표에 없는 스킬은 원문 그대로입니다.
+function commandHelp(text) {
+  const key = `command-help: ${text ?? ""}`;
+  const shown = translate(key);
+  return shown === key ? String(text ?? "") : shown;
 }
 
 // HERDR 한국어 판: 활동 항목이 가리키는 항목 종류와 그 항목의 첫 줄(80자)입니다. 활동 항목을 적을 때와 찾을 때 같은 규칙을 씁니다.

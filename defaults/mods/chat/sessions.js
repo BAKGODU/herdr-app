@@ -635,7 +635,7 @@ const HANDOFF_PARTS = 50;
 const HANDOFF_LINE = 4 << 20;
 // 기록 파일은 끝에서부터 이만큼씩 거슬러 읽습니다. 몇 GB 가 되기도 해, 한꺼번에 읽으면 스크립트 메모리(256 MiB)를 넘습니다.
 const HANDOFF_WINDOW = 8 << 20;
-// 질문 · 답이 든 줄(Claude 는 message.role, Codex 는 response_item)과, 그 가운데 쓰지 않는 도구 출력 · 생각 줄입니다.
+// 질문 · 답이 든 줄(Claude 는 message.role, Codex 는 response_item)과, 그 가운데 쓰지 않는 도구 출력 · Codex 의 생각 줄입니다.
 const TALK_LINES = ['"role":"user"', '"role":"assistant"', '"type":"response_item"'];
 const NOT_TALK = ['"type":"tool_result"', '"type":"function_call_output"', '"type":"reasoning"'];
 // 넘긴 지 7일 지난 폴더는 다음 넘기기 때 지웁니다.
@@ -675,6 +675,8 @@ function* talkOf(m) {
     if (typeof content === "string") return yield [who, content];
     for (const b of content ?? []) {
       if (b?.type === "text" && b.text) yield [who, b.text];
+      // Claude 의 생각 글은 일하는 중에 사용자에게 한 설명 · 답이라 같이 넘깁니다(대화 탭에서도 답으로 보임).
+      else if (b?.type === "thinking" && b.thinking) yield [who, b.thinking];
       else if (b?.type === "tool_use") yield [L("Tool"), `${b.name} ${oneLine(b.input)}`];
     }
   }

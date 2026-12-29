@@ -528,7 +528,8 @@ export class Claude {
       case "content_block_start": {
         const b = e.content_block ?? {};
         if (b.type === "text") this.blocks.set(e.index, this.ui.add({ kind: "assistant", text: b.text ?? "", message: this.message }));
-        else if (b.type === "thinking") this.blocks.set(e.index, this.ui.add({ kind: "thinking", text: b.thinking ?? "", message: this.message }));
+        // HERDR 한국어 판: Claude 의 생각 글은 속생각이 아니라 사용자에게 하는 짧은 설명 · 답이라(속생각은 빈 글로 옴), 답(note)으로 보입니다.
+        else if (b.type === "thinking") this.blocks.set(e.index, this.ui.add({ kind: "assistant", note: true, text: b.thinking ?? "", message: this.message }));
         else if (b.type === "tool_use") {
           const t = this.tool(b.id, b.name, {});
           t.json = "";
@@ -560,11 +561,11 @@ export class Claude {
   assistant(message, uuid = null) {
     for (const b of message.content ?? []) {
       if (b.type === "tool_use") this.tool(b.id, b.name, b.input ?? {});
-      else if (b.type === "text" && b.text && !this.ui.entries.some(x => x.kind === "assistant" && x.message === message.id)) {
+      else if (b.type === "text" && b.text && !this.ui.entries.some(x => x.kind === "assistant" && !x.note && x.message === message.id)) {
         this.ui.add({ kind: "assistant", text: b.text, message: message.id });
       }
     }
-    if (uuid) for (const x of this.ui.entries) if (x.kind === "assistant" && x.message === message.id) x.at = uuid;
+    if (uuid) for (const x of this.ui.entries) if (x.kind === "assistant" && !x.note && x.message === message.id) x.at = uuid;
   }
 
   // detail 은 그 줄의 도구 결과 정보(stream-json 의 tool_use_result, 기록 파일의 toolUseResult)입니다.
@@ -688,6 +689,7 @@ export class Claude {
         const i = b.input ?? {};
         if (b.type === "tool_use") steps.push({ kind: "tool", text: `${b.name} ${firstLine(String(i.command ?? i.file_path ?? i.pattern ?? i.path ?? i.url ?? i.query ?? i.description ?? ""))}`.trim() });
         else if (b.type === "text" && b.text?.trim()) steps.push({ kind: "text", text: b.text.trim() });
+        else if (b.type === "thinking" && b.thinking?.trim()) steps.push({ kind: "text", text: b.thinking.trim() });
       }
     }
     return steps.slice(-80);
@@ -904,8 +906,10 @@ export class Claude {
           if (last && last.message === o.message.id) last.text += b.text;
           else last = this.ui.add({ kind: "assistant", text: b.text, message: o.message.id });
           if (o.uuid) last.at = o.uuid;
-        } else if (b.type === "thinking" && b.thinking) {
-          this.ui.add({ kind: "thinking", text: b.thinking });
+        } else if (b.type === "thinking" && b.thinking?.trim()) {
+          // 살아 있을 때(stream)처럼 답으로 보입니다. 도구를 부르기 전의 글이라 갈래 칠 자리(at)는 두지 않습니다.
+          this.ui.add({ kind: "assistant", note: true, text: b.thinking, message: o.message.id });
+          last = null;
         } else if (b.type === "tool_use") {
           this.tool(b.id, b.name, b.input ?? {});
           last = null;

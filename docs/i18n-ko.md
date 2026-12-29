@@ -9,11 +9,12 @@
 
 | 파일 | 맡는 일 |
 |---|---|
-| `defaults/i18n/ko.json` | 번역 사전(정확 일치 · 조각 · 틀) |
+| `defaults/i18n/ko.json` | 번역 사전(정확 일치 · 조각 · 틀 · 명령 설명) |
 | `src/i18n.rs` | 사전을 읽어 화면 글자를 바꿈 |
 | `src/macos.rs` | 메뉴 막대 글자를 `tr()` 로 사전에 통과 |
 | `scripts/i18n/extract.py` | 코드에서 화면 글자 후보를 뽑음 |
 | `scripts/i18n/check.py` | 사전과 코드를 대조해 빠진 것을 알림 |
+| `scripts/i18n/commands.py` | 에이전트가 알려 준 명령 설명 중 번역 없는 것을 알림 |
 | `scripts/i18n/ko.ignore.txt` | 번역하지 않는 글자 |
 | `scripts/i18n/ko.samples.txt` | 조각을 이어 만드는 글자의 화면 예시 |
 | `scripts/i18n/ko.mods.txt` | 따로 설치하는 모드(Power Tools)의 화면 글자 목록 |
@@ -98,6 +99,23 @@
 
   - `--mods` 없이 돌리면 이 목록을 보고, 그 모드에만 쓰는 사전 항목을 안 쓰는 항목으로 치지 않습니다.
   - 목록에는 `ko.ignore.txt` 에 넣은 글자가 빠집니다.
+
+<br>
+
+**명령 · 스킬 설명**
+
+- 대화 탭 `/` 메뉴의 설명은 Herdr 글이 아니라 에이전트(`claude` · `codex` · `agy`)가 넘겨 주는 원문입니다.
+- 원문은 에이전트의 판마다 뒤쪽이 바뀌므로, `defaults/i18n/ko.json` 의 `commands` 에 앞부분과 번역을 적습니다.
+  - 앞부분이 맞는 것 가운데 가장 긴 것을 씁니다.(`src/i18n.rs` 의 `command_help`)
+  - 설명 앞의 묶음 이름(`(figma) `)은 떼고도 찾습니다.
+- 에이전트를 올린 뒤 아래를 돌려, 번역이 없다고 나온 설명을 추가합니다.
+
+  ```bash
+  python3 -I scripts/i18n/commands.py
+  ```
+
+  - 이 컴퓨터에 설치한 에이전트에 목록만 묻고, 모델은 부르지 않습니다.
+  - 한국어로 쓴 스킬은 번역이 있는 것으로 칩니다.
 
 <br>
 

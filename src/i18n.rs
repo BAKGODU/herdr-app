@@ -82,7 +82,13 @@ struct Table {
     /// Words that may stand where a pattern has a {} (directions), never alone.
     pieces: HashMap<String, String>,
     patterns: Vec<Pattern>,
+    /// HERDR 한국어 판: 에이전트가 알려 준 명령 · 스킬 설명의 (앞부분, 번역)입니다. 앞부분이 긴 것부터 봅니다.
+    commands: Vec<(String, String)>,
 }
+
+/// HERDR 한국어 판: 대화 탭이 명령 · 스킬 설명 앞에 붙여 넘기는 표시입니다(defaults/mods/chat/main.js 의 commandHelp).
+/// 설명은 에이전트마다 · 판마다 뒤쪽이 달라 `commands` 표의 앞부분으로만 찾습니다. 틀(`Open {}`)이 긴 영어 설명에 잘못 맞는 일도 막습니다.
+const COMMAND_HELP: &str = "command-help: ";
 
 fn load(json: &str) -> Table {
     parse(json).expect("defaults/i18n table is valid JSON")
@@ -109,7 +115,9 @@ fn parse(json: &str) -> Option<Table> {
     // The most specific first: more literal text wins.
     patterns.sort_by_key(|p| std::cmp::Reverse(p.parts.iter().map(String::len).sum::<usize>()));
     let pieces = strings("pieces").into_iter().collect();
-    Some(Table { exact, folded, pieces, patterns })
+    let mut commands = strings("commands");
+    commands.sort_by_key(|(start, _)| std::cmp::Reverse(start.len()));
+    Some(Table { exact, folded, pieces, patterns, commands })
 }
 
 /// HERDR 한국어 판: 앱에 넣은 언어 표 가운데 `<코드>.json` 인 것입니다(하위 폴더 · .DS_Store 같은 다른 파일은 뺌).
@@ -197,7 +205,17 @@ fn capture<'a>(parts: &[String], text: &'a str) -> Option<Vec<&'a str>> {
     Some(out)
 }
 
+/// HERDR 한국어 판: 명령 · 스킬 설명의 번역입니다. 플러그인 스킬은 설명 앞에 `(figma) ` 처럼 묶음 이름이 붙기도 해, 떼고도 찾습니다.
+fn command_help(t: &Table, text: &str) -> Option<String> {
+    let find = |s: &str| t.commands.iter().find(|(start, _)| s.starts_with(start.as_str())).map(|(_, to)| to.clone());
+    let bare = text.strip_prefix('(').and_then(|s| s.split_once(") ")).map(|(_, rest)| rest);
+    find(text).or_else(|| find(bare?))
+}
+
 fn lookup(t: &Table, text: &str) -> Option<String> {
+    if let Some(help) = text.strip_prefix(COMMAND_HELP) {
+        return command_help(t, help.trim_start());
+    }
     if let Some(s) = t.exact.get(text) {
         return Some(s.clone());
     }
@@ -295,6 +313,18 @@ mod tests {
         assert_eq!(lookup(&t, "3 agents").as_deref(), Some("에이전트 3개"));
         assert_eq!(lookup(&t, "1/5 checkouts").as_deref(), Some("1/5"));
         assert_eq!(lookup(&t, "agents"), None);
+    }
+
+    // HERDR 한국어 판: 명령 설명은 앞부분으로 찾고, 표에 없으면 틀을 대지 않고 원문을 둡니다.
+    #[test]
+    fn command_help_matches_by_its_beginning() {
+        let t = load(r#"{"patterns": {"Open {}": "{} 열기"}, "commands": {"Manage MCP": "MCP 관리", "Manage MCP servers": "MCP 서버를 관리합니다", "(removed) Old": "(없어짐)"}}"#);
+        assert_eq!(lookup(&t, "command-help: Manage MCP servers and tools").as_deref(), Some("MCP 서버를 관리합니다"));
+        assert_eq!(lookup(&t, "command-help: (figma) Manage MCP things").as_deref(), Some("MCP 관리"));
+        assert_eq!(lookup(&t, "command-help: (removed) Old one").as_deref(), Some("(없어짐)"));
+        assert_eq!(lookup(&t, "command-help: Open the door"), None);
+        assert_eq!(lookup(&t, "Manage MCP servers"), None);
+        assert_eq!(ko("command-help: Show current context usage").as_deref(), Some("지금 컨텍스트를 얼마나 썼는지 보여 줍니다"));
     }
 
     #[test]

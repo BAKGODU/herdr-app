@@ -325,7 +325,7 @@ test("a Codex account lookup that errors or gets no answer is a failure, not a l
 test("handing off writes the talk in 40000-character parts, newest first, without Python", async () => {
   const claude = [
     { type: "user", message: { role: "user", content: "첫 질문<system-reminder>안내</system-reminder>" } },
-    { type: "assistant", message: { role: "assistant", content: [{ type: "thinking", thinking: "생각" }, { type: "text", text: "첫 답" }, { type: "tool_use", name: "Bash", input: { command: "ls   -la\n/tmp" } }] } },
+    { type: "assistant", message: { role: "assistant", content: [{ type: "thinking", thinking: "" }, { type: "thinking", thinking: "먼저 보겠습니다" }, { type: "text", text: "첫 답" }, { type: "tool_use", name: "Bash", input: { command: "ls   -la\n/tmp" } }] } },
     { type: "user", message: { role: "user", content: [{ type: "tool_result", content: "도구 출력" }] } },
     { type: "assistant", isSidechain: true, message: { role: "assistant", content: [{ type: "text", text: "하위 에이전트" }] } },
   ];
@@ -338,7 +338,7 @@ test("handing off writes the talk in 40000-character parts, newest first, withou
   // 대화 탭의 항목입니다(Antigravity). 생각 · 알림은 빼고 질문 · 답 · 도구 한 줄만 넘깁니다.
   const entries = [{ kind: "user", text: "구글 질문" }, { kind: "thinking", text: "생각" }, { kind: "tool", verb: "Read", target: "a.txt" }, { kind: "assistant", text: "구글 답" }, { kind: "notice", text: "멈춤" }];
   const { api } = machine(new Map());
-  expect(api.talkText(claude)).toBe("### 사용자\n첫 질문\n\n### Claude\n첫 답\n\n### 도구\nBash {\"command\":\"ls -la\\n/tmp\"}");
+  expect(api.talkText(claude)).toBe("### 사용자\n첫 질문\n\n### Claude\n먼저 보겠습니다\n\n### Claude\n첫 답\n\n### 도구\nBash {\"command\":\"ls -la\\n/tmp\"}");
   expect(api.talkText(codex)).toBe("### 사용자\n코덱스 질문\n\n### 도구\nshell {\"cmd\":\"pwd\"}\n\n### Codex\n코덱스 답");
   expect(api.entriesTalk(entries, "Antigravity")).toBe("### 사용자\n구글 질문\n\n### 도구\nRead a.txt\n\n### Antigravity\n구글 답");
   // 끝에서부터 나눠 1 이 가장 최근, 마지막이 가장 앞입니다.
