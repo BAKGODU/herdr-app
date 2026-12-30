@@ -87,7 +87,7 @@ export const modelsPage = {
     }
     const { need = 0, got = 0, settled = 0, total = 0 } = auto.explore ?? {};
     const summary = this.group(t, "Model priority", [
-      this.row(t, "Records collected", "For each kind of work and tier, every model first gets 5 delegated results; the one with the fewest goes next. The ranking is shown from the start, with missing results filled in from public figures. Once filled, the model whose results were accepted most goes first, and every tenth job goes to a lower rank to check the order.",
+      this.row(t, "Records collected", "For each kind of work and tier, every model first gets 5 delegated results; the one with the fewest goes next. The ranking is shown from the start: until a model has 20 results of that kind, the missing ones are filled in from public figures. The model with the higher accepted rate goes first, then the one with better public figures, and cost decides only when those are close. Every tenth job goes to a lower rank to check the order.",
         h_flex().gap(10).items_center().child(this.meter(t, need ? got / need : 1, 140)).child(this.figure(t, pct(need ? got / need : 1)))),
       this.row(t, "Filled cells", "4 kinds of work × 4 tiers. A cell is filled when every model in it has 5 results of that kind.", this.figure(t, `${settled}/${total}`)),
       this.row(t, "Public figures", "Three independent organisations (Artificial Analysis, Vals AI and Zapier) get one vote each. Company comparison tables are used only for tests none of them has run, and count half as much; half again when the company's own model wins, and half again when only one company made the comparison. Only the latest version of each model is compared.",

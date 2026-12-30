@@ -10,7 +10,7 @@ import { activeAccount } from "./accounts.js";
 import { antigravityAccount, antigravityUsage, claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
 import { ABILITIES, STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES, STRENGTHS_FILE, companyKind, dropReplaced, isUnranked, overrideTables } from "./strengths.js";
 import { measureDelegations } from "./measure.js";
-import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_EVERY, PAIR_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, rebuildTiers, resolveModel, summarize, tierOf } from "./turnlog.js";
+import { AXES, TIERS, MIN_DELEGATIONS, PUBLIC_UNTIL, EXPLORE_EVERY, PAIR_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, rebuildTiers, resolveModel, summarize, tierOf } from "./turnlog.js";
 
 const KEY = "chat.roster";
 // HERDR 한국어 판: 축 · 등급마다 자동으로 고른 모델(turnlog.js 의 rank, 왼쪽 메뉴 모델 탭 · 설정 › 모델이 읽음)과,
@@ -411,7 +411,7 @@ function basis(m) {
   const pc = x => `${Math.round((x ?? 0) * 100)}%`;
   const parts = [];
   parts.push(m.delegations ? L("{} delegated results · {} accepted", m.delegations, pc(m.accepted)) : m.short ? L("no delegated results on this axis") : L("no delegated results"));
-  if (m.short) parts.push(L("{} missing results filled in from public figures", m.short));
+  if (m.short) parts.push(L("public figures count as {} of {} results", m.short, PUBLIC_UNTIL));
   if (m.judged) parts.push(L("{} turns · {} normal", m.judged, pc(m.reliable)));
   if (m.cost != null) parts.push(L("${} per turn", m.cost.toFixed(3)));
   // HERDR 한국어 판: 맡긴 일 한 건의 걸린 시간 · 환산 금액(세션 기록에서 잰 중앙값)과 짝 비교 승패입니다.
@@ -436,10 +436,10 @@ export function rankingText(auto) {
     L("Herdr rewrites this every time a turn ends. Pick the axis and tier of the piece you delegate, and give it to the \"next\" model in that cell."),
     L("If that company is at its limit or unavailable, go to the next model in the same cell. If the user picked a model, follow that."),
     L("- Exploring: a cell is one axis in one tier. Until every model in a cell has {} delegated results on that axis, the model with the fewest there is next. The order so far is shown too.", MIN_DELEGATIONS),
-    L("- Chosen by records: the model with the higher accepted rate on that axis (lowered when samples are few) is next. For a model with under {} results on that axis, the missing ones are filled in from the public figures for that axis. Records of other axes are not used.", MIN_DELEGATIONS),
+    L("- Chosen by records: the model with the higher accepted rate on that axis (lowered when samples are few) is next. Until a model has {} results on that axis, the missing ones are filled in from the public figures for that axis, so the records count for more as they grow. Records of other axes are not used.", PUBLIC_UNTIL),
     L("- Public figures: three independent organisations (Artificial Analysis, Vals AI, Zapier) with one vote each, compared only on tests both models took. Company comparison tables are used only for tests none of them has run; they count half as much, half again when the announcer's own model wins and half again when only one company made the comparison. Only the latest version of each model is compared."),
     L("- One in every {} goes to a model below 1st place, to see whether the order still holds (rechecking a lower rank; in turn when there are three or more candidates).", EXPLORE_EVERY),
-    L("- When accepted rates are close, pair comparison wins come next, then the measured cost of a delegation (differences within 25% count as equal), the public figures and the measured time."),
+    L("- When accepted rates are close, pair comparison wins come next, then the public figures, the measured cost of a delegation (differences within 25% count as equal) and the measured time. Cost decides only between models of similar quality."),
     L("- Pair comparison: once in every {} delegated results in a tier, give the same review or diagnosis job to both of its models and compare.", PAIR_EVERY),
     L("- Axis: Agent coding if it edits and also runs, Code writing if it only edits, Image understanding if it handles pictures without editing, Reasoning otherwise."),
     L("- Jobs not every company can do are not ranked. Send them to a company that can: {}", ABILITIES.map(x => L(x)).join(" ")),

@@ -340,17 +340,41 @@ test("each kind of work fills its own cell, and missing results are filled in fr
   // 에이전트 코딩은 Terra 가 0건이라 다음은 Terra 이고, 순위는 공개 수치로 채워 지금까지의 1위(Sonnet)를 보입니다.
   const agent = light("agent");
   expect([agent.state, agent.basis]).toEqual(["explore", "mixed"]);
-  expect(agent.order.map((m: any) => [m.launch, m.rank, m.delegations, m.left, m.short])).toEqual([["gpt-6.1-terra", 2, 0, 5, 5], ["sonnet", 1, 6, 0, 0]]);
-  // 그림은 둘 다 5건을 넘어 그 종류의 기록만으로 고릅니다.
-  expect([light("image").state, light("image").basis]).toEqual(["mine", "axis"]);
+  expect(agent.order.map((m: any) => [m.launch, m.rank, m.delegations, m.left, m.short])).toEqual([["gpt-6.1-terra", 2, 0, 5, 20], ["sonnet", 1, 6, 0, 14]]);
+  // 그림은 둘 다 5건을 채워 탐색을 마쳤고, 20건이 될 때까지는 공개 수치를 함께 봅니다.
+  expect([light("image").state, light("image").basis]).toEqual(["mine", "mixed"]);
   const text = api.rankingText(r);
-  expect(text).toContain("- 경량: 다음 Codex gpt-6.1-terra [탐색 중 0/5, 지금 1위는 Claude sonnet] (이 축의 맡긴 결과 없음, 모자란 5건은 공개 수치로 채워 봄");
+  expect(text).toContain("- 경량: 다음 Codex gpt-6.1-terra [탐색 중 0/5, 지금 1위는 Claude sonnet] (이 축의 맡긴 결과 없음, 공개 수치를 20/20건만큼 함께 봄");
   expect(text).toContain("  - 그다음 Claude sonnet (맡긴 결과 6건 · 받아들임 100%");
   // 전체 진행은 4종류 × 4등급 × 2후보 × 5건 = 160건 가운데 5 + 4 + 5 + 5 = 19건, 다 채운 칸은 그림 · 경량 하나입니다.
   expect(r.explore).toEqual({ need: 160, got: 19, settled: 1, total: 16, per: 5 });
   // 등급별 표에는 모델마다 종류별 건수를 냅니다.
   const row = r.tiers.find((t: any) => t.id === "light").order.find((m: any) => m.launch === "sonnet");
   expect([row.kinds, row.explored, row.need]).toEqual([{ agent: 6, code: 4, image: 5, reason: 0 }, 14, 20]);
+});
+
+// HERDR 한국어 판: 5건이면 한 건이 20%p 라, 몇 건의 우연이 공개 수치를 뒤집지 않게 기록이 쌓이는 만큼 넘깁니다.
+test("a few lucky results do not outrank better public figures, but a lasting difference does", () => {
+  const cands = api.candidatesOf(agents, null);
+  const rows = (n: number, bad: number) => [
+    ...Array.from({ length: n }, () => del("codex", "gpt-6.1-terra", "reason", 1)),
+    ...Array.from({ length: n }, (_, i) => del("claude", "claude-sonnet-5-5", "reason", i < bad ? 0 : 1)),
+  ];
+  const light = (n: number, bad: number) => api.rank(cands, api.summarize([], rows(n, bad), NOW), {}, NOW).axes.find((a: any) => a.id === "reason").tiers.find((t: any) => t.id === "light");
+  const first = (n: number, bad: number) => light(n, bad).order.find((m: any) => m.rank === 1).launch;
+  // 5건 가운데 하나를 버렸어도 공개 수치가 높은 Sonnet 이 앞서고, 같은 비율이 이어지면 Terra 가 앞섭니다.
+  expect(first(5, 1)).toBe("sonnet");
+  expect(first(15, 3)).toBe("gpt-6.1-terra");
+  // 20건을 채우면 그 종류의 기록만으로 고릅니다.
+  expect([light(19, 1).basis, light(20, 1).basis]).toEqual(["mixed", "axis"]);
+  expect(light(20, 1).order.map((m: any) => m.short)).toEqual([undefined, undefined]);
+});
+
+test("cost decides only between models with close public figures", () => {
+  const m = (id: string, pub: number, cost: number) => ({ id, delegations: 0, judged: 0, public: pub, cost });
+  const first = (...xs: any[]) => [...xs].sort((x, y) => api.byMerit(x, y, { cost: true }))[0].id;
+  expect(first(m("cheap", 0, 0.1), m("good", 0.15, 1))).toBe("good");
+  expect(first(m("cheap", 0.1, 0.1), m("good", 0.11, 1))).toBe("cheap");
 });
 
 // HERDR 한국어 판: 받아들임 비율은 맡긴 일의 종류에 따라 달라, 다른 축의 기록으로 앞서지 않습니다.

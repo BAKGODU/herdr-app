@@ -16,9 +16,9 @@
 // - 탐색: 축 × 등급 칸마다, 그 축의 맡긴 결과가 모델별로 MIN_DELEGATIONS 건이 될 때까지 가장 적게 맡긴 모델에 먼저 맡깁니다.
 //   등급 단위로 세면 한 모델의 기록이 한 축에만 몰려도 탐색이 끝나, 다른 축은 끝까지 공개 수치로만 고르게 됩니다.
 //   드문 칸은 오래 비어 있을 수 있지만, 순위는 탐색 중에도 매기므로 다른 칸을 막지 않습니다.
-// - 순위: 축 칸마다 그 축 기록으로(basis "axis"), 그 축 결과가 MIN_DELEGATIONS 건이 안 되는 후보가 있으면 모자란 만큼을 그 축의 공개 수치로 채워(basis "mixed", expected)
+// - 순위: 축 칸마다 그 축 기록으로(basis "axis"), 그 축 결과가 PUBLIC_UNTIL 건이 안 되는 후보가 있으면 모자란 만큼을 그 축의 공개 수치로 채워(basis "mixed", expected)
 //   다른 축의 기록은 쓰지 않습니다. 맡긴 일의 종류가 달라, 그림 점검만 한 모델이 코딩을 한 모델보다 코딩에서 앞서는 일이 생깁니다.
-//   받아들임 비율(표본이 적으면 낮춰 봄) > 턴 안정성 > 환산 금액 > 그 축의 공개 수치 > 걸린 시간 순입니다.
+//   받아들임 비율(표본이 적으면 낮춰 봄) > 짝 비교 승률 > 턴 안정성 > 그 축의 공개 수치 > 환산 금액 > 걸린 시간 순입니다.
 //   EXPLORE_EVERY 번에 한 번은 1위가 아닌 모델에 차례로 맡겨, 판이 바뀌거나 패치로 달라진 것을 봅니다. 창 안 결과가 모자란 후보는 먼저 채웁니다.
 import { appendTextFile, appHome, home, listDir, readLines, removeFile } from "herdr";
 import { ANNOUNCED, BENCH, BENCH_CHECKED, DELEGATION_LOG, PRICES, STRENGTHS } from "./strengths.js";
@@ -52,9 +52,13 @@ export const TIERS = [
 export const END = ["ok", "stopped", "limit", "refused", "error", "exited"];
 // 맡긴 결과의 값입니다.
 export const OUTCOMES = [["받아들임", 1], ["고쳐 씀", 0.5], ["버림", 0]];
-// 축 칸의 모델이 모두 그 축 맡긴 결과를 이만큼 가지면 그 칸의 탐색을 마치고 그 축 기록만으로 고릅니다.
-// 모자라면 가장 적은 모델부터 맡기고, 순위는 공개 수치로 이만큼까지 채워 매깁니다.
+// 축 칸의 모델이 모두 그 축 맡긴 결과를 이만큼 가지면 그 칸의 탐색을 마칩니다. 모자라면 가장 적은 모델부터 맡깁니다.
 export const MIN_DELEGATIONS = 5;
+// HERDR 한국어 판: 순위는 그 축 결과가 이만큼 될 때까지 모자란 만큼을 공개 수치로 채워 매깁니다(정한 값).
+// 5건이면 한 건이 20%p 라, 몇 건의 우연이 공개 수치를 뒤집지 않게 기록이 쌓이는 만큼 조금씩 넘깁니다(5건이면 기록 1/4, 10건이면 절반).
+export const PUBLIC_UNTIL = 20;
+// 공개 수치로 채운 한 건은 실제 결과의 이만큼만 확실한 것으로 봅니다(정한 값). 비율이 비슷하면 실제 기록이 많은 모델이 앞섭니다.
+export const PUBLIC_TRUST = 0.5;
 // 공개 점수(publicEdge)의 차이를 받아들임 비율로 옮기는 비율입니다. 점수가 0.2 높으면 6%p 더 받아들일 것으로 봅니다(정한 값, 재어 본 것은 아님).
 export const PUBLIC_WEIGHT = 0.3;
 // 회사 발표에서 견준 차이(companyEdge)를 독립 공개 점수에 견줘 치는 비율입니다. 자기 모델에 유리한 시험을 고르는 경향이 있어 절반만 칩니다(정한 값).
@@ -75,6 +79,8 @@ export const MIN_PAIRS = 3;
 export const MIN_MEASURED = 3;
 // 금액 · 시간은 이 비율 안의 차이를 같게 봅니다(맡긴 일마다 크기가 달라 작은 차이는 우연).
 const NEAR = 1.25;
+// HERDR 한국어 판: 공개 점수는 이 단위로 견줍니다. 같은 단위면 금액을 봅니다(품질을 먼저 보고, 비용은 비슷할 때만 가름).
+const PUBLIC_STEP = 0.05;
 // 공개 수치가 이만큼 지나면 다시 확인하라고 알립니다(일).
 export const STALE_DAYS = 60;
 // 판정은 최근 이만큼의 기록만 씁니다(일).
@@ -705,7 +711,8 @@ function candidateStats(c, models, candidateIds, fresh = false) {
   return s;
 }
 
-// 한 칸 안의 순서입니다: 받아들임 하한(5% 단위) > 짝 비교 승률(10% 단위) > 턴 안정성(5% 단위) > 환산 금액 > 공개 점수(회사 발표의 차이를 더함) > 걸린 시간.
+// 한 칸 안의 순서입니다: 받아들임 하한(5% 단위) > 짝 비교 승률(10% 단위) > 턴 안정성(5% 단위) > 공개 점수(회사 발표의 차이를 더함, PUBLIC_STEP 단위) > 환산 금액 > 걸린 시간 > 공개 점수의 남은 차이.
+// 비용을 공개 점수 뒤에 두는 까닭: 업무에 쓰는 순위라 품질이 먼저이고, 비싼 모델은 사용자가 설정에서 직접 뺄 수 있습니다.
 // HERDR 한국어 판: 금액 · 시간은 맡긴 일을 재어 둔 값(dcost · dms)을 먼저 쓰고, 없으면 대화 탭 턴의 값(cost · ms)을 씁니다.
 // 맡긴 일의 금액 · 시간은 NEAR 배 안의 차이를 같게 봅니다.
 // 짝 비교 · 턴 안정성 · 금액은 칸의 모든 후보가 알 때만 봅니다(일부만 알면 모르는 쪽이 늘 지고, 금액은 순서가 돌고 돌아 입력 순서에 따라 1위가 바뀜).
@@ -718,15 +725,17 @@ export function byMerit(a, b, use = {}, useRel = false) {
   const near = v => Math.round(Math.log(v) / Math.log(NEAR));
   const cost = use.del ? near(a.dcost) - near(b.dcost) : use.cost ? a.cost - b.cost : 0;
   const ms = use.del ? near(a.dms) - near(b.dms) : (a.ms ?? Infinity) - (b.ms ?? Infinity);
+  const pub = x => (x.public ?? -1) + (x.edge ?? 0), step = x => Math.round(pub(x) / PUBLIC_STEP);
   return q(b) - q(a) || p(b) - p(a) || r(b) - r(a)
+    || step(b) - step(a)
     || cost
-    || (b.public ?? -1) + (b.edge ?? 0) - (a.public ?? -1) - (a.edge ?? 0)
     || (Number.isNaN(ms) ? 0 : ms)
+    || pub(b) - pub(a)
     || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
 // HERDR 한국어 판: 그 축 결과가 모자란 후보가 있는 칸(basis "mixed")에서 후보마다 볼 받아들임 비율의 하한입니다.
-// 그 축 결과(이 판의 것만)에, MIN_DELEGATIONS 건에서 모자란 만큼을 "등급 평균 + 공개 점수가 칸 평균보다 높은 만큼" 으로 채웁니다. 공개 수치가 없는 후보는 등급 평균으로 채웁니다.
+// 그 축 결과(이 판의 것만)에, PUBLIC_UNTIL 건에서 모자란 만큼을 "등급 평균 + 공개 점수가 칸 평균보다 높은 만큼" 으로 채웁니다. 공개 수치가 없는 후보는 등급 평균으로 채웁니다.
 // 회사 발표의 차이(edge)는 공개 점수에 더해 봅니다(COMPANY_WEIGHT 를 곱한 값).
 // rows: [{ pub(그 축 공개 점수, publicEdge 의 값 | null), edge(회사 발표의 차이, 없으면 0), n, sum(그 축 결과), tierN, tierSum(등급 결과) }]. 돌려주는 값: 후보마다 { low, short(채운 건수) }.
 export function expected(rows) {
@@ -735,9 +744,10 @@ export function expected(rows) {
   const pubs = rows.map(r => r.pub).filter(p => p != null);
   const avg = pubs.length ? pubs.reduce((a, b) => a + b, 0) / pubs.length : 0;
   return rows.map(r => {
-    const short = Math.max(MIN_DELEGATIONS - r.n, 0);
+    const short = Math.max(PUBLIC_UNTIL - r.n, 0);
     const guess = Math.min(1, Math.max(0, mean + PUBLIC_WEIGHT * ((r.pub == null ? 0 : r.pub - avg) + (r.edge ?? 0))));
-    return { low: lowerBound(r.sum + short * guess, r.n + short), short };
+    const n = r.n + short * PUBLIC_TRUST;
+    return { low: lowerBound(((r.sum + short * guess) / (r.n + short)) * n, n), short };
   });
 }
 
@@ -777,7 +787,7 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {},
       const edge = new Map(companyEdge(axis, ti.pool).map((e, i) => [ti.pool[i], COMPANY_WEIGHT * e]));
       const pub = new Map(publicEdge(axis, ti.pool).map((e, i) => [ti.pool[i], e]));
       // 그 축 결과가 모자란 후보가 있으면 모자란 만큼 공개 수치로 채웁니다.
-      const basis = ti.pool.length < 2 || ti.pool.every(c => own.get(c).delegations >= MIN_DELEGATIONS) ? "axis" : "mixed";
+      const basis = ti.pool.length < 2 || ti.pool.every(c => own.get(c).delegations >= PUBLIC_UNTIL) ? "axis" : "mixed";
       const filled = new Map();
       if (basis === "mixed") {
         const of = (models, c) => models?.find(m => m.kind === c.kind && m.model === c.id) ?? EMPTY;

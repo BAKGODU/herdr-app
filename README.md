@@ -65,7 +65,7 @@ The linked docs under `docs/` are in Korean.
 - A chat's agent is told how to use `hc`, so it can start other agents to review or do work and then read their results.
 - Models are picked for each kind of work and tier (top, standard, light and mini) from three independent benchmark organisations and the results you accept.
 - Results go to `~/.config/herdr-core/delegations.log`, which feeds a ranking file and the sidebar's Models tab.
-- Each delegation's time and cost are measured from the agents' session files, so a cheaper model wins when quality is close.
+- Each delegation's time and cost are measured from the agents' session files, and cost decides only between models of similar quality.
 - Pair comparisons (giving the same review to two models) and the share of right findings tell models apart more finely.
 - Short jobs such as searches and summaries go to a one-shot run (`codex exec` or `claude -p`) without a terminal.
 - When a delegated job waits for approval or finishes, the chat gets a `↳` line, and Read result shows its last output.
