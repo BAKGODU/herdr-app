@@ -60,7 +60,8 @@
   - `task` 는 준비되는 대로 보낼 첫 질문입니다.
   - `resume` 은 이어 열 Claude 세션 id · Codex 스레드 id · Antigravity 세션 id 입니다.
   - `title` 은 `resume` 으로 열 때 붙일 대화 제목입니다.
-  - 앱을 다시 켜서 되살아난 탭은 `task` 를 다시 보내지 않습니다.
+  - `task` 는 창마다 한 번만 보냅니다.
+    - 앱을 다시 켜거나 닫은 탭을 다시 열어도(⌘⇧T) 다시 보내지 않습니다.(`defaults/mods/chat/relay.js` 의 `claimFirst`)
 - **탭 이름**
   - 첫 질문을 보내면 `Claude: <질문 앞 24자>` 로 바뀝니다.
   - 대화 목록에서 이어 열면 그 대화의 제목으로 바뀝니다.

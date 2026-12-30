@@ -53,6 +53,25 @@ export function sessionPrefs(kind, session) {
   return info ? { model: info.model ?? null, mode: info.mode ?? null, effort: info.effort ?? null } : null;
 }
 
+// HERDR 한국어 판: 첫 질문(props.task)을 보낸 창들입니다(최근 FIRST_KEEP 개). 첫 질문은 창 정보에 계속 남아 있어, 되살아난 창이 또 보내지 않게 적어 둡니다.
+// 창 id 로 적습니다. 탭 id 는 닫은 탭을 다시 열거나 창을 다른 탭으로 옮기면 바뀌고, 한 탭에 같은 글로 여는 다른 대화(자동화 다시 실행)와도 겹칩니다.
+const FIRST = "chat.sent-tasks";
+const FIRST_KEEP = 500;
+
+// 이 창에서 이미 대화를 했는지입니다(열린 · 닫은 대화의 기록). 대화 탭이 중계를 띄우기 전에 봐야, 새로 띄운 것과 섞이지 않습니다.
+export function hadChat(pane) {
+  return Boolean(pane && (saved(pane) || (shared(CLOSED) ?? {})[pane]));
+}
+
+// 첫 질문을 보내도 되는지입니다. 한 창에서 한 번만 true 이고, 이미 대화를 한 창(had)이면 보내지 않습니다.
+export function claimFirst(pane, tab, task, had = false) {
+  const key = pane ?? (tab ? `${tab}:${task}` : null);
+  const sent = shared(FIRST) ?? [];
+  if (!key || sent.includes(key)) return false;
+  setShared(FIRST, [...sent, key].slice(-FIRST_KEEP));
+  return !had;
+}
+
 // 닫은 대화 정보를 꺼내고 지웁니다(한 번만 씀).
 export function takeClosed(pane) {
   const all = { ...(shared(CLOSED) ?? {}) };

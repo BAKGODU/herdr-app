@@ -9,7 +9,7 @@ import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { Antigravity } from "./antigravity.js";
 import { fence, tail, raw, diffLines, tint, codeBlocks, plainText, FULL_OUTPUT_LINES } from "./common.js";
-import { saved, remember, alive, end as endRelay, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft, rememberPrefs, sessionPrefs } from "./relay.js";
+import { saved, remember, alive, end as endRelay, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft, rememberPrefs, sessionPrefs, hadChat, claimFirst } from "./relay.js";
 import { SessionPanel } from "./panel.js";
 import { GROUPS } from "./groups.js";
 import { recordTurn, statsView } from "./stats.js";
@@ -26,8 +26,6 @@ import { tsvTables, tableRows, markdownTable } from "./tsvtable.js";
 
 // 화면에 그리는 마지막 항목 수입니다. 앞 항목은 숨긴 수만 알립니다.
 const SHOWN = 300;
-// props.task(첫 질문)를 보낸 탭들입니다. 다시 켤 때 레이아웃에서 되살아난 탭이 또 보내지 않게 합니다.
-const SENT = "chat.sent-tasks";
 // 한 도구 카드에 그리는 diff 줄 수입니다.
 const DIFF_LINES = 400;
 // HERDR 한국어 판: 생각으로 온 Claude 의 글을 답으로 보이는 길이(글자)입니다. 넘으면 접힌 "생각" 줄로 둡니다. 실제 글은 거의 다 200자 안쪽입니다.
@@ -269,6 +267,8 @@ export default class Chat extends View {
       this.remote = true;
       return;
     }
+    // HERDR 한국어 판: 되살아난 창(앱 다시 켜기 · 닫은 탭 다시 열기)이면 첫 질문을 다시 보내지 않습니다. begin() 이 새 기록을 남기기 전에 봅니다.
+    const had = hadChat(this.pane);
     this.launch(cx, cx => this.begin(cx));
     cx.spawn(async cx => { await this.checkLogin(cx); });
     // 새 탭의 창 정보는 init 다음에 들어올 수 있어, 자기 탭을 잠시 더 찾은 뒤 이름을 달고 첫 질문을 보냅니다.
@@ -279,7 +279,7 @@ export default class Chat extends View {
         this.tab = listed()?.tab ?? this.tab ?? mine()?.tab ?? null;
       }
       this.retitle();
-      if (p.task) this.firstTask(String(p.task), cx);
+      if (p.task) this.firstTask(String(p.task), had, cx);
     });
   }
 
@@ -374,11 +374,8 @@ export default class Chat extends View {
   }
 
   // tab.new {mod: "chat", props: {agent, task}} 로 열면 준비되는 대로 첫 질문을 보냅니다.
-  firstTask(task, cx) {
-    const key = `${this.tab}:${task}`;
-    const sent = shared(SENT) ?? [];
-    if (!this.tab || sent.includes(key)) return;
-    setShared(SENT, [...sent, key].slice(-20));
+  firstTask(task, had, cx) {
+    if (!claimFirst(this.pane, this.tab, task, had)) return;
     cx.spawn(async cx => {
       while (!this.started) await cx.sleep(200);
       this.input.set_value(task);
