@@ -2,6 +2,24 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.38] - 2026-12-30
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Changed
+- Settings › Models and the sidebar's Models tab always show the ranking for all four tiers. Until now only tiers that had finished exploring were shown, so most were empty.
+  - For each kind of work (agent coding, code writing, image understanding, reasoning) you see who is in 1st place now, the share of accepted results and how many results are still needed.
+  - The benchmark figures behind each ranking are listed below it, with who measured them.
+  - The Models tab in the browser view also shows 1st place and the next model for each kind of work.
+- Records for choosing a model are now collected for each kind of work, 5 per model. Until now it was 10 per tier, which could fill up from a single kind of work.
+  - Until they are filled, the model with the fewest results of that kind gets the next job.
+- Benchmarks now come from three independent organisations side by side: Artificial Analysis, Vals AI and Zapier. Until now only one was used.
+  - Comparison tables from the companies' own announcements are used only for tests none of the three has run, and count half as much or less. Settings › Models links to each source.
+- Making pictures and working with video or audio no longer count toward the ranking, because only some companies' models can do them.
+
+### Fixed
+- In English, the version number in the Settings window no longer runs past its column.
+
 ## [0.1.21-ko.0.1.37] - 2026-12-30
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
