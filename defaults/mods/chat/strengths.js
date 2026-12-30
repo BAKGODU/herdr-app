@@ -28,30 +28,86 @@ export const STRENGTHS = [
   { kind: "antigravity", model: "gemini-3.5-flash-lite", tier: "Mini tier", good: "High-volume classifying · routing · extracting, light sub-task workers", note: "", source: GOOGLE },
 ];
 
-// 독립 기관이 같은 시험으로 잰 수치입니다(Artificial Analysis, artificialanalysis.ai/leaderboards/models · /models/<모델>, 2026-12-23 확인).
+// 독립 기관 셋이 잰 수치입니다. 한 기관의 값만으로 판단하지 않도록, 모델마다 첫 줄은 Artificial Analysis, 둘째 줄은 Vals AI · Zapier 입니다(어느 열이 어느 기관인지는 turnlog.js 의 METRIC_BY).
+// 첫 줄: artificialanalysis.ai/leaderboards/models · /models/<모델>, 2026-12-23 확인.
 // 지능 지수는 v5.1 입니다. 판이 바뀌면 같은 모델도 값이 달라지므로(v5.0 → v5.1 에서 2~5 내려감), 고칠 때는 모든 줄을 같은 판으로 함께 바꿉니다.
 // 지능은 가장 높은 추론 설정과 medium, 과제 · 속도는 가장 높은 설정의 지능 지수 과제당 비용 · 초당 출력 토큰입니다.
 // 가장 높은 설정은 Claude · OpenAI 는 max, Gemini 는 Neon · Hydrogen · Helium xhigh, Carbon · Argon high 입니다.
 // 코딩은 Terminal-Bench 4.1(터미널 에이전트 코딩) · FrontierCode-AA 2.0, 그림은 MMMU-Pro · VIALS-AA(과학 그림 추론) · MKA(여러 매체 업무)입니다.
 // Gemini 의 MMMU-Pro 는 medium 값입니다. 페이지에 없는 값은 null 입니다(Argon 은 v5.1 지능 지수가 없음). model 은 CLI 목록의 값(Claude 는 별칭), id 는 정확한 모델 id 입니다.
-export const BENCH_CHECKED = "2026-12-23";
+// 둘째 줄: vals.ai/benchmarks/<시험>(vtb: Terminal-Bench 4.1 을 Vals 가 따로 돌린 값, vcm: Code Migration, vibe: Vibe Code Bench 1.1, vidx: Vals Index 2.3, vsci: Terminal-Bench Science, vmm: SWE-bench Multimodal),
+// ab 는 AutomationBench 1.5 를 만든 Zapier 의 순위표(zapier.com/benchmarks, 다섯 번 모두 푼 비율, 가장 높은 설정)입니다. 모두 2026-12-30 에 페이지의 원본 자료에서 확인했습니다.
+// 같은 시험(Terminal-Bench 4.1)은 두 기관의 값이 대체로 6점 안에서 맞고, Gemini Helium 만 61.6 과 47.0 으로 크게 다릅니다.
+export const BENCH_CHECKED = "2026-12-23"; // 가장 오래된 확인 날짜
 export const BENCH = [
-  { kind: "claude", model: "fable", id: "claude-fable-5-2", iq: [62, 54], task: 32.63, speed: 109, tb: 61.6, fc: 48.8, mmmu: null, vials: 69, mka: 57 },
+  { kind: "claude", model: "fable", id: "claude-fable-5-2", iq: [62, 54], task: 32.63, speed: 109, tb: 61.6, fc: 48.8, mmmu: null, vials: 69, mka: 57,
+    vtb: 66.2, ab: 45, vcm: 85.8, vibe: 83.5, vidx: 70.4, vsci: 60.0, vmm: 62.3 },
   // 같은 별칭(opus · sonnet)은 새 판을 앞에 둡니다. CLI 가 실제 id 를 알리지 않으면 앞 줄을 씁니다(turnlog.js 의 resolveModel). 5.5 줄은 옛 CLI(별칭이 5.5)를 위해 둡니다.
-  { kind: "claude", model: "opus", id: "claude-opus-5-6", iq: [65, 59], task: 11.56, speed: 128, tb: 73.2, fc: 50.9, mmmu: null, vials: 68, mka: 57 },
-  { kind: "claude", model: "opus", id: "claude-opus-5-5", iq: [55, 45], task: 12.22, speed: 113, tb: 59.1, fc: 46.9, mmmu: 88, vials: 64, mka: 53 },
-  { kind: "claude", model: "sonnet", id: "claude-sonnet-5-6", iq: [59, 49], task: 7.89, speed: 170, tb: 62.6, fc: 48.9, mmmu: null, vials: 69, mka: 54 },
-  { kind: "claude", model: "sonnet", id: "claude-sonnet-5-5", iq: [52, 28], task: 12.25, speed: 146, tb: 65.2, fc: 41.9, mmmu: null, vials: 62, mka: 52 },
-  { kind: "claude", model: "haiku", id: "claude-haiku-5-5", iq: [34, 22], task: 2.28, speed: 257, tb: 33.3, fc: 34.9, mmmu: null, vials: 51, mka: 41 },
-  { kind: "codex", model: "gpt-6.3-astra", id: "gpt-6.3-astra", iq: [61, 54], task: 8.06, speed: 53, tb: 66.2, fc: 48.4, mmmu: 88, vials: 70, mka: 56 },
-  { kind: "codex", model: "gpt-6.2-sol", id: "gpt-6.2-sol", iq: [54, 48], task: 1.14, speed: 66, tb: 60.1, fc: 44.4, mmmu: null, vials: 65, mka: null },
-  { kind: "codex", model: "gpt-6.1-terra", id: "gpt-6.1-terra", iq: [47, 34], task: 1.08, speed: 63, tb: 56.6, fc: 42.1, mmmu: 85, vials: 63, mka: 44 },
-  { kind: "codex", model: "gpt-6-luna", id: "gpt-6-luna", iq: [24, 16], task: 0.27, speed: 141, tb: 12.6, fc: 25.2, mmmu: 80, vials: 27, mka: 37 },
-  { kind: "antigravity", model: "gemini-4-neon", id: "gemini-4-neon", iq: [59, 51], task: 7.52, speed: 132, tb: 65.2, fc: 44.4, mmmu: null, vials: 71, mka: 56 },
-  { kind: "antigravity", model: "gemini-4-carbon", id: "gemini-4-carbon", iq: [55, 53], task: 8.80, speed: 93, tb: 66.2, fc: 40.6, mmmu: 89, vials: 66, mka: 54 },
-  { kind: "antigravity", model: "gemini-helium", id: "gemini-helium", iq: [55, 40], task: 3.80, speed: 234, tb: 61.6, fc: 40.2, mmmu: null, vials: null, mka: 54 },
-  { kind: "antigravity", model: "gemini-4-hydrogen", id: "gemini-4-hydrogen", iq: [50, 36], task: 3.61, speed: 221, tb: 55.1, fc: 39.0, mmmu: null, vials: 65, mka: null },
-  { kind: "antigravity", model: "gemini-4-argon", id: "gemini-4-argon", iq: [null, null], task: null, speed: 96, tb: 58.1, fc: 25.7, mmmu: 88, vials: null, mka: 51 },
+  { kind: "claude", model: "opus", id: "claude-opus-5-6", iq: [65, 59], task: 11.56, speed: 128, tb: 73.2, fc: 50.9, mmmu: null, vials: 68, mka: 57,
+    vtb: 67.2, ab: 63, vcm: 85.7, vibe: 80.5, vidx: 70.0, vsci: 71.4, vmm: 61.7 },
+  { kind: "claude", model: "opus", id: "claude-opus-5-5", iq: [55, 45], task: 12.22, speed: 113, tb: 59.1, fc: 46.9, mmmu: 88, vials: 64, mka: 53,
+    vtb: 62.1, ab: 27, vcm: 80.5, vibe: 78.5, vidx: 68.6, vsci: 50.0, vmm: 70.2 },
+  { kind: "claude", model: "sonnet", id: "claude-sonnet-5-6", iq: [59, 49], task: 7.89, speed: 170, tb: 62.6, fc: 48.9, mmmu: null, vials: 69, mka: 54,
+    vtb: 62.6, ab: 50, vcm: 84.5, vibe: 83.3, vidx: 68.3, vsci: 55.7, vmm: 50.0 },
+  { kind: "claude", model: "sonnet", id: "claude-sonnet-5-5", iq: [52, 28], task: 12.25, speed: 146, tb: 65.2, fc: 41.9, mmmu: null, vials: 62, mka: 52,
+    vtb: 63.6, ab: 35, vcm: 87.4, vibe: 80.9, vidx: 69.7, vsci: 50.0, vmm: 58.3 },
+  { kind: "claude", model: "haiku", id: "claude-haiku-5-5", iq: [34, 22], task: 2.28, speed: 257, tb: 33.3, fc: 34.9, mmmu: null, vials: 51, mka: 41,
+    vtb: 35.9, ab: 6, vcm: 50.2, vibe: 76.6, vidx: 57.2, vsci: 11.4, vmm: 44.0 },
+  { kind: "codex", model: "gpt-6.3-astra", id: "gpt-6.3-astra", iq: [61, 54], task: 8.06, speed: 53, tb: 66.2, fc: 48.4, mmmu: 88, vials: 70, mka: 56,
+    vtb: 71.7, ab: 45, vcm: 89.6, vibe: 85.2, vidx: 71.7, vsci: 81.4, vmm: 43.1 },
+  { kind: "codex", model: "gpt-6.2-sol", id: "gpt-6.2-sol", iq: [54, 48], task: 1.14, speed: 66, tb: 60.1, fc: 44.4, mmmu: null, vials: 65, mka: null,
+    vtb: 58.1, ab: null, vcm: 85.3, vibe: 79.5, vidx: 65.0, vsci: 67.1, vmm: null },
+  { kind: "codex", model: "gpt-6.1-terra", id: "gpt-6.1-terra", iq: [47, 34], task: 1.08, speed: 63, tb: 56.6, fc: 42.1, mmmu: 85, vials: 63, mka: 44,
+    vtb: 51.0, ab: 24, vcm: 72.2, vibe: 75.5, vidx: 59.8, vsci: null, vmm: null },
+  { kind: "codex", model: "gpt-6-luna", id: "gpt-6-luna", iq: [24, 16], task: 0.27, speed: 141, tb: 12.6, fc: 25.2, mmmu: 80, vials: 27, mka: 37,
+    vtb: null, ab: 5, vcm: null, vibe: 65.3, vidx: null, vsci: 4.3, vmm: 37.5 },
+  { kind: "antigravity", model: "gemini-4-neon", id: "gemini-4-neon", iq: [59, 51], task: 7.52, speed: 132, tb: 65.2, fc: 44.4, mmmu: null, vials: 71, mka: 56,
+    vtb: 63.6, ab: 71, vcm: 75.8, vibe: 80.2, vidx: 69.8, vsci: 68.6, vmm: null },
+  { kind: "antigravity", model: "gemini-4-carbon", id: "gemini-4-carbon", iq: [55, 53], task: 8.80, speed: 93, tb: 66.2, fc: 40.6, mmmu: 89, vials: 66, mka: 54,
+    vtb: 64.1, ab: 45, vcm: 80.1, vibe: 75.8, vidx: 69.3, vsci: null, vmm: null },
+  { kind: "antigravity", model: "gemini-helium", id: "gemini-helium", iq: [55, 40], task: 3.80, speed: 234, tb: 61.6, fc: 40.2, mmmu: null, vials: null, mka: 54,
+    vtb: 47.0, ab: 52, vcm: 63.2, vibe: 74.9, vidx: 63.6, vsci: null, vmm: null },
+  { kind: "antigravity", model: "gemini-4-hydrogen", id: "gemini-4-hydrogen", iq: [50, 36], task: 3.61, speed: 221, tb: 55.1, fc: 39.0, mmmu: null, vials: 65, mka: null,
+    vtb: 53.5, ab: 44, vcm: 82.7, vibe: 76.2, vidx: 67.3, vsci: null, vmm: null },
+  { kind: "antigravity", model: "gemini-4-argon", id: "gemini-4-argon", iq: [null, null], task: null, speed: 96, tb: 58.1, fc: 25.7, mmmu: 88, vials: null, mka: 51,
+    vtb: null, ab: 28, vcm: null, vibe: 75.4, vidx: null, vsci: 48.6, vmm: 56.0 },
+];
+
+// HERDR 한국어 판: 회사가 새 모델을 내며 경쟁 모델과 견준 표입니다(turnlog.js 의 companyEdge 가 같은 칸의 최신 모델끼리만 견줘 씀).
+// 자기 모델에 유리한 시험을 고르는 경향이 있어 독립 수치의 절반만 치고, 발표한 회사의 모델이 이긴 견줌과 한 회사만 낸 견줌은 거기서 다시 절반씩만 칩니다.
+// 위 BENCH 의 독립 기관이 잰 시험(Terminal-Bench 4.1 · Terminal-Bench Science · FrontierCode · AutomationBench · Vals Index · Vals Code Migration · MMMU-Pro · MKA)은 넣지 않습니다.
+// 두 번 세지 않으려는 것이고, 발표 값이 독립 측정과 다르기도 합니다(Terminal-Bench Science: Anthropic 표는 Fable 5.2 74.6 · Sonnet 5.6 74.9, Vals AI 는 60.0 · 55.7). Elo 처럼 비율로 견줄 수 없는 점수와 의료 · 법률 · 로봇 같은 한 분야 시험도 뺍니다.
+// 점수는 발표의 가장 높은 추론 설정 값이고, scores 의 이름은 정확한 모델 id 입니다. 옛 판의 점수를 새 판 것으로 쓰지 않습니다.
+// 줄마다 한 회사가 같은 조건으로 잰 값입니다. 같은 시험이라도 발표마다 조건이 달라 줄을 합치지 않습니다. 회사마다 평균한 뒤 회사끼리 평균합니다(회사 하나가 한 표).
+// 원문의 표 · 그래프 자료에서 2026-12-30 에 확인했습니다. Gemini 4 Carbon 카드(GPT-6 Astra · Fable 5.1 과 견줌)와 GPT-6 Sol · Luna 발표(Opus 5 · Fable 5.1 과 견줌)는 지금 판끼리 견준 줄이 없고, GPT-6.3 Astra 발표는 모두 독립 기관이 잰 시험이라 넣지 않았습니다.
+const PAGES = {
+  opus56: { by: "claude", at: "2026-12-21", url: "https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6" },
+  fable52: { by: "claude", at: "2026-11-09", url: "https://www.anthropic.com/claude-fable-and-mythos-5-2" },
+  haiku55: { by: "claude", at: "2026-10-07", url: "https://www.anthropic.com/claude-haiku-5-5" },
+  sol62: { by: "codex", at: "2026-11-17", url: "https://openai.com/index/introducing-gpt-6-2-astra-sol/" },
+  terra61: { by: "codex", at: "2026-10-26", url: "https://openai.com/index/introducing-gpt-6-1-terra/" },
+  helium: { by: "antigravity", at: "2026-12", url: "https://deepmind.google/models/model-cards/gemini-helium/" },
+  neon: { by: "antigravity", at: "2026-11", url: "https://deepmind.google/models/model-cards/gemini-4-neon/" },
+};
+const said = (page, test, axes, scores) => ({ ...PAGES[page], test, axes, scores });
+export const ANNOUNCED = [
+  said("opus56", "BenchCAD", ["image"], { "claude-opus-5-6": 91.4, "claude-sonnet-5-6": 82, "claude-opus-5-5": 65.3, "claude-sonnet-5-5": 60.9, "claude-fable-5-2": 83.5, "gpt-6.2-sol": 73.1 }),
+  said("fable52", "FrontierSWE", ["agent", "code"], { "claude-fable-5-2": 69.9, "claude-opus-5-5": 62.3, "gemini-4-carbon": 61.2 }),
+  said("fable52", "OSWorld 2.1", ["agent"], { "claude-fable-5-2": 89.3, "claude-opus-5-5": 87.2, "gemini-4-carbon": 81.5 }),
+  said("fable52", "Chartography", ["image"], { "claude-fable-5-2": 73.4, "claude-opus-5-5": 64.4, "gemini-4-carbon": 72.5 }),
+  said("haiku55", "OSWorld 2.1", ["agent"], { "claude-haiku-5-5": 72.4, "gpt-6-luna": 48.9, "claude-sonnet-5-5": 83.9 }),
+  said("haiku55", "Chartography", ["image"], { "claude-haiku-5-5": 46.4, "gpt-6-luna": 29.1, "claude-sonnet-5-5": 61.6 }),
+  said("sol62", "Agents' Last Exam", ["agent"], { "gpt-6.2-sol": 73, "claude-opus-5-5": 71.6, "claude-fable-5-2": 72.8, "gemini-4-carbon": 77.4 }),
+  said("sol62", "GDPval", ["reason"], { "gpt-6.2-sol": 46.9, "claude-opus-5-5": 43.5, "claude-fable-5-2": 44.8, "gemini-4-carbon": 48.8 }),
+  said("terra61", "OSWorld 2.1", ["agent"], { "gpt-6.1-terra": 74.2, "gpt-6-luna": 55.5, "claude-sonnet-5-5": 83.9 }),
+  said("helium", "SWE-sweep", ["agent", "code"], { "gemini-helium": 9.1, "gemini-4-hydrogen": 5.3, "gpt-6.1-terra": 6.2, "claude-sonnet-5-5": 6.1 }),
+  said("helium", "Agents' Last Exam", ["agent"], { "gemini-helium": 74.3, "gemini-4-hydrogen": 67.3, "gpt-6.1-terra": 65, "claude-sonnet-5-5": 68.8 }),
+  said("helium", "HLE-Diamond", ["reason"], { "gemini-helium": 64.7, "gemini-4-hydrogen": 58.8, "gpt-6.1-terra": 47.3, "claude-sonnet-5-5": 53.3 }),
+  said("neon", "SWE-sweep", ["agent", "code"], { "gemini-4-neon": 12.8, "claude-opus-5-5": 3.6, "gpt-6.2-sol": 11.6 }),
+  said("neon", "Agents' Last Exam", ["agent"], { "gemini-4-neon": 75.8, "claude-opus-5-5": 71.6, "gpt-6.2-sol": 73 }),
+  said("neon", "Chartography", ["image"], { "gemini-4-neon": 73.5, "claude-opus-5-5": 66.3, "gpt-6.2-sol": 75.1 }),
+  said("neon", "RiemannBench", ["reason"], { "gemini-4-neon": 84, "claude-opus-5-5": 80, "gpt-6.2-sol": 80 }),
+  said("neon", "HLE-Diamond", ["reason"], { "gemini-4-neon": 71.3, "claude-opus-5-5": 67.9, "gpt-6.2-sol": 64 }),
 ];
 
 // 위 독립 수치와 회사 발표를 읽은 요약입니다. 수치가 바뀌면 같이 고칩니다.
@@ -63,7 +119,19 @@ export const FINDINGS = [
   "Gemini: Google recommends Carbon for the hardest work, but Neon (59, xhigh) has a higher intelligence index than Carbon (55) and a lower cost per task ($7.52 vs $8.80).",
   "Gemini Helium takes Hydrogen's place at the same price: 55 vs 50 at xhigh and 40 vs 36 at medium, at 234 tokens per second. Its xhigh index is close to GPT-6.2 Sol's highest (54), but it is lower than Hydrogen on FrontierCode at medium (23.8% vs 31.5%) and makes up answers more often (18% vs 9% at xhigh), so use high or xhigh for coding and check facts.",
   "Mini tier: Haiku 5.5 is higher than GPT-6 Luna on intelligence (34 vs 24), coding (33.3% vs 12.6%) and speed (257 vs 141), and Luna's cost per task is about an eighth ($0.27 vs $2.28).",
-  "Company announcements (not the same conditions): OpenAI said Astra scored 67.3% and Fable 5.2 · Opus 5.5 65.8% on Terminal-Bench 4.1 (openai.com/index/introducing-gpt-6-3-astra), and Anthropic said Fable 5.2 scored 89.3% and Opus 5.5 87.2% on some OSWorld 2.1 tasks (anthropic.com/claude-fable-and-mythos-5-2).",
+  "Two independent organisations ran Terminal-Bench 4.1. They agree within about 6 points for every model (Opus 5.6 73.2% and 67.2%, Sonnet 5.6 62.6% and 62.6%, GPT-6.2 Sol 60.1% and 58.1%) except Gemini Helium (61.6% at Artificial Analysis, 47.0% at Vals AI), so check Helium's coding work more closely.",
+  "AutomationBench (business work across apps, scored by its author Zapier) is highest for Gemini 4 Neon (71%), then Opus 5.6 (63%), Gemini Helium (52%) and Sonnet 5.6 (50%); GPT-6.1 Terra is 24%, Haiku 5.5 6% and GPT-6 Luna 5%.",
+  "Company tables can be higher than independent runs: Anthropic's table gives Fable 5.2 74.6% and Sonnet 5.6 74.9% on Terminal-Bench Science, while Vals AI measured 60.0% and 55.7%. So a test an independent organisation has run is never taken from a company table.",
+  "Company announcements also compare rivals on tests nobody else has run. They count half as much as the independent figures, half again when the announcer's own model wins, and half again when only one company made the comparison. Between current versions: Fable 5.2 beat Gemini 4 Carbon on FrontierSWE (69.9% vs 61.2%) and OSWorld 2.1 (89.3% vs 81.5%) in Anthropic's table, but lost on Agents' Last Exam (72.8% vs 77.4%) and GDPval (44.8% vs 48.8%) in OpenAI's; Haiku 5.5 beat GPT-6 Luna on OSWorld 2.1 (72.4% vs 48.9%) in Anthropic's.",
+];
+
+// HERDR 한국어 판: 회사에 따라 아예 할 수 없는 일입니다. 순위(축 네 개)는 어느 회사나 할 수 있는 일만 견주므로, 이 일은 순위에 넣지 않고 할 수 있는 회사로 보냅니다(turnlog.js 의 MEDIA_ALIAS).
+// 근거: Claude 는 그림을 읽기만 하고 만들지 못합니다(platform.claude.com/docs/en/build-with-claude/vision), 영상 · 소리 입력도 모델 안내에 없습니다.
+// OpenAI 에서 영상 · 소리를 읽는 모델은 GPT-6.3 Astra 뿐이고(developers.openai.com/api/docs/guides/audio-understanding · tools-video-understanding) Codex CLI 는 그림만 첨부합니다(codex --image).
+// Codex 는 $imagegen 으로 그림을 만듭니다(developers.openai.com/codex/image-generation). Gemini 는 그림 · 영상 · 소리를 모두 읽습니다(ai.google.dev/gemini-api/docs/models/gemini-helium). 2026-12-30 확인.
+export const ABILITIES = [
+  "Making or editing pictures goes to Codex ($imagegen) or Antigravity. Claude reads pictures but cannot make them.",
+  "Watching video or listening to audio goes to Antigravity (Gemini). The other CLIs take still pictures only, so hand them captured frames or a transcript.",
 ];
 
 // 정확한 모델 id 별 API 단가입니다(100만 토큰당 달러, 2026-12-17 각 회사 가격 문서에서 확인, Gemini Helium 은 2026-12-23 발표 글).
@@ -123,8 +191,8 @@ export const ADVICE = [
 // turnlog.js 가 날짜 · 모델 · 축 · 결과만 읽어 축 · 등급마다 받아들임 비율로 씁니다. 맡긴 일 · 이유 글은 읽지 않습니다.
 export const DELEGATION_LOG = "~/.config/herdr-core/delegations.log";
 
-// HERDR 한국어 판: 앱 밖에서 위 STRENGTHS · BENCH · PRICES 를 덮는 파일입니다. 앱을 새로 내지 않고 새 계열 · 새 판 · 수치 · 단가를 넣습니다.
-// 꼴: { "strengths": [{ kind, model, tier, … }], "bench": [{ kind, id, … }], "prices": { "<id>": { in, out, … } } }(항목마다 위 표와 같은 꼴).
+// HERDR 한국어 판: 앱 밖에서 위 STRENGTHS · BENCH · PRICES · ANNOUNCED 를 덮는 파일입니다. 앱을 새로 내지 않고 새 계열 · 새 판 · 수치 · 단가를 넣습니다.
+// 꼴: { "strengths": [{ kind, model, tier, … }], "bench": [{ kind, id, … }], "prices": { "<id>": { in, out, … } }, "announced": [{ by, test, url, axes, scores }] }(항목마다 위 표와 같은 꼴).
 // 같은 키(strengths 는 kind + model, bench 는 kind + id, prices 는 id)는 적은 칸만 바꾸고, 새 키는 추가합니다. 꼴이 틀린 항목은 건너뜁니다.
 // roster.js 의 loadStrengths 가 1분마다 읽어 overrideTables 에 넘깁니다. 파일이 없거나 깨졌으면 내장 표 그대로입니다.
 export const STRENGTHS_FILE = "~/.config/herdr-core/strengths.json";
@@ -133,13 +201,16 @@ const KINDS = ["claude", "codex", "antigravity"];
 export const companyKind = kind => (kind === "gemini" ? "antigravity" : kind);
 // turnlog.js 의 TIERS name 과 같은 글자입니다.
 const TIER_NAMES = ["Top tier", "Standard tier", "Light tier", "Mini tier"];
-const BENCH_NUMBERS = ["task", "speed", "tb", "fc", "mmmu", "vials", "mka"];
+const BENCH_NUMBERS = ["task", "speed", "tb", "fc", "mmmu", "vials", "mka", "vtb", "ab", "vcm", "vibe", "vidx", "vsci", "vmm"];
 const PRICE_NUMBERS = ["in", "out", "read", "write", "write1h"];
 const BUILTIN = {
   strengths: STRENGTHS.map(x => ({ ...x })),
   bench: BENCH.map(x => ({ ...x })),
   prices: Object.fromEntries(Object.entries(PRICES).map(([k, v]) => [k, { ...v }])),
+  announced: ANNOUNCED.map(x => ({ ...x, scores: { ...x.scores } })),
 };
+// turnlog.js 의 AXES id 와 같은 글자입니다.
+const AXIS_IDS = ["agent", "code", "image", "reason"];
 const isObject = x => Boolean(x) && typeof x === "object" && !Array.isArray(x);
 const isNumber = x => typeof x === "number" && Number.isFinite(x);
 
@@ -185,7 +256,21 @@ export function overrideTables(v) {
     prices[id] = row;
     taken++;
   }
+  // 회사 발표 표는 회사 · 시험 · 주소가 같은 줄이면 적은 점수만 바꾸고, 아니면 줄을 추가합니다.
+  const announced = BUILTIN.announced.map(x => ({ ...x, scores: { ...x.scores } }));
+  for (const x of (Array.isArray(file.announced) ? file.announced : [])) {
+    const by = companyKind(x?.by);
+    if (!isObject(x) || !KINDS.includes(by) || typeof x.test !== "string" || !x.test || !isObject(x.scores)) continue;
+    const row = announced.find(r => r.by === by && r.test === x.test && r.url === x.url);
+    const axes = (Array.isArray(x.axes) ? x.axes : row?.axes ?? []).filter(a => AXIS_IDS.includes(a));
+    const scores = Object.fromEntries(Object.entries(x.scores).filter(([, v]) => isNumber(v) && v >= 0));
+    if (!axes.length || !Object.keys(scores).length) continue;
+    if (row) Object.assign(row, { axes, scores: { ...row.scores, ...scores } });
+    else announced.push({ by, at: typeof x.at === "string" ? x.at : "", url: typeof x.url === "string" ? x.url : "", test: x.test, axes, scores });
+    taken++;
+  }
   STRENGTHS.splice(0, STRENGTHS.length, ...strengths);
+  ANNOUNCED.splice(0, ANNOUNCED.length, ...announced);
   BENCH.splice(0, BENCH.length, ...bench);
   for (const k of Object.keys(PRICES)) delete PRICES[k];
   Object.assign(PRICES, prices);

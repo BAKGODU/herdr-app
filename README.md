@@ -60,10 +60,10 @@ The linked docs under `docs/` are in Korean.
 
 ### Multi-agent
 
-![Exploration progress per tier and the next model to delegate to](docs/images/models-en.png)
+![The model in 1st place for each kind of work and tier, and the next one to delegate to](docs/images/models-en.png)
 
 - A chat's agent is told how to use `hc`, so it can start other agents to review or do work and then read their results.
-- Models are picked per tier (top, standard, light and mini) from official notes, independent benchmarks and the results you accept.
+- Models are picked for each kind of work and tier (top, standard, light and mini) from three independent benchmark organisations and the results you accept.
 - Results go to `~/.config/herdr-core/delegations.log`, which feeds a ranking file and the sidebar's Models tab.
 - Each delegation's time and cost are measured from the agents' session files, so a cheaper model wins when quality is close.
 - Pair comparisons (giving the same review to two models) and the share of right findings tell models apart more finely.
@@ -198,7 +198,8 @@ The linked docs under `docs/` are in Korean.
 - The Activity tab lists finished turns, errors and approval requests, newest first, with the unread count beside the tab and on the Dock icon.
 - Activity rows can be filtered by kind, marked read or unread and cleared, and Clear all can be undone for 30 seconds.
 - Clicking an activity row opens that chat at that answer.
-- The Models tab shows, for each axis and tier, the next model to delegate to, the evidence behind it and your own usage.
+- The Models tab shows the model in 1st place now for each kind of work and tier, and the next model to delegate to.
+- Settings › Models lists the benchmark figures behind each ranking and who measured them.
 - Spaces can be sorted by name, recent use or needing attention, filtered, and pinned to the top.
 - A compact Agents view shows icons only, with `+N` for the sub-agents an agent runs.
 - The coffee-cup button keeps the computer awake while agents work, always, or never.

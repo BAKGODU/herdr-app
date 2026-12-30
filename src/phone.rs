@@ -2568,7 +2568,8 @@ fn activity(shared: &Shared) -> Value {
     json!({ "op": "activity", "items": items })
 }
 
-/// 모델 탭입니다: 계정마다 사용량(chat.accounts)과 등급별 다음 모델 · 탐색 진행(chat.model-priority-auto).
+/// 모델 탭입니다: 계정마다 사용량(chat.accounts)과 등급별 다음 모델 · 기록을 모은 정도(chat.model-priority-auto).
+/// 등급마다 일의 종류별 1위 · 다음 모델 · 남은 건수(kinds)를 같이 보냅니다.
 /// 아껴 쓰기를 켠 회사의 모델(saved)은 고르는 순서(order)와 따로 보냅니다.
 fn models(shared: &Shared) -> Value {
     let values = shared_values(shared);
@@ -2589,7 +2590,18 @@ fn models(shared: &Shared) -> Value {
         .flatten()
         .map(|t| {
             let rows = |key: &str| -> Vec<Value> { t[key].as_array().into_iter().flatten().map(|m| json!({ "name": m["name"], "kind": m["kind"], "id": m["id"], "delegations": m["delegations"], "accepted": m["accepted"], "off": m["off"] })).collect() };
-            json!({ "id": t["id"], "exploring": t["exploring"], "next": t["next"], "order": rows("order"), "saved": rows("saved") })
+            let kinds: Vec<Value> = auto["axes"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|a| {
+                    let order = a["tiers"].as_array()?.iter().find(|c| c["id"] == t["id"])?["order"].as_array()?;
+                    let first = order.iter().find(|m| m["rank"] == 1).or(order.first())?;
+                    let left: u64 = order.iter().filter_map(|m| m["left"].as_u64()).sum();
+                    (order.len() > 1).then(|| json!({ "name": a["name"], "first": first["name"], "next": order[0]["name"], "left": left }))
+                })
+                .collect();
+            json!({ "id": t["id"], "exploring": t["exploring"], "next": t["next"], "order": rows("order"), "saved": rows("saved"), "kinds": kinds })
         })
         .collect();
     json!({ "op": "models", "accounts": accounts, "explore": auto["explore"], "turns": auto["turns"], "delegations": auto["delegations"], "tiers": tiers })
@@ -3674,7 +3686,8 @@ mod tests {
             "chat.accounts": { "accounts": { "claude": { "email": "me@example.com", "plan": "Max" } }, "usage": { "claude": [{ "label": "Weekly", "percent": 100, "resets": now_ms() + 86_400_000 }] } },
             "chat.model-priority-auto": { "explore": { "need": 80, "got": 20 }, "turns": 12, "delegations": 3,
                 "tiers": [{ "id": "heavy", "exploring": true, "next": "gpt-x", "order": [{ "name": "GPT X", "id": "gpt-x", "kind": "codex", "delegations": 0 }],
-                    "saved": [{ "name": "Gemini Helium", "id": "gemini-helium", "kind": "antigravity", "delegations": 8, "accepted": 0.92 }] }] },
+                    "saved": [{ "name": "Gemini Helium", "id": "gemini-helium", "kind": "antigravity", "delegations": 8, "accepted": 0.92 }] }],
+                "axes": [{ "id": "agent", "name": "Agent coding", "tiers": [{ "id": "heavy", "order": [{ "name": "GPT X", "id": "gpt-x", "rank": 2, "left": 5 }, { "name": "Claude Fable 5.2", "id": "claude-fable-5-2", "rank": 1, "left": 2 }] }] }] },
         });
         std::fs::write(dir.join("shared.json"), fixture.to_string()).unwrap();
         // 대화 탭이 쓰는 하위 에이전트 기록입니다. 3초마다 한 단계씩 늘고, PHONE_E2E_SUB 초(기본 40초) 뒤 끝납니다.

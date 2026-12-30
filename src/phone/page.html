@@ -171,6 +171,7 @@
   .tier { margin: 6px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
   .tier b { font-size: 13.5px; } .tier .m { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--muted); margin-top: 4px; }
   .tier .m.next { color: var(--ink); font-weight: 600; } .tier .m.saved { opacity: .6; } .tier .m.note { font-size: 11.5px; color: var(--dim); }
+  .tier .m.kind { gap: 12px; font-size: 11.5px; color: var(--dim); } .tier .m.kind span:last-child { text-align: right; }
   /* Chats */
   #chat { padding: 12px 12px 6px; display: flex; flex-direction: column; gap: 10px; }
   .banner { margin: 10px 12px 0; padding: 9px 12px; border-radius: 12px; background: var(--raised); color: var(--muted); font-size: 13px; }
@@ -1302,15 +1303,18 @@
       out.push(box);
     }
     const ex = data.explore || {};
-    out.push(el("div", { className: "section" }, el("span", { textContent: T("Next model") }), el("small", { textContent: T("Explored {}/{} · Turns {} · Delegations {}", ex.got ?? 0, ex.need ?? 0, data.turns ?? 0, data.delegations ?? 0) })));
+    out.push(el("div", { className: "section" }, el("span", { textContent: T("Next model") }), el("small", { textContent: T("Records {}/{} · Turns {} · Delegations {}", ex.got ?? 0, ex.need ?? 0, data.turns ?? 0, data.delegations ?? 0) })));
     const TIER = { heavy: T("Top tier"), medium: T("Standard tier"), light: T("Light tier"), lightest: T("Mini tier") };
     for (const t of data.tiers || []) {
-      const box = el("div", { className: "tier" }, el("b", { textContent: t.exploring ? T("{} · Exploring", TIER[t.id] ?? t.id) : (TIER[t.id] ?? t.id) }));
+      const box = el("div", { className: "tier" }, el("b", { textContent: t.exploring ? T("{} · Collecting records", TIER[t.id] ?? t.id) : (TIER[t.id] ?? t.id) }));
       const row = (m, cls, name) => el("div", { className: "m" + cls }, el("span", { textContent: name }),
         el("span", { textContent: typeof m.accepted === "number" ? T("Delegations {} · Accepted {}%", m.delegations ?? 0, Math.round(m.accepted * 100)) : T("Delegations {}", m.delegations ?? 0) }));
       for (const m of t.order || []) box.append(m.id === t.next ? row(m, " next", T("Next · {}", m.name)) : row(m, "", m.name));
       if (!(t.order || []).length) box.append(el("div", { className: "m note", textContent: T("Every model is left out. The chat does this tier's jobs itself.") }));
-      else if (!t.exploring && !t.next && t.order.length > 1) box.append(el("div", { className: "m note", textContent: T("The next model differs by kind of work.") }));
+      // 일의 종류마다 1위와 다음에 맡길 모델입니다(기록을 모으는 동안에는 1위가 아닌 모델이 다음일 수 있음). 글자는 PC 의 모델 탭과 같은 이름입니다.
+      const KIND = { "Agent coding": T("Agent coding"), "Code writing": T("Code writing"), "Image understanding": T("Image understanding"), "Reasoning": T("Reasoning") };
+      for (const k of t.kinds || []) box.append(el("div", { className: "m kind" }, el("span", { textContent: KIND[k.name] ?? k.name }),
+        el("span", { textContent: k.first === k.next ? T("1st and next · {}", k.first) : T("1st {} · next {}", k.first, k.next) })));
       // 아껴 쓰기를 켠 회사의 모델과 하나씩 뺀 모델(off)은 아래에 흐리게 두고 기록만 보입니다(PC 의 모델 탭과 같음).
       const saved = (t.saved ?? []).filter(m => !m.off), left = (t.saved ?? []).filter(m => m.off);
       if (saved.length) box.append(el("div", { className: "m note", textContent: T("Used sparingly · not picked automatically") }), ...saved.map(m => row(m, " saved", m.name)));

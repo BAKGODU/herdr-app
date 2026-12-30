@@ -711,3 +711,26 @@ Herdr:
 command-help: {}
 brew install cloudflared
 winget install --id Cloudflare.cloudflared
+Anthropic
+OpenAI
+Google
+Vals AI Terminal-Bench 4.1 {} · Vals Index {}, Zapier AutomationBench {}
+Agents' Last Exam
+GDPval
+SWE-sweep
+HLE-Diamond
+RiemannBench
+BenchCAD
+FrontierSWE
+OSWorld 2.1
+Chartography
+Code Migration
+Vibe Code Bench
+Vals Index
+Terminal-Bench Science
+SWE-bench Multimodal
+AutomationBench
+Vals AI
+Zapier
+Artificial Analysis
+{} → {}

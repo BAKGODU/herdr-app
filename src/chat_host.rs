@@ -1402,6 +1402,31 @@ const USER_CHOSEN_KO: &str = "[사용자 지정]";
 /// HERDR 한국어 판: 같은 일을 두 회사 모델에 같이 맡기는 짝 비교 표시입니다. 등급에 "pair": true 가 있을 때만 통과시킵니다.
 const PAIR: &str = "[pair]";
 const PAIR_KO: &str = "[짝 비교]";
+/// HERDR 한국어 판: description 앞에 적는 일의 종류(축)입니다: (축 id, 알아보는 글자). 글자 · 숫자만 남기고 소문자로 바꿔 견줍니다(`[추론 · 판단]` → 추론판단).
+const KIND_TAGS: [(&str, &[&str]); 4] = [
+    ("agent", &["agentcoding", "agent", "에이전트코딩", "에이전트"]),
+    ("code", &["codewriting", "code", "코드작성", "코드"]),
+    ("image", &["imageunderstanding", "image", "그림이해", "그림"]),
+    ("reason", &["reasoning", "reason", "추론판단", "추론", "판단"]),
+];
+
+/// 일의 종류의 이름입니다(defaults/mods/chat/turnlog.js 의 AXES name 과 같은 글자).
+fn kind_name(id: &str) -> &'static str {
+    match id {
+        "agent" => "Agent coding",
+        "code" => "Code writing",
+        "image" => "Image understanding",
+        _ => "Reasoning",
+    }
+}
+
+/// description 의 대괄호 글자에서 일의 종류를 찾습니다. 없으면 None 입니다.
+fn kind_tag(description: &str) -> Option<&'static str> {
+    description.split('[').skip(1).filter_map(|x| x.split_once(']')).find_map(|(tag, _)| {
+        let tag: String = tag.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+        KIND_TAGS.iter().find(|(_, names)| names.contains(&tag.as_str())).map(|(id, _)| *id)
+    })
+}
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -1421,7 +1446,8 @@ fn claude_tier(model: &str) -> Option<&'static str> {
 
 /// Agent 호출을 되돌릴 까닭을, 아니면 None 을 돌려줍니다.
 /// 1. model 을 비웠으면(또는 inherit) 되돌립니다. 비우면 하위 에이전트가 이 대화의 모델을 물려받습니다. fork 는 늘 대화 모델이라 예외입니다.
-/// 2. 고른 Claude 모델의 등급이 탐색 중인데 그 등급의 다음 모델이 다른 회사면 되돌리고, 그 모델을 hc 로 띄우는 명령을 알려 줍니다.
+/// 2. 고른 Claude 모델의 등급에서 이 일의 종류(description 앞의 `[추론 · 판단]` 등)가 기록을 채우는 중인데 그 칸의 다음 모델이 다른 회사면 되돌리고,
+///    그 모델을 hc 로 띄우는 명령을 알려 줍니다. 종류를 적지 않았으면 채우는 중인 종류 가운데 다른 회사가 다음인 것이 있을 때 되돌려, 종류를 적거나 그 모델에 맡기게 합니다.
 ///    다음 회사가 한도에 닿았거나, 사용자가 설정 › 모델에서 Claude 를 먼저 쓰게 했거나, description 에 [사용자 지정] 이 있으면 통과입니다.
 ///    HERDR 한국어 판: 짝 비교 차례(등급의 "pair": true + description 의 [짝 비교])도 통과입니다. 다음 모델에 exec 가 있으면 짧은 실행 안내를 붙입니다.
 fn agent_model_refusal(input: &str, next: Option<&Value>, now: u64) -> Option<String> {
@@ -1444,10 +1470,8 @@ fn agent_model_refusal(input: &str, next: Option<&Value>, now: u64) -> Option<St
         return None;
     }
     let tier = &next["tiers"][claude_tier(model)?];
-    let to = &tier["next"];
-    let kind = to["kind"].as_str()?;
     let listed = |key: &str, value: &str| next[key].as_array().is_some_and(|a| a.iter().any(|x| x.as_str() == Some(value)));
-    if tier["exploring"] != true || kind == "claude" || listed("limited", kind) || listed("pinned", "claude") {
+    if listed("pinned", "claude") {
         return None;
     }
     let description = tool["description"].as_str().unwrap_or("");
@@ -1458,16 +1482,36 @@ fn agent_model_refusal(input: &str, next: Option<&Value>, now: u64) -> Option<St
     if tier["pair"] == true && [PAIR, PAIR_KO].iter().any(|m| description.contains(m)) {
         return None;
     }
-    let name = to["name"].as_str().unwrap_or(kind);
+    // 채우는 중이고, 다음이 한도에 닿지 않은 다른 회사인 종류들입니다. 종류를 적었으면 그 종류만 봅니다.
+    let tag = kind_tag(description);
+    let away: Vec<(&str, &Value)> = KIND_TAGS
+        .iter()
+        .map(|(id, _)| (*id, &tier["axes"][*id]))
+        .filter(|(id, cell)| tag.is_none_or(|t| t == *id) && cell["filling"] == true)
+        .filter(|(_, cell)| cell["next"]["kind"].as_str().is_some_and(|k| k != "claude" && !listed("limited", k)))
+        .collect();
+    if away.is_empty() {
+        return None;
+    }
     let tier_name = match claude_tier(model) {
         Some("heavy") => tr("Top tier"),
         Some("medium") => tr("Standard tier"),
         Some("light") => tr("Light tier"),
         _ => tr("Mini tier"),
     };
+    let text = |v: &Value| v.as_str().map(str::trim).unwrap_or("").to_owned();
+    let name = |(id, cell): &(&str, &Value)| tr(cell["name"].as_str().unwrap_or(id));
+    if tag.is_none() {
+        let list: Vec<String> = away.iter().map(|x| trf("{} → {}", &[&name(x), &text(&x.1["next"]["name"])])).collect();
+        return Some(trf(
+            "Herdr: Put the kind of job at the start of the description and call again: {}. In the {}, these kinds still need records and their next model is another company's: {}. For other kinds the call goes through. If the user chose {}, put {} there instead.",
+            &[&KIND_TAGS.map(|(id, _)| format!("[{}]", tr(kind_name(id)))).join(" · "), &tier_name, &list.join(" · "), &model, &tr(USER_CHOSEN)],
+        ));
+    }
+    let to = &away[0].1["next"];
     let mut reason = trf(
-        "Herdr: The {} is still exploring, so its next model is {} (model ranking file model-ranking.md). Hand this job to that model with hc so the records fill evenly. Read-only: `hc run --bg --name <name> --cwd <folder> {} \"<scope · files to read · result shape>\"`, to make changes: `hc run --bg --name <name> --cwd <folder> {} \"<files to change · task>\"`. If the user chose {}, put {} at the start of the description and call again. Log the result you get in delegations.log as one line.",
-        &[&tier_name, &name, &to["review"].as_str().unwrap_or(kind), &to["work"].as_str().unwrap_or(kind), &model, &tr(USER_CHOSEN)],
+        "Herdr: {} in the {} still needs records, so its next model is {} (model ranking file model-ranking.md). Hand this job to that model with hc so the records fill evenly. Read-only: `hc run --bg --name <name> --cwd <folder> {} \"<scope · files to read · result shape>\"`, to make changes: `hc run --bg --name <name> --cwd <folder> {} \"<files to change · task>\"`. If the user chose {}, put {} at the start of the description and call again. Log the result you get in delegations.log as one line.",
+        &[&name(&away[0]), &tier_name, &text(&to["name"]), &text(&to["review"]), &text(&to["work"]), &model, &tr(USER_CHOSEN)],
     );
     // HERDR 한국어 판: 한 번 돌리고 끝나는 명령(codex exec 등)이 있으면 짧은 읽기 전용 일에 쓰라고 덧붙입니다.
     if let Some(exec) = to["exec"].as_str().map(str::trim).filter(|e| !e.is_empty()) {
@@ -2325,29 +2369,47 @@ mod tests {
         assert_eq!(agent_model_refusal("not json", None, 0), None);
     }
 
-    /// 탐색 중인 등급의 다음 모델이 다른 회사면 그 모델을 hc 로 띄우라고 되돌립니다. 다음이 Claude · 탐색을 마침 · 한도 · 설정에서 Claude 먼저 ·
-    /// [사용자 지정] · 낡은 파일이면 통과입니다.
+    /// 기록을 채우는 중인 종류의 다음 모델이 다른 회사면 그 모델을 hc 로 띄우라고 되돌립니다. 다음이 Claude · 다 채움 · 한도 · 설정에서 Claude 먼저 ·
+    /// [사용자 지정] · 낡은 파일이면 통과입니다. 종류를 적지 않았으면 종류를 적거나 그 모델에 맡기라고 알립니다.
     #[test]
-    fn an_exploring_tier_sends_its_turn_to_the_next_model() {
-        let next = |light_kind: &str, exploring: bool, extra: serde_json::Value| {
+    fn a_kind_still_building_records_sends_its_job_to_the_next_model() {
+        let next = |kind: &str, filling: bool, extra: serde_json::Value| {
+            let terra = json!({ "kind": kind, "name": "GPT-6.1 Terra", "review": "codex --no-daemon -m gpt-6.1-terra -s read-only -a never", "work": "codex --no-daemon -m gpt-6.1-terra -s workspace-write -a never" });
+            let sonnet = json!({ "kind": "claude", "name": "Claude Sonnet 5.6" });
             let mut v = json!({ "at": 1000, "limited": [], "pinned": [], "tiers": {
-                "light": { "ko": "경량", "exploring": exploring, "next": { "kind": light_kind, "name": "GPT-6.1 Terra", "review": "codex --no-daemon -m gpt-6.1-terra -s read-only -a never", "work": "codex --no-daemon -m gpt-6.1-terra -s workspace-write -a never" } },
-                "medium": { "ko": "표준", "exploring": true, "next": { "kind": "claude", "name": "Claude Opus 5.5" } } } });
+                "light": { "ko": "경량", "exploring": true, "next": null, "axes": {
+                    "agent": { "name": "Agent coding", "filling": filling, "next": terra },
+                    "code": { "name": "Code writing", "filling": true, "next": sonnet },
+                    "reason": { "name": "Reasoning", "filling": filling, "next": terra } } },
+                "medium": { "ko": "표준", "exploring": true, "next": null, "axes": { "agent": { "name": "Agent coding", "filling": true, "next": { "kind": "claude", "name": "Claude Opus 5.6" } } } } } });
             for (k, x) in extra.as_object().unwrap() { v[k] = x.clone(); }
             v
         };
-        let sonnet = |description: &str| json!({ "tool_name": "Agent", "tool_input": { "description": description, "prompt": "…", "model": "sonnet" } }).to_string();
-        let refused = agent_model_refusal(&sonnet("판정"), Some(&next("codex", true, json!({}))), 2000).unwrap();
-        assert!(refused.contains("The Light tier is still exploring") && refused.contains("GPT-6.1 Terra") && refused.contains("codex --no-daemon -m gpt-6.1-terra -s read-only -a never"), "{refused}");
-        let opus = json!({ "tool_name": "Agent", "tool_input": { "prompt": "…", "model": "opus" } }).to_string();
-        assert_eq!(agent_model_refusal(&opus, Some(&next("codex", true, json!({}))), 2000), None);
-        assert_eq!(agent_model_refusal(&sonnet("판정"), Some(&next("codex", false, json!({}))), 2000), None);
-        assert_eq!(agent_model_refusal(&sonnet("판정"), Some(&next("codex", true, json!({ "limited": ["codex"] }))), 2000), None);
-        assert_eq!(agent_model_refusal(&sonnet("판정"), Some(&next("codex", true, json!({ "pinned": ["claude"] }))), 2000), None);
-        assert_eq!(agent_model_refusal(&sonnet("[사용자 지정] 판정"), Some(&next("codex", true, json!({}))), 2000), None);
-        assert_eq!(agent_model_refusal(&sonnet("판정"), Some(&next("codex", true, json!({}))), 1000 + NEXT_STALE_MS + 1), None);
-        let haiku = json!({ "tool_name": "Agent", "tool_input": { "prompt": "…", "model": "claude-haiku-5-5" } }).to_string();
-        assert_eq!(agent_model_refusal(&haiku, Some(&next("codex", true, json!({}))), 2000), None);
+        let call = |model: &str, description: &str| json!({ "tool_name": "Agent", "tool_input": { "description": description, "prompt": "…", "model": model } }).to_string();
+        let judge = |description: &str, next: &serde_json::Value| agent_model_refusal(&call("sonnet", description), Some(next), 2000);
+        let filling = next("codex", true, json!({}));
+        for tag in ["[추론 · 판단] 흠 점검", "[추론] 흠 점검", "[Reasoning] review", "[에이전트 코딩] 고치기"] {
+            let refused = judge(tag, &filling).unwrap();
+            assert!(refused.contains("in the Light tier still needs records") && refused.contains("GPT-6.1 Terra") && refused.contains("codex --no-daemon -m gpt-6.1-terra -s read-only -a never"), "{refused}");
+        }
+        // 다음이 Claude 인 종류와, 채울 것이 남은 종류가 없는 칸은 통과입니다.
+        assert_eq!(judge("[코드 작성] 함수 하나", &filling), None);
+        assert_eq!(judge("[그림 이해] 화면 견주기", &filling), None);
+        // 종류를 적지 않으면 어느 종류가 누구 차례인지 알리고, 종류를 적어 다시 부르게 합니다.
+        let asked = judge("판정", &filling).unwrap();
+        assert!(asked.contains("[Agent coding] · [Code writing] · [Image understanding] · [Reasoning]") && asked.contains("Agent coding → GPT-6.1 Terra · Reasoning → GPT-6.1 Terra") && !asked.contains("Code writing →"), "{asked}");
+        assert_eq!(agent_model_refusal(&call("opus", "판정"), Some(&filling), 2000), None);
+        for quiet in [next("codex", false, json!({})), next("codex", true, json!({ "limited": ["codex"] })), next("codex", true, json!({ "pinned": ["claude"] }))] {
+            assert_eq!(judge("[추론] 판정", &quiet), None);
+            assert_eq!(judge("판정", &quiet), None);
+        }
+        assert_eq!(judge("[사용자 지정] 판정", &filling), None);
+        assert_eq!(judge("[사용자 지정] [추론] 판정", &filling), None);
+        assert_eq!(agent_model_refusal(&call("sonnet", "[추론] 판정"), Some(&filling), 1000 + NEXT_STALE_MS + 1), None);
+        assert_eq!(agent_model_refusal(&call("claude-haiku-5-5", "[추론] 판정"), Some(&filling), 2000), None);
+        // 종류별 다음 모델이 없는 예전 파일이면 통과입니다(순위를 다시 매기면 새 꼴로 씀).
+        let old = json!({ "at": 1000, "tiers": { "light": { "exploring": true, "next": { "kind": "codex", "name": "GPT-6.1 Terra" } } } });
+        assert_eq!(judge("[추론] 판정", &old), None);
     }
 
     /// 결과를 받은 맡김(바로 온 Agent 결과 · 백그라운드 끝남 알림 · hc read 로 읽은 hc run)과 delegations.log 에 적은 줄을 since 뒤에서만 셉니다.
@@ -2552,16 +2614,16 @@ mod tests {
             if let Some(e) = exec {
                 to["exec"] = json!(e);
             }
-            json!({ "at": 1000, "limited": [], "pinned": [], "tiers": { "lightest": { "exploring": true, "pair": pair, "next": to } } })
+            json!({ "at": 1000, "limited": [], "pinned": [], "tiers": { "lightest": { "exploring": true, "pair": pair, "next": null, "axes": { "reason": { "name": "Reasoning", "filling": true, "next": to } } } } })
         };
         let haiku = |description: &str| json!({ "tool_name": "Agent", "tool_input": { "description": description, "prompt": "…", "model": "haiku" } }).to_string();
         assert_eq!(agent_model_refusal(&haiku("[짝 비교] 요약"), Some(&next(true, None)), 2000), None);
         assert_eq!(agent_model_refusal(&haiku("[pair] summary"), Some(&next(true, None)), 2000), None);
         // 등급이 짝 비교 차례가 아니면 표시가 있어도, 차례여도 표시가 없으면 되돌립니다.
         assert!(agent_model_refusal(&haiku("[짝 비교] 요약"), Some(&next(false, None)), 2000).is_some());
-        let plain = agent_model_refusal(&haiku("요약"), Some(&next(true, None)), 2000).unwrap();
+        let plain = agent_model_refusal(&haiku("[추론] 요약"), Some(&next(true, None)), 2000).unwrap();
         assert!(plain.ends_with("Log the result you get in delegations.log as one line."), "{plain}");
-        let hinted = agent_model_refusal(&haiku("요약"), Some(&next(false, Some(exec))), 2000).unwrap();
+        let hinted = agent_model_refusal(&haiku("[추론] 요약"), Some(&next(false, Some(exec))), 2000).unwrap();
         assert!(hinted.ends_with(&format!(" For a short read-only job, run `{exec} \"<task>\"` once and read the answer file.")), "{hinted}");
     }
 

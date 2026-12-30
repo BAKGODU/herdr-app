@@ -8,9 +8,9 @@
 import { coreConfigDir, knownAgents, listDir, machines, readTextFile, removeFile, shared, setShared, translate, writeTextFile, window } from "herdr";
 import { activeAccount } from "./accounts.js";
 import { antigravityAccount, antigravityUsage, claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
-import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES, STRENGTHS_FILE, companyKind, dropReplaced, isUnranked, overrideTables } from "./strengths.js";
+import { ABILITIES, STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES, STRENGTHS_FILE, companyKind, dropReplaced, isUnranked, overrideTables } from "./strengths.js";
 import { measureDelegations } from "./measure.js";
-import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_DELEGATIONS, EXPLORE_EVERY, PAIR_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, rebuildTiers, resolveModel, summarize, tierOf } from "./turnlog.js";
+import { AXES, TIERS, MIN_DELEGATIONS, EXPLORE_EVERY, PAIR_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, rebuildTiers, resolveModel, summarize, tierOf } from "./turnlog.js";
 
 const KEY = "chat.roster";
 // HERDR 한국어 판: 축 · 등급마다 자동으로 고른 모델(turnlog.js 의 rank, 왼쪽 메뉴 모델 탭 · 설정 › 모델이 읽음)과,
@@ -412,14 +412,13 @@ function basis(m) {
   const parts = [];
   parts.push(m.delegations ? L("{} delegated results · {} accepted", m.delegations, pc(m.accepted)) : m.short ? L("no delegated results on this axis") : L("no delegated results"));
   if (m.short) parts.push(L("{} missing results filled in from public figures", m.short));
-  if (m.axisDelegations != null && m.axisDelegations !== m.delegations) parts.push(L("{} of them on this axis", m.axisDelegations));
   if (m.judged) parts.push(L("{} turns · {} normal", m.judged, pc(m.reliable)));
   if (m.cost != null) parts.push(L("${} per turn", m.cost.toFixed(3)));
   // HERDR 한국어 판: 맡긴 일 한 건의 걸린 시간 · 환산 금액(세션 기록에서 잰 중앙값)과 짝 비교 승패입니다.
   if (m.measured) parts.push(L("{} delegations measured · median {} · ${} each", m.measured, duration(m.dms), m.dcost == null ? "?" : m.dcost.toFixed(3)));
   if (m.pairN) parts.push(L("pair comparisons {} · won {}", m.pairN, Number.isInteger(m.pairWins) ? m.pairWins : m.pairWins.toFixed(1)));
   if (m.values?.length) {
-    const shown = m.values.map(([k, v]) => `${k} ${v}`).join(" · ");
+    const shown = [...new Set(m.values.map(([, , by]) => by))].map(by => `${by}: ${m.values.filter(x => x[2] === by).map(([k, v]) => `${k} ${v}`).join(" · ")}`).join(" / ");
     parts.push(m.benchOther ? L("public {} ({} figures)", shown, m.benchOther) : L("public {}", shown));
   } else parts.push(L("no public figures"));
   if (m.shifted) parts.push(L("changed lately"));
@@ -436,12 +435,14 @@ export function rankingText(auto) {
     L("# Next model by axis and tier (as of {})", when(auto.at)),
     L("Herdr rewrites this every time a turn ends. Pick the axis and tier of the piece you delegate, and give it to the \"next\" model in that cell."),
     L("If that company is at its limit or unavailable, go to the next model in the same cell. If the user picked a model, follow that."),
-    L("- Exploring: until each model in a tier has {} delegated results on any axis, the model with the fewest in that tier is next.", EXPLORE_DELEGATIONS),
+    L("- Exploring: a cell is one axis in one tier. Until every model in a cell has {} delegated results on that axis, the model with the fewest there is next. The order so far is shown too.", MIN_DELEGATIONS),
     L("- Chosen by records: the model with the higher accepted rate on that axis (lowered when samples are few) is next. For a model with under {} results on that axis, the missing ones are filled in from the public figures for that axis. Records of other axes are not used.", MIN_DELEGATIONS),
+    L("- Public figures: three independent organisations (Artificial Analysis, Vals AI, Zapier) with one vote each, compared only on tests both models took. Company comparison tables are used only for tests none of them has run; they count half as much, half again when the announcer's own model wins and half again when only one company made the comparison. Only the latest version of each model is compared."),
     L("- One in every {} goes to a model below 1st place, to see whether the order still holds (rechecking a lower rank; in turn when there are three or more candidates).", EXPLORE_EVERY),
     L("- When accepted rates are close, pair comparison wins come next, then the measured cost of a delegation (differences within 25% count as equal), the public figures and the measured time."),
     L("- Pair comparison: once in every {} delegated results in a tier, give the same review or diagnosis job to both of its models and compare.", PAIR_EVERY),
     L("- Axis: Agent coding if it edits and also runs, Code writing if it only edits, Image understanding if it handles pictures without editing, Reasoning otherwise."),
+    L("- Jobs not every company can do are not ranked. Send them to a company that can: {}", ABILITIES.map(x => L(x)).join(" ")),
     L("- Tier: Top tier (diagnosing a stuck cause · hard design calls), Standard tier (non-overlapping edits · diff review of risky changes), Light tier (fixed repetitive edits · tidying many files · reading screenshots), Mini tier (searching · short summaries · listing)."),
   ];
   if (auto.saving?.length) lines.push(savingLine(auto.saving));
@@ -449,9 +450,8 @@ export function rankingText(auto) {
   const none = (auto.tiers ?? []).filter(t => !t.order?.length).map(t => t.id);
   if (none.length) lines.push(emptyLine(none));
   if (auto.turns || auto.delegations) lines.push(L("My records since {}: {} turns · {} delegated results (last 90 days).", auto.since ?? "", auto.turns, auto.delegations));
-  if (auto.explore?.total) lines.push(L("Exploration: {}% ({}/{} delegated results), tiers done exploring {}/{}.", Math.round(auto.explore.got / auto.explore.need * 100), auto.explore.got, auto.explore.need, auto.explore.settled, auto.explore.total));
-  const exploring = (auto.tiers ?? []).filter(t => t.exploring).map(t => tierName(t.id));
-  if (exploring.length) lines.push(L("When a piece fits a tier that is still exploring ({}), give it to that tier's \"next\" model even if it is small, to build records. If the user is in a hurry or says not to delegate, follow that.", exploring.join(" · ")));
+  if (auto.explore?.total) lines.push(L("Exploration: {}% ({}/{} delegated results), cells filled {}/{}.", Math.round(auto.explore.got / auto.explore.need * 100), auto.explore.got, auto.explore.need, auto.explore.settled, auto.explore.total));
+  if ((auto.tiers ?? []).some(t => t.exploring)) lines.push(L("When a piece fits a cell that is still exploring, give it to that cell's \"next\" model even if it is small, to build records. If the user is in a hurry or says not to delegate, follow that."));
   for (const t of (auto.tiers ?? []).filter(x => x.pair)) {
     const names = (t.order ?? []).map(r => who(r)).join(" · ");
     lines.push(L("{} is due for a pair comparison: give its next review or diagnosis job to both {} with the same task, start the Agent description with [pair], and log both lines with the same `pair <name>` cell.", tierName(t.id), names));
@@ -475,7 +475,7 @@ export function rankingText(auto) {
     for (const t of a.tiers) {
       if (!t.order.length) continue;
       const [next, ...rest] = t.order;
-      const state = t.state === "explore" ? L("Exploring {}/{}", Math.min(next.explored ?? 0, EXPLORE_DELEGATIONS), EXPLORE_DELEGATIONS) : stateText(t);
+      const state = t.state === "explore" ? L("Exploring {}/{}; 1st so far is {}", Math.min(next.explored ?? 0, MIN_DELEGATIONS), MIN_DELEGATIONS, lead(t)) : stateText(t);
       lines.push("- " + L("{}: next {} [{}] ({})", tierName(t.id), who(next), state, basis(next)));
       for (const m of rest) lines.push("  - " + L("then {} ({})", who(m), basis(m)));
     }
@@ -503,33 +503,41 @@ async function writeRankingFile(auto) {
 }
 
 // HERDR 한국어 판: Agent 훅이 읽는 등급별 다음 모델입니다(NEXT_FILE).
-// tiers: 등급마다 { ko, exploring, pair, next: { kind, launch, name, review, work, exec } }, review · work 는 그 모델을 hc 로 띄우는 명령이고,
+// tiers: 등급마다 { ko, exploring, pair, next, axes }. next 는 { kind, launch, name, review, work, exec }, review · work 는 그 모델을 hc 로 띄우는 명령이고,
 // exec 는 한 번 돌고 끝나는 읽기 전용 실행 명령(뒤에 할 일을 붙임)입니다. pair 는 그 등급이 짝 비교 차례인지입니다.
+// axes 는 축(일의 종류)마다 { name, filling(기록을 채우는 중인지), next } 입니다. 축마다 다음이 갈리면 등급의 next 는 null 입니다.
 // limited: 사용량 한도(100%)에 닿은 회사, pinned: 사용자가 설정 › 모델에서 먼저 쓰게 한 회사입니다.
 export function nextModels(auto, agents, manual, now) {
   const tiers = {};
-  for (const t of auto.tiers ?? []) {
-    const row = (t.order ?? []).find(r => r.id === t.next) ?? null;
+  const start = row => {
     const c = row && COMMANDS[row.kind];
     const cmd = role => (c ? [c.bin, c.model, row.launch, c[role]].filter(Boolean).join(" ") : null);
+    return row ? { kind: row.kind, launch: row.launch, name: row.name, review: cmd("review"), work: cmd("work"), exec: c?.once ? [c.once, row.launch, c.ask].filter(Boolean).join(" ") : null } : null;
+  };
+  for (const t of auto.tiers ?? []) {
+    const cells = (auto.axes ?? []).map(a => [a, a.tiers.find(x => x.id === t.id)]).filter(([, x]) => x?.order?.length);
     tiers[t.id] = { ko: TIER_KO[t.id], exploring: Boolean(t.exploring), pair: Boolean(t.pair),
-      next: row ? { kind: row.kind, launch: row.launch, name: row.name, review: cmd("review"), work: cmd("work"), exec: c?.once ? [c.once, row.launch, c.ask].filter(Boolean).join(" ") : null } : null };
+      next: start((t.order ?? []).find(r => r.id === t.next) ?? null),
+      axes: Object.fromEntries(cells.map(([a, x]) => [a.id, { name: AXIS_NAME[a.id], filling: x.state === "explore" || x.state === "refill", next: start(x.order[0]) }])) };
   }
   const limited = (agents ?? []).filter(full).map(a => a.kind);
   return { at: now, limited, pinned: [...new Set(Object.values(manual ?? {}).filter(Boolean))], tiers };
 }
 
 // HERDR 한국어 판: 훅이 없는 대화 탭(Codex · Antigravity)에서 하위 에이전트를 띄웠을 때 알릴 글입니다. Claude 는 PreToolUse 훅이 띄우기 전에 되돌립니다(chat_host.rs).
-// 고른 모델의 등급이 탐색 중이고 그 등급의 다음이 다른 회사면(짝 비교 차례 · 한도 · 사용자가 이 회사를 먼저 쓰게 함은 빼고) 다음 모델에 맡기라고 알립니다.
+// 띄울 때 축(일의 종류)을 알 수 없으므로, 고른 모델의 등급에서 어느 축도 이 회사가 다음이 아닐 때만(기록을 채우는 축이 있고 짝 비교 차례 · 한도 · 사용자가 이 회사를 먼저 쓰게 함은 빼고)
+// 채우는 중인 축마다 다음 모델을 알립니다.
 export function redirectNote(kind, model) {
   const auto = shared(PRIORITY_AUTO), agents = withLiveUsage(shared(KEY));
   if (!auto || !model) return null;
   const next = nextModels(auto, agents, shared(PRIORITY_MANUAL) ?? {}, Date.now());
   const id = resolveModel(kind, model, aliasesOf(agents)) ?? cleanModel(model);
-  const tier = tierOf(kind, id), t = tier && next.tiers[tier];
-  if (!t?.exploring || t.pair || !t.next || t.next.kind === kind || next.limited.includes(t.next.kind) || next.pinned.includes(kind)) return null;
-  return L("Herdr: The {} is still exploring, so its next model is {} (model ranking file model-ranking.md). Give this kind of job to that model so the records fill evenly: read-only `{}`, to make changes `{}`, one-shot `{}`. Log the result you get in delegations.log as one line.",
-    tierName(tier), t.next.name, t.next.review ?? "-", t.next.work ?? "-", t.next.exec ?? "-");
+  const tier = tierOf(kind, id), t = tier && next.tiers[tier], cells = Object.values(t?.axes ?? {});
+  if (!t || t.pair || next.pinned.includes(kind) || cells.some(c => c.next.kind === kind)) return null;
+  const others = cells.filter(c => c.filling && !next.limited.includes(c.next.kind));
+  if (!others.length) return null;
+  return L("Herdr: The {} is still building records, and its next models are other companies' (model ranking file model-ranking.md). Give the next job of that kind to the model listed. {} Log the result you get in delegations.log as one line.",
+    tierName(tier), others.map(c => L("{}: {} (read-only `{}`, to make changes `{}`, one-shot `{}`).", L(c.name), c.next.name, c.next.review ?? "-", c.next.work ?? "-", c.next.exec ?? "-")).join(" "));
 }
 export const inheritedNote = tool => L("Herdr: The sub-agent you just started has no model of its own, so it runs on this chat's model. Let it finish, and from the next one on give {} a model that fits the job's tier (next model per tier in model-ranking.md).", tool);
 export const unloggedNote = (received, logged) => L("Herdr: {} delegations in this chat returned results, but delegations.log has {} lines for them. Write one line per result you got (date | company/model/effort | axis | task | accepted · revised · rejected · unused | one-line reason). A delegation that ended without being used (stopped · restarted) gets the result unused. If you already wrote them, you can end as is.", received, logged);
@@ -678,13 +686,14 @@ export function hcGuide(me) {
     L("- Mini tier (the model called fast · cheap for easy work): searching · short summaries · listing."),
     L("Order for choosing a model: the model the user chose > the \"next\" model for that axis and tier in the ranking file (`{}`) > the model that fits the task in the strengths with sources > the company with more weekly usage left in the same tier.", RANKING_FILE),
     L("- Herdr rewrites the ranking file from my records (delegated results · turns) every time a turn ends. Read it right before delegating, and do not choose from what you remember of this guide."),
-    L("- At first, delegate to the models of each tier in turn (exploring) to build records. For a cell that is exploring, delegate to the \"next\" model even if its public figures are lower."),
+    L("- At first, delegate to the models of each cell (axis × tier) in turn (exploring) to build records. For a cell that is exploring, delegate to the \"next\" model even if its public figures are lower."),
     L("- Call the same company through its own sub-agent feature (Claude: the Agent tool's model, Codex: spawn_agent's model, Antigravity: invoke_subagent's Model), and other companies with hc. For an agent whose sub-agent feature is missing, start even the same company's models with hc."),
     L("- Never leave a sub-agent's model empty. If empty, it inherits this chat's model (Opus · Sol, etc.) and the tier is ignored. Name it even when the current model fits (fork is the exception)."),
     "  " + L("- Claude in a Herdr chat tab gets an Agent call with an empty model sent back, so call it again with a model that fits the tier (fable · opus · sonnet · haiku)."),
-    L("- Give a tier that is exploring to the \"next\" model in the ranking file so records build evenly. Do not switch to another model because the same company is easier to call."),
-    "  " + L("- Claude in a Herdr chat tab gets an Agent call sent back when the next model of an exploring tier is another company's, so delegate to that model with the hc command you were given. If the user chose the model, put {} before the description.", L("[user chosen]")),
+    L("- Give a cell that is exploring to the \"next\" model in the ranking file so records build evenly. Do not switch to another model because the same company is easier to call."),
+    "  " + L("- Claude in a Herdr chat tab starts the Agent description with the axis in brackets ({}). The call is sent back when that axis is exploring and its next model is another company's, so delegate to that model with the hc command you were given. If the user chose the model, put {} before the description.", AXES.map(a => `[${L(a.name)}]`).join(" · "), L("[user chosen]")),
     "  " + L("- If you end a turn without logging a delegation whose result you received in delegations.log, it is sent back once."),
+    L("- Jobs not every company can do are not ranked. Send them to a company that can: {}", ABILITIES.map(x => L(x)).join(" ")),
     L("- Do not delegate to a company that has reached its limit until it resets."),
     ...(savingKinds().length ? [savingLine(savingKinds())] : []),
     ...(dropped.length ? [offLine(dropped)] : []),
@@ -695,12 +704,13 @@ export function hcGuide(me) {
     L("- Give a narrow task · files to look at · result shape. Read-only is the default; when it may edit, name the files, and never have two edit the same file at once."),
     L("- The one who is delegated to does not pass the task on to another model. Do not pass on secrets · personal information."),
     L("- Check the result you receive yourself and use only what is right. In your report, say who you delegated what to and what you accepted."),
-    L("- Do not delegate small edits or things you already checked. But if the ranking file has a tier that is exploring, delegate pieces that fit that tier (searching · summaries · listing · diff review, etc.) even when small, to build records."),
+    L("- Do not delegate small edits or things you already checked. But if the ranking file has a cell that is exploring, delegate pieces that fit that cell (searching · summaries · listing · diff review, etc.) even when small, to build records."),
     L("- If the user says to delegate or not to delegate, follow that over these rules."),
     L("- When you receive a delegated result, append one line to `{}`: `{}`.", DELEGATION_LOG, L("date | company/model/effort | axis | task | accepted · revised · rejected · unused | one-line reason")),
     "  " + L("- Log the result after you check what you received. accepted is checked and used as is, revised is used after fixing or adding some, rejected is wrong or unusable so I redid it."),
     "  " + L("- Log work you did not check or that ended unused (the user stopped it · it was stopped and started again, etc.) as unused. It is not counted in the ranking and is used only to count unlogged delegations."),
     "  " + L("- The axis is one of four (Agent coding · Code writing · Image understanding · Reasoning), the one you chose when you delegated. Reasoning is a single axis."),
+    "  " + L("- For making pictures write Image making as the axis, and for video or audio write Video · audio. They are logged but not ranked."),
     "  " + L("- Write the company as claude · codex · antigravity. Example: `{}`", L("2026-12-18 | codex/gpt-6.2-sol/medium | Reasoning | diff review | accepted | the problems found were right")),
     "  " + L("- Write the model as the actual id shown in the result (like claude-sonnet-5-5); if you do not know it, write the value you used to start it. The date is YYYY-MM-DD."),
     "  " + L("- The ranking reads only the date · model · axis · result. Do not write secrets · personal information · customer names in the task · reason."),
@@ -746,7 +756,7 @@ function evidence(roster) {
   const bench = dropReplaced(BENCH.filter(x => has(x) && rowOf(x) === x), x => x.id);
   if (bench.length) {
     const v = (x, unit = "") => (x == null ? L("none") : `${x}${unit}`);
-    out.push(L("Figures measured on the same tests by an independent body (Artificial Analysis), checked 2026-12-23 (Intelligence Index v5.1), at the model's highest reasoning setting."));
+    out.push(L("Figures from three independent organisations, at the model's highest reasoning setting: Artificial Analysis (checked 2026-12-23, Intelligence Index v5.1) unless another name is given, Vals AI and Zapier (checked 2026-12-30)."));
     // 표를 덮는 파일에서 더한 행은 수치가 빠져 있을 수 있어(null) 모든 칸을 v 로 씁니다.
     for (const x of bench) {
       // 출력 속도가 아직 없는 새 판(Opus 5.6 등)은 "초당 없음토큰" 대신 "출력 속도 없음" 으로 적습니다.
@@ -757,7 +767,8 @@ function evidence(roster) {
       const want = resolved.get(`${x.kind}:${x.model}`);
       const other = want && want !== x.id ? ` ${L("(figures from {})", brief(x.id))}` : "";
       out.push(`- ${NAMES[x.kind]} ${x.model}${other}: ` + head
-        + " " + L("coding Terminal-Bench 4.1 {} · FrontierCode {}, images MMMU-Pro {} · VIALS {} · MKA {}", v(x.tb, "%"), v(x.fc, "%"), v(x.mmmu, "%"), v(x.vials, "%"), v(x.mka, "%")));
+        + " " + L("coding Terminal-Bench 4.1 {} · FrontierCode {}, images MMMU-Pro {} · VIALS {} · MKA {}", v(x.tb, "%"), v(x.fc, "%"), v(x.mmmu, "%"), v(x.vials, "%"), v(x.mka, "%"))
+        + ", " + L("Vals AI Terminal-Bench 4.1 {} · Vals Index {}, Zapier AutomationBench {}", v(x.vtb, "%"), v(x.vidx, "%"), v(x.ab, "%")));
     }
     out.push(L("Summary of the figures:"), ...FINDINGS.map(f => `- ${L(f)}`));
   }

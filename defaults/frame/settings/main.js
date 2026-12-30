@@ -165,12 +165,12 @@ export default class Settings extends View {
     const waiting = Boolean(u.app.ready || (u.app.available && !(u.mode === "auto" && u.app.downloading)) || (u.core.ready && !u.core.managed) || u.source?.latest);
     return v_flex().id("st-nav").flex_none().w(compact ? 144 : 188).h_full().min_h(0)
       .bg(t.rail).border_r(1).border_color(t.subtleBorder)
-      .child(h_flex().id("st-brand").h(48).flex_none().px(compact ? 12 : 14).items_center().justify_between().gap(8)
+      .child(h_flex().id("st-brand").h(48).flex_none().px(compact ? 12 : 10).items_center().justify_between().gap(6)
         .on_mouse_down("left", (_e, cx) => this.focus(cx))
         .child(h_flex().gap(7).items_center()
           .child(image("frame/welcome/herdr.png").size(16).rounded(4).flex_none())
           .child(div().text_size(13).font_semibold().text_color(t.foreground).child("Settings")))
-        .when(Boolean(u.app.version), el => el.child(div().text_size(10.5).font_family(MONO).text_color(t.dim).child(u.app.version))))
+        .when(Boolean(u.app.version), el => el.child(div().flex_none().text_size(9.5).font_family(MONO).text_color(t.dim).child(u.app.version))))
       // HERDR 한국어 판: 설정 검색 칸입니다.
       .child(div().px(8).pb(6).flex_none()
         .child(Input.new(this.search).h(28).px(8).rounded(6).border_1().border_color(this.query ? t.accent : t.subtleBorder)

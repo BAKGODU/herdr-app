@@ -13,28 +13,33 @@
 // 맡긴 결과: 에이전트가 DELEGATION_LOG 에 `날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 결과 | 이유` 로 남긴 줄에서 날짜 · 모델 · 축 · 결과만 읽습니다.
 //
 // 고르기: 같은 등급 안의 모델끼리만 견줍니다.
-// - 탐색: 등급마다, 모델별 맡긴 결과가 축과 상관없이 EXPLORE_DELEGATIONS 건이 될 때까지 가장 적게 맡긴 모델에 돌아가며 맡깁니다.
-//   축 × 등급 칸마다 따로 채우면 16칸 × 후보 × 건수가 필요해 드문 칸은 끝나지 않아, 탐색은 등급 단위(4등급 × 후보 × 건수)로 셉니다.
-// - 그 뒤 축 칸마다: 그 축 기록으로(basis "axis"), 그 축 결과가 MIN_DELEGATIONS 건이 안 되는 후보가 있으면 모자란 만큼을 그 축의 공개 수치로 채워(basis "mixed", expected)
+// - 탐색: 축 × 등급 칸마다, 그 축의 맡긴 결과가 모델별로 MIN_DELEGATIONS 건이 될 때까지 가장 적게 맡긴 모델에 먼저 맡깁니다.
+//   등급 단위로 세면 한 모델의 기록이 한 축에만 몰려도 탐색이 끝나, 다른 축은 끝까지 공개 수치로만 고르게 됩니다.
+//   드문 칸은 오래 비어 있을 수 있지만, 순위는 탐색 중에도 매기므로 다른 칸을 막지 않습니다.
+// - 순위: 축 칸마다 그 축 기록으로(basis "axis"), 그 축 결과가 MIN_DELEGATIONS 건이 안 되는 후보가 있으면 모자란 만큼을 그 축의 공개 수치로 채워(basis "mixed", expected)
 //   다른 축의 기록은 쓰지 않습니다. 맡긴 일의 종류가 달라, 그림 점검만 한 모델이 코딩을 한 모델보다 코딩에서 앞서는 일이 생깁니다.
 //   받아들임 비율(표본이 적으면 낮춰 봄) > 턴 안정성 > 환산 금액 > 그 축의 공개 수치 > 걸린 시간 순입니다.
 //   EXPLORE_EVERY 번에 한 번은 1위가 아닌 모델에 차례로 맡겨, 판이 바뀌거나 패치로 달라진 것을 봅니다. 창 안 결과가 모자란 후보는 먼저 채웁니다.
 import { appendTextFile, appHome, home, listDir, readLines, removeFile } from "herdr";
-import { BENCH, BENCH_CHECKED, DELEGATION_LOG, PRICES, STRENGTHS } from "./strengths.js";
+import { ANNOUNCED, BENCH, BENCH_CHECKED, DELEGATION_LOG, PRICES, STRENGTHS } from "./strengths.js";
 
 const DAY = 86400000;
 const HOUR = 3600000;
 // 이 컴퓨터 시간대의 날짜(YYYY-MM-DD)입니다. 맡긴 결과의 날짜도 이 시간대로 읽습니다.
 const localDay = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
-// 성능 축입니다. metrics 는 그 축의 공개 지표(strengths.js 의 BENCH 열)이고, 여럿이면 맞춰 합칩니다(publicScore).
+// 성능 축입니다. metrics 는 그 축의 공개 지표(strengths.js 의 BENCH 열)이고, 기관마다 평균한 뒤 기관끼리 평균합니다(publicEdge).
 export const AXES = [
-  { id: "agent", name: "Agent coding", ko: "에이전트 코딩", metrics: ["tb"] },
-  { id: "code", name: "Code writing", ko: "코드 작성", metrics: ["fc", "tb"] },
-  { id: "image", name: "Image understanding", ko: "그림 이해", metrics: ["mmmu", "vials", "mka"] },
-  { id: "reason", name: "Reasoning", ko: "추론 · 판단", metrics: ["iq"] },
+  { id: "agent", name: "Agent coding", ko: "에이전트 코딩", metrics: ["tb", "vtb", "ab"] },
+  { id: "code", name: "Code writing", ko: "코드 작성", metrics: ["fc", "tb", "vcm", "vibe"] },
+  { id: "image", name: "Image understanding", ko: "그림 이해", metrics: ["mmmu", "vials", "mka", "vmm"] },
+  { id: "reason", name: "Reasoning", ko: "추론 · 판단", metrics: ["iq", "vidx", "vsci"] },
 ];
-export const METRICS = { tb: "Terminal-Bench 4.1", fc: "FrontierCode", mmmu: "MMMU-Pro", vials: "VIALS", mka: "MKA", iq: "Intelligence index" };
+export const METRICS = { tb: "Terminal-Bench 4.1", fc: "FrontierCode", mmmu: "MMMU-Pro", vials: "VIALS", mka: "MKA", iq: "Intelligence index",
+  vtb: "Terminal-Bench 4.1", vcm: "Code Migration", vibe: "Vibe Code Bench", vidx: "Vals Index", vsci: "Terminal-Bench Science", vmm: "SWE-bench Multimodal", ab: "AutomationBench" };
+// HERDR 한국어 판: 지표를 잰 독립 기관입니다. 여기 없는 열은 Artificial Analysis 입니다.
+const METRIC_BY = { vtb: "Vals AI", vcm: "Vals AI", vibe: "Vals AI", vidx: "Vals AI", vsci: "Vals AI", vmm: "Vals AI", ab: "Zapier" };
+const metricBy = m => METRIC_BY[m] ?? "Artificial Analysis";
 // 등급입니다. 모델의 등급은 strengths.js 의 STRENGTHS(표를 덮는 파일 strengths.json 포함)에서 계열로 찾습니다(새 판도 같은 계열이면 같은 등급).
 export const TIERS = [
   { id: "heavy", name: "Top tier", ko: "최상위" },
@@ -47,13 +52,17 @@ export const TIERS = [
 export const END = ["ok", "stopped", "limit", "refused", "error", "exited"];
 // 맡긴 결과의 값입니다.
 export const OUTCOMES = [["받아들임", 1], ["고쳐 씀", 0.5], ["버림", 0]];
-// 축 칸의 모델이 모두 그 축 맡긴 결과를 이만큼 가지면 그 축 기록만으로 고르고, 모자라면 공개 수치로 이만큼까지 채웁니다. 받아들임 비율도 이만큼부터 봅니다.
+// 축 칸의 모델이 모두 그 축 맡긴 결과를 이만큼 가지면 그 칸의 탐색을 마치고 그 축 기록만으로 고릅니다.
+// 모자라면 가장 적은 모델부터 맡기고, 순위는 공개 수치로 이만큼까지 채워 매깁니다.
 export const MIN_DELEGATIONS = 5;
-// 공개 점수(publicScore, 0~1)의 차이를 받아들임 비율로 옮기는 비율입니다. 점수가 0.2 높으면 6%p 더 받아들일 것으로 봅니다(정한 값, 재어 본 것은 아님).
+// 공개 점수(publicEdge)의 차이를 받아들임 비율로 옮기는 비율입니다. 점수가 0.2 높으면 6%p 더 받아들일 것으로 봅니다(정한 값, 재어 본 것은 아님).
 export const PUBLIC_WEIGHT = 0.3;
-// 등급마다 모델별 맡긴 결과(축과 상관없이)가 이만큼 쌓이면 그 등급의 탐색을 마칩니다.
-// 10건이면 모두 받아들였을 때 하한이 72%(5건은 57%)라 받아들임 90% 와 60% 를 가를 수 있고, 4등급 × 후보 2개면 합 80건입니다.
-export const EXPLORE_DELEGATIONS = 10;
+// 회사 발표에서 견준 차이(companyEdge)를 독립 공개 점수에 견줘 치는 비율입니다. 자기 모델에 유리한 시험을 고르는 경향이 있어 절반만 칩니다(정한 값).
+export const COMPANY_WEIGHT = 0.5;
+// 발표한 회사의 모델이 이긴 견줌은 거기서 다시 이만큼만 칩니다(정한 값).
+export const OWN_WIN_WEIGHT = 0.5;
+// 두 모델을 견준 회사가 하나뿐이면 다른 자료로 확인되지 않은 것이라 다시 이만큼만 칩니다(정한 값).
+export const SINGLE_COMPANY_WEIGHT = 0.5;
 // 턴 안정성은 판정한 턴이 이만큼 있어야 봅니다.
 export const MIN_TURNS = 10;
 // 탐색을 마친 칸에서 이만큼 맡길 때마다 한 번은 1위가 아닌 모델에 차례로 맡깁니다.
@@ -399,6 +408,8 @@ const AXIS_ALIAS = {
   image: "image", 그림: "image", 그림이해: "image", 이미지: "image", imageunderstanding: "image", vision: "image",
   reason: "reason", 추론: "reason", 판단: "reason", 추론판단: "reason", reasoning: "reason",
 };
+// HERDR 한국어 판: 회사에 따라 할 수 없는 일(그림 만들기 · 영상과 소리 읽기, strengths.js 의 ABILITIES)입니다. 견줄 수 없으므로 적은 것으로만 세고 순위에는 넣지 않습니다.
+const MEDIA_ALIAS = new Set(["그림만들기", "그림생성", "이미지생성", "imagemaking", "imagegeneration", "영상소리", "영상", "소리", "videoaudio", "video", "audio"]);
 const OUTCOME_ALIAS = { 받아들임: 1, 수락: 1, accepted: 1, accept: 1, 고쳐씀: 0.5, 고쳐서씀: 0.5, 일부고쳐씀: 0.5, revised: 0.5, 버림: 0, rejected: 0, reject: 0, discarded: 0, discard: 0 };
 // 안 씀: 확인하지 않았거나 쓰지 않고 끝난 맡김(멈춤 · 다시 띄움)입니다. 순위에는 넣지 않고, 덜 적힌 맡김 수에서만 뺍니다.
 const UNUSED_ALIAS = new Set(["안씀", "쓰지않음", "unused", "notused"]);
@@ -414,7 +425,7 @@ const outcomeOf = x => OUTCOME_ALIAS[bareOutcome(x)] ?? null;
 // HERDR 한국어 판: 결과 칸 뒤의 칸에서 두 값을 더 읽습니다.
 // - `지적 <맞은 수>/<전체 수>`(findings): 검토 · 진단의 지적 가운데 맞은 비율입니다. 버림이 아니면 이 비율을 점수(score)로 씁니다.
 // - `짝 <이름>`(pair): 같은 일을 두 모델에 같이 맡긴 짝 비교입니다. 같은 이름의 두 줄을 견줍니다(summarize).
-// 축 칸이 네 축이 아니면 axisBad 를 붙입니다(순위 파일이 그 줄을 알림).
+// 축 칸이 네 축이 아니면 axisBad 를 붙입니다(순위 파일이 그 줄을 알림). 그림 만들기 · 영상과 소리(MEDIA_ALIAS)는 안 씀처럼 순위에 넣지 않고 media 를 붙입니다.
 export function parseDelegation(line, aliases = {}) {
   // md 표 · 목록 모양(| … | · - …)으로 적은 줄도 읽습니다.
   const f = String(line ?? "").trim().replace(/^[-*]\s+/, "").replace(/^\|\s*/, "").replace(/\s*\|$/, "").split("|").map(x => x.trim());
@@ -433,6 +444,7 @@ export function parseDelegation(line, aliases = {}) {
   const axis = k >= 4 || (k === 3 && axisIdOf(f[2])) ? axisIdOf(f[2]) : null;
   const outcome = outcomeOf(f[k]);
   const out = { at: new Date(at).toISOString(), kind, model, effort: effort || null, axis, outcome, score: outcome };
+  if (k >= 4 && MEDIA_ALIAS.has(squash(f[2]))) return { ...out, unused: true, media: true };
   if (k >= 4 && !axis) out.axisBad = true;
   for (const cell of f.slice(k + 1)) {
     const m = cell.match(/^(?:지적|findings?)\s*:?\s*(\d+)\s*\/\s*(\d+)$/i);
@@ -604,22 +616,63 @@ export function summarize(records, delegations = [], now = Date.now(), resets = 
 
 const metricOf = (b, m) => (m === "iq" ? b?.iq?.[0] : b?.[m]);
 
-// 공개 수치를 축마다 0~1 로 맞춘 점수입니다. 지표마다 표의 가장 낮은 값을 0, 가장 높은 값을 1 로 바꾸고, 그 모델에 있는 지표만 평균합니다.
-// 그림 축처럼 지표가 빠진 모델(MMMU-Pro 없음)도 다른 지표(VIALS · MKA)로 점수를 받습니다.
-export function publicScore(axis, row) {
-  const vals = [];
-  for (const m of axis.metrics) {
-    const v = metricOf(row, m);
-    if (typeof v !== "number") continue;
-    const all = BENCH.map(b => metricOf(b, m)).filter(x => typeof x === "number");
-    const lo = Math.min(...all), hi = Math.max(...all);
-    vals.push(hi > lo ? (v - lo) / (hi - lo) : 1);
-  }
-  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+const mean = xs => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+// 지표마다 표의 가장 낮은 값을 0, 가장 높은 값을 1 로 바꾼 값입니다(없으면 null).
+function scaled(row, m) {
+  const v = metricOf(row, m);
+  if (typeof v !== "number") return null;
+  const all = BENCH.map(b => metricOf(b, m)).filter(x => typeof x === "number");
+  const lo = Math.min(...all), hi = Math.max(...all);
+  return hi > lo ? (v - lo) / (hi - lo) : 1;
 }
 
-// 그 축의 공개 지표 값들입니다: [["MMMU-Pro", 88], ["MKA", 53]].
-export const publicValues = (axis, row) => axis.metrics.map(m => [METRICS[m], metricOf(row, m)]).filter(([, v]) => typeof v === "number");
+// HERDR 한국어 판: 독립 기관의 수치로 본, 칸 평균보다 얼마나 높은지입니다(-1~1, 견줄 수치가 없으면 null). pool 과 같은 순서로 돌려줍니다.
+// 두 모델이 같이 잰 시험만 견주고(한쪽에만 있는 시험으로 유리해지지 않게), 기관마다 평균한 뒤 기관끼리 평균해 어느 기관이든 한 표씩 치고, 칸의 다른 모델들과의 차이를 평균합니다.
+export function publicEdge(axis, pool) {
+  const pair = (a, b) => {
+    const by = new Map();
+    for (const m of axis.metrics) {
+      const x = scaled(a.bench, m), y = scaled(b.bench, m);
+      if (x == null || y == null) continue;
+      by.set(metricBy(m), [...(by.get(metricBy(m)) ?? []), x - y]);
+    }
+    return by.size ? mean([...by.values()].map(mean)) : null;
+  };
+  return pool.map(c => {
+    const d = pool.filter(o => o !== c).map(o => pair(c, o)).filter(x => x != null);
+    return d.length ? mean(d) * (d.length / (d.length + 1)) : null;
+  });
+}
+
+// 그 축의 공개 지표 값들입니다: [["Terminal-Bench 4.1", 73.2, "Artificial Analysis"], ["Terminal-Bench 4.1", 67.2, "Vals AI"]].
+export const publicValues = (axis, row) => axis.metrics.map(m => [METRICS[m], metricOf(row, m), metricBy(m)]).filter(([, v]) => typeof v === "number");
+
+// HERDR 한국어 판: 이 칸의 모델이 둘 이상 나오는 회사 발표 줄입니다(strengths.js 의 ANNOUNCED). scores 는 이 칸의 모델 것만 남깁니다.
+export function announcedIn(axis, pool) {
+  const ids = pool.map(c => c.id);
+  return ANNOUNCED.filter(r => r.axes.includes(axis.id))
+    .map(({ by, at, url, test, scores }) => ({ by, at, url, test, scores: Object.fromEntries(ids.filter(id => typeof scores[id] === "number").map(id => [id, scores[id]])) }))
+    .filter(r => Object.keys(r.scores).length > 1);
+}
+
+// HERDR 한국어 판: 회사 발표에서 그 모델이 같은 칸의 다른 모델보다 얼마나 앞섰는지입니다(-1~1, 견준 줄이 없으면 0). pool 과 같은 순서로 돌려줍니다.
+// 둘이 같이 나온 줄만 견줘(차이 ÷ 높은 점수), 회사마다 평균한 뒤 회사끼리 평균해 회사 하나가 한 표입니다. 회사끼리 엇갈리면 서로 지워지고, 한 회사만 견줬으면 SINGLE_COMPANY_WEIGHT 만 칩니다.
+// 발표한 회사의 모델이 이긴 줄은 OWN_WIN_WEIGHT 만 치고, 진 줄은 그대로 칩니다(자기에게 불리한 결과를 그대로 낸 것). 마지막으로 칸의 다른 모델들과의 차이를 평균합니다.
+export function companyEdge(axis, pool) {
+  const rows = announcedIn(axis, pool);
+  const pair = (a, b) => {
+    const votes = new Map();
+    for (const r of rows) {
+      const x = r.scores[a.id], y = r.scores[b.id];
+      if (x == null || y == null || Math.max(x, y) <= 0) continue;
+      const winner = x > y ? a : b;
+      const d = ((x - y) / Math.max(x, y)) * (winner.kind === r.by ? OWN_WIN_WEIGHT : 1);
+      votes.set(r.by, [...(votes.get(r.by) ?? []), d]);
+    }
+    return mean([...votes.values()].map(mean)) * (votes.size > 1 ? 1 : SINGLE_COMPANY_WEIGHT);
+  };
+  return pool.map(c => mean(pool.filter(o => o !== c).map(o => pair(c, o))));
+}
 
 // 공개 수치를 확인한 지 오래됐는지입니다.
 export function publicStale(now = Date.now()) {
@@ -629,7 +682,7 @@ export function publicStale(now = Date.now()) {
 const EMPTY = { delegations: 0, allDelegations: 0, delN: 0, delSum: 0, turns: 0, judged: 0, relN: 0, relSum: 0, rewound: 0, ms: null, cost: null, measured: 0, dms: null, dcost: null, pairN: 0, pairWins: 0 };
 
 // 후보 하나의 요약입니다. 그 판의 맡긴 결과가 모자라면 같은 계열의 이전 판 기록을 비율에만 더해 보고 older 로 표시합니다.
-// 탐색 건수(delegations)와 아래 순위 확인 주기(allDelegations)는 그 판의 기록만 셉니다. 이전 판도 후보면(둘 다 목록에 있음) 더하지 않습니다.
+// 탐색 건수 · 아래 순위 확인 주기(allDelegations)와 창 안 건수(delegations)는 그 판의 기록만 셉니다. 이전 판도 후보면(둘 다 목록에 있음) 더하지 않습니다.
 // 다시 쌓기를 누른 모델(fresh)은 이전 판 기록도 더하지 않습니다(바뀐 모델의 예전 기록이라).
 function candidateStats(c, models, candidateIds, fresh = false) {
   const own = models.find(m => m.kind === c.kind && m.model === c.id) ?? EMPTY;
@@ -652,7 +705,7 @@ function candidateStats(c, models, candidateIds, fresh = false) {
   return s;
 }
 
-// 한 칸 안의 순서입니다: 받아들임 하한(5% 단위) > 짝 비교 승률(10% 단위) > 턴 안정성(5% 단위) > 환산 금액 > 공개 점수 > 걸린 시간.
+// 한 칸 안의 순서입니다: 받아들임 하한(5% 단위) > 짝 비교 승률(10% 단위) > 턴 안정성(5% 단위) > 환산 금액 > 공개 점수(회사 발표의 차이를 더함) > 걸린 시간.
 // HERDR 한국어 판: 금액 · 시간은 맡긴 일을 재어 둔 값(dcost · dms)을 먼저 쓰고, 없으면 대화 탭 턴의 값(cost · ms)을 씁니다.
 // 맡긴 일의 금액 · 시간은 NEAR 배 안의 차이를 같게 봅니다.
 // 짝 비교 · 턴 안정성 · 금액은 칸의 모든 후보가 알 때만 봅니다(일부만 알면 모르는 쪽이 늘 지고, 금액은 순서가 돌고 돌아 입력 순서에 따라 1위가 바뀜).
@@ -667,14 +720,15 @@ export function byMerit(a, b, use = {}, useRel = false) {
   const ms = use.del ? near(a.dms) - near(b.dms) : (a.ms ?? Infinity) - (b.ms ?? Infinity);
   return q(b) - q(a) || p(b) - p(a) || r(b) - r(a)
     || cost
-    || (b.public ?? -1) - (a.public ?? -1)
+    || (b.public ?? -1) + (b.edge ?? 0) - (a.public ?? -1) - (a.edge ?? 0)
     || (Number.isNaN(ms) ? 0 : ms)
     || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 
 // HERDR 한국어 판: 그 축 결과가 모자란 후보가 있는 칸(basis "mixed")에서 후보마다 볼 받아들임 비율의 하한입니다.
 // 그 축 결과(이 판의 것만)에, MIN_DELEGATIONS 건에서 모자란 만큼을 "등급 평균 + 공개 점수가 칸 평균보다 높은 만큼" 으로 채웁니다. 공개 수치가 없는 후보는 등급 평균으로 채웁니다.
-// rows: [{ pub(그 축 공개 점수 | null), n, sum(그 축 결과), tierN, tierSum(등급 결과) }]. 돌려주는 값: 후보마다 { low, short(채운 건수) }.
+// 회사 발표의 차이(edge)는 공개 점수에 더해 봅니다(COMPANY_WEIGHT 를 곱한 값).
+// rows: [{ pub(그 축 공개 점수, publicEdge 의 값 | null), edge(회사 발표의 차이, 없으면 0), n, sum(그 축 결과), tierN, tierSum(등급 결과) }]. 돌려주는 값: 후보마다 { low, short(채운 건수) }.
 export function expected(rows) {
   const total = of => rows.reduce((a, r) => a + of(r), 0), count = total(r => r.tierN);
   const mean = count ? total(r => r.tierSum) / count : 0.5;
@@ -682,7 +736,7 @@ export function expected(rows) {
   const avg = pubs.length ? pubs.reduce((a, b) => a + b, 0) / pubs.length : 0;
   return rows.map(r => {
     const short = Math.max(MIN_DELEGATIONS - r.n, 0);
-    const guess = Math.min(1, Math.max(0, mean + (r.pub == null ? 0 : PUBLIC_WEIGHT * (r.pub - avg))));
+    const guess = Math.min(1, Math.max(0, mean + PUBLIC_WEIGHT * ((r.pub == null ? 0 : r.pub - avg) + (r.edge ?? 0))));
     return { low: lowerBound(r.sum + short * guess, r.n + short), short };
   });
 }
@@ -690,56 +744,57 @@ export function expected(rows) {
 // 축 · 등급마다 다음에 맡길 모델과 순서를 정합니다.
 // cands: 이 컴퓨터에서 쓸 수 있는 모델({ kind, launch, id, name, tier, bench, benchOther }, roster.js 의 candidatesOf),
 // summary: summarize 의 값, manual: 설정에서 축마다 고른 회사({ agent: "codex" }).
-// 칸의 state: pinned(사용자 지정) · only(후보 하나) · explore(그 등급 탐색 중) · refill(창 안 결과가 모자란 후보 채우는 중) · mine(기록으로 고름) · check(아래 순위 확인 차례),
-// basis: 기록으로 고를 때 쓴 기록(axis 그 축 · mixed 그 축 + 모자란 만큼 공개 수치). 탐색 중이거나 후보가 하나면 tier(그 등급의 모든 축)입니다. 후보의 delegations 등은 그 기록의 값입니다.
+// 칸의 state: pinned(사용자 지정) · only(후보 하나) · explore(그 축 결과가 모자란 후보 채우는 중) · refill(누적은 채웠지만 창 안 결과가 모자란 후보 채우는 중) · mine(기록으로 고름) · check(아래 순위 확인 차례),
+// basis: 순위를 매길 때 쓴 기록(axis 그 축 · mixed 그 축 + 모자란 만큼 공개 수치). 후보의 delegations 등은 그 축 기록의 값입니다.
+// 순위(rank, 1부터)는 탐색 중에도 매깁니다. order 는 다음에 맡길 모델이 맨 앞이고 나머지는 순위대로입니다. left 는 그 축에서 더 채울 건수입니다.
 // mixed 칸의 후보에는 공개 수치로 채운 건수(short)와 견줄 때 쓴 하한(expectedLow)이 붙습니다.
+// announced: 그 칸의 모델이 둘 이상 나온 회사 발표 줄(announcedIn), 후보의 edge 는 거기서 앞선 만큼에 COMPANY_WEIGHT 를 곱한 값입니다(화면 · 순위 파일의 참고 수치).
 // saved: 아끼는 회사이거나 하나씩 빼서(off: true) cands 에 없는 모델들입니다(cands 와 같은 모양, roster.js 의 withoutSaving · withoutOff). 고르는 데는 쓰지 않고, 등급마다 기록만 붙여 tiers[].saved 로 화면에 보입니다.
-// explore: 전체 탐색 진행 { need, got, settled, total, per(모델별 건수) }. 회사를 지정해 탐색하지 않는 칸만 남은 등급은 셈에서 뺍니다.
+// explore: 전체 탐색 진행 { need, got, settled(다 채운 칸), total(채울 칸), per(칸마다 모델별 건수) }. 회사를 지정한 축과 후보가 하나인 등급은 셈에서 뺍니다.
 export function rank(cands, summary, manual = {}, now = Date.now(), resets = {}, saved = []) {
   const candidateIds = new Set([...cands, ...saved].map(c => `${c.kind}:${c.id}`));
   const fresh = c => Boolean(resets?.[`${c.kind}:${c.id}`]);
   const pinnedIn = (axisId, pool) => Boolean(manual?.[axisId] && pool.some(c => c.kind === manual[axisId]));
-  // 탐색에서 모자란 건수입니다(누적 EXPLORE_DELEGATIONS 건). 판정 창(90일)에서 빠져도 탐색으로 되돌아가지 않고,
-  // 창 안 기록이 모자란 모델은 받아들임을 모르는 것으로 뒤에 서서 아래 순위 확인 차례에 다시 받습니다.
-  const need = st => Math.max(EXPLORE_DELEGATIONS - st.allDelegations, 0);
-  // 탐색 중 같은 건수면 등급 단위로 같은 모델을 고르게(축마다 갈리지 않게) 공개 지능 지수 > id 로 가릅니다.
-  const reason = AXES.find(a => a.id === "reason");
-  const tierKey = c => (c.bench ? publicScore(reason, c.bench) ?? -1 : -1);
-  const exploreOrder = (rows, stats) => [...rows].sort((a, b) => need(stats(b)) - need(stats(a)) || tierKey(b) - tierKey(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const statsIn = (models, c) => candidateStats(c, models ?? [], candidateIds, fresh(c));
+  const axisModels = id => summary?.axes?.find(x => x.id === id)?.models;
+  // 칸의 탐색에서 모자란 건수입니다(누적). 판정 창(90일)에서 빠져도 탐색으로 되돌아가지 않고, 창 안 기록만 모자라면 refill 로 다시 채웁니다.
+  const need = st => Math.max(MIN_DELEGATIONS - st.allDelegations, 0);
   const tierInfo = TIERS.map(tier => {
     const pool = cands.filter(c => c.tier === tier.id);
-    const stats = new Map(pool.map(c => [c, candidateStats(c, summary?.overall ?? [], candidateIds, fresh(c))]));
-    const needed = pool.length > 1 && AXES.some(a => !pinnedIn(a.id, pool));
-    const exploring = needed && pool.some(c => need(stats.get(c)) > 0);
-    const first = exploring ? exploreOrder(pool, c => stats.get(c))[0] : null;
-    return { id: tier.id, pool, stats, exploring, needed, first };
+    const stats = new Map(pool.map(c => [c, statsIn(summary?.overall, c)]));
+    const cells = new Map(AXES.map(a => [a.id, new Map(pool.map(c => [c, statsIn(axisModels(a.id), c)]))]));
+    // 채울 축입니다. 회사를 지정한 축은 채우지 않습니다.
+    const open = pool.length > 1 ? AXES.filter(a => !pinnedIn(a.id, pool)).map(a => a.id) : [];
+    const filling = open.filter(id => pool.some(c => need(cells.get(id).get(c)) > 0));
+    return { id: tier.id, pool, stats, cells, open, filling };
   });
   const axes = AXES.map(axis => {
     const s = summary?.axes?.find(x => x.id === axis.id);
     const pinned = manual?.[axis.id] ?? null;
     const tiers = tierInfo.map(ti => {
       if (!ti.pool.length) return { id: ti.id, state: "none", basis: null, order: [] };
-      const own = new Map(ti.pool.map(c => [c, candidateStats(c, s?.models ?? [], candidateIds, fresh(c))]));
-      // 탐색을 마친 등급만 그 축 기록으로 고릅니다. 그 축 결과가 모자란 후보가 있으면 모자란 만큼 공개 수치로 채웁니다.
-      const basis = ti.exploring || ti.pool.length < 2 ? "tier" : ti.pool.every(c => own.get(c).delegations >= MIN_DELEGATIONS) ? "axis" : "mixed";
+      const own = ti.cells.get(axis.id);
+      const edge = new Map(companyEdge(axis, ti.pool).map((e, i) => [ti.pool[i], COMPANY_WEIGHT * e]));
+      const pub = new Map(publicEdge(axis, ti.pool).map((e, i) => [ti.pool[i], e]));
+      // 그 축 결과가 모자란 후보가 있으면 모자란 만큼 공개 수치로 채웁니다.
+      const basis = ti.pool.length < 2 || ti.pool.every(c => own.get(c).delegations >= MIN_DELEGATIONS) ? "axis" : "mixed";
       const filled = new Map();
       if (basis === "mixed") {
         const of = (models, c) => models?.find(m => m.kind === c.kind && m.model === c.id) ?? EMPTY;
         const out = expected(ti.pool.map(c => {
           const mine = of(s?.models, c), all = of(summary?.overall, c);
-          return { pub: c.bench ? publicScore(axis, c.bench) : null, n: mine.delN, sum: mine.delSum, tierN: all.delN, tierSum: all.delSum };
+          return { pub: pub.get(c), edge: edge.get(c), n: mine.delN, sum: mine.delSum, tierN: all.delN, tierSum: all.delSum };
         }));
         ti.pool.forEach((c, i) => filled.set(c, { expectedLow: out[i].low, short: out[i].short }));
       }
       // 맡긴 일의 재어 둔 값 · 짝 비교는 축을 모르므로 등급 기록의 값을 씁니다.
       const tierOnly = c => { const t = ti.stats.get(c); return { measured: t.measured, dms: t.dms, dcost: t.dcost, pairN: t.pairN, pairWins: t.pairWins }; };
       const rows = ti.pool.map(c => ({
-        ...c, public: c.bench ? publicScore(axis, c.bench) : null, values: c.bench ? publicValues(axis, c.bench) : [],
-        ...(basis === "tier" ? ti.stats.get(c) : own.get(c)), ...tierOnly(c), ...filled.get(c),
-        axisDelegations: own.get(c).delegations, tierDelegations: ti.stats.get(c).delegations,
-        explored: ti.stats.get(c).allDelegations, reset: resets?.[`${c.kind}:${c.id}`]?.at ?? null,
+        ...c, public: pub.get(c), values: c.bench ? publicValues(axis, c.bench) : [], edge: edge.get(c),
+        ...own.get(c), ...tierOnly(c), ...filled.get(c),
+        tierDelegations: ti.stats.get(c).delegations, explored: own.get(c).allDelegations, left: Math.max(MIN_DELEGATIONS - own.get(c).delegations, 0),
+        reset: resets?.[`${c.kind}:${c.id}`]?.at ?? null,
       }));
-      const tierStats = c => ti.stats.get(ti.pool.find(p => p.kind === c.kind && p.id === c.id));
       const use = {
         cost: rows.every(c => c.cost != null),
         rel: rows.every(c => c.judged >= MIN_TURNS && c.reliable != null),
@@ -747,71 +802,67 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {},
         del: rows.every(c => c.measured >= MIN_MEASURED && c.dcost != null && c.dms != null),
       };
       const order = [...rows].sort((a, b) => byMerit(a, b, use));
-      let state, pick, rest = order;
+      order.forEach((c, i) => { c.rank = i + 1; });
+      let state, pick;
       if (pinnedIn(axis.id, ti.pool)) {
         state = "pinned";
         pick = order.find(c => c.kind === pinned);
       } else if (rows.length === 1) {
         state = "only";
         pick = order[0];
-      } else if (ti.exploring) {
-        state = "explore";
-        rest = exploreOrder(rows, tierStats);
-        pick = rest[0];
-      } else if (rows.some(c => tierStats(c).delegations < MIN_DELEGATIONS)) {
-        // 탐색을 마쳤어도 판정 창(90일) 안 결과가 MIN_DELEGATIONS 건이 안 되는 후보가 있으면 그 후보부터 채웁니다.
-        // 창 안 기록이 없는 후보는 받아들임을 몰라 뒤에 서므로, 채우지 않으면 1위가 나빠져도 바뀌지 않습니다(등급 기록으로 세어 모든 축이 같음).
-        state = "refill";
-        rest = [...rows].sort((a, b) => tierStats(a).delegations - tierStats(b).delegations || tierKey(b) - tierKey(a) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-        pick = rest[0];
-        rest = order;
+      } else if (rows.some(c => c.left)) {
+        // 그 축 결과가 가장 적은 후보부터 채웁니다. 같으면 등급 전체가 적은 쪽, 그 축의 공개 점수가 높은 쪽입니다.
+        // 채우지 않으면 기록이 많은 모델이 하한이 높아 늘 1위라, 나머지 모델은 견줄 기회가 없습니다.
+        state = ti.filling.includes(axis.id) ? "explore" : "refill";
+        pick = [...rows].sort((a, b) => b.left - a.left || a.tierDelegations - b.tierDelegations || (b.public ?? -1) + b.edge - (a.public ?? -1) - a.edge || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0];
       } else {
         // 탐색을 마친 칸은 누적 EXPLORE_EVERY 번에 한 번 1위가 아닌 모델을 차례로 확인합니다(후보가 셋 이상이면 3위도 돌아가며).
         const done = rows.reduce((a, c) => a + c.allDelegations, 0);
         state = done % EXPLORE_EVERY === EXPLORE_EVERY - 1 ? "check" : "mine";
         pick = order[state === "check" ? 1 + (Math.floor(done / EXPLORE_EVERY) % (order.length - 1)) : 0];
       }
-      // 기록으로 매긴 순위(1부터)입니다. 확인 차례에는 다음 모델이 1위가 아니므로 화면이 순위와 차례를 나눠 보입니다. 탐색 중에는 순위가 없습니다(null).
-      order.forEach((c, i) => { c.rank = state === "explore" ? null : i + 1; });
-      return { id: ti.id, state, basis, use, order: [pick, ...rest.filter(c => c !== pick)] };
+      return { id: ti.id, state, basis, use, order: [pick, ...order.filter(c => c !== pick)], announced: announcedIn(axis, ti.pool) };
     });
     return { id: axis.id, name: axis.name, share: s?.share ?? 0, turns: s?.turns ?? 0, pinned, tiers };
   });
   // 등급마다 후보와 그 등급(모든 축)의 맡긴 결과입니다. 왼쪽 메뉴 · 설정의 등급별 탐색에 씁니다.
-  // state 는 탐색을 마친 등급에서 지정하지 않은 축 칸의 상태가 모두 같을 때 그 상태(check 이면 아래 순위 확인 차례), 갈리면 null 입니다.
-  // next 는 탐색 중이면 그 등급의 다음(모든 축이 같음), 탐색을 마쳤으면 지정하지 않은 축 칸의 다음이 모두 같을 때 그 모델, 갈리면 null 입니다.
+  // state 는 지정하지 않은 축 칸의 상태가 모두 같을 때 그 상태(check 이면 아래 순위 확인 차례), 갈리면 null 입니다.
+  // next 는 지정하지 않은 축 칸의 다음이 모두 같을 때 그 모델, 갈리면 null 입니다. exploring 은 채울 칸이 남았는지입니다.
+  // 후보마다 kinds 는 축별 누적 맡긴 결과 수, explored · need 는 채울 축에서 채운 건수(축마다 MIN_DELEGATIONS 까지)와 필요한 건수입니다.
   // family 는 설정 › 모델에서 하나씩 뺄 때 쓰는 계열이고, off 는 그렇게 뺀 모델인지입니다.
-  const rowOf = (c, st) => ({ kind: c.kind, launch: c.launch, id: c.id, name: c.name, family: familyOf(c.id).family, ...(c.off ? { off: true } : {}), ...st, explored: st.allDelegations, reset: resets?.[`${c.kind}:${c.id}`]?.at ?? null });
+  const rowOf = (c, st, kinds, open) => ({ kind: c.kind, launch: c.launch, id: c.id, name: c.name, family: familyOf(c.id).family, ...(c.off ? { off: true } : {}), ...st, kinds,
+    explored: open.reduce((a, id) => a + Math.min(kinds[id], MIN_DELEGATIONS), 0), need: open.length * MIN_DELEGATIONS, reset: resets?.[`${c.kind}:${c.id}`]?.at ?? null });
   // 모델을 모두 뺀 등급(후보 없이 saved 만 남음)도 넣어, 화면에서 다시 넣을 수 있게 합니다. order 가 비고 next 는 null 입니다.
   const tierView = tierInfo.filter(ti => ti.pool.length || saved.some(c => c.tier === ti.id)).map(ti => {
-    const rows = ti.pool.map(c => rowOf(c, ti.stats.get(c)));
+    // 채울 축이 없는 등급(후보 하나 · 모두 지정)은 진행을 모든 축으로 셉니다.
+    const open = ti.open.length ? ti.open : AXES.map(a => a.id);
+    const rows = ti.pool.map(c => rowOf(c, ti.stats.get(c), Object.fromEntries(AXES.map(a => [a.id, ti.cells.get(a.id).get(c).allDelegations])), open));
     let next = null, state = null;
     // 지정하지 않은 축 칸들의 순위가 모두 같은 모델은 그 순위를 붙이고, 모두 붙으면 순위대로 놓습니다.
-    const cells = ti.exploring ? [] : axes.map(a => a.tiers.find(x => x.id === ti.id)).filter(x => x && x.state !== "pinned" && x.order.length > 1);
+    const cells = axes.map(a => a.tiers.find(x => x.id === ti.id)).filter(x => x && x.state !== "pinned" && x.order.length > 1);
     for (const r of rows) {
       const ranks = new Set(cells.map(x => x.order.find(c => c.kind === r.kind && c.id === r.id)?.rank));
       r.rank = ranks.size === 1 ? [...ranks][0] ?? null : null;
     }
     if (cells.length && rows.every(r => r.rank)) rows.sort((a, b) => a.rank - b.rank);
     if (cells.length && cells.every(x => x.state === cells[0].state)) state = cells[0].state;
-    if (ti.exploring) next = ti.first.id;
-    else if (rows.length > 1) {
-      const picks = new Set(axes.map(a => a.tiers.find(x => x.id === ti.id)).filter(x => x && x.state !== "pinned" && x.order[0]).map(x => x.order[0].id));
+    if (rows.length > 1) {
+      const picks = new Set(cells.map(x => x.order[0].id));
       next = picks.size === 1 ? [...picks][0] : null;
     }
     // 짝 비교 차례: 이 등급에 맡긴 결과 PAIR_EVERY 건마다 한 번입니다(탐색 중에도, 두 모델의 건수를 같이 채움).
     const inPool = x => ti.pool.some(c => c.kind === x.kind && c.id === x.model);
     const pairsDone = (summary?.pairs ?? []).filter(x => inPool(x.a) && inPool(x.b)).length;
-    const results = rows.reduce((a, c) => a + c.explored, 0);
+    const results = rows.reduce((a, c) => a + c.allDelegations, 0);
     const pair = rows.length > 1 && Math.floor(results / PAIR_EVERY) > pairsDone;
-    const kept = saved.filter(c => c.tier === ti.id).map(c => rowOf(c, candidateStats(c, summary?.overall ?? [], candidateIds, fresh(c))));
-    return { id: ti.id, exploring: ti.exploring, needed: ti.needed, state, next, pair, pairsDone, order: rows, saved: kept };
+    const kept = saved.filter(c => c.tier === ti.id).map(c => rowOf(c, statsIn(summary?.overall, c), Object.fromEntries(AXES.map(a => [a.id, statsIn(axisModels(a.id), c).allDelegations])), open));
+    return { id: ti.id, exploring: ti.filling.length > 0, needed: ti.open.length > 0, state, next, pair, pairsDone, order: rows, saved: kept };
   });
-  const active = tierInfo.filter(ti => ti.needed);
+  const all = tierInfo.flatMap(ti => ti.open.map(id => ({ done: !ti.filling.includes(id), left: ti.pool.map(c => need(ti.cells.get(id).get(c))) })));
   const explore = {
-    need: active.reduce((a, ti) => a + ti.pool.length * EXPLORE_DELEGATIONS, 0),
-    got: active.reduce((a, ti) => a + ti.pool.reduce((b, c) => b + Math.min(ti.stats.get(c).allDelegations, EXPLORE_DELEGATIONS), 0), 0),
-    settled: active.filter(ti => !ti.exploring).length, total: active.length, per: EXPLORE_DELEGATIONS,
+    need: all.reduce((a, x) => a + x.left.length * MIN_DELEGATIONS, 0),
+    got: all.reduce((a, x) => a + x.left.reduce((b, n) => b + MIN_DELEGATIONS - n, 0), 0),
+    settled: all.filter(x => x.done).length, total: all.length, per: MIN_DELEGATIONS,
   };
   return {
     at: now, turns: summary?.turns ?? 0, delegations: summary?.delegations ?? 0, since: summary?.since ?? null,

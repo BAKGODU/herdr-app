@@ -148,7 +148,8 @@ test("an installed Antigravity carries its plan and weekly usage into the guide"
 test("while chats use an added Antigravity account, work handed to agy is still judged by the default one", async () => {
   const { api, store, asked } = app({}, () => ["gpt-6.2-sol"], true);
   store.set("chat.accounts.active", { antigravity: "a1" });
-  store.set("chat.accounts", { at: Date.now(), accounts: {}, usage: { antigravity: [{ label: "Weekly", percent: 99, resets: null }] } });
+  // 목록을 모은 때보다 새 값이어야 쓰므로(withLiveUsage), 모으는 동안 시각이 넘어가도 새 값이 되게 앞선 시각을 넣습니다.
+  store.set("chat.accounts", { at: Date.now() + 60000, accounts: {}, usage: { antigravity: [{ label: "Weekly", percent: 99, resets: null }] } });
   await api.refreshRoster(true);
   expect(asked).toEqual([null, null]);
   expect(api.hcGuide("codex")).toContain("- Antigravity · Free · 주간 18% 사용");
@@ -340,7 +341,10 @@ test("a sub-agent on an exploring tier is pointed to the next model only when th
   store.set("chat.antigravity-models", { at: 1, models: ["gemini-4-neon", "gemini-4-carbon"].map(value => ({ value, label: "", description: "" })) });
   await api.refreshRoster(true);
   const auto = store.get("chat.model-priority-auto") as any;
-  const next = (tier: string, id: string) => store.set("chat.model-priority-auto", { ...auto, tiers: auto.tiers.map((t: any) => (t.id === tier ? { ...t, exploring: true, pair: false, next: id } : t)) });
+  // 최상위의 종류마다 다음 모델과 상태를 바꿉니다. ids 는 축마다 다음 모델, state 는 그 칸의 상태입니다.
+  const next = (tier: string, id: string, ids: Record<string, string> = {}, state = "explore") => store.set("chat.model-priority-auto", { ...auto,
+    tiers: auto.tiers.map((t: any) => (t.id === tier ? { ...t, exploring: true, pair: false, next: id } : t)),
+    axes: auto.axes.map((a: any) => ({ ...a, tiers: a.tiers.map((t: any) => { const want = ids[a.id] ?? id; return t.id === tier ? { ...t, state, order: [...t.order].sort((x: any, y: any) => Number(y.id === want) - Number(x.id === want)) } : t; }) })) });
   const astra = auto.tiers.find((t: any) => t.id === "heavy").order.find((m: any) => m.kind === "codex").id, carbon = auto.tiers.find((t: any) => t.id === "heavy").order.find((m: any) => m.kind === "antigravity").id;
   next("heavy", astra);
   expect(api.redirectNote("antigravity", "gemini-4-carbon")).toContain("codex --no-daemon -m gpt-6.3-astra");
@@ -349,5 +353,10 @@ test("a sub-agent on an exploring tier is pointed to the next model only when th
   expect(api.redirectNote("codex", "gpt-6.3-astra")).toContain("agy --model gemini-4-carbon");
   expect(api.redirectNote("antigravity", "gemini-4-carbon")).toBeNull();
   expect(api.redirectNote("antigravity", undefined)).toBeNull();
+  // 종류를 모르는 하위 에이전트라, 한 종류라도 이 회사가 다음이면 알리지 않습니다. 기록이 다 찬 등급도 알리지 않습니다.
+  next("heavy", carbon, { reason: astra });
+  expect(api.redirectNote("codex", "gpt-6.3-astra")).toBeNull();
+  next("heavy", carbon, {}, "mine");
+  expect(api.redirectNote("codex", "gpt-6.3-astra")).toBeNull();
   expect(api.inheritedNote("invoke_subagent")).toContain("invoke_subagent 에는 일의 등급에 맞는 모델을 적습니다");
 });
