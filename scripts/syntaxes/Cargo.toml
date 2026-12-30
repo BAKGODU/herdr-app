@@ -1,0 +1,16 @@
+# HERDR 한국어 판: 편집기의 언어 묶음(crates/herdr-shell/assets/syntaxes.bin)을 만드는 도구입니다. 앱 빌드에는 들어가지 않습니다.
+[package]
+name = "herdr-syntaxes"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+two-face = { version = "=0.5.3", default-features = false, features = ["syntect-fancy"] }
+# two-face 가 읽는 판
+from = { package = "syntect", version = "=5.3.0", default-features = false, features = ["parsing", "dump-load", "regex-fancy"] }
+# 앱이 읽는 판입니다. crates/herdr-shell/Cargo.toml 의 rev 와 같은 값을 씁니다.
+to = { package = "syntect", git = "https://github.com/trishume/syntect", rev = "debf8875e6ce86e5c807536e336892135688a444", default-features = false, features = ["parsing", "dump-create", "dump-load", "regex-fancy"] }
+serde_json = "1"

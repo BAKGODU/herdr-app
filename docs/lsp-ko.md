@@ -139,9 +139,19 @@
   - 편집기의 글 번호(`document_revision`)가 바뀌면 0.15초 뒤 글 전체를 보냅니다.
   - mod 가 파일을 다시 읽어 넣는 `set_value` 는 바뀜 이벤트가 없어서 글 번호로 잡습니다.
   - 글 번호를 읽는 함수는 `vendor/gpui-kit/crates/base/src/input/base/state.rs` 에 추가했습니다.
+- **언어 묶음 파일**
+  - 편집기의 색은 `crates/herdr-shell/assets/syntaxes.bin`(언어 221개)을 읽어 칠합니다.(`crates/herdr-shell/src/syntax.rs`)
+  - two-face 0.5.3 은 syntect 5.3.0 형식으로 저장되어 있어, 앱이 쓰는 syntect 판의 형식으로 옮긴 파일입니다.
+  - 원본을 합치며 `crates/herdr-shell/Cargo.toml` 의 syntect `rev` 가 바뀌면 아래처럼 다시 만듭니다.
+    ```bash
+    # scripts/syntaxes/Cargo.toml 의 rev 를 같은 값으로 바꾼 뒤 돌립니다
+    cd scripts/syntaxes && cargo run --release -- ../../crates/herdr-shell/assets/syntaxes.bin
+    ```
+  - 다시 만들지 않으면 `cargo test -p herdr-shell syntax` 가 실패합니다.
+  - 파일을 읽지 못한 앱은 syntect 기본 묶음(약 50개 언어)으로 색을 칠합니다.
 - **언어 정의 라이선스**
   - two-face 의 언어 정의 가운데 고지가 필요한 라이선스 70개를 `licenses/two-face-syntaxes.txt` 에 모았습니다.
-  - two-face 버전을 올리면 아래 프로그램을 빈 cargo 프로젝트에서 돌려 이 파일을 다시 만듭니다.
+  - two-face 버전을 올리면 `scripts/syntaxes/Cargo.toml` 의 버전을 바꾸고 아래 프로그램을 빈 cargo 프로젝트에서 돌려 이 파일을 다시 만듭니다.
     ```rust
     // Cargo.toml: two-face = { version = "=<버전>", default-features = false, features = ["syntect-fancy"] }
     fn main() {

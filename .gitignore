@@ -12,3 +12,6 @@ __pycache__/
 
 # macOS Finder 가 만드는 폴더 설정 파일
 .DS_Store
+
+# HERDR 한국어 판: 편집기의 언어 묶음을 만드는 도구의 빌드 폴더입니다.
+/scripts/syntaxes/target

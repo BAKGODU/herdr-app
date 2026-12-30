@@ -14,7 +14,14 @@ use syntect::{
 /// one set across every highlighter instance.
 /// HERDR 한국어 판: syntect 기본 묶음 대신 bat 의 묶음(two-face)을 씁니다.
 /// Dockerfile · Terraform · TypeScript · TOML 처럼 기본 묶음에 없는 언어도 색이 칠해집니다.
-static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
+/// syntect 판마다 저장 형식이 달라, `Cargo.toml` 의 rev 를 바꾸면 `scripts/syntaxes` 로 이 파일을 다시 만듭니다.
+/// 읽지 못하면 기본 묶음을 씁니다. 여기서 멈추면 편집기가 파일을 열지 못합니다.
+static SYNTAX_SET: LazyLock<SyntaxSet> =
+    LazyLock::new(|| bundled_syntaxes().unwrap_or_else(|_| SyntaxSet::load_defaults_newlines()));
+
+fn bundled_syntaxes() -> Result<SyntaxSet, syntect::dumps::DumpError> {
+    syntect::dumps::from_uncompressed_data(include_bytes!("../assets/syntaxes.bin"))
+}
 
 /// A small, WASM-compatible example adapter for Base's parser-independent
 /// highlighting API. Syntect identifies scopes; the application-owned resolver
@@ -408,6 +415,12 @@ mod tests {
         assert!(find_syntax("unknown-language").is_none());
     }
 
+    /// HERDR 한국어 판: syntect 를 바꾸고 묶음을 다시 만들지 않으면 여기서 걸립니다.
+    #[test]
+    fn the_bundled_syntaxes_match_this_syntect() {
+        assert!(bundled_syntaxes().unwrap().syntaxes().len() > 200);
+    }
+
     fn highlight_names<'a>(language: &str, text: &'a str) -> Vec<(&'a str, &'static str)> {
         let mut highlighter = SyntectHighlighter::new(language).unwrap();
         highlighter.reparse(text);
@@ -511,9 +524,10 @@ mod tests {
         }
     }
 
+    /// HERDR 한국어 판: bat 의 Markdown 은 짝 없는 백틱 뒤의 문단 하나까지 인용으로 보고, 그다음 빈 줄에서 끝냅니다.
     #[test]
     fn markdown_quote_ends_after_unmatched_backtick() {
-        let text = "> a stray ` backtick\n\nplain text\n";
+        let text = "> a stray ` backtick\n\nnext\n\nplain text\n";
         let mut highlighter = SyntectHighlighter::new("md").unwrap();
         highlighter.reparse(text);
         let plain = text.find("plain text").unwrap();

@@ -5843,7 +5843,8 @@ export default class Code extends View {
         })
     });
     context.update(|window, cx| window.draw(cx).clear(cx));
-    context.simulate_keystrokes("ctrl-c");
+    // HERDR 한국어 판: 맥의 복사는 cmd-c 입니다.
+    context.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" });
     context.update(|_, cx| {
         assert_eq!(
             cx.read_from_clipboard()
