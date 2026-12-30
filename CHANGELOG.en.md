@@ -2,6 +2,21 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.36] - 2026-12-30
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Added
+- On macOS, you can keep several Antigravity accounts and click to switch between them. On the Antigravity line of the chat list, choose Switch account › Add account….
+  - Accounts share chats, settings and skills. Each account keeps its own login and its own MCP server logins.
+  - The account you pick applies to Herdr chat tabs only. The Antigravity app and `agy` in a terminal keep using your original account.
+  - If the account doesn't have the chat's model, the chat continues with one it has and says so.
+- An Antigravity chat that reaches its usage limit continues where it stopped once the limit resets.
+
+### Fixed
+- Canceling the login after Add account… also removes the account folder made for it.
+- A message sent during the few seconds a chat takes to move to the next account at a limit is no longer lost. It is sent after the move.
+
 ## [0.1.21-ko.0.1.35] - 2026-12-30
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
