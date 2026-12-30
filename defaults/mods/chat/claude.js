@@ -2,8 +2,8 @@
 // claude -p --input-format stream-json --output-format stream-json 이 주고받는 줄 형식을 따릅니다.
 // 승인은 --permission-prompt-tool stdio 로 control_request(can_use_tool)가 와서 대화 탭이 답합니다.
 // claude 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
-import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, home, listDir, readLines, readTextFile, settings } from "herdr";
-import { fence, relative, firstLine, diff, language, limitResetFromText, looksLimited, TITLE_LINES, queuedPrompt } from "./common.js";
+import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, home, listDir, readLines, readTextFile, settings, translate } from "herdr";
+import { fence, relative, firstLine, diff, language, limitResetFromText, looksLimited, TITLE_LINES, queuedPrompt, sentByHerdr } from "./common.js";
 import { launch, connect, end, moving, relayError, helloLine, chatHooks } from "./relay.js";
 import { hcGuide } from "./roster.js";
 import { splitEnv, withAccount, activeAccount } from "./accounts.js";
@@ -48,6 +48,8 @@ export class Claude {
     this.relay = null;
     this.terminal = null;
     this.session = null;
+    // HERDR 한국어 판: 지금 계정으로 뜬 때(ms)입니다. 그 뒤에 사람이 다른 계정을 골랐으면 옮깁니다(accounts.js 의 shouldMove).
+    this.accountAt = null;
     this.seq = 0;
     this.waiting = new Map();
     this.tools = new Map();
@@ -91,6 +93,7 @@ export class Claude {
     try {
       // HERDR 한국어 판: 지금 계정(accounts.js)의 설정 폴더로 띄웁니다. 한도 때 다음 계정으로 옮기는 데 씁니다.
       this.account = activeAccount("claude");
+      this.accountAt = Date.now();
       relay = await launch("claude", withAccount("claude", ["claude", ...this.args(resume, true, fork, at)], this.account), this.folder);
     } catch (e) {
       this.ui.notice(`No terminal address: ${e?.message ?? e}`, "dim");
@@ -122,11 +125,59 @@ export class Claude {
     return this.initialize(null);
   }
 
+  // HERDR 한국어 판: 중계는 그대로 두고 그 안의 claude 만 지금 계정으로 바꿔 띄웁니다(계정을 옮길 때, src/chat_host.rs 의 swap).
+  // 터미널 주소가 그대로라, 이 대화가 hc 로 맡긴 일도 계속 돌고 다른 대화가 보내던 주소도 바뀌지 않습니다.
+  // 돌려주는 값: true 는 바뀜(이어서 rejoin 을 부름), "busy" 는 중계 쪽에서 턴이 막 시작됨, null 은 그사이 다른 대화를 열었거나 닫음,
+  // false 는 못 바꿈(옛 중계 · 오류)입니다. false 면 부르는 쪽이 중계까지 끝내고 새로 띄웁니다(main.js).
+  async swap(cx) {
+    if (this.pid === null || !this.relay?.caps?.includes("swap")) return false;
+    const token = this.token = {}, account = activeAccount("claude");
+    const done = new Promise(resolve => {
+      this.swapDone = resolve;
+      cx.sleep(20000).then(() => resolve(false), () => {});
+    });
+    // 계정(tag)은 중계가 바꾼 뒤에 돌려주는 것을 적습니다(placed). 바꾸는 사이 앱을 끄거나 거절당해도 실제 계정과 어긋나지 않습니다.
+    writeProcess(this.pid, JSON.stringify({ herdr: "swap", argv: withAccount("claude", ["claude", ...this.args(this.session, true)], account), tag: { account, accountAt: Date.now() } }));
+    const swapped = await done;
+    this.swapDone = null;
+    return token === this.token ? swapped : null;
+  }
+
+  // 중계가 알린 지금 계정입니다(hello · swapped 의 tag). 한 번도 바꾸지 않은 중계와 옛 중계는 알리지 않아, 띄울 때 남긴 값을 씁니다.
+  // 같은 계정이면 늦은 시각을 둡니다. 그 뒤에 지금 계정에 남기를 골랐을 수 있습니다(main.js 의 keepAccount).
+  placed(tag) {
+    if (!tag) return;
+    const same = (this.account ?? null) === (tag.account ?? null);
+    this.account = tag.account ?? null;
+    this.accountAt = same ? Math.max(this.accountAt ?? 0, tag.accountAt ?? 0) : tag.accountAt;
+  }
+
+  // 중계 안의 claude 가 바뀌었습니다. 앞 claude 에 보낸 요청의 답은 오지 않고, 새 claude 는 금액 누계를 0 부터 셉니다.
+  replaced(tag) {
+    this.placed(tag);
+    for (const w of this.waiting.values()) w.reject(new Error("stopped"));
+    this.waiting.clear();
+    this.turning = false;
+    this.interrupting = false;
+    this.owed = false;
+    this.carried = null;
+    this.costTotal = 0;
+    this.limitReset = undefined;
+    this.ui.relayed(this.saved());
+  }
+
+  // swap 으로 바뀐 claude 와 다시 맞춥니다. 지난 글은 기록에서 다시 그립니다(부르는 쪽이 화면을 비운 뒤).
+  async rejoin() {
+    if (this.session) await this.load(this.session).catch(e => this.ui.notice(`history: ${e?.message ?? e}`, "error"));
+    return this.initialize(null);
+  }
+
   // 돌고 있는 중계에 붙습니다. 다시 붙을 때(again)는 중계가 기억한 initialize 답과 지난 글을 씁니다.
   async attach(cx, relay, again) {
     this.relay = relay;
     // HERDR 한국어 판: 다시 붙을 때는 띄울 때 남긴 계정 칸을 되살립니다(saved 의 account).
     if (again && relay && "account" in relay) this.account = relay.account;
+    if (again) this.accountAt = relay?.accountAt ?? null;
     if (again) this.carried = relay?.carried ?? null;
     const pid = await connect(relay, cx);
     this.pid = pid;
@@ -161,7 +212,8 @@ export class Claude {
       this.commands = (r.commands ?? []).map(c => ({ name: c.name, description: c.description ?? "", hint: c.argumentHint ?? "", prefix: "/" }));
       if (r.current_permission_mode && !cached) this.mode = r.current_permission_mode;
     } catch (e) {
-      this.ui.notice(`initialize: ${e?.message ?? e}`, "error");
+      // "stopped" 는 기다리는 사이 탭을 닫았거나 claude 를 바꾼 것이라 오류가 아닙니다.
+      if (e?.message !== "stopped") this.ui.notice(`initialize: ${e?.message ?? e}`, "error");
     }
     // HERDR 한국어 판: 새로 띄웠을 때는 모델 · 추론 수준을 맞춘 뒤에 첫 글을 받습니다(첫 턴부터 그 값으로 돌게).
     if (cached) this.effortLater();
@@ -260,13 +312,14 @@ export class Claude {
   // HERDR 한국어 판: account 는 이 대화가 실제로 쓰는 계정 칸입니다(한도 때 다음 계정으로 옮기면 바뀜). 계정 메뉴가 쓰는 칸을 지우지 않게 봅니다.
   // 이 기록 전에 띄운 중계는 모르므로 넣지 않습니다.
   saved() {
-    return this.relay ? { ...this.relay, session: this.session, model: this.model, mode: this.mode, effort: this.effortLevel, carried: this.carried, costTotal: this.costTotal, ...(this.account !== undefined ? { account: this.account } : {}) } : null;
+    return this.relay ? { ...this.relay, session: this.session, model: this.model, mode: this.mode, effort: this.effortLevel, carried: this.carried, costTotal: this.costTotal, ...(this.account !== undefined ? { account: this.account } : {}), ...(this.accountAt ? { accountAt: this.accountAt } : {}) } : null;
   }
 
   // 소켓만 닫습니다. 중계와 claude 는 계속 돕니다(앱을 끌 때).
   detach() {
     if (this.pid !== null) stopProcess(this.pid);
     this.pid = null;
+    this.swapDone?.(null);
     for (const w of this.waiting.values()) w.reject(new Error("stopped"));
     this.waiting.clear();
   }
@@ -280,6 +333,7 @@ export class Claude {
     this.terminal = null;
     this.turning = false;
     this.interrupting = false;
+    this.owed = false;
   }
 
   async pump(pid, cx) {
@@ -296,6 +350,8 @@ export class Claude {
       this.ui.changed(cx);
     }
     if (pid !== this.pid) return;
+    // 계정을 옮기려고 claude 를 바꾸다 중계가 끝났습니다. 부르는 쪽이 중계부터 새로 띄웁니다(swap).
+    if (this.swapDone && !moving(this.ui.pane)) return this.swapDone(false);
     // 대화 목록에서 다른 창 옆으로 옮기는 중이면 새 창이 중계를 넘겨받았으므로 끝내지 않습니다.
     if (moving(this.ui.pane)) {
       this.detach();
@@ -315,10 +371,14 @@ export class Claude {
       case "hello":
         this.terminal = h.terminal ?? null;
         if (h.session) this.session = h.session;
+        this.placed(h.tag);
         this.turning = h.state === "working" || h.state === "blocked";
+        // 이어 연 claude 의 빈 턴(finish) 도중에 붙었으면 기다릴 답이 없습니다. 옛 중계는 알리지 않아 턴이 있으면 있는 것으로 봅니다.
+        this.owed = this.turning && h.owed !== false;
         this.ui.attached(this.turning);
         return;
       case "input":
+        this.owed = true;
         this.turning = true;
         this.interrupting = false;
         this.ui.received(h.text ?? "");
@@ -328,6 +388,15 @@ export class Claude {
         return;
       case "exited":
         this.exitErrors = h.stderr ?? "";
+        return;
+      // HERDR 한국어 판: 계정을 옮기려고 중계 안의 claude 를 바꾼 결과입니다(swap). 바꾸는 사이 탭을 다른 창 옆으로 옮겼으면 기다리는 쪽이 없어 여기서 다시 맞춥니다.
+      case "swapped":
+        this.replaced(h.tag);
+        if (this.swapDone) this.swapDone(true);
+        else this.initialize(null);
+        return;
+      case "swap_failed":
+        this.swapDone?.(h.busy ? "busy" : false);
         return;
       // HERDR 한국어 판: 일하는 중에 중계 터미널(폰 · hc send)로 온 글입니다. 턴이 끝나면 들어가고, 그때까지 대기 중으로 보입니다.
       case "queued":
@@ -365,6 +434,7 @@ export class Claude {
   // 붙인 파일 · 폴더는 글 앞에 @경로 로 적습니다. claude 가 그 파일을 읽어 함께 봅니다(빈칸이 든 경로는 @"경로").
   async send(text, cx, images = [], files = []) {
     if (this.pid === null) await this.start(cx, this.session);
+    this.owed = true;
     this.turning = true;
     this.interrupting = false;
     const mentions = files.map(f => (/\s/.test(f.path) ? `@"${f.path}"` : `@${f.path}`)).join(" ");
@@ -474,12 +544,21 @@ export class Claude {
         } else if (m.subtype === "compact_boundary") {
           this.ui.compacted(m.compact_metadata?.duration_ms);
         } else if (m.subtype === "task_started") {
-          this.ui.taskStarted({ id: m.task_id, kind: m.task_type ?? "", description: m.description ?? "", agent: m.subagent_type ?? null, background: Boolean(m.is_backgrounded) });
+          this.ui.taskStarted({ id: m.task_id, kind: m.task_type ?? "", description: m.description ?? "", agent: m.subagent_type ?? null, background: Boolean(m.is_backgrounded), owned: Boolean(m.owned_by_subagent) });
         } else if (m.subtype === "task_updated") {
           const status = m.patch?.status;
           if (status && status !== "running" && status !== "pending") this.ui.taskEnded(m.task_id);
         } else if (m.subtype === "task_notification") {
           this.ui.taskEnded(m.task_id);
+          // HERDR 한국어 판: 한도에 걸려 끊긴 하위 에이전트는 적어 두었다가, 대화를 이어 갈 때 같이 이어 돌리라고 보냅니다(main.js 의 cutText).
+          const cut = m.status === "failed" && looksLimited(m.summary) && /^Agent "(.*?)" failed: /s.exec(m.summary);
+          if (cut) this.ui.workCut?.({ id: m.task_id, name: cut[1] });
+          // 이어 연 claude 는 앞 프로세스와 같이 끊긴 일을 처음에 알립니다. 앱을 다시 켜서 대화 탭이 돌던 일을 모를 때도 이것으로 압니다.
+          // 명령은 이름 없이 알려, 기록에서 그 명령의 설명을 찾습니다.
+          if (m.reason === "unfinished_at_resume") {
+            const agent = m.task_type === "local_agent";
+            this.ui.workCut?.({ id: m.task_id, reopened: true, agent, name: agent ? /^Background agent "(.*)" didn't finish/s.exec(m.summary ?? "")?.[1] : this.tools.get(m.tool_use_id)?.target });
+          }
         } else if (m.subtype === "background_tasks_changed") {
           // 지금 뒤에서 도는 작업의 전체 목록입니다. 놓친 시작 · 끝을 이것으로 맞춥니다.
           this.ui.backgroundTasks((m.tasks ?? []).map(k => ({ id: k.task_id, kind: k.task_type ?? "", description: k.description ?? "", background: true })));
@@ -583,6 +662,14 @@ export class Claude {
   }
 
   finish(m) {
+    // HERDR 한국어 판: 이어 연 claude 는 앞 프로세스와 같이 끊긴 일(하위 에이전트 · 명령)마다 모델을 부르지 않은 빈 턴을 냅니다.
+    // 턴으로 세지 않습니다. 보낸 글(owed)이 있으면 그 답의 턴이 뒤따르므로 기다리고, 없으면 조용히 쉬는 상태로 돌아갑니다.
+    if (m.origin?.kind === "task-notification" && !m.num_turns && !m.is_error) {
+      if (this.owed) return;
+      this.turning = false;
+      return this.ui.idle?.();
+    }
+    this.owed = false;
     for (const t of this.tools.values()) if (t.status === "running") t.status = "stopped";
     this.ui.settle();
     const stopped = this.interrupting;
@@ -597,9 +684,12 @@ export class Claude {
       if (this.limitReset !== undefined || looksLimited(text)) this.ui.limited?.(this.limitReset ?? limitResetFromText(text));
     }
     if (!stopped && !(m.is_error || (m.subtype && m.subtype !== "success"))) this.limitReset = undefined;
-    // usage 는 이 턴만의 토큰이고, total_cost_usd 는 프로세스가 시작된 뒤의 누계(API 가격으로 셈)라 지난 누계와의 차이를 씁니다.
+    // usage 는 이 턴만의 토큰이고, total_cost_usd 는 누계(API 가격으로 셈)라 지난 누계와의 차이를 씁니다.
+    // HERDR 한국어 판: 이어 연 claude 는 누계를 앞 프로세스의 값부터 세어, 첫 턴에 지난 금액이 다시 더해집니다.
+    // 그래서 claude 가 그 턴의 금액을 모델별로 알리면(model_usage_since_last_result) 그 합을 먼저 씁니다.
     const total = typeof m.total_cost_usd === "number" ? m.total_cost_usd : null;
-    const cost = total === null ? undefined : total >= this.costTotal ? total - this.costTotal : total;
+    const own = m.model_usage_since_last_result && Object.values(m.model_usage_since_last_result).reduce((sum, x) => sum + (x?.costUSD ?? 0), 0);
+    const cost = total === null ? undefined : typeof own === "number" ? own : total >= this.costTotal ? total - this.costTotal : total;
     if (total !== null) this.costTotal = total;
     const u = m.usage;
     const input = u ? (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) : undefined;
@@ -829,7 +919,7 @@ export class Claude {
           const o = JSON.parse(line);
           if (o.type === "custom-title") custom = o.customTitle ?? custom;
           else if (o.type === "ai-title") ai = o.aiTitle ?? ai;
-          else if (o.type === "last-prompt") prompt = o.lastPrompt ?? prompt;
+          else if (o.type === "last-prompt" && !sentByHerdr(o.lastPrompt, translate)) prompt = o.lastPrompt ?? prompt;
         } catch { /* 모양이 다른 줄 */ }
       }
       out.push({ id, at, title: firstLine(custom || ai || prompt || id, 80) });

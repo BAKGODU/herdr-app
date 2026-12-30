@@ -14,6 +14,9 @@
 //!
 //! 윈도우에서도 같습니다. 소켓은 윈도우의 유닉스 소켓(uds_windows, src/control.rs 와 같음), 터미널 입력은 콘솔 모드,
 //! `hc kill` 은 작업 개체(중계가 끝나면 에이전트도 끝남)로 맞춥니다.
+//!
+//! 대화 탭이 `{"herdr":"swap","argv":[…]}` 를 보내면 중계는 그대로 두고 안의 에이전트만 그 명령으로 바꿔 띄웁니다(Claude 의 계정을 옮길 때).
+//! 터미널 주소가 그대로라, 이 대화가 `hc run` 으로 맡긴 일(부모가 끝나면 같이 끝남)도 계속 돕니다.
 
 use std::io::{BufRead, BufReader, Read, Write};
 #[cfg(unix)]
@@ -21,6 +24,9 @@ use std::os::unix::net::{UnixListener, UnixStream};
 #[cfg(windows)]
 use uds_windows::{UnixListener, UnixStream};
 use std::process::{ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(unix)]
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -75,9 +81,30 @@ struct Client {
 /// 대화 탭이 다시 붙기 전에 보낸 session/prompt 입니다(watch 의 메서드 칸). 그 답은 새 대화 탭에 prompt_done 으로 알립니다.
 const PROMPT_LEFT: &str = "session/prompt (left)";
 
+/// HERDR 한국어 판: 중계 본체(main)가 기다리는 일입니다.
+enum Order {
+    /// 에이전트를 이 명령으로 바꿔 띄웁니다. 뒤의 값은 대화 탭이 붙인 표시(tag)입니다.
+    Swap(Vec<String>, Value),
+    /// 지금 에이전트가 끝났습니다(종료 코드).
+    Exited(i32),
+}
+
 struct Host {
     kind: Kind,
     agent: ChildStdin,
+    /// 지금 에이전트가 몇 번째인지입니다. 바꿔 띄운 뒤 앞 에이전트가 늦게 쓴 줄을 버립니다.
+    turnover: u32,
+    orders: std::sync::mpsc::Sender<Order>,
+    /// 바꿔 띄우려고 지금 에이전트를 끝내는 중입니다. 그 에이전트가 마저 쓰는 줄은 버립니다.
+    leaving: bool,
+    /// 바꿔 띄운 에이전트가 아직 initialize 에 답하지 않았습니다. leaving · starting 동안 들어온 글은 쥐고 있다가 그 답 뒤에 넣습니다.
+    starting: bool,
+    /// 마지막으로 바꿔 띄울 때 대화 탭이 붙인 표시입니다(계정과 그 시각). 그대로 돌려줘, 탭이 지금 어느 계정인지 압니다. 바꾼 적이 없으면 null 입니다.
+    tag: Value,
+    /// 대화 탭이 붙은 횟수입니다. 끊긴 연결이 지금 탭의 것인지 가립니다.
+    clients: u32,
+    /// Claude 에 보낸 글이 있고 그 답의 턴이 아직 끝나지 않았습니다(claude_out 의 빈 턴 가리기).
+    owed: bool,
     client: Option<Client>,
     state: State,
     /// Claude 세션 id, Codex 스레드 id 또는 Antigravity(ACP) 세션 id.
@@ -288,23 +315,73 @@ impl Host {
         self.send_client(&json!({ "herdr_host": body }).to_string());
     }
 
+    /// 에이전트를 바꾸지 못했습니다. 바꾸는 사이 받아 둔 글은 이 중계가 끝나면 사라지므로, 대화 탭의 대기열로 먼저 돌려줍니다.
+    fn swap_failed(&mut self) {
+        self.leaving = false;
+        for text in std::mem::take(&mut self.queue) {
+            if self.client.is_some() {
+                self.host_line(json!({ "type": "queued", "text": text }));
+            }
+            if self.client.is_none() {
+                self.queue.push(text);
+            }
+        }
+        self.host_line(json!({ "type": "swap_failed" }));
+    }
+
     fn id(&mut self) -> String {
         self.next += 1;
         format!("relay-{}", self.next)
     }
 
+    /// 새 에이전트로 바뀌었습니다. 앞 에이전트의 턴 · 승인 · initialize 답은 버립니다. 대화 탭은 다시 붙어 initialize 부터 합니다.
+    fn swapped(&mut self, agent: ChildStdin, argv: &[String], tag: Value, stderr: Arc<Mutex<String>>) {
+        self.agent = agent;
+        self.turnover += 1;
+        self.leaving = false;
+        self.starting = true;
+        self.tag = tag;
+        self.owed = false;
+        self.session = resumed(argv);
+        self.stderr = stderr;
+        self.turn = None;
+        self.init = None;
+        self.pending.clear();
+        self.watch.clear();
+        self.drain_next = false;
+        self.report(State::Idle);
+        self.host_line(json!({ "type": "swapped", "tag": self.tag }));
+        self.release();
+    }
+
+    /// 바꿔 띄운 에이전트에 initialize 를 보낼 대화 탭이 없으면 기다리지 않고, 쥔 글을 바로 넣습니다. 탭은 다시 붙을 때 맞춥니다.
+    fn release(&mut self) {
+        if self.client.is_none() && std::mem::take(&mut self.starting) {
+            self.drain();
+        }
+    }
+
+    /// 대화 탭의 연결이 끊겼습니다(앱을 끔 · 창을 옮김). 그사이 새 탭이 붙었으면 그대로 둡니다.
+    fn client_left(&mut self, which: u32) {
+        if self.clients == which {
+            self.client = None;
+            self.release();
+        }
+    }
+
     /// 대화 탭이 (다시) 붙었습니다: 지금 상태와 답을 기다리는 요청을 보냅니다.
-    fn attach(&mut self, stream: UnixStream) {
+    fn attach(&mut self, stream: UnixStream) -> u32 {
         if let Some(old) = self.client.take() {
             let _ = old.stream.shutdown(std::net::Shutdown::Both);
         }
+        self.clients += 1;
         // 앞 창이 보낸 session/prompt 의 답은 새 창이 모르는 번호라, 중계가 넣은 것처럼 prompt_done 으로 알립니다.
         for (_, method) in &mut self.watch {
             if method == "session/prompt" {
                 *method = PROMPT_LEFT.to_owned();
             }
         }
-        let Ok(mut out) = stream.try_clone() else { return };
+        let Ok(mut out) = stream.try_clone() else { return self.clients };
         let (lines, queued) = std::sync::mpsc::channel::<String>();
         let writer = std::thread::spawn(move || {
             for line in queued {
@@ -318,6 +395,9 @@ impl Host {
             "type": "hello",
             "kind": match self.kind { Kind::Claude => "claude", Kind::Codex => "codex", Kind::Antigravity => "antigravity" },
             "state": self.state.word(),
+            // Claude: 보낸 글의 답을 기다리는지입니다. 끊긴 일의 빈 턴만 도는 중이면 false 입니다.
+            "owed": self.owed,
+            "tag": self.tag,
             "session": self.session,
             "turn": self.turn,
             // Antigravity: 답을 기다리는 session/prompt 수입니다. 다시 붙은 대화 탭은 이 수만큼 prompt_done 을 받으면 턴이 끝난 것으로 봅니다.
@@ -328,12 +408,14 @@ impl Host {
             "defaults": self.defaults,
             "terminal": std::env::var("HC_TERMINAL_ID").ok(),
             // HERDR 한국어 판: 이 중계가 알아듣는 터미널 명령입니다(/allow · /deny, /answer, --lang). 대화 탭이 chat.relays 에 저장하고, 브라우저로 보기가 봅니다.
-            "caps": ["allow", "answer", "lang"],
+            // swap 은 안의 에이전트만 바꿔 띄우기입니다(Claude 만).
+            "caps": if self.kind == Kind::Claude { json!(["allow", "answer", "lang", "swap"]) } else { json!(["allow", "answer", "lang"]) },
         });
         self.host_line(hello);
         for line in self.pending.iter().map(|(_, line)| line.clone()).collect::<Vec<_>>() {
             self.send_client(&line);
         }
+        self.clients
     }
 
     /// Antigravity: 답을 기다리는 session/prompt 수입니다. 일하는 중에 보탠 글도 따로 답이 와서, 하나도 남지 않아야 턴이 끝난 것입니다.
@@ -409,6 +491,7 @@ impl Host {
                 }
                 if self.watch.iter().any(|(w, m)| *w == id && m == "initialize") {
                     self.init = Some(v.clone());
+                    self.drain_next |= std::mem::take(&mut self.starting);
                 }
                 self.watch.retain(|(w, _)| *w != id);
             }
@@ -427,7 +510,17 @@ impl Host {
                     }
                 }
             }
+            // HERDR 한국어 판: 이어 연 claude 가 끊긴 일마다 내는, 모델을 부르지 않은 빈 턴입니다(defaults/mods/chat/claude.js 의 finish 와 같음).
+            // 보낸 글이 있으면 그 답의 턴이 뒤따르므로 일하는 중으로 두고, 없으면 끝났다고 알리지 않고 쉬는 상태로 돌아갑니다.
+            "result" if v["origin"]["kind"] == "task-notification" && v["num_turns"] == 0 && v["is_error"] != true => {
+                // 바꿔 띄운 claude 는 initialize 에 답하기 전에 이 턴을 냅니다. 쥔 글은 그 답 뒤에 넣습니다(starting).
+                if !self.owed {
+                    self.report(State::Idle);
+                    self.drain_next |= !self.starting;
+                }
+            }
             "result" => {
+                self.owed = false;
                 // HERDR 한국어 판: 턴이 끝나면 답하지 않은 승인 · 질문은 지웁니다.
                 // 중지하면 대화 탭은 카드만 닫고 답을 보내지 않아, 남겨 두면 다시 붙을 때(hello 뒤) 끝난 도구에 승인 카드가 되살아납니다.
                 self.pending.clear();
@@ -669,6 +762,17 @@ impl Host {
             match command.as_str().unwrap_or("") {
                 "defaults" => self.defaults = Some(v["turn"].clone()),
                 "send" => self.submit(v["text"].as_str().unwrap_or("").to_owned(), false),
+                "swap" if self.kind == Kind::Claude => {
+                    let argv: Vec<String> = v["argv"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+                    // 그사이 다른 곳(폰 · hc send)에서 온 글로 턴이 시작됐으면 끊지 않습니다. 대화 탭이 그 턴이 끝난 뒤 다시 보냅니다.
+                    // 이미 바꾸는 중일 때도 같습니다. 답하지 않으면 탭이 앞선 바꾸기의 결과를 이번 것으로 압니다.
+                    if matches!(self.state, State::Working | State::Blocked) || self.leaving {
+                        self.host_line(json!({ "type": "swap_failed", "busy": true }));
+                    } else if !argv.is_empty() {
+                        self.leaving = true;
+                        let _ = self.orders.send(Order::Swap(argv, v["tag"].clone()));
+                    }
+                }
                 _ => {}
             }
             return;
@@ -681,6 +785,7 @@ impl Host {
                     self.watch.push((id, v["request"]["subtype"].as_str().unwrap_or("").to_owned()));
                 }
                 "user" => {
+                    self.owed = true;
                     let content = &v["message"]["content"];
                     let text = match content.as_str() {
                         Some(text) => text.to_owned(),
@@ -819,14 +924,16 @@ impl Host {
             return;
         }
         // 세션을 이어 여는 중에 보낸 글은 다시 오는 지난 글과 섞이므로, 다 열릴 때까지 기다립니다.
-        let busy = matches!(self.state, State::Working | State::Blocked) || self.loading();
+        // 에이전트를 바꿔 띄우는 중에 온 글은 대화 탭에 넘기지 않고 여기서 쥡니다(새 에이전트가 준비되면 바로 넣음).
+        let swapping = self.leaving || self.starting;
+        let busy = matches!(self.state, State::Working | State::Blocked) || self.loading() || swapping;
         if busy || (self.kind != Kind::Claude && self.session.is_none()) {
             if from_terminal {
                 // HERDR 한국어 판: 대화 탭이 붙어 있으면 이 글을 탭의 대기열로 넘깁니다. 탭에서 지금 턴에 보내기 · 고치기 · 빼기를 할 수 있고(폰에서도), 턴이 끝나면 탭이 보냅니다.
                 // 탭이 없으면 예전처럼 중계가 쥐고 있다가 턴이 끝나면 넣습니다.
                 record("queued", &text);
                 show(&format!("  ({})\n", tr("Will send when this turn ends")));
-                if self.client.is_some() {
+                if self.client.is_some() && !swapping {
                     self.host_line(json!({ "type": "queued", "text": text }));
                     // 보내다 탭이 끊겼으면(send_client 가 client 를 비움) 글을 잃지 않게 중계가 쥡니다.
                     if self.client.is_some() {
@@ -846,6 +953,7 @@ impl Host {
         self.host_line(json!({ "type": "input", "text": text }));
         match self.kind {
             Kind::Claude => {
+                self.owed = true;
                 self.send_agent(&json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } }));
             }
             Kind::Codex => {
@@ -1085,13 +1193,9 @@ impl Drop for RawInput {
 /// `hc kill` 의 끊기(SIGHUP) · 끝내기(SIGTERM)를 에이전트에 넘깁니다.
 /// 중계는 바로 죽지 않고, 에이전트가 끝나면 평소처럼 대화 탭에 알리고 소켓을 지운 뒤 끝납니다.
 /// 다른 스레드를 띄우기 전에 불러야 모든 스레드가 이 신호를 막은 채로 시작합니다.
+/// 그 뒤에는 에이전트를 바꿔 띄우지 않습니다(ENDING).
 #[cfg(unix)]
-fn guard_agent(child: &std::process::Child) {
-    forward_signals(child.id());
-}
-
-#[cfg(unix)]
-fn forward_signals(child: u32) {
+fn forward_signals() {
     // SAFETY: 빈 집합에 두 신호를 넣고 이 스레드(뒤에 띄우는 스레드가 물려받음)에서 막습니다.
     let set = unsafe {
         let mut set: libc::sigset_t = std::mem::zeroed();
@@ -1108,10 +1212,25 @@ fn forward_signals(child: u32) {
             if unsafe { libc::sigwait(&set, &mut sig) } != 0 {
                 break;
             }
-            // SAFETY: 이 중계가 띄운 에이전트에만 보냅니다.
-            unsafe { libc::kill(child as libc::pid_t, libc::SIGTERM) };
+            ENDING.store(true, Ordering::SeqCst);
+            signal_agent(libc::SIGTERM);
         }
     });
+}
+
+/// 지금 도는 에이전트의 프로세스 번호입니다. 없으면(끝남 · 바꿔 띄우는 중) 0 입니다.
+#[cfg(unix)]
+static AGENT: AtomicU32 = AtomicU32::new(0);
+/// `hc kill` 을 받아 끝내는 중인지입니다.
+static ENDING: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+fn signal_agent(sig: i32) {
+    let pid = AGENT.load(Ordering::SeqCst);
+    if pid != 0 {
+        // SAFETY: 이 중계가 띄웠고 아직 거두지 않은(wait 전) 에이전트에만 보냅니다.
+        unsafe { libc::kill(pid as libc::pid_t, sig) };
+    }
 }
 
 /// 입력이 `ms` 안에 더 오는지 봅니다(Esc 하나와 ESC 로 시작하는 키를 가릅니다).
@@ -1989,6 +2108,128 @@ fn delegation_scan(reader: impl BufRead, since: &str, me: Option<&str>) -> (Vec<
     (received, logged)
 }
 
+/// 띄운 에이전트입니다.
+struct Agent {
+    child: std::process::Child,
+    stdin: ChildStdin,
+    stdout: std::process::ChildStdout,
+    stderr: std::process::ChildStderr,
+    #[cfg(windows)]
+    job: Option<launch::Job>,
+}
+
+/// 에이전트를 띄웁니다(처음 · 바꿔 띄울 때).
+fn spawn_agent(kind: Kind, argv: &[String], sock: &str) -> Result<Agent, String> {
+    let mut command = agent_command(argv).ok_or("no agent command")?;
+    #[cfg(target_os = "macos")]
+    if kind == Kind::Antigravity
+        && let Err(e) = sign_in_page(&mut command, &events_path(sock).with_file_name("agy-bin"))
+    {
+        eprintln!("herdr-app chat-host: {e}");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (kind, sock);
+    // 윈도우: 에이전트를 멈춘 채 띄워 작업 개체에 넣은 뒤 깨웁니다. 에이전트가 띄우는 하위 프로세스(npm 껍데기의 node 등)도
+    // 처음부터 작업 개체 안이라, hc kill 등으로 중계가 끝나면(작업 개체 핸들이 닫히면) 함께 끝납니다.
+    #[cfg(windows)]
+    let mut job = match launch::Job::new() {
+        Ok(job) => {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(launch::CREATE_SUSPENDED);
+            Some(job)
+        }
+        Err(e) => {
+            show(&format!("  ! {}\n", trf("Could not create a job object, so the agent's child processes may stay after the relay ends: {}", &[&e])));
+            None
+        }
+    };
+    // 바꿔 띄울 때는 중계가 끝내기 신호를 막아 둔 뒤라(forward_signals), 에이전트가 그 상태를 물려받지 않게 풀고 띄웁니다.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: fork 뒤에 불러도 되는 함수(sigemptyset · sigprocmask)만 부릅니다.
+        unsafe {
+            command.pre_exec(|| {
+                let mut none: libc::sigset_t = std::mem::zeroed();
+                libc::sigemptyset(&mut none);
+                libc::sigprocmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
+                Ok(())
+            });
+        }
+    }
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        let why = match &job {
+            Some(job) => job.adopt(&mut child)?,
+            None => None,
+        };
+        if let Some(why) = why {
+            show(&format!("  ! {}\n", trf("Could not put the agent in the job object, so child processes may stay after the relay ends: {}", &[&why])));
+            // 빈 작업 개체로는 에이전트를 끝낼 수 없어, 없는 것으로 둡니다(바꿔 띄우기를 거절함).
+            job = None;
+        }
+    }
+    let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
+        let _ = child.kill();
+        return Err("no pipes".into());
+    };
+    #[cfg(unix)]
+    AGENT.store(child.id(), Ordering::SeqCst);
+    Ok(Agent {
+        child,
+        stdin,
+        stdout,
+        stderr,
+        #[cfg(windows)]
+        job,
+    })
+}
+
+/// 에이전트의 출력을 읽어 넘깁니다. 다 읽으면 돌려준 쪽으로 알립니다. 오류 출력은 끝만 kept 에 둡니다.
+fn follow_agent(host: &Arc<Mutex<Host>>, stdout: std::process::ChildStdout, mut stderr: std::process::ChildStderr, kept: Arc<Mutex<String>>) -> std::sync::mpsc::Receiver<()> {
+    let (read_done, reader_finished) = std::sync::mpsc::channel::<()>();
+    let host = host.clone();
+    let mine = lock(&host).turnover;
+    std::thread::spawn(move || {
+        each_line(stdout, &tr("agent"), |line| {
+            let mut h = lock(&host);
+            if h.turnover == mine && !h.leaving {
+                h.on_agent(line);
+            }
+        });
+        let _ = read_done.send(());
+    });
+    std::thread::spawn(move || {
+        let mut chunk = [0u8; 4096];
+        while let Ok(n) = stderr.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            let Ok(mut text) = kept.lock() else { break };
+            text.push_str(&String::from_utf8_lossy(&chunk[..n]));
+            if text.len() > STDERR_KEEP {
+                let mut cut = text.len() - STDERR_KEEP;
+                while !text.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                text.drain(..cut);
+            }
+        }
+    });
+    reader_finished
+}
+
+/// 에이전트가 끝나면 종료 코드를 중계 본체에 알립니다.
+fn wait_agent(mut child: std::process::Child, orders: std::sync::mpsc::Sender<Order>) {
+    std::thread::spawn(move || {
+        let status = child.wait();
+        #[cfg(unix)]
+        AGENT.store(0, Ordering::SeqCst);
+        let _ = orders.send(Order::Exited(status.ok().and_then(|s| s.code()).unwrap_or(1)));
+    });
+}
+
 pub fn main(args: &[String]) -> i32 {
     if args.first().map(String::as_str) == Some("hook") {
         return hook(&args[1..]);
@@ -2060,63 +2301,32 @@ pub fn main(args: &[String]) -> i32 {
         let _ = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600));
     }
 
-    let Some(mut command) = agent_command(&argv) else {
-        eprintln!("herdr-app chat-host: no agent command");
-        return 2;
-    };
-    #[cfg(target_os = "macos")]
-    if kind == Kind::Antigravity
-        && let Err(e) = sign_in_page(&mut command, &events_path(&sock).with_file_name("agy-bin"))
-    {
-        eprintln!("herdr-app chat-host: {e}");
-    }
-    // 윈도우: 에이전트를 멈춘 채 띄워 작업 개체에 넣은 뒤 깨웁니다. 에이전트가 띄우는 하위 프로세스(npm 껍데기의 node 등)도
-    // 처음부터 작업 개체 안이라, hc kill 등으로 중계가 끝나면(작업 개체 핸들이 닫히면) 함께 끝납니다.
-    #[cfg(windows)]
-    let job = match launch::Job::new() {
-        Ok(job) => {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(launch::CREATE_SUSPENDED);
-            Some(job)
-        }
-        Err(e) => {
-            show(&format!("  ! {}\n", trf("Could not create a job object, so the agent's child processes may stay after the relay ends: {}", &[&e])));
-            None
-        }
-    };
-    let mut child = match command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
-        Ok(child) => child,
+    let first = match spawn_agent(kind, &argv, &sock) {
+        Ok(agent) => agent,
         Err(e) => {
             eprintln!("herdr-app chat-host: cannot run {program}: {e}");
             let _ = std::fs::remove_file(&sock);
             return 1;
         }
     };
-    #[cfg(windows)]
-    if let Some(job) = &job {
-        match job.adopt(&mut child) {
-            Ok(None) => {}
-            Ok(Some(why)) => show(&format!("  ! {}\n", trf("Could not put the agent in the job object, so child processes may stay after the relay ends: {}", &[&why]))),
-            Err(why) => {
-                eprintln!("herdr-app chat-host: cannot start {program}: {why}");
-                let _ = std::fs::remove_file(&sock);
-                return 1;
-            }
-        }
-    }
-    let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
-        let _ = child.kill();
-        return 1;
-    };
     #[cfg(unix)]
-    guard_agent(&child);
+    forward_signals();
 
     let raw = RawInput::enable();
     show("\x1b[?2004h");
-    let kept = Arc::new(Mutex::new(String::new()));
+    let Agent { mut child, stdin, mut stdout, mut stderr, #[cfg(windows)] mut job } = first;
+    let mut kept = Arc::new(Mutex::new(String::new()));
+    let (orders, inbox) = std::sync::mpsc::channel::<Order>();
     let host = Arc::new(Mutex::new(Host {
         kind,
         agent: stdin,
+        turnover: 0,
+        orders: orders.clone(),
+        leaving: false,
+        starting: false,
+        tag: Value::Null,
+        clients: 0,
+        owed: false,
         client: None,
         state: State::Idle,
         session: match kind { Kind::Claude => resumed(&argv), Kind::Codex | Kind::Antigravity => None },
@@ -2141,36 +2351,6 @@ pub fn main(args: &[String]) -> i32 {
         h.report(State::Idle);
     }
 
-    // 에이전트 출력. 다 읽으면 read_done 으로 알립니다.
-    let (read_done, reader_finished) = std::sync::mpsc::channel::<()>();
-    {
-        let host = host.clone();
-        std::thread::spawn(move || {
-            each_line(stdout, &tr("agent"), |line| {
-                lock(&host).on_agent(line);
-            });
-            let _ = read_done.send(());
-        });
-    }
-    // 에이전트 오류 출력(끝만 보관).
-    std::thread::spawn(move || {
-        let mut stderr = stderr;
-        let mut chunk = [0u8; 4096];
-        while let Ok(n) = stderr.read(&mut chunk) {
-            if n == 0 {
-                break;
-            }
-            let Ok(mut text) = kept.lock() else { break };
-            text.push_str(&String::from_utf8_lossy(&chunk[..n]));
-            if text.len() > STDERR_KEEP {
-                let mut cut = text.len() - STDERR_KEEP;
-                while !text.is_char_boundary(cut) {
-                    cut += 1;
-                }
-                text.drain(..cut);
-            }
-        }
-    });
     // 대화 탭(소켓). 새로 붙으면 앞의 것은 끊습니다.
     // --token 을 받았으면, 붙은 쪽이 3초 안에 첫 줄로 {"herdr":"auth","token":…} 을 보내야 붙입니다(다른 계정 · 프로그램이 탭을 가로채지 못하게).
     {
@@ -2195,8 +2375,9 @@ pub fn main(args: &[String]) -> i32 {
                         }
                         let _ = stream.set_read_timeout(None);
                     }
-                    lock(&host).attach(stream);
+                    let which = lock(&host).attach(stream);
                     each_line(reading, &tr("chat tab"), |line| lock(&host).on_client(line));
+                    lock(&host).client_left(which);
                 });
             }
         });
@@ -2232,15 +2413,67 @@ pub fn main(args: &[String]) -> i32 {
         });
     }
 
-    let status = child.wait();
-    // 에이전트가 띄운 하위 프로세스가 출력 파이프를 쥐고 남으면 읽기 스레드가 끝나지 않습니다.
-    // 윈도우는 작업 개체째 끝내고, 어느 OS 든 남은 출력을 2초까지만 기다립니다.
-    #[cfg(windows)]
-    if let Some(job) = &job {
-        job.terminate();
-    }
-    let _ = reader_finished.recv_timeout(Duration::from_secs(2));
-    let code = status.ok().and_then(|s| s.code()).unwrap_or(1);
+    // 에이전트가 끝날 때까지 기다립니다. 바꿔 띄우라는 말(swap)을 받았으면 지금 것을 끝내고 새 것으로 다시 돕니다.
+    let code = loop {
+        let reader_finished = follow_agent(&host, stdout, stderr, kept);
+        wait_agent(child, orders.clone());
+        let mut next: Option<(Vec<String>, Value)> = None;
+        let code = loop {
+            // 끝내라고 한 뒤 5초 안에 끝나지 않으면 강제로 끝냅니다.
+            let order = if next.is_some() { inbox.recv_timeout(Duration::from_secs(5)).ok() } else { inbox.recv().ok() };
+            match order {
+                Some(Order::Exited(code)) => break code,
+                // 작업 개체를 못 만든 윈도우에서는 에이전트를 끝낼 수 없어 바꾸지 않습니다.
+                #[cfg(windows)]
+                Some(Order::Swap(..)) if job.is_none() => lock(&host).swap_failed(),
+                Some(Order::Swap(argv, tag)) => {
+                    if next.is_none() && !ENDING.load(Ordering::SeqCst) {
+                        next = Some((argv, tag));
+                        #[cfg(unix)]
+                        signal_agent(libc::SIGTERM);
+                        #[cfg(windows)]
+                        if let Some(job) = &job {
+                            job.terminate();
+                        }
+                    }
+                }
+                None => {
+                    #[cfg(unix)]
+                    signal_agent(libc::SIGKILL);
+                }
+            }
+        };
+        // 에이전트가 띄운 하위 프로세스가 출력 파이프를 쥐고 남으면 읽기 스레드가 끝나지 않습니다.
+        // 윈도우는 작업 개체째 끝내고, 어느 OS 든 남은 출력을 2초까지만 기다립니다.
+        #[cfg(windows)]
+        if let Some(job) = &job {
+            job.terminate();
+        }
+        let _ = reader_finished.recv_timeout(Duration::from_secs(2));
+        let Some((argv, tag)) = next.filter(|_| !ENDING.load(Ordering::SeqCst)) else { break code };
+        match spawn_agent(kind, &argv, &sock) {
+            Ok(agent) => {
+                kept = Arc::new(Mutex::new(String::new()));
+                lock(&host).swapped(agent.stdin, &argv, tag, kept.clone());
+                show(&format!("  ({})\n\n", tr("Restarted the agent to switch accounts")));
+                (child, stdout, stderr) = (agent.child, agent.stdout, agent.stderr);
+                #[cfg(windows)]
+                {
+                    job = agent.job;
+                }
+                // 바꿔 띄우는 사이 hc kill 이 왔으면 새 에이전트도 끝냅니다.
+                #[cfg(unix)]
+                if ENDING.load(Ordering::SeqCst) {
+                    signal_agent(libc::SIGTERM);
+                }
+            }
+            Err(e) => {
+                show(&format!("  ! {e}\n"));
+                lock(&host).swap_failed();
+                break code;
+            }
+        }
+    };
     {
         let mut h = lock(&host);
         let errors = h.stderr.lock().map(|t| t.clone()).unwrap_or_default();
@@ -2703,6 +2936,115 @@ mod tests {
         let mut got = Vec::new();
         each_line(&b"{\"a\":1}\r\nbad \xff line\nlast"[..], "test", |line| got.push(line.to_owned()));
         assert_eq!(got, ["{\"a\":1}", "bad \u{fffd} line", "last"]);
+    }
+
+    /// 계정을 옮길 때 중계는 그대로 두고 에이전트만 바뀝니다. 앞 에이전트는 끝나고, 그사이 온 글은 새 에이전트가 준비된 뒤에 받습니다.
+    /// 에이전트 자리에는 받은 줄을 파일에 적고 initialize 에만 답하는 sh 를 씁니다.
+    #[cfg(unix)]
+    #[test]
+    fn a_swap_replaces_the_agent_and_keeps_the_relay() {
+        let dir = std::env::temp_dir().join(format!("herdr-swap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("s.sock").to_string_lossy().into_owned();
+        let agent = |name: &str| {
+            let log = dir.join(name).to_string_lossy().into_owned();
+            let script = format!(
+                r#"trap 'echo ended >> {log}; exit 0' TERM
+echo "started $WHO" >> {log}
+[ "$WHO" = two ] && {{ echo '{{"type":"system","subtype":"init","session_id":"s1"}}'; echo '{{"type":"result","num_turns":0,"is_error":false,"origin":{{"kind":"task-notification"}}}}'; }}
+while :; do if read -r line; then echo "$line" >> {log}; case "$line" in *initialize*) echo '{{"type":"control_response","response":{{"request_id":"'$WHO'","subtype":"success","response":{{}}}}}}';; *user*|*poke*) echo '{{"type":"system","subtype":"init","session_id":"s1"}}'; echo '{{"type":"result","num_turns":0,"is_error":false,"origin":{{"kind":"task-notification"}}}}'; esac; else sleep 0.05; fi; done"#
+            );
+            vec!["env".to_owned(), format!("WHO={name}"), "/bin/sh".to_owned(), "-c".to_owned(), script, "sh".to_owned(), "--resume".to_owned(), "s1".to_owned()]
+        };
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+        let until = |what: &str, ok: &dyn Fn() -> bool| {
+            for _ in 0..200 {
+                if ok() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            panic!("timed out: {what} / one: {} / two: {}", read("one"), read("two"));
+        };
+        let args: Vec<String> = ["--kind", "claude", "--sock", &sock, "--"].map(str::to_owned).into_iter().chain(agent("one")).collect();
+        let relay = std::thread::spawn(move || main(&args));
+        until("the first agent starts", &|| read("one").contains("started one") && std::path::Path::new(&sock).exists());
+
+        let connect = || {
+            let stream = UnixStream::connect(&sock).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let next = move || serde_json::from_str::<Value>(&lines.next().unwrap().unwrap()).unwrap();
+            let write = move |v: Value| (&stream).write_all(format!("{v}\n").as_bytes()).unwrap();
+            (next, write)
+        };
+        let (mut next, write) = connect();
+        let hello = next();
+        assert_eq!((hello["herdr_host"]["type"].as_str(), hello["herdr_host"]["caps"][3].as_str(), &hello["herdr_host"]["owed"]), (Some("hello"), Some("swap"), &json!(false)));
+
+        // 보낸 글이 없을 때의 빈 턴은 쉬는 상태로 돌아갑니다. 일하는 중으로 남으면 아래 swap 이 거절됩니다.
+        write(json!({ "type": "control_request", "request_id": "x", "request": { "subtype": "poke" } }));
+        assert_eq!((next()["subtype"].clone(), next()["type"].clone()), (json!("init"), json!("result")));
+        write(json!({ "herdr": "swap", "argv": agent("two"), "tag": { "account": "a1" } }));
+        // 바꾸는 중에 온 다른 바꾸기는 바로 거절합니다. 답이 없으면 탭이 앞의 결과를 이번 것으로 압니다.
+        write(json!({ "herdr": "swap", "argv": agent("three"), "tag": { "account": "a2" } }));
+        assert_eq!(next()["herdr_host"], json!({ "type": "swap_failed", "busy": true }));
+        // 바뀌는 사이 온 글입니다. 새 에이전트가 initialize 에 답하기 전에는 넣지 않습니다.
+        write(json!({ "herdr": "send", "text": "user text during the swap" }));
+        assert_eq!(next()["herdr_host"], json!({ "type": "swapped", "tag": { "account": "a1" } }));
+        // 이어 연 claude 는 initialize 에 답하기 전에 끊긴 일의 빈 턴부터 냅니다. 그때도 쥔 글을 넣지 않습니다.
+        assert_eq!((next()["subtype"].clone(), next()["type"].clone()), (json!("init"), json!("result")));
+        until("the first agent ends", &|| read("one").contains("ended"));
+        assert!(!read("two").contains("during the swap"), "held until the new agent is ready");
+        write(json!({ "type": "control_request", "request_id": "two", "request": { "subtype": "initialize" } }));
+        assert_eq!(next()["type"], "control_response");
+        assert_eq!(next()["herdr_host"], json!({ "type": "input", "text": "user text during the swap" }));
+        assert_eq!((next()["subtype"].clone(), next()["type"].clone()), (json!("init"), json!("result")));
+        assert!(!read("one").contains("during the swap"));
+        // 위의 결과는 끊긴 일을 적은 빈 턴이라, 보낸 글의 답을 기다리는 동안은 계속 일하는 중입니다.
+        let (mut next, write) = connect();
+        let hello = next();
+        assert_eq!((&hello["herdr_host"]["state"], &hello["herdr_host"]["owed"], &hello["herdr_host"]["tag"]["account"]), (&json!("working"), &json!(true), &json!("a1")));
+
+        // 일하는 중에는 바꾸지 않고 바로 알립니다.
+        write(json!({ "herdr": "swap", "argv": agent("three") }));
+        assert_eq!(next()["herdr_host"], json!({ "type": "swap_failed", "busy": true }));
+        assert_eq!(read("three"), "");
+
+        // 바뀐 에이전트가 끝나면 중계도 끝납니다. 끝내기 신호가 막힌 채로 뜨지 않았는지도 같이 봅니다.
+        signal_agent(libc::SIGTERM);
+        assert_eq!(next()["herdr_host"]["type"], "exited");
+        assert_eq!(relay.join().unwrap(), 0);
+        assert!(read("two").contains("ended"));
+
+        // 바꾸는 사이 앱을 꺼 탭이 없으면, initialize 를 기다리지 않고 받아 둔 글을 넣습니다. 다시 붙은 탭은 지금 계정을 듣습니다.
+        let args: Vec<String> = ["--kind", "claude", "--sock", &sock, "--"].map(str::to_owned).into_iter().chain(agent("five")).collect();
+        let relay = std::thread::spawn(move || main(&args));
+        until("the relay starts", &|| read("five").contains("started five") && std::path::Path::new(&sock).exists());
+        let (mut next, write) = connect();
+        assert_eq!(next()["herdr_host"]["tag"], Value::Null);
+        write(json!({ "herdr": "swap", "argv": agent("six"), "tag": { "account": "a3" } }));
+        write(json!({ "herdr": "send", "text": "sent as the app quits" }));
+        drop((next, write));
+        until("the held text goes in without a tab", &|| read("six").contains("sent as the app quits"));
+        let (mut next, _write) = connect();
+        assert_eq!(next()["herdr_host"]["tag"], json!({ "account": "a3" }));
+        signal_agent(libc::SIGTERM);
+        assert_eq!(relay.join().unwrap(), 0);
+
+        // 새 에이전트를 띄우지 못하면, 바꾸는 사이 받아 둔 글을 대화 탭에 돌려준 뒤 끝납니다.
+        let args: Vec<String> = ["--kind", "claude", "--sock", &sock, "--"].map(str::to_owned).into_iter().chain(agent("four")).collect();
+        let relay = std::thread::spawn(move || main(&args));
+        until("the next relay starts", &|| read("four").contains("started four") && std::path::Path::new(&sock).exists());
+        let (mut next, write) = connect();
+        assert_eq!(next()["herdr_host"]["type"], "hello");
+        write(json!({ "herdr": "swap", "argv": [dir.join("missing")] }));
+        write(json!({ "herdr": "send", "text": "not lost" }));
+        assert_eq!(next()["herdr_host"], json!({ "type": "queued", "text": "not lost" }));
+        assert_eq!(next()["herdr_host"], json!({ "type": "swap_failed" }));
+        assert_eq!(relay.join().unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

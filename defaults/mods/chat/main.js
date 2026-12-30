@@ -8,9 +8,9 @@ import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, se
 import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { Antigravity } from "./antigravity.js";
-import { fence, tail, raw, diffLines, tint, codeBlocks, plainText, FULL_OUTPUT_LINES } from "./common.js";
-import { saved, remember, alive, end as endRelay, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft, rememberPrefs, sessionPrefs, hadChat, claimFirst } from "./relay.js";
-import { SessionPanel } from "./panel.js";
+import { fence, tail, raw, diffLines, tint, codeBlocks, plainText, FULL_OUTPUT_LINES, CONTINUE_TEXT, RESUME_TEXT, MOVED_TEXT } from "./common.js";
+import { saved, remember, alive, gone, end as endRelay, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft, rememberPrefs, sessionPrefs, hadChat, claimFirst } from "./relay.js";
+import { SessionPanel, whoText } from "./panel.js";
 import { GROUPS } from "./groups.js";
 import { recordTurn, statsView } from "./stats.js";
 import { END, appendRecord, axisOf, cleanModel, delegationTally, launchesIn, signalsOf } from "./turnlog.js";
@@ -19,9 +19,9 @@ import { sendPicker } from "./sendpick.js";
 import { refreshRoster, refreshRanking, rankingStale, choicesChanged, coreReady, unloggedNote, TURNLOG_OFF, TURNLOG_ERROR } from "./roster.js";
 import { menuModels } from "./strengths.js";
 import { capture, changedSince, restore } from "./checkpoints.js";
-import { activeAccount, autoSwitch, availableAccount, savedAccounts, activate, limitOf, markLimited, clearLimited } from "./accounts.js";
+import { activeAccount, autoSwitch, availableAccount, savedAccounts, activate, limitOf, markLimited, clearLimited, shouldMove } from "./accounts.js";
 import { ACCOUNTS_CHANGED, movedAccount, pushLimits } from "./limits.js";
-import { accountBound } from "./preserved.js";
+import { accountBound, BOUND_NOTE } from "./preserved.js";
 import { tsvTables, tableRows, markdownTable } from "./tsvtable.js";
 
 // 화면에 그리는 마지막 항목 수입니다. 앞 항목은 숨긴 수만 알립니다.
@@ -34,10 +34,8 @@ const NOTE_LIMIT = 1500;
 const MARK = { running: "…", done: "✓", error: "✗", denied: "⊘", stopped: "■" };
 const CHOICE = { allow: "Allow", deny: "Deny" };
 const PICKED = { allow: "Allowed", session: "Allowed", deny: "Denied", expired: "Not answered" };
-// 한도가 풀린 뒤 에이전트에게 보내는 글입니다.
-const CONTINUE_TEXT = "The usage limit has reset. Continue from where you stopped.";
-// HERDR 한국어 판: 앱이 꺼진 사이 끊긴 턴을 이어 하라고 보낼 글입니다.
-const RESUME_TEXT = "The response was cut off. Continue from where you stopped.";
+// 고른 계정으로 마지막에 대화 하나를 옮긴 때(ms)입니다. 모든 대화 탭이 같이 봅니다.
+let pickedMoveAt = 0;
 // 대화마다 돌고 있는 하위 에이전트입니다(publishSubagents). 왼쪽 에이전트 목록이 읽습니다.
 const SUBAGENTS = "chat.subagents";
 // HERDR 한국어 판: 새 대화가 처음 쓸 권한 모드입니다(에이전트마다): { claude: "acceptEdits", codex: "full" }. 없으면 각 에이전트 기본값입니다.
@@ -134,35 +132,104 @@ export default class Chat extends View {
           this.save();
         }
         if (this.comesBack()) this.switchTo = { id: this.chat.away.id, back: true };
+        // HERDR 한국어 판: 사람이 계정 메뉴에서 다른 계정을 골랐으면 이 대화도 그 계정으로 옮깁니다. 답하는 중이면 그 답이 끝난 뒤입니다.
+        // 한도에 걸려 옮기려던 · 풀리기를 기다리던 대화(owed)도 고른 계정에서 이어 합니다. 여러 대화가 한꺼번에 다시 뜨지 않게 1초에 하나씩 옮깁니다.
+        if (this.leavesAccount() && !this.busy && !this.switching && !this.reopening && !this.waiting() && !this.lateUsers()) {
+          if (Date.now() - pickedMoveAt < 900) continue;
+          pickedMoveAt = Date.now();
+          const owed = this.switchTo?.picked ? this.switchTo.owed : Boolean(this.switchTo || this.continueAt);
+          this.switchTo = { model: this.modelId(), ...this.switchTo, id: activeAccount(this.chat.kind), picked: true, owed };
+        }
         // 한도에 걸려 다음 계정으로 옮길 차례면, 그 계정으로 바꾸고 같은 대화를 다시 열어 이어 보냅니다.
-        if (this.switchTo && !this.busy && !this.switching) {
-          const { id: to, back = false, away = null } = this.switchTo;
+        if (this.switchTo && !this.busy && !this.switching && !this.lateUsers()) {
+          const { id: to, back = false, away = null, picked = false, owed = false } = this.switchTo;
           // HERDR 한국어 판: 한도에 걸린 턴의 실제 모델입니다(limited 가 잡아 둠). 생각이 계정에 묶이는 모델이면 옮긴 뒤 알립니다(preserved.js).
-          const before = this.switchTo.model ?? null;
+          const before = this.switchTo.model ?? null, move = this.switchTo;
           this.switchTo = null;
           this.switching = true;
           this.launch(cx, async cx => {
             try {
-              await activate(this.chat.kind, to);
-              movedAccount(this.chat.kind);
-              const id = this.chat.session ?? this.chat.thread;
-              this.chat.end();
+              const who = picked ? await claudeAccount(to).catch(() => null) : null;
+              if (this.closed) return;
+              // 확인하는 사이에 계정을 또 골랐으면 여기서 멈추고, 다음 반복이 지금 고른 계정으로 다시 정합니다.
+              // 한도로 멈춘 대화(owed)는 continueAt 을 남겨, 원래 계정으로 되돌렸어도 이어 할 차례를 잃지 않습니다.
+              if (picked && (activeAccount(this.chat.kind) ?? null) !== (to ?? null)) {
+                if (owed) this.continueAt ??= Date.now();
+                return;
+              }
+              // 확인하는 사이에 턴이 시작됐으면(폰 · hc 로 온 글, 하위 에이전트의 끝남 알림) 끊지 않고 그 턴이 끝난 뒤 옮깁니다.
+              if (this.busy) { this.switchTo = move; return; }
+              // 고른 계정이 로그인돼 있지 않으면 옮기지 않습니다. 한도로 멈춘 대화는 원래대로 다음 계정이나 풀리는 시각을 찾습니다(continueHere).
+              if (who?.none) {
+                this.keepAccount();
+                if (owed) this.continueAt ??= Date.now();
+                return this.notice("The account you picked isn't logged in, so this chat stays on its own account.", "error");
+              }
+              if (!picked) {
+                await activate(this.chat.kind, to);
+                movedAccount(this.chat.kind);
+              }
+              const id = this.chat.session ?? this.chat.thread, relay = this.chat.relay?.name;
+              // Claude 는 중계를 둔 채 그 안의 claude 만 바꿉니다. 주소가 그대로라 hc 로 맡긴 일도 계속 돕니다.
+              // 그사이 폰 등에서 온 글로 턴이 시작됐으면(busy) 그 턴이 끝난 뒤 다시 옮깁니다. 열 번 넘게 어긋나면 아래에서 새로 띄웁니다.
+              let swapped = await this.chat.swap?.(cx) ?? (this.chat.swap ? null : false);
+              if (this.closed || swapped === null) return;
+              if (swapped === "busy") {
+                this.swapWaits = (this.swapWaits ?? 0) + 1;
+                if (this.swapWaits <= 10) { this.switchTo = move; return; }
+                swapped = false;
+              }
+              this.swapWaits = 0;
+              this.takeCut(!swapped);
+              // 옛 중계(0.1.39 까지)와 Codex · Antigravity 는 중계까지 끝내고 새로 띄웁니다. 그때는 hc 로 맡긴 일도 같이 끝납니다.
+              if (!swapped) {
+                this.chat.end();
+                await gone(relay, cx);
+                if (this.closed) return;
+                // 중계만 일하는 중이라고 해서 끝낸 대화에, 끊긴 턴의 일하는 중 표시가 남지 않게 합니다.
+                this.busy = false;
+                this.turn = null;
+              }
               this.entries = [];
               this.tasks = [];
               this.planSteps = [];
               // HERDR 한국어 판: 처음 떠나온 곳을 둡니다. 그 계정으로 돌아가면 어댑터가 그때의 모델로 되돌리고 비웁니다(antigravity.js 의 start).
               if (away) this.chat.away ??= away;
-              if (id) await this.chat.resume(String(id), cx);
+              if (swapped) await this.chat.rejoin();
+              else if (id) await this.chat.resume(String(id), cx);
               else await this.chat.start(cx);
+              // 다시 여는 사이에 탭을 닫았으면(다른 창으로 옮긴 것 포함) 글을 보내지 않습니다. 보내면 닫힌 탭이 claude 를 새로 띄웁니다.
+              if (this.closed) return;
               this.save();
               // HERDR 한국어 판: 그 계정으로 agy 를 띄우지 못했으면 까닭은 어댑터가 적었습니다. 옮겼다고 알리거나 이어 보내지 않습니다.
               if (this.chat.kind === "antigravity" && this.chat.pid === null) return;
               if (back) return this.notice("The usage limit of the earlier account has reset, so this chat moved back to it.", "dim");
+              if (picked) {
+                // 여는 사이에 계정을 또 골랐으면, 앞에서 확인한 로그인은 이 계정의 것이 아닙니다.
+                const here = (this.chat.account ?? null) === (to ?? null) ? who : null;
+                if (here) this.loginNeeded = false;
+                else await this.checkLogin(cx);
+                if (this.closed) return;
+                // 아직 아무것도 보내지 않은 새 대화는 조용히 옮깁니다.
+                if (!id) return;
+                const name = whoText(here);
+                this.notice(name ? `This chat moved to ${name}.` : "This chat moved to the account you picked.", "dim");
+                if (accountBound(before)) this.notice(BOUND_NOTE, "dim");
+                // 또 옮겨야 하거나 로그인해야 하면, 이어 하라는 글과 끊긴 일(cut)은 그 뒤에 보냅니다.
+                if (this.leavesAccount() || this.loginNeeded) {
+                  if (owed) this.continueAt ??= Date.now();
+                  else this.cutLater = true;
+                  return;
+                }
+                // 고른 계정도 한도에 걸려 있으면 continueHere 가 다음 계정이나 풀리는 시각을 정하고, 끊긴 일은 그때 같이 보냅니다.
+                if (owed) return this.continueHere() ? this.submit(cx, this.continueText()) : undefined;
+                return this.sendCut(cx);
+              }
               this.notice("Usage limit reached, so this chat moved to the next account and continues.", "dim");
               // HERDR 한국어 판: agy 가 그 대화를 열지 못해 새 대화를 열었거나 로그인이 필요하면, 앞 내용을 모르는 대화에 이어 하라고 보내지 않습니다.
               if (this.chat.kind === "antigravity" && String(this.chat.session) !== String(id)) return;
-              if (accountBound(before)) this.notice("This model keeps its reasoning in the account that made it, so the reasoning from before the switch doesn't carry over. The chat history is unchanged.", "dim");
-              this.submit(cx, translate(CONTINUE_TEXT));
+              if (accountBound(before)) this.notice(BOUND_NOTE, "dim");
+              this.submit(cx, this.continueText());
             } finally {
               this.switching = false;
             }
@@ -172,8 +239,7 @@ export default class Chat extends View {
         // 턴이 끝났고 승인 · 질문을 기다리지 않으면 대기열의 맨 앞 글을 보냅니다.
         // HERDR 한국어 판: 턴 중에 보탠 글이 다음 턴으로 미뤄졌으면(deferredUsers) 에이전트가 그 글로 새 턴을 여는 동안(5초) 기다립니다.
         // 바로 보내면 새 턴이 대기열 글로 기록되고, 미룬 글의 턴이 남의 글로 기록됩니다.
-        const pending = this.deferredUsers?.length && Date.now() - (this.deferredAt ?? 0) < 5000;
-        if (this.queue.length && !this.busy && !this.switching && !this.queuePaused && this.started && !this.waiting() && !pending && !this.loginNeeded) {
+        if (this.queue.length && !this.busy && !this.switching && !this.queuePaused && this.started && !this.waiting() && !this.lateUsers() && !this.loginNeeded) {
           this.submit(cx, this.queue.shift());
           continue;
         }
@@ -184,10 +250,15 @@ export default class Chat extends View {
           this.submit(cx, text);
           continue;
         }
+        // HERDR 한국어 판: 옮긴 직후 계정을 또 골랐거나 로그인이 필요해 미룬 끊긴 일을, 이 계정에 남게 됐을 때 보냅니다.
+        if (this.cutLater && !this.busy && !this.switching && !this.switchTo && !this.leavesAccount() && !this.loginNeeded && this.started) {
+          this.cutLater = false;
+          this.sendCut(cx);
+        }
         // 한도가 풀릴 시각이 지났고 일하는 중이 아니면 멈춘 곳에서 이어 하라고 보냅니다.
-        if (this.continueAt && Date.now() >= this.continueAt && !this.busy && this.started) {
+        if (this.continueAt && Date.now() >= this.continueAt && !this.busy && !this.switching && !this.leavesAccount() && !this.loginNeeded && this.started) {
           this.continueAt = null;
-          if (this.continueHere()) this.submit(cx, translate(CONTINUE_TEXT));
+          if (this.continueHere()) this.submit(cx, this.continueText());
         }
       }
     });
@@ -258,7 +329,9 @@ export default class Chat extends View {
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
     // HERDR 한국어 판: 한도가 풀리기를 기다리던 대화는 뒤 탭에서도 뜹니다(src/window.rs 의 load_waiting_chats). 그때는 보고 있는 창의 키보드를 가져가지 않습니다.
-    const waiting = Boolean(saved(this.pane)?.continueAt);
+    // 사람이 고른 계정으로 옮기려고 뒤 탭에서 뜬 대화도 같습니다.
+    const kept = saved(this.pane);
+    const waiting = Boolean(kept?.continueAt) || (kept?.kind === "claude" && shouldMove("claude", kept.account, kept.accountAt));
     const focus = () => { if (!waiting || this.onScreen()) this.input.focus(); };
     focus();
     cx.timer.after(400, focus);
@@ -336,6 +409,7 @@ export default class Chat extends View {
     if (mine?.away) this.chat.away = mine.away;
     if (mine?.title) this.title = mine.title;
     this.continueAt = mine?.continueAt ?? null;
+    this.cut = mine?.cut ? { agents: new Map(mine.cut.agents), work: new Map(mine.cut.work), hc: mine.cut.hc } : null;
     this.forked = mine?.forked ?? null;
     if (mine && await alive(mine.name)) {
       // 금액 누계는 같은 프로세스일 때만 이어 셉니다.
@@ -396,6 +470,7 @@ export default class Chat extends View {
   // 대화 목록에서 다른 창 옆으로 옮기는 창이면 소켓만 닫습니다(새 창이 중계를 넘겨받습니다).
   async close() {
     if (this.panel) return;
+    this.closed = true;
     // 닫히는 대화의 하위 에이전트는 에이전트 목록에서 뺍니다.
     const subs = { ...(shared(SUBAGENTS) ?? {}) };
     if (this.subagentsAt && subs[this.subagentsAt]) {
@@ -452,6 +527,11 @@ export default class Chat extends View {
     for (const key of info ? ["continueAt", "remoteSeq", "forked"] : []) {
       if (this[key]) info[key] = this[key];
       else delete info[key];
+    }
+    // 한도가 풀리기를 기다리는 사이 앱을 다시 켜도, 이어 할 때 끊긴 일을 같이 적게 둡니다(cutText).
+    if (info) {
+      delete info.cut;
+      if (this.cut) info.cut = { agents: [...this.cut.agents], work: [...this.cut.work], hc: this.cut.hc };
     }
     remember(this.pane, info);
     if (info?.session) rememberPrefs(this.chat.kind, info.session, { model: info.model ?? null, mode: info.mode ?? null, effort: info.effort ?? null });
@@ -582,6 +662,15 @@ export default class Chat extends View {
     this.follow = true;
   }
 
+  // HERDR 한국어 판: 모델을 부르지 않은 빈 턴이 끝났습니다(claude.js 의 finish). 턴으로 세거나 알리지 않고, 그 턴에 넘긴 글은 다음 턴으로 돌려놓습니다.
+  idle() {
+    // 보낸 글을 아직 넘기는 중이면(멈춘 대화를 이어 여는 사이 등) 그 글의 턴이 곧 시작되므로, 일하는 중으로 둡니다.
+    if (this.sending) return;
+    if (this.turn?.users.length) (this.deferredUsers ??= []).unshift(...this.turn.users);
+    this.turn = null;
+    this.busy = false;
+  }
+
   // 질문 도구(AskUserQuestion)의 질문을 양식으로 받습니다. answer 에 {질문 글: 답} 또는 null(건너뜀)을 넘깁니다.
   question(tool, questions, answer) {
     tool.form = {
@@ -621,6 +710,7 @@ export default class Chat extends View {
 
   // 작업(백그라운드 명령 · 하위 에이전트)이 시작 · 끝났습니다. 같은 작업이 두 번 와도 하나로 둡니다.
   taskStarted(task) {
+    this.cut?.agents.delete(task.id);
     if (!this.tasks.some(x => x.id === task.id)) this.tasks.push({ started: Date.now(), ...task });
   }
 
@@ -671,6 +761,8 @@ export default class Chat extends View {
     if (ran && stats.end === "ok" && stats.output > 0) {
       clearLimited(this.chat.kind, this.chat.account ?? null, this.turn?.picked ?? this.picked(), this.turn?.start ?? 0);
       this.continueAt = null;
+      // 한도에 걸린 하위 에이전트가 있었어도 에이전트가 그 알림을 받고 턴을 마친 것입니다.
+      this.cut = null;
     }
     // HERDR 한국어 판: 턴 기록(turnlog.js)에 한 줄을 남깁니다. Claude · Codex · Antigravity 모두 같은 모양입니다.
     // HERDR 한국어 판: 이 턴의 마지막 항목 뒤에 보낸 글은 이 턴이 처리하지 못한 것이라 다음 턴(working)으로 넘깁니다(Claude · Codex 가 다음 턴으로 보냄).
@@ -842,9 +934,14 @@ export default class Chat extends View {
       this.title = `${this.chat.name}: ${short(text)}`;
       this.save();
     }
+    this.sending = (this.sending ?? 0) + 1;
     this.launch(cx, async cx => {
-      if (checkpoint) asked.checkpoint = await capture(this.folder, this.chat.session ?? this.chat.thread ?? this.pane ?? "chat").catch(() => null);
-      await this.chat.send(text, cx, images, files);
+      try {
+        if (checkpoint) asked.checkpoint = await capture(this.folder, this.chat.session ?? this.chat.thread ?? this.pane ?? "chat").catch(() => null);
+        await this.chat.send(text, cx, images, files);
+      } finally {
+        this.sending--;
+      }
     });
     this.retitle();
     cx.notify();
@@ -1159,6 +1256,73 @@ export default class Chat extends View {
     else if (!next.until) this.notice("Usage limit reached. The reset time is unknown, so it won't continue by itself.", "dim");
     else if (others) this.notice("Every account has reached its usage limit. This chat continues with the account that resets first.", "dim");
     return false;
+  }
+
+  // HERDR 한국어 판: 턴 중에 보탠 글이 다음 턴으로 미뤄져, 에이전트가 그 글로 새 턴을 열기를 기다리는 중인지입니다(5초).
+  // 그 사이에 대기열을 보내거나 에이전트를 바꾸면 그 글의 답이 사라지거나 다른 글의 답으로 적힙니다.
+  lateUsers() {
+    return Boolean(this.deferredUsers?.length) && Date.now() - (this.deferredAt ?? 0) < 5000;
+  }
+
+  // HERDR 한국어 판: 사람이 고른 계정으로 옮길 대화인지입니다(Claude 만). 떠 있는 claude 가 없으면(멈춤 · 원격) 다음에 띄울 때 그 계정을 써서 볼 것이 없습니다.
+  // 복제한 뒤 아직 묻지 않은 대화는 세션 id 가 없어 다시 띄우면 지난 글을 잃습니다. 첫 답이 끝난 뒤에 옮깁니다.
+  leavesAccount() {
+    const c = this.chat;
+    if (!c.session && this.entries.some(e => e.kind === "user")) return false;
+    return c.kind === "claude" && c.pid !== null && this.started && !this.remote && shouldMove(c.kind, c.account, c.accountAt);
+  }
+
+  // 고른 계정으로 옮기지 않고 지금 계정에 남습니다. 계정을 다시 고르기 전에는 옮기지 않습니다.
+  keepAccount() {
+    // 중계의 턴이 끝나기를 기다리던 옮기기도 그만둡니다. 한도로 멈춘 대화였으면 지금 계정에서 이어 할 차례를 봅니다.
+    if (this.switchTo?.picked) {
+      if (this.switchTo.owed) this.continueAt ??= Date.now();
+      this.switchTo = null;
+    }
+    this.chat.accountAt = Date.now();
+    this.save();
+  }
+
+  // 대화를 옮기며 끊긴 일(cut)을 적어 둡니다: agents 는 하위 에이전트, work 는 뒤에서 돌던 명령 등(둘 다 id → 이름), hc 는 중계를 새로 띄울 때 같이 끝난 터미널입니다.
+  // 한도에 걸린 하위 에이전트와, 이어 연 claude 가 끝나지 못했다고 알린 일(reopened)은 claude.js 가 부릅니다.
+  // 닫아 둔 대화를 다시 연 것뿐이면 묻지 않은 일을 이어 하지 않게, reopened 는 계정을 옮기는 중에만 적습니다.
+  workCut({ id, name, agent = true, reopened = false }) {
+    if (reopened && !this.switching) return;
+    this.cut ??= { agents: new Map(), work: new Map(), hc: [] };
+    const list = agent ? this.cut.agents : this.cut.work;
+    if (!list.has(id)) list.set(id, name || (agent ? "Agent" : id));
+  }
+
+  // 앞 에이전트와 같이 끊긴 일을 적어 둡니다. 하위 에이전트가 돌리던 명령(owned)은 그 하위 에이전트가 이어 가며 다시 하므로 뺍니다.
+  // relay 는 중계까지 끝내는지입니다. 그때는 이 대화가 hc 로 띄운 터미널도 같이 끝납니다(--outlive-parent 로 띄운 것은 남음).
+  takeCut(relay) {
+    for (const x of this.tasks) if (!x.owned) this.workCut({ id: x.id, name: x.description || x.agent || x.kind, agent: x.kind === "local_agent" });
+    const hc = relay ? [...(this.children?.values() ?? [])].filter(c => c.state !== "done" && !c.outlives).map(c => c.name) : [];
+    if (hc.length) (this.cut ??= { agents: new Map(), work: new Map(), hc: [] }).hc.push(...hc);
+  }
+
+  // 끊긴 일을 이어 하라고 에이전트에게 보낼 글입니다. 없으면 null 이고, 한 번 보내면 비웁니다.
+  // Claude 도 이어 열 때 끊긴 일을 스스로 알리지만, 이어 돌릴지는 모델이 정합니다. 그래서 새로 띄우지 말고 이어 돌리라고 이름 · id 와 함께 적습니다.
+  cutText() {
+    const { agents = [], work = [], hc = [] } = this.cut ?? {};
+    this.cut = null;
+    const part = (title, lines) => (lines.length ? [[translate(title), ...lines.map(l => `- ${String(l).split("\n")[0].slice(0, 200)}`)].join("\n")] : []);
+    return [
+      ...part("Continue these subagents from where they stopped with SendMessage instead of starting new ones. Skip any you already continued.", [...agents].map(([id, name]) => `${name} (${id})`)),
+      ...part("These background tasks stopped too. Run again only the ones you still need.", [...work].map(([, name]) => name)),
+      ...part("These terminals you started with hc stopped too. Start again only the ones you still need.", hc),
+    ].join("\n\n") || null;
+  }
+
+  // 고른 계정으로 옮긴 대화에 끊긴 일을 이어 하라고 보냅니다. 끊긴 일이 없으면 보내지 않습니다.
+  sendCut(cx) {
+    const cut = this.cutText();
+    if (cut) this.submit(cx, `${translate(MOVED_TEXT)}\n\n${cut}`);
+  }
+
+  // 한도로 멈춘 대화를 이어 하라고 보낼 글입니다. 끊긴 일이 있으면 같이 적습니다.
+  continueText() {
+    return [translate(CONTINUE_TEXT), this.cutText()].filter(Boolean).join("\n\n");
   }
 
   // HERDR 한국어 판: 한도에 걸린 Antigravity 대화가 돌아올 곳(away)입니다. 풀리는 시각을 모르면 돌아오지 않습니다(null).
@@ -1825,7 +1989,7 @@ export default class Chat extends View {
     const stateOf = t => (t.state && t.state !== "live") ? "done"
       : t.status?.state === "blocked" ? "blocked"
       : (t.status?.state === "done" || t.status?.state === "idle") ? "done" : "working";
-    const now = new Map(terminals().filter(t => t.parent === me).map(t => [t.address, { name: t.name || t.address, state: stateOf(t), code: t.exit_code ?? null }]));
+    const now = new Map(terminals().filter(t => t.parent === me).map(t => [t.address, { name: t.name || t.address, state: stateOf(t), code: t.exit_code ?? null, outlives: t.die_with_parent === false }]));
     const before = this.children;
     this.children = now;
     if (!before) return false;
@@ -2757,6 +2921,13 @@ export default class Chat extends View {
         .text_size(11).text_color(t.accent).hover(s => s.bg(t.hover)).tooltip("Click to cancel")
         .on_click((_e, cx) => { this.continueAt = null; cx.notify(); })
         .child(`Continues at ${hm}`));
+    }
+    // HERDR 한국어 판: 고른 계정으로 옮기려고 이 답이 끝나기를 기다립니다. 누르면 지금 계정에 남습니다.
+    if (this.busy && !this.switching && this.leavesAccount()) {
+      out.push(h_flex().id("chat-move").h(20).px(6).flex_none().items_center().rounded(5).cursor_pointer()
+        .text_size(11).text_color(t.accent).hover(s => s.bg(t.hover)).tooltip("Click to stay on the current account")
+        .on_click((_e, cx) => { this.keepAccount(); cx.notify(); })
+        .child("Moves to the new account after this reply"));
     }
     if (this.tasks.length) {
       const open = !this.tasksFolded;

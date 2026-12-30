@@ -87,6 +87,17 @@ function inlineText(s) {
     .replace(/\uE000(\d+)\uE001/g, (_, i) => kept[Number(i)]);
 }
 
+// HERDR 한국어 판: 멈춘 대화를 이어 가려고 Herdr 가 사용자 대신 에이전트에게 보내는 글(의 첫 줄)입니다(main.js).
+// 차례로 한도가 풀렸을 때, 앱이 꺼진 사이 턴이 끊겼을 때, 고른 계정으로 옮기며 뒤에서 돌던 일이 끊겼을 때(main.js 의 cutText 가 끊긴 일을 이어 적음)입니다.
+export const CONTINUE_TEXT = "The usage limit has reset. Continue from where you stopped.";
+export const RESUME_TEXT = "The response was cut off. Continue from where you stopped.";
+export const MOVED_TEXT = "This chat moved to another account, so its background work stopped.";
+
+// 위의 글인지 봅니다. 사용자의 질문이 아니라서 대화 제목으로 쓰지 않습니다. 보낼 때 화면 언어로 바꾸므로 그 글(translate)도 같이 봅니다.
+export function sentByHerdr(text, translate) {
+  return [CONTINUE_TEXT, RESUME_TEXT, MOVED_TEXT].some(t => [t, translate(t)].some(x => String(text ?? "").startsWith(x)));
+}
+
 // HERDR 한국어 판: Claude 기록 파일에서 대화 제목을 정하는 줄입니다(대화 목록 · 이전 대화가 끝 부분에서 찾음).
 export const TITLE_LINES = ['"type":"custom-title"', '"type":"ai-title"', '"type":"last-prompt"'];
 

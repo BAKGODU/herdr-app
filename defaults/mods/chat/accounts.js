@@ -10,6 +10,9 @@ import { appHome, copyFile, exec, home, linkPath, listDir, readLines, readProces
 // 추가한 계정: { claude: [{ id }], codex: [{ id }], antigravity: [{ id }] }. 지금 계정: { claude: id | null, … }.
 const SAVED = "chat.accounts.saved";
 const ACTIVE = "chat.accounts.active";
+// 사람이 계정 메뉴에서 계정을 고른 때(ms)입니다: { claude }. 그 전에 뜬 열린 대화도 그 계정으로 옮깁니다(shouldMove).
+// 한도 때문에 자동으로 바뀐 계정은 여기 적지 않습니다. 멀쩡히 도는 다른 대화까지 옮기지 않게 합니다. src/window.rs 의 load_waiting_chats 도 읽습니다.
+const PICKED = "chat.accounts.picked";
 // 한도에 닿으면 다음 계정으로 자동으로 바꿀지입니다: { claude: true | false, codex: …, antigravity: … }. 안 넣은 에이전트는 켬.
 // 0.1.36 까지는 셋이 같이 쓰는 true | false 하나였습니다. 그 값이 남아 있으면 에이전트마다 그 값에서 시작합니다.
 const AUTO = "chat.accounts.auto";
@@ -92,6 +95,11 @@ export async function activate(kind, id) {
   }
   setShared(ACTIVE, { ...(shared(ACTIVE) ?? {}), [kind]: id });
 }
+
+// 사람이 계정을 골랐다고 적습니다(panel.js 의 계정 메뉴). 이미 ✓ 인 계정을 눌러도 적어, 다른 계정에 남은 대화를 데려옵니다.
+export const pickAccount = kind => setShared(PICKED, { ...(shared(PICKED) ?? {}), [kind]: Date.now() });
+// 고른 계정으로 옮길 대화인지입니다. account 는 그 대화가 쓰는 계정, since 는 그 계정으로 뜬 때(ms)입니다(chat.relays 의 account · accountAt).
+export const shouldMove = (kind, account, since) => (shared(PICKED)?.[kind] ?? 0) > (since ?? 0) && (account ?? null) !== activeAccount(kind);
 
 // 계정을 여러 개 둘 수 있는지입니다. 윈도우의 agy 는 로그인을 HOME 과 상관없는 자격 증명 관리자에 하나만 둡니다.
 export const manyAccounts = kind => kind !== "antigravity" || window()?.platform === "macos";

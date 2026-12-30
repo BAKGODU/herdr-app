@@ -8,7 +8,7 @@ import { spaces, run, layout, home, focused, panes, setShared, shared, settings,
 import { when, raw } from "./common.js";
 import { saved, markMoving } from "./relay.js";
 import { coreReady } from "./roster.js";
-import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAccount, activate, autoKind, autoSwitch, setAutoSwitch, clearLimited, manyAccounts } from "./accounts.js";
+import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAccount, activate, autoKind, autoSwitch, setAutoSwitch, clearLimited, manyAccounts, pickAccount } from "./accounts.js";
 import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, antigravityAccount, claudeLogin, codexLogin, antigravityLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, deliver, openChat, orphanRelay, CONTINUE_IN, terminalArgv, installed, missing, ANTIGRAVITY_INSTALL, antigravitySessions } from "./sessions.js";
 import { ACCOUNTS, movedAccount, readLimits } from "./limits.js";
 import { sendPicker } from "./sendpick.js";
@@ -769,7 +769,7 @@ export class SessionPanel {
         .child("agy keeps one login on this computer, so the new account replaces this one, in the Antigravity app too."));
   }
 
-  // HERDR 한국어 판: 계정 메뉴입니다(계정 바꾸기 단추). 기본 계정 · 추가한 계정 가운데 지금 계정을 고르고(새 대화부터 씀),
+  // HERDR 한국어 판: 계정 메뉴입니다(계정 바꾸기 단추). 기본 계정 · 추가한 계정 가운데 지금 계정을 고르고(새 대화부터 씀, Claude 는 열린 대화도 옮김),
   // 계정 추가(새 계정 폴더로 브라우저 로그인) · 지우기 · 지금 계정 다시 로그인 · 한도 때 자동 전환을 둡니다.
   accountMenu(t, kind) {
     const info = this.acctInfo?.[kind] ?? {};
@@ -794,7 +794,11 @@ export class SessionPanel {
       .children(ids.map((id, i) => item(`acct-${kind}-${id ?? "default"}`, h_flex().gap(6).child(div().w(10).flex_none().child(raw((id ?? null) === now ? "✓" : ""))).child(div().min_w(0).truncate().child(name(id, i))), cx => {
         this.menu = null;
         cx.spawn(async cx => {
-          try { await activate(kind, id); } catch (e) { this.login[kind] = { error: String(e?.message ?? e) }; }
+          try {
+            await activate(kind, id);
+            // HERDR 한국어 판: 열린 Claude 대화도 이 계정으로 옮깁니다(main.js 의 1초 반복). 다른 에이전트는 새로 여는 대화부터 씁니다.
+            if (kind === "claude") pickAccount(kind);
+          } catch (e) { this.login[kind] = { error: String(e?.message ?? e) }; }
           // HERDR 한국어 판: 맡길 후보(roster.js)가 앞 계정의 사용량을 기본 계정의 것으로 읽지 않게 비웁니다.
           if (kind === "antigravity") movedAccount(kind);
           this.accountsTick(cx, { changed: true });
@@ -825,6 +829,8 @@ export class SessionPanel {
         }).child(this.confirmAccount === `${kind}:${id}` ? "Remove?" : "✕") : null)))
       .when(twice, el => el.child(div().px(10).py(4).text_size(11.5).text_color(t.ansi3)
         .child("Two slots are logged in to the same account. Pick one and log it in again to the other account.")))
+      .when(kind === "claude" && ids.length > 1, el => el.child(div().px(10).py(4).text_size(11.5).text_color(t.dim)
+        .child("Open chats move to the account you pick. A chat that is answering moves when it finishes.")))
       .child(div().h(1).my(3).bg(t.border))
       .child(item(`acct-add-${kind}`, "Add account…", cx => {
         this.menu = null;
@@ -1033,8 +1039,8 @@ function toggleView(t, id, on) {
     .child(div().size(12).rounded_full().bg(on ? t.accent_foreground : "#ffffff"));
 }
 
-// 요금제 · 계정 한 줄입니다. 좁으면 뒤가 잘리므로, 짧고 자주 보는 요금제를 앞에 둡니다. 아직 못 읽었거나 읽기에 실패했으면 null 입니다.
-function whoText(account) {
+// 요금제 · 계정 한 줄입니다(main.js 의 계정을 옮긴 알림도 씀). 좁으면 뒤가 잘리므로, 짧고 자주 보는 요금제를 앞에 둡니다. 아직 못 읽었거나 읽기에 실패했으면 null 입니다.
+export function whoText(account) {
   return !account ? null
     : account.none ? "Not logged in"
     : account.failed ? null

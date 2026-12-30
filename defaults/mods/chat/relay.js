@@ -233,3 +233,8 @@ export async function helloLine(pid, cx, ms = 10000) {
 export function end(name) {
   if (name) hc(["kill", name]).catch(() => {});
 }
+
+// HERDR 한국어 판: 끝낸 중계가 사라질 때까지 기다립니다(길어도 wait ms). 에이전트가 끝나며 대화 기록에 쓰는 줄까지 이어 열 때 읽게 합니다.
+export async function gone(name, cx, wait = 5000) {
+  for (const until = Date.now() + wait; name && Date.now() < until && await alive(name);) await cx.sleep(200);
+}

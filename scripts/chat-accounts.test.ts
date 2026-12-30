@@ -9,7 +9,7 @@ const cut = (text: string, from: string) => { const at = text.indexOf(from); if 
 const method = (name: string) => cut(main, `\n  ${name} {`);
 // 1초 반복에서 계정을 옮기는 부분(moves)과 이어 할 시각을 보는 부분(loop)입니다(main.js).
 const moves = main.slice(main.indexOf("if (this.comesBack())"), main.indexOf("continue;", main.indexOf("if (this.switchTo && !this.busy")) + 9) + "}";
-const loop = main.slice(main.indexOf("if (this.continueAt && Date.now()"), main.indexOf("\n        }\n", main.indexOf("if (this.continueAt && Date.now()")) + 10);
+const loop = main.slice(main.indexOf("if (this.cutLater && "), main.indexOf("\n        }\n", main.indexOf("if (this.continueAt && Date.now()")) + 10);
 
 // 턴이 끝났을 때 한도 기록을 지우는 부분입니다(main.js 의 done).
 const answered = main.slice(main.indexOf('if (ran && stats.end === "ok"'), main.indexOf("\n    }\n", main.indexOf('if (ran && stats.end === "ok"')) + 6);
@@ -22,19 +22,25 @@ afterEach(() => { setSystemTime(); });
 
 function app(saved = ["a1", "a2"]) {
   const store = new Map<string, any>([["chat.accounts.saved", { claude: saved.map(id => ({ id })) }]]);
-  const api = new Function("shared", "setShared", "appHome", "removeFile", `${accounts};
-    const translate = x => x, CONTINUE_TEXT = "continue";
-    const movedAccount = () => {}, accountBound = () => false;
-    class Chat { ${["limited(resetsAt)", "picked()", "comesBack()", "continueHere()", "leaving()", "modelId()"].map(method).join("\n")} tick(cx) { ${loop} } move(cx) { do { ${moves} } while (false); } answered(ran, stats) { ${answered} } }
+  // 끝나기를 기다린 중계, 로그인이 풀린 계정, 코어 터미널 목록입니다(계정을 고르는 시험이 씀).
+  // asking 은 고른 계정의 로그인을 확인하는 사이에 생기는 일입니다.
+  const ended: string[] = [], loggedOut = new Set<string | null>(), running: any[] = [], hooks = { asking: null as null | ((id: string | null) => any) };
+  const api = new Function("shared", "setShared", "appHome", "removeFile", "ended", "loggedOut", "running", "hooks", `${accounts};
+    const translate = x => x, CONTINUE_TEXT = "continue", MOVED_TEXT = "moved", BOUND_NOTE = "bound";
+    const movedAccount = () => {}, accountBound = () => false, gone = async name => { if (name) ended.push(name); };
+    const claudeAccount = async id => (await hooks.asking?.(id), loggedOut.has(id) ? { none: true } : { email: (id ?? "me") + "@x", plan: "Max" }), whoText = a => a && a.plan + " · " + a.email;
+    const terminals = () => running;
+    let pickedMoveAt = 0;
+    class Chat { ${["limited(resetsAt)", "picked()", "comesBack()", "continueHere()", "leaving()", "modelId()", "leavesAccount()", "keepAccount()", "workCut({ id, name, agent = true, reopened = false })", "takeCut(relay)", "cutText()", "sendCut(cx)", "continueText()", "lateUsers()", "watchChildren()"].map(method).join("\n")} tick(cx) { ${loop} } move(cx) { do { ${moves} } while (false); } answered(ran, stats) { ${answered} } }
     function restore() { ${restores} }
-    return { Chat, restore, markLimited, clearLimited, availableAccount, removeAccount, setAutoSwitch, autoSwitch, activate, activeAccount };`)(
-    (k: string) => store.get(k) ?? null, (k: string, v: unknown) => { store.set(k, JSON.parse(JSON.stringify(v))); }, () => "/app", async () => {});
+    return { Chat, restore, markLimited, clearLimited, availableAccount, removeAccount, setAutoSwitch, autoSwitch, activate, activeAccount, pickAccount, shouldMove };`)(
+    (k: string) => store.get(k) ?? null, (k: string, v: unknown) => { store.set(k, JSON.parse(JSON.stringify(v))); }, () => "/app", async () => {}, ended, loggedOut, running, hooks);
   // 계정마다 풀리는 시각입니다. 그 시각 전에 보내면 거절됩니다.
   const until: Record<string, number> = {};
   let clock = START;
   setSystemTime(new Date(clock));
   const open = (account: string | null, model = "default") => {
-    const c = Object.assign(new api.Chat(), { chat: { kind: "claude", account, model, activeModel: "claude-opus-5-6" }, busy: false, started: true, turn: null as any, continueAt: null, switchTo: null, notes: [] as string[], sent: [] as string[], ok: 0 });
+    const c = Object.assign(new api.Chat(), { chat: { kind: "claude", account, model, activeModel: "claude-opus-5-6" }, busy: false, started: true, turn: null as any, continueAt: null, switchTo: null, entries: [] as any[], tasks: [] as any[], notes: [] as string[], sent: [] as string[], ok: 0 });
     c.notice = (text: string) => c.notes.push(text);
     c.submit = () => {
       const id = c.chat.account ?? "default";
@@ -55,7 +61,7 @@ function app(saved = ["a1", "a2"]) {
       }
     }
   };
-  return { api, store, until, open, pass };
+  return { api, store, until, open, pass, ended, loggedOut, running, hooks };
 }
 
 test("a chat moves to the next account that is not limited", () => {
@@ -214,11 +220,11 @@ test("a waiting chat keeps its time when the app restarts, and starts nothing be
 
 // 앱을 켤 때 뒤 탭에서 뜬 기다리는 대화가 보고 있는 창의 키보드를 가져가지 않는지 봅니다(main.js 의 init).
 test("a waiting chat that starts in a hidden tab leaves the keyboard alone", () => {
-  const from = main.indexOf("const waiting = Boolean(saved(this.pane)?.continueAt);"), init = main.slice(from, main.indexOf("cx.timer.after(400, focus);", from) + 27);
+  const from = main.indexOf("const kept = saved(this.pane);"), init = main.slice(from, main.indexOf("cx.timer.after(400, focus);", from) + 27);
   const taken = (relay: unknown, tab: string, pane = {}) => {
     let count = 0, later = () => {};
-    const Chat = new Function("saved", "spaces", "panes", `return class { ${method("onScreen()")} init(cx) { ${init} } }`)(
-      () => relay, () => [{ active: true, tabs: [{ id: "t1", active: true }, { id: "t2" }] }], () => [{ pane: "p", tab, ...pane }]);
+    const Chat = new Function("saved", "spaces", "panes", "shouldMove", `return class { ${method("onScreen()")} init(cx) { ${init} } }`)(
+      () => relay, () => [{ active: true, tabs: [{ id: "t1", active: true }, { id: "t2" }] }], () => [{ pane: "p", tab, ...pane }], (_kind: string, account: string | null) => account === "old");
     Object.assign(new Chat(), { pane: "p", tab, input: { focus: () => count++ } }).init({ timer: { after: (_ms: number, f: () => void) => { later = f; } } });
     later();
     return count;
@@ -228,6 +234,10 @@ test("a waiting chat that starts in a hidden tab leaves the keyboard alone", () 
   expect(taken({ continueAt: START }, "t1")).toBe(2);
   // 기다리지 않는 대화는 지금처럼 뜨면서 키보드를 받습니다(새로 연 탭은 탭 정보가 늦게 들어옴).
   expect(taken(null, "t2")).toBe(2);
+  // 고른 계정으로 옮기려고 뒤 탭에서 뜬 대화도 가져가지 않습니다. 옮길 것이 없는 대화는 그대로입니다.
+  expect(taken({ kind: "claude", account: "old" }, "t2")).toBe(0);
+  expect(taken({ kind: "claude", account: "old" }, "t1")).toBe(2);
+  expect(taken({ kind: "claude", account: "now" }, "t2")).toBe(2);
 });
 
 test("limits count per picked model, and logging in again or removing the account forgets them", async () => {
@@ -278,7 +288,7 @@ function google(kinds: string[] | null = ["claude", "codex", "antigravity"]) {
   a.store.set("chat.accounts.saved", { antigravity: [{ id: "free" }] });
   if (kinds) a.store.set("chat.accounts.auto-kinds", kinds);
   const models: Record<string, string[]> = { default: ["gemini-4-neon", "gemini-helium", "claude-opus-5-5"], free: ["gemini-helium"] };
-  const c = Object.assign(new a.api.Chat(), { busy: false, started: true, switching: false, turn: null as any, continueAt: null, switchTo: null, entries: [], notes: [] as string[], sent: [] as string[], opened: [] as string[], lost: false, waiting: () => false, save() {}, notice: (text: string) => { c.notes.push(text); } });
+  const c = Object.assign(new a.api.Chat(), { busy: false, started: true, switching: false, turn: null as any, continueAt: null, switchTo: null, tasks: [], entries: [], notes: [] as string[], sent: [] as string[], opened: [] as string[], lost: false, waiting: () => false, save() {}, notice: (text: string) => { c.notes.push(text); } });
   // antigravity.js 의 start 처럼 엽니다. lost 면 agy 가 그 대화를 열지 못해 새 대화를 엽니다.
   const start = async () => {
     c.chat.account = a.api.activeAccount("antigravity");
@@ -462,4 +472,576 @@ test("clicking Add account twice makes one folder, and canceling while it is mad
   broken(new Error("disk full"));
   await running;
   expect([log, p.login.antigravity]).toEqual([["make"], { error: "disk full" }]);
+});
+
+// 계정 메뉴에서 계정을 고른 뒤의 Claude 대화를 앱의 1초 반복 그대로 돌립니다. claude.js 의 start 처럼 뜰 때 계정과 시각을 적습니다.
+function picking(...accounts: (string | null)[]) {
+  const a = app();
+  let clock = START;
+  const chats = accounts.map((account, i) => {
+    const c = Object.assign(new a.api.Chat(), {
+      pane: `p${i}`, busy: false, started: true, switching: false, turn: null as any, continueAt: null as number | null, switchTo: null, entries: [] as any[], tasks: [] as any[],
+      notes: [] as string[], sent: [] as string[], opened: [] as string[], saves: 0, checked: 0, loginNeeded: false,
+    });
+    const start = async (id: string) => {
+      Object.assign(c.chat, { account: a.api.activeAccount("claude"), accountAt: Date.now(), relay: { name: `r${i}-${c.opened.length + 1}` }, terminal: `t${i}-${c.opened.length + 1}`, session: id ?? null });
+      c.opened.push(c.chat.account ?? "default");
+    };
+    c.chat = { kind: "claude", account, accountAt: START - HOUR, model: "default", activeModel: "claude-opus-5-6", session: `s${i}` as string | null, pid: 1 as number | null, relay: { name: `r${i}-0` }, terminal: `t${i}-0`, end() {}, start: () => start(null as any), resume: start };
+    c.launch = (_cx: any, work: (cx: any) => Promise<void>) => { c.running = work(null); };
+    c.notice = (text: string) => c.notes.push(text);
+    c.save = () => c.saves++;
+    c.waiting = () => false;
+    c.checkLogin = async () => { c.checked++; };
+    c.submit = (_cx: any, text: string) => {
+      const id = c.chat.account ?? "default";
+      c.sent.push(`${id}: ${text}`);
+      c.turn = { picked: c.picked(), start: Date.now() };
+      if ((a.until[id] ?? 0) > Date.now()) c.limited(a.until[id]);
+      else c.answered(true, { end: "ok", output: 5 });
+    };
+    return c;
+  });
+  const pass = async (seconds: number) => {
+    for (let i = 0; i < seconds; i++) {
+      setSystemTime(new Date(clock += 1000));
+      for (const c of chats) {
+        c.move(null);
+        await c.running;
+        if (!c.switchTo && !c.busy) c.tick(null);
+      }
+    }
+  };
+  const pick = async (id: string | null) => { await a.api.activate("claude", id); a.api.pickAccount("claude"); };
+  return { ...a, chats, c: chats[0], pass, pick };
+}
+
+test("picking an account moves an open chat without sending anything", async () => {
+  const a = picking(null), { c } = a;
+  await a.pass(5);
+  expect(c.opened).toEqual([]);
+  await a.pick("a1");
+  await a.pass(5);
+  expect([c.opened, c.sent, c.notes, a.ended]).toEqual([["a1"], [], ["This chat moved to Max · a1@x."], ["r0-0"]]);
+  // 고른 계정에 이미 있는 대화는 다시 골라도 그대로입니다.
+  await a.pick("a1");
+  await a.pass(5);
+  expect(c.opened.length).toBe(1);
+});
+
+test("a chat that is answering moves after the reply, and can stay instead", async () => {
+  const a = picking(null, null), [c, stays] = a.chats;
+  for (const x of a.chats) x.busy = true;
+  await a.pick("a1");
+  await a.pass(5);
+  expect([c.opened, c.leavesAccount()]).toEqual([[], true]);
+  stays.keepAccount();
+  expect([stays.leavesAccount(), stays.saves]).toEqual([false, 1]);
+  for (const x of a.chats) x.busy = false;
+  await a.pass(5);
+  expect([c.opened, stays.opened]).toEqual([["a1"], []]);
+  // 남기로 한 대화도 계정을 다시 고르면 옮깁니다.
+  await a.pick("a1");
+  await a.pass(5);
+  expect(stays.opened).toEqual(["a1"]);
+});
+
+test("a chat that asks a question, hasn't started, or runs nothing stays put", async () => {
+  const a = picking(null, null, null, null), [asks, starting, dead, copy] = a.chats;
+  asks.waiting = () => true;
+  starting.started = false;
+  dead.chat.pid = null;
+  // 복제하고 아직 묻지 않은 대화입니다(세션 id 없이 지난 글만 있음).
+  copy.chat.session = null;
+  copy.entries = [{ kind: "user", text: "earlier" }];
+  await a.pick("a1");
+  await a.pass(5);
+  expect(a.chats.map(c => c.opened)).toEqual([[], [], [], []]);
+  copy.chat.session = "s9";
+  await a.pass(2);
+  expect(copy.opened).toEqual(["a1"]);
+});
+
+test("chats opened after the pick, and picks made by a usage limit, move nothing", async () => {
+  const a = picking("a1", null), [moved, late] = a.chats;
+  await a.pick("a1");
+  late.chat.accountAt = Date.now() + 1;
+  // 다른 대화가 한도에 걸려 지금 계정을 바꿨습니다.
+  setSystemTime(new Date(Date.now() + 5000));
+  await a.api.activate("claude", "a2");
+  moved.chat.accountAt = Date.now();
+  await a.pass(5);
+  expect([moved.opened, late.opened]).toEqual([[], []]);
+});
+
+// 새 중계(caps 에 swap)로 뜬 대화처럼 만듭니다. answers 는 swap 이 차례로 돌려줄 값이고, 다 쓰면 바뀐 것으로 봅니다.
+function swaps(a: any, c: any, ...answers: any[]) {
+  const calls = { swap: 0, rejoin: 0, end: 0 };
+  Object.assign(c.chat, {
+    end() { calls.end++; },
+    swap: async () => {
+      calls.swap++;
+      const answer = answers.length ? answers.shift() : true;
+      if (answer === true) Object.assign(c.chat, { account: a.api.activeAccount("claude"), accountAt: Date.now() });
+      return answer;
+    },
+    rejoin: async () => { calls.rejoin++; },
+  });
+  return calls;
+}
+
+test("a new relay swaps only its agent, so terminals started with hc keep running and go unmentioned", async () => {
+  const a = picking(null), { c } = a, calls = swaps(a, c);
+  a.running.push({ address: "t5", name: "painter", parent: "t0-0", state: "live", status: { state: "working" } });
+  c.watchChildren();
+  await a.pick("a1");
+  await a.pass(3);
+  expect([calls, c.opened, a.ended, c.chat.terminal, c.sent, c.notes, c.cut]).toEqual([{ swap: 1, rejoin: 1, end: 0 }, [], [], "t0-0", [], ["This chat moved to Max · a1@x."], null]);
+  // 하위 에이전트가 돌리던 명령은 그 하위 에이전트가 다시 하므로 따로 적지 않습니다.
+  c.tasks = [{ id: "a77", kind: "local_agent", description: "Draw" }, { id: "b1", kind: "local_bash", description: "sleep 8", owned: true }];
+  await a.pick("a2");
+  await a.pass(3);
+  expect(c.sent).toEqual(["a2: moved\n\nContinue these subagents from where they stopped with SendMessage instead of starting new ones. Skip any you already continued.\n- Draw (a77)"]);
+});
+
+test("a limit also swaps only the agent", async () => {
+  const a = picking(null), { c } = a, calls = swaps(a, c);
+  // 앱을 다시 켜서 돌던 일을 모르는 대화입니다. 이어 연 claude 가 알린 것으로 압니다.
+  const { rejoin } = c.chat;
+  c.chat.rejoin = async () => { await rejoin(); c.workCut({ id: "a77", name: "Draw", reopened: true }); c.workCut({ id: "b1", agent: false, reopened: true }); };
+  // 옮기기 전에 다시 열기만 했을 때 알린 일은 적지 않습니다.
+  c.workCut({ id: "old", name: "Old work", reopened: true });
+  a.until.default = START + HOUR;
+  c.submit(null, "hi");
+  await a.pass(3);
+  expect([calls, c.sent.slice(1)]).toEqual([{ swap: 1, rejoin: 1, end: 0 }, ["a1: continue\n\nContinue these subagents from where they stopped with SendMessage instead of starting new ones. Skip any you already continued.\n- Draw (a77)\n\nThese background tasks stopped too. Run again only the ones you still need.\n- b1"]]);
+});
+
+test("a swap waits while a message from elsewhere is being answered, and starts over when the relay can't", async () => {
+  const a = picking(null, null, null), [busy, stuck, broken] = a.chats;
+  const calls = [swaps(a, busy, "busy", "busy"), swaps(a, stuck, ...Array(99).fill("busy")), swaps(a, broken, false)];
+  await a.pick("a1");
+  await a.pass(20);
+  expect(calls).toEqual([{ swap: 3, rejoin: 1, end: 0 }, { swap: 11, rejoin: 0, end: 1 }, { swap: 1, rejoin: 0, end: 1 }]);
+  // 한도에 걸린 적이 없으므로 이어 하라는 글을 보내지 않습니다.
+  expect(a.chats.map(c => [c.opened, c.sent])).toEqual([[[], []], [["a1"], []], [["a1"], []]]);
+  // 바꾸는 사이 다른 대화를 열었으면(null) 그대로 둡니다.
+  const b = picking(null), other = swaps(b, b.c, null);
+  await b.pick("a1");
+  await b.pass(1);
+  expect([other, b.c.opened, b.c.notes, b.c.switching]).toEqual([{ swap: 1, rejoin: 0, end: 0 }, [], [], false]);
+});
+
+test("the work an old relay takes down with it is handed over by name", async () => {
+  const a = picking(null), { c } = a;
+  a.running.push({ address: "t5", name: "painter", parent: "t0-0", state: "live", status: { state: "working" } }, { address: "t6", name: "over", parent: "t0-0", state: "live", status: { state: "idle" } }, { address: "t7", name: "server", parent: "t0-0", state: "live", die_with_parent: false });
+  c.watchChildren();
+  c.tasks = [{ id: "a77", kind: "local_agent", description: "Draw the boss" }, { id: "b1", kind: "local_bash", description: "npm run dev\nsecond line" }];
+  await a.pick("a2");
+  await a.pass(3);
+  expect(c.sent).toEqual([`a2: ${[
+    "moved",
+    "Continue these subagents from where they stopped with SendMessage instead of starting new ones. Skip any you already continued.\n- Draw the boss (a77)",
+    "These background tasks stopped too. Run again only the ones you still need.\n- npm run dev",
+    "These terminals you started with hc stopped too. Start again only the ones you still need.\n- painter",
+  ].join("\n\n")}`]);
+  expect([c.tasks, c.cut]).toEqual([[], null]);
+});
+
+test("a chat stopped by a limit goes to the picked account, not the next one, and continues", async () => {
+  const a = picking(null), { c } = a;
+  a.until.default = START + HOUR;
+  c.busy = true;
+  await a.pick("a2");
+  await a.pass(2);
+  // 답하던 중에 한도에 걸렸습니다. 순서대로면 a1 차례입니다.
+  c.busy = false;
+  c.workCut({ id: "a9", name: "Check maps" });
+  c.limited(START + HOUR);
+  expect(c.switchTo.id).toBe("a1");
+  await a.pass(3);
+  expect([c.opened, a.api.activeAccount("claude")]).toEqual([["a2"], "a2"]);
+  expect(c.sent).toEqual(["a2: continue\n\nContinue these subagents from where they stopped with SendMessage instead of starting new ones. Skip any you already continued.\n- Check maps (a9)"]);
+});
+
+test("a chat waiting for a reset continues at once on the picked account", async () => {
+  const a = picking(null), { c } = a;
+  a.api.setAutoSwitch("claude", false);
+  a.until.default = START + 5 * HOUR;
+  c.submit(null, "hi");
+  await a.pass(3);
+  expect(c.continueAt).toBe(START + 5 * HOUR + MIN);
+  await a.pick("a1");
+  await a.pass(3);
+  expect([c.sent.slice(1), c.continueAt]).toEqual([["a1: continue"], null]);
+});
+
+test("picking an account that is limited too waits for it without losing the cut work", async () => {
+  const a = picking(null), { c } = a;
+  a.api.setAutoSwitch("claude", false);
+  Object.assign(a.until, { default: START + 5 * HOUR, a1: START + 60000 });
+  a.api.markLimited("claude", "a1", "default", a.until.a1);
+  c.submit(null, "hi");
+  c.tasks = [{ id: "a77", kind: "local_agent", description: "Draw" }];
+  await a.pick("a1");
+  await a.pass(3);
+  expect([c.opened, c.sent.length, c.continueAt]).toEqual([["a1"], 1, START + 2 * MIN]);
+  await a.pass(130);
+  expect(c.sent[1]).toContain("- Draw (a77)");
+});
+
+test("an account that isn't logged in keeps the chat where it is, and says so once", async () => {
+  const a = picking(null, null), [c, waits] = a.chats;
+  a.loggedOut.add("a1");
+  a.api.setAutoSwitch("claude", false);
+  a.until.default = START + HOUR;
+  waits.submit(null, "hi");
+  await a.pick("a1");
+  await a.pass(10);
+  expect([c.opened, c.notes, c.sent]).toEqual([[], ["The account you picked isn't logged in, so this chat stays on its own account."], []]);
+  // 풀리기를 기다리던 대화는 계속 기다립니다.
+  expect([waits.opened, waits.continueAt]).toEqual([[], START + HOUR + MIN]);
+});
+
+test("several chats move one per second, and a new empty chat moves quietly", async () => {
+  const a = picking(null, null, null);
+  a.chats[2].chat.session = null;
+  await a.pick("a1");
+  await a.pass(1);
+  expect(a.chats.map(c => c.opened.length)).toEqual([1, 0, 0]);
+  await a.pass(1);
+  expect(a.chats.map(c => c.opened.length)).toEqual([1, 1, 0]);
+  await a.pass(1);
+  expect(a.chats.map(c => c.notes.length)).toEqual([1, 1, 0]);
+  expect(a.chats[2].opened).toEqual(["a1"]);
+});
+
+test("a tab closed while its chat moves starts nothing", async () => {
+  const a = picking(null), { c } = a;
+  await a.pick("a1");
+  const { end } = c.chat;
+  c.chat.end = () => { end(); c.closed = true; };
+  await a.pass(3);
+  expect(c.opened).toEqual([]);
+  // 새 계정으로 다시 여는 사이에 닫아도, 이어 하라는 글을 보내 닫힌 탭의 claude 를 되살리지 않습니다.
+  for (const owed of [false, true]) {
+    const b = picking(null), { rejoin } = (swaps(b, b.c), b.c.chat);
+    if (owed) b.c.continueAt = START + HOUR;
+    b.c.tasks = [{ id: "a77", kind: "local_agent", description: "Draw" }];
+    b.c.chat.rejoin = async () => { await rejoin(); b.c.closed = true; };
+    await b.pick("a1");
+    await b.pass(3);
+    expect([b.c.sent, b.c.notes]).toEqual([[], []]);
+  }
+});
+
+test("a reset that comes while the chat is moving doesn't send twice", async () => {
+  const a = picking(null), { c } = a;
+  swaps(a, c);
+  c.continueAt = START + 2000;
+  a.hooks.asking = () => { setSystemTime(new Date(START + 5000)); c.tick(null); };
+  await a.pick("a1");
+  await a.pass(4);
+  expect(c.sent).toEqual(["a1: continue"]);
+});
+
+test("a turn that starts while the account is being checked is not cut off", async () => {
+  // 옛 중계라 swap 이 없는 대화입니다.
+  const a = picking(null), { c } = a;
+  a.hooks.asking = () => { a.hooks.asking = null; c.busy = true; };
+  await a.pick("a1");
+  await a.pass(3);
+  expect([c.opened, a.ended]).toEqual([[], []]);
+  c.busy = false;
+  await a.pass(2);
+  expect(c.opened).toEqual(["a1"]);
+  // 중계만 일하는 중이라고 알려 끝내 새로 띄운 대화는, 끊긴 턴의 일하는 중 표시를 남기지 않습니다.
+  const b = picking(null), stuck = b.c;
+  swaps(b, stuck, ...Array(99).fill("busy"));
+  const { end } = stuck.chat;
+  stuck.chat.end = () => { end(); stuck.busy = true; stuck.turn = {}; };
+  await b.pick("a1");
+  await b.pass(20);
+  expect([stuck.opened, stuck.busy, stuck.turn]).toEqual([["a1"], false, null]);
+});
+
+test("picking another account while one is being checked goes to the last pick", async () => {
+  const a = picking(null), { c } = a;
+  const calls = swaps(a, c);
+  a.hooks.asking = async () => { a.hooks.asking = null; await a.pick("a2"); };
+  await a.pick("a1");
+  await a.pass(4);
+  expect([calls.swap, c.chat.account, c.notes]).toEqual([1, "a2", ["This chat moved to Max · a2@x."]]);
+  // 원래 계정으로 되돌리면 다시 띄우지 않습니다. 한도로 멈춘 대화는 원래대로 기다립니다.
+  const b = picking(null, null), [idle, waits] = b.chats, swapped = b.chats.map(x => swaps(b, x));
+  b.api.setAutoSwitch("claude", false);
+  b.until.default = START + HOUR;
+  waits.submit(null, "hi");
+  b.hooks.asking = async id => { if (id === "a1") await b.pick(null); };
+  await b.pick("a1");
+  await b.pass(6);
+  expect([swapped.map(x => x.swap), idle.notes, waits.continueAt]).toEqual([[0, 0], [], START + HOUR + MIN]);
+});
+
+test("picking again while the chat reopens sends the cut work once, on the account it ends up with", async () => {
+  const cutText = "moved\n\nContinue these subagents from where they stopped with SendMessage instead of starting new ones. Skip any you already continued.\n- Draw (a77)";
+  const open = (limited = false) => {
+    const a = picking(null), { c } = a;
+    swaps(a, c);
+    if (limited) {
+      a.api.setAutoSwitch("claude", false);
+      a.until.default = START + HOUR;
+      c.submit(null, "hi");
+      c.sent.length = 0;
+    }
+    c.tasks = [{ id: "a77", kind: "local_agent", description: "Draw" }];
+    // 다시 여는 사이에 계정을 또 고릅니다.
+    const during = (...ids: string[]) => { c.chat.rejoin = async () => { const id = ids.shift(); setSystemTime(new Date(Date.now() + 5)); if (id) await a.pick(id); }; };
+    return { a, c, during };
+  };
+  const x = open();
+  x.during("a2");
+  await x.a.pick("a1");
+  await x.a.pass(4);
+  expect([x.c.chat.account, x.c.sent]).toEqual(["a2", [`a2: ${cutText}`]]);
+  // 한도로 멈춘 대화면 이어 하라는 글도 마지막 계정에 한 번만 갑니다.
+  const y = open(true);
+  y.during("a2");
+  await y.a.pick("a1");
+  await y.a.pass(4);
+  expect([y.c.chat.account, y.c.sent]).toEqual(["a2", [`a2: ${cutText.replace("moved", "continue")}`]]);
+  // 또 골랐다가 바로 되돌리면 그 계정에 남아 이어 갑니다.
+  const z = open();
+  z.during("a2");
+  await z.a.pick("a1");
+  await z.a.pass(1);
+  expect(z.c.sent).toEqual([]);
+  await z.a.pick("a1");
+  await z.a.pass(3);
+  expect([z.c.chat.account, z.c.sent]).toEqual(["a1", [`a1: ${cutText}`]]);
+});
+
+test("the cut work waits until the user logs in to an account picked while the chat reopened", async () => {
+  const a = picking(null), { c } = a;
+  swaps(a, c);
+  c.tasks = [{ id: "a77", kind: "local_agent", description: "Draw" }];
+  a.loggedOut.add("a2");
+  c.checkLogin = async () => { c.loginNeeded = a.loggedOut.has(c.chat.account); };
+  // 고른 뒤 바꾸기 직전에 계정이 또 바뀌면, 확인하지 않은 계정으로 옮겨집니다.
+  const { swap } = c.chat;
+  c.chat.swap = async () => { await a.api.activate("claude", "a2"); return swap(); };
+  await a.pick("a1");
+  await a.pass(4);
+  expect([c.chat.account, c.sent]).toEqual(["a2", []]);
+  c.loginNeeded = false;
+  await a.pass(2);
+  expect(c.sent.length).toBe(1);
+});
+
+test("a chat stays busy while the message it is sending is still on its way", async () => {
+  const Chat = new Function(`return class { ${method("idle()")} }`)();
+  const c = Object.assign(new Chat(), { busy: true, turn: { users: [] }, deferredUsers: [], sending: 1 });
+  c.idle();
+  expect(c.busy).toBe(true);
+  c.sending = 0;
+  c.idle();
+  expect(c.busy).toBe(false);
+  // 보내다 실패해도 셈이 남지 않습니다.
+  expect(main).toContain("} finally {\n        this.sending--;\n      }");
+});
+
+test("a message passed on to the next turn is answered before the chat moves", async () => {
+  // 답이 끝날 무렵 보탠 글은 claude 가 바로 다음 턴으로 엽니다. 그 사이에 바꾸면 그 글의 답이 사라집니다.
+  for (const limited of [false, true]) {
+    const a = picking(null), { c } = a, calls = swaps(a, c);
+    if (limited) c.switchTo = { id: "a1" };
+    else await a.pick("a1");
+    Object.assign(c, { deferredUsers: ["late"], deferredAt: START });
+    await a.pass(3);
+    expect(calls.swap).toBe(0);
+    c.deferredUsers = [];
+    await a.pass(2);
+    expect(calls.swap).toBe(1);
+  }
+  // 5초 안에 새 턴이 열리지 않으면 그 글은 앞 턴이 처리한 것이라 옮깁니다.
+  const b = picking(null), calls = swaps(b, b.c);
+  Object.assign(b.c, { deferredUsers: ["late"], deferredAt: START });
+  await b.pick("a1");
+  await b.pass(7);
+  expect(calls.swap).toBe(1);
+});
+
+test("the cut work survives a restart while the chat waits for a reset", () => {
+  const code = new Function("remember", "rememberPrefs", "translate", `return class { ${["save()", "workCut({ id, name, agent = true, reopened = false })", "cutText()"].map(method).join("\n")} }`);
+  let kept: any = null;
+  const Chat = code((_: string, info: any) => { kept = info && JSON.parse(JSON.stringify(info)); }, () => {}, (x: string) => x);
+  const make = () => Object.assign(new Chat(), { pane: "p", busy: false, cut: null, chat: { kind: "claude", saved: () => ({ ...kept, name: "r" }) } });
+  const c = make();
+  c.workCut({ id: "a77", name: "Draw" });
+  c.workCut({ id: "b1", name: "sleep 9", agent: false });
+  c.save();
+  const again = make();
+  new Function("mine", main.match(/this\.cut = mine\?\.cut[^\n]*/)![0]).call(again, kept);
+  expect(again.cutText()).toBe(c.cutText());
+  expect(again.cut).toBeNull();
+  // 보낸 뒤에는 저장한 것도 지웁니다.
+  again.save();
+  expect(kept.cut).toBeUndefined();
+});
+
+test("choosing to stay also cancels a move that is waiting for the relay", async () => {
+  for (const owed of [false, true]) {
+    const a = picking(null), { c } = a;
+    const calls = swaps(a, c, "busy");
+    if (owed) c.continueAt = START + HOUR;
+    await a.pick("a1");
+    await a.pass(1);
+    c.busy = true;
+    c.keepAccount();
+    c.busy = false;
+    await a.pass(5);
+    // 풀리기를 기다리던 대화는 지금 계정에서 그 시각까지 계속 기다립니다.
+    expect([calls.swap, c.chat.account, c.sent, c.continueAt]).toEqual([1, null, [], owed ? START + HOUR : null]);
+  }
+});
+
+test("a chat that attaches in the middle of an empty turn goes idle with it", async () => {
+  const claude = await source("claude");
+  const Agent = new Function("looksLimited", "limitResetFromText", `return class { ${["host(h)", "placed(tag)", "finish(m)"].map(n => cut(claude, `\n  ${n} {`)).join("\n")} }`)(() => false, () => null);
+  const at = (hello: object) => {
+    const seen: string[] = [], c = Object.assign(new Agent(), { tools: new Map(), ui: { attached: (busy: boolean) => seen.push(`attached ${busy}`), idle: () => seen.push("idle") } });
+    c.host({ type: "hello", state: "working", ...hello });
+    c.finish({ type: "result", num_turns: 0, is_error: false, origin: { kind: "task-notification" } });
+    return seen;
+  };
+  expect(at({ owed: false })).toEqual(["attached true", "idle"]);
+  expect(at({ owed: true })).toEqual(["attached true"]);
+  expect(at({})).toEqual(["attached true"]);
+});
+
+test("a subagent cut by a limit is forgotten once it runs again or the agent finishes a turn", () => {
+  const started = new Function(`return class { ${method("taskStarted(task)")} }`)().prototype.taskStarted;
+  const a = picking(null), { c } = a;
+  for (const id of ["a1", "a2"]) c.workCut({ id, name: id });
+  started.call(c, { id: "a1", kind: "local_agent" });
+  expect([...c.cut.agents.keys()]).toEqual(["a2"]);
+  c.answered(true, { end: "ok", output: 5 });
+  expect([c.cut, c.continueText()]).toEqual([null, "continue"]);
+});
+
+// claude.js 의 swap 이 중계와 주고받는 것을 봅니다.
+test("swapping keeps the relay, saves the account the relay reports, and gives up on old relays", async () => {
+  const claude = await source("claude");
+  const wrote: any[] = [], kept: any[] = [], stopped: string[] = [];
+  let away = false;
+  const make = () => {
+    const Agent = new Function("activeAccount", "withAccount", "writeProcess", "readProcess", "stopProcess", "launchEnd", "moving", `const end = launchEnd;
+      return class { ${["async swap(cx)", "placed(tag)", "replaced(tag)", "host(h)", "saved()", "detach()", "end()", "async pump(pid, cx)"].map(n => cut(claude, `\n  ${n} {`)).join("\n")} }`)(
+      () => "a1", (_k: string, argv: string[], id: string) => ["env", `ACCOUNT=${id}`, ...argv], (_pid: number, line: string) => wrote.push(JSON.parse(line)), async () => null, () => {}, (name: string) => stopped.push(name), () => away);
+    return Object.assign(new Agent(), { pid: 7, relay: { name: "r", caps: ["allow", "swap"] }, account: null, accountAt: 1, session: "s1", costTotal: 3, turning: false, waiting: new Map(), args: (id: string, relayed: boolean) => ["-p", relayed, "--resume", id], began: 0, initialize() { this.began++; }, ui: { relayed: (x: any) => kept.push(x?.account ?? "default"), attached() {} } });
+  };
+  const cx = { sleep: () => new Promise(() => {}) };
+  const c = make(), left: string[] = [];
+  c.waiting.set("herdr-1", { reject: (e: Error) => left.push(e.message) });
+  setSystemTime(new Date(START));
+  const moved = c.swap(cx), tag = { account: "a1", accountAt: START };
+  // 바뀌었다는 답이 오기 전에는 앞 계정으로 둡니다. 그사이 앱을 끄거나 바꾸지 못해도 실제 계정과 어긋나지 않습니다.
+  expect([wrote, kept, c.account]).toEqual([[{ herdr: "swap", argv: ["env", "ACCOUNT=a1", "claude", "-p", true, "--resume", "s1"], tag }], [], null]);
+  c.host({ type: "swapped", tag });
+  expect([await moved, left, c.costTotal, c.relay.name, c.pid, c.account, c.accountAt, kept, c.began]).toEqual([true, ["stopped"], 0, "r", 7, "a1", START, ["a1"], 0]);
+  // 중계 쪽에서 턴이 시작됐으면 앞 계정 그대로입니다.
+  const busy = make(), waits = busy.swap(cx);
+  busy.host({ type: "swap_failed", busy: true });
+  expect([await waits, busy.account, busy.accountAt, kept.length]).toEqual(["busy", null, 1, 1]);
+  // 바꾸는 사이 앱을 껐다 켠 대화는 중계의 인사에서 지금 계정을 압니다. 그 뒤에 고른 "지금 계정에 남기" 의 시각은 지키고, 바꾼 적이 없는 중계면 그대로 둡니다.
+  const back = make();
+  back.host({ type: "hello", state: "idle", tag });
+  expect([back.account, back.accountAt]).toEqual(["a1", START]);
+  back.accountAt = START + MIN;
+  back.host({ type: "hello", state: "idle", tag });
+  back.host({ type: "hello", state: "idle", tag: null });
+  back.host({ type: "hello", state: "idle" });
+  expect([back.account, back.accountAt]).toEqual(["a1", START + MIN]);
+  // 창을 옮긴 뒤에 바뀌었다는 답을 받은 새 창은, 기다리는 쪽이 없으므로 여기서 계정을 적고 새 claude 와 맞춥니다.
+  const taken = make();
+  taken.host({ type: "swapped", tag });
+  expect([taken.account, taken.began]).toEqual(["a1", 1]);
+  // 바꾸는 사이 연결이 끊기면 중계부터 다시 띄우고(false), 다른 창이 중계를 넘겨받아 끊긴 것이면 중계를 끝내지 않습니다(null).
+  for (const [moves, answer, relay] of [[false, false, "r"], [true, null, undefined]] as const) {
+    const x = make(), done = x.swap(cx);
+    away = moves;
+    await x.pump(7, null);
+    expect([await done, x.relay?.name, stopped]).toEqual([answer, relay, []]);
+  }
+  away = false;
+  // 바꾸는 사이 탭을 닫거나 다른 대화를 열면 null 입니다.
+  const closed = make(), gone = closed.swap(cx);
+  closed.end();
+  expect(await gone).toBe(null);
+  // 답이 없으면 포기하고, 옛 중계에는 보내지 않습니다.
+  expect(await make().swap({ sleep: async () => {} })).toBe(false);
+  const old = make();
+  old.relay.caps = ["allow", "answer", "lang"];
+  const before = wrote.length;
+  expect([await old.swap(cx), wrote.length]).toEqual([false, before]);
+});
+
+// 이어 연 claude 가 끊긴 일마다 내는 빈 턴(모델을 부르지 않음)과, 앞 프로세스부터 세는 누계 금액입니다. 실제로 받은 줄의 모양입니다(2.1.354).
+test("empty turns after a resume are not counted, and the first cost doesn't include what was spent before", async () => {
+  const claude = await source("claude");
+  const Agent = new Function("looksLimited", "limitResetFromText", `return class { ${cut(claude, "\n  finish(m) {")} }`)(() => false, () => null);
+  const blank = { type: "result", subtype: "success", num_turns: 0, duration_ms: 14, is_error: false, total_cost_usd: 5, origin: { kind: "task-notification" }, usage: { input_tokens: 0, output_tokens: 0 }, model_usage_since_last_result: {} };
+  const real = { type: "result", subtype: "success", num_turns: 1, duration_ms: 1500, is_error: false, total_cost_usd: 5.25, usage: { input_tokens: 2, output_tokens: 7 }, model_usage_since_last_result: { a: { costUSD: 0.125 }, b: { costUSD: 0.125 } } };
+  const seen: any[] = [];
+  const make = (more: object) => Object.assign(new Agent(), { tools: new Map(), turning: true, interrupting: false, costTotal: 0, saved: () => null, contextLater() {}, ui: { settle() {}, notice() {}, relayed() {}, idle: () => seen.push("idle"), done: (s: any) => seen.push([s.end, s.cost]) } }, more);
+  // 보낸 글이 있으면 그 답까지 일하는 중으로 두고, 없으면 조용히 쉽니다.
+  const asked = make({ owed: true });
+  asked.finish(blank);
+  asked.finish(blank);
+  expect([seen.splice(0), asked.turning]).toEqual([[], true]);
+  asked.finish(real);
+  expect([seen.splice(0), asked.turning, asked.owed]).toEqual([[["ok", 0.25]], false, false]);
+  const alone = make({});
+  alone.finish(blank);
+  expect([seen.splice(0), alone.turning]).toEqual([["idle"], false]);
+  // 알림을 받고 진짜로 답한 턴은 셉니다. 턴별 금액이 없는 옛 claude 는 누계의 차이를 씁니다.
+  alone.finish({ ...real, origin: blank.origin });
+  const { model_usage_since_last_result: _, ...old } = real;
+  make({ costTotal: 5 }).finish(old);
+  expect(seen.splice(0)).toEqual([["ok", 0.25], ["ok", 0.25]]);
+  const idle = new Function(`return class { ${method("idle()")} }`)().prototype.idle, chat: any = { busy: true, turn: { users: ["later"] }, deferredUsers: ["last"] };
+  idle.call(chat);
+  expect(chat).toEqual({ busy: false, turn: null, deferredUsers: ["later", "last"] });
+});
+
+test("what Herdr sends to continue a chat doesn't become its title", async () => {
+  const [common, sessions] = await Promise.all(["common", "sessions"].map(source));
+  const title = new Function("translate", `${common.slice(common.indexOf("const CONTINUE_TEXT"), common.indexOf("const TITLE_LINES"))}
+    ${common.match(/function firstLine[\s\S]*?\n}/)![0]} ${["sessionTitle", "promptTitle", "firstPrompt"].map(n => sessions.match(new RegExp(`function ${n}\\([\\s\\S]*?\\n}`))![0]).join("\n")} return lines => sessionTitle("id", 0, lines, "").title;`)((x: string) => `번역 ${x}`);
+  const last = (text: string) => JSON.stringify({ type: "last-prompt", lastPrompt: text });
+  expect(title([last("Fix the login"), last("번역 This chat moved to another account, so its background work stopped.\n\nContinue"), last("The usage limit has reset. Continue from where you stopped.")])).toBe("Fix the login");
+  expect(title([last("The usage limit has reset. Continue from where you stopped.")])).toBe("id");
+});
+
+// claude 가 보낸 줄(claude.js 의 handle)과 저장 · 되살리기를 봅니다.
+test("only a subagent stopped by a limit counts as cut, and the time of the account survives a restart", async () => {
+  const claude = await source("claude");
+  const looks = new Function(`${(await source("common")).match(/function looksLimited[\s\S]*?\n}/)![0]}; return looksLimited;`)();
+  const at = claude.indexOf('} else if (m.subtype === "task_notification") {'), code = claude.slice(at + 7, claude.indexOf('} else if (m.subtype === "background_tasks_changed")', at)) + "}";
+  const seen: any[] = [];
+  const got = new Function("looksLimited", "m", code);
+  const say = (status: string, summary: string, more = {}) => got.call({ tools: new Map([["use1", { target: "my own sleep" }]]), ui: { taskEnded() {}, workCut: (x: any) => seen.push(x) } }, looks, { subtype: "task_notification", task_id: "a5", status, summary, ...more });
+  say("completed", 'Agent "Check the usage limit" finished');
+  say("failed", 'Background command "echo usage limit" failed with exit code 1');
+  say("failed", 'Agent "Draw" failed: Agent stalled: no progress for 600s (stream watchdog did not recover)');
+  say("failed", `Agent "Say "hi" twice" failed: Agent terminated early due to an API error: You've hit your 5-hour limit · resets 7:30pm (Asia/Seoul) (error type rate_limit, HTTP 429)`);
+  expect(seen.splice(0)).toEqual([{ id: "a5", name: 'Say "hi" twice' }]);
+  // 이어 연 claude 가 끝나지 못했다고 알린 일입니다(2.1.354 가 보낸 모양). 사람이 멈춘 것은 세지 않습니다.
+  say("stopped", 'Agent "Draw" was stopped');
+  say("stopped", `Background agent "One "sleep"" didn't finish before the previous session ended`, { reason: "unfinished_at_resume", task_type: "local_agent" });
+  say("stopped", "Background shell command didn't finish before the previous session ended", { reason: "unfinished_at_resume", tool_use_id: "use1" });
+  expect(seen).toEqual([{ id: "a5", reopened: true, agent: true, name: 'One "sleep"' }, { id: "a5", reopened: true, agent: false, name: "my own sleep" }]);
+  const saved = new Function(`return class { ${cut(claude, "\n  saved() {")} }`)().prototype.saved;
+  expect(saved.call({ relay: { name: "r", accountAt: 5 }, account: null, accountAt: 9 })).toMatchObject({ name: "r", account: null, accountAt: 9 });
+  expect(claude).toContain("if (again) this.accountAt = relay?.accountAt ?? null;");
 });

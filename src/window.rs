@@ -671,6 +671,8 @@ pub struct AppWindow {
     watched: Watched,
     /// Core's terminal records by address.
     live: HashMap<String, Value>,
+    /// HERDR 한국어 판: 사람이 계정을 고른 때(mods 공유 값 `chat.accounts.picked`)의 마지막으로 본 값입니다.
+    picked_account: Option<Value>,
     listed_once: bool,
     /// Live folders by address (from the shell process).
     cwds: HashMap<String, String>,
@@ -830,6 +832,7 @@ impl AppWindow {
             looked: HashMap::new(),
             watched: Watched::default(),
             live: HashMap::new(),
+            picked_account: None,
             listed_once: false,
             cwds: HashMap::new(),
             folders_checked: HashMap::new(),
@@ -2214,6 +2217,8 @@ impl AppWindow {
 
     /// HERDR 한국어 판: 한도가 풀리기를 기다리는 대화(mods 공유 값 `chat.relays` 의 continueAt)는 뒤 탭에 있어도 띄웁니다.
     /// 앱을 켜면 보이는 창만 뜨므로, 이것이 없으면 그 탭을 열 때까지 이어지지 않습니다(defaults/mods/chat/main.js 의 begin).
+    /// 사람이 계정을 고른 뒤 아직 다른 계정에서 도는 Claude 대화도 띄워, 스스로 옮기게 합니다(defaults/mods/chat/accounts.js 의 shouldMove).
+    /// 중계가 끝난 대화는 열 때 고른 계정으로 뜨므로 두고, 도는 것만 봅니다.
     fn load_waiting_chats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let waiting: Vec<_> = self.model.tabs().flat_map(|t| t.root.walk()).filter(|n| !self.copies.contains_key(&n.id)).filter_map(|n| match n.content() {
             Some(Content::Mod { name, props }) if name == "chat" => Some((n.id.clone(), Instance { name: name.clone(), props: props.clone() })),
@@ -2223,8 +2228,13 @@ impl AppWindow {
             return;
         }
         let Some(Value::Object(saved)) = mods::shared("chat.relays") else { return };
+        let claude = |key: &str| mods::shared(key).and_then(|v| v.get("claude").cloned()).unwrap_or(Value::Null);
+        let (picked, active, relays) = (claude("chat.accounts.picked").as_f64().unwrap_or(0.), claude("chat.accounts.active"), self.chat_relays());
+        let moves = |slot: &String, info: &Value| {
+            info["kind"] == "claude" && info["account"] != active && info["accountAt"].as_f64().unwrap_or(0.) < picked && relays.contains_key(slot)
+        };
         for (slot, inst) in waiting {
-            if saved.get(&slot).and_then(|info| info.get("continueAt")).is_some_and(Value::is_number) {
+            if saved.get(&slot).is_some_and(|info| info["continueAt"].is_number() || moves(&slot, info)) {
                 let copy = self.load(&slot, inst, window, cx);
                 self.copies.insert(slot, copy);
             }
@@ -5804,7 +5814,15 @@ impl AppWindow {
             Request::SystemNotify(notification) => cx.show_system_notification(notification),
             Request::WithdrawSystemNotification(tag) => cx.dismiss_system_notification(&tag).detach(),
             Request::Refresh => self.refresh_mods(cx),
-            Request::Changed => self.refresh_snapshot_mods(cx),
+            Request::Changed => {
+                self.refresh_snapshot_mods(cx);
+                // HERDR 한국어 판: 사람이 계정을 골랐으면 뒤 탭의 대화도 바로 옮깁니다. 이 값은 드물게 바뀌므로 그때만 봅니다.
+                let picked = mods::shared("chat.accounts.picked");
+                if self.picked_account != picked {
+                    self.picked_account = picked;
+                    self.load_waiting_chats(window, cx);
+                }
+            }
             Request::Control { cmd, reply } => {
                 let mut reply = Some(reply);
                 let value = if let Some(name) = cmd.get("do").and_then(Value::as_str) {
@@ -8923,6 +8941,57 @@ export default class Chat extends View {
         let hidden: Vec<_> = started.as_array().unwrap().iter().filter(|s| s[0] != json!("x1")).cloned().collect();
         assert_eq!(hidden, [json!(["x2", "c2", "c1"])], "{started}");
         assert_eq!(started.as_array().unwrap().len(), 2, "each chat starts once: {started}");
+    }
+
+    // HERDR 한국어 판: 사람이 계정을 고르면 다른 계정에서 도는 뒤 탭의 Claude 대화가 떠서 스스로 옮깁니다(load_waiting_chats).
+    // 이미 그 계정인 것 · 고른 뒤에 뜬 것 · 중계가 끝난 것 · 다른 에이전트는 뜨지 않습니다.
+    #[test]
+    fn picking_an_account_starts_the_hidden_chats_that_still_run_on_another() {
+        in_own_process("picked_account_chats");
+    }
+
+    #[gpui::test]
+    fn picked_account_chats(cx: &mut gpui::TestAppContext) {
+        use serde_json::{Value, json};
+        if !running_alone("picked_account_chats") { return; }
+        let chat = r#"
+import { View, div } from "gpui-kit";
+import { paneId, setShared, shared } from "herdr";
+export default class Chat extends View {
+  init() { setShared("probe.started", [...(shared("probe.started") ?? []), paneId()]); }
+  render() { return div(); }
+}
+"#;
+        let relay = |name: &str, kind: &str, account: Value, at: i64| json!({ "name": name, "kind": kind, "account": account, "accountAt": at });
+        crate::mods::set_shared("chat.accounts.active".into(), json!({ "claude": "a1" }));
+        crate::mods::set_shared("chat.relays".into(), json!({
+            "x2": relay("claude-2", "claude", Value::Null, 100), "x3": relay("claude-3", "claude", json!("a1"), 100), "x4": relay("claude-4", "claude", Value::Null, 300),
+            "x5": relay("claude-5", "claude", Value::Null, 100), "x6": relay("codex-6", "codex", Value::Null, 100), "x7": { "name": "claude-7", "kind": "claude" },
+        }));
+        let (view, cx) = open_window(cx, "chat", chat, json!({"id":"test","type":"column","children":[{"id":"tabs","type":"block","content":{"tab":"active"}}]}));
+        view.update_in(cx, |this, window, cx| {
+            let block = |id: &str| crate::layout::Node::block(id, crate::layout::Content::Mod { name: "chat".into(), props: json!({ "p": id }) });
+            this.model.add_space("s", "s", "/", crate::model::Tab::with_pane("c1", "one", block("x1")));
+            for i in 2..=7 {
+                this.model.add_tab_unselected("s", crate::model::Tab::with_pane(&format!("c{i}"), "chat", block(&format!("x{i}"))));
+            }
+            for (address, name) in [("t2", "claude-2"), ("t3", "claude-3"), ("t4", "claude-4"), ("t6", "codex-6"), ("t7", "claude-7")] {
+                this.live.insert(address.into(), json!({ "address": address, "name": name, "state": "live" }));
+            }
+            this.sync(window, cx);
+        });
+        cx.run_until_parked();
+        let started = || crate::mods::shared("probe.started").unwrap();
+        assert_eq!(started(), json!(["x1"]), "nothing moves before a pick");
+        let pick = |at: i64, cx: &mut gpui::VisualTestContext| {
+            crate::mods::set_shared("chat.accounts.picked".into(), json!({ "claude": at }));
+            view.update_in(cx, |this, window, cx| this.handle(crate::mods::Request::Changed, window, cx));
+            cx.run_until_parked();
+        };
+        pick(200, cx);
+        assert_eq!(started(), json!(["x1", "x2", "x7"]), "an older relay without an account counts as the default one");
+        pick(400, cx);
+        assert_eq!(started(), json!(["x1", "x2", "x7", "x4"]));
     }
 
     // HERDR 한국어 판: 탭 안의 창을 나눈 줄을 두 번 누르면 3:1 이던 두 창이 반씩(무게 2:2) 됩니다(even_divider).

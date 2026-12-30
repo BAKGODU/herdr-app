@@ -49,7 +49,7 @@ The linked docs under `docs/` are in Korean.
 
 ### Chat features
 
-- Keep several accounts per agent and switch with a click (Antigravity: on macOS). Claude and Codex chats move to the next account when a usage limit is hit.
+- Keep several accounts per agent and switch with a click (Antigravity: on macOS). Open Claude chats move along, and their running subagents continue where they stopped. Claude and Codex chats move to the next account when a usage limit is hit.
 - Rewind to a question (with file checkpoints), or fork a new chat from an earlier answer.
 - Messages sent while the agent works wait in a queue, and Send now puts one into the current turn.
 - The `/` menu changes the model, effort and permission mode, and opens instructions and memory.

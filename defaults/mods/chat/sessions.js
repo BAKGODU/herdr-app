@@ -9,7 +9,7 @@
 // - 다른 에이전트로 이어 하기(handOff): 세션의 기록 파일에서 질문 · 답만 뽑아 <앱 폴더>/data/chat/handoff 에 나눠 쓰고, 받는 에이전트의 첫 질문에 그 경로를 넣습니다
 // 계정 바꾸기(claudeLogin · codexLogin · antigravityLogin)만 로그인을 씁니다. 로그아웃하지 않고 새 로그인으로 덮어써서, 취소하면 지금 계정이 남습니다.
 import { exec, hc, home, appHome, coreConfigDir, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors, appendTextFile, listDir, readLines, readTextFile, readSqlite, translate, writeTextFile, removeFile, aliveProcesses, openOverlay } from "herdr";
-import { firstLine, TITLE_LINES, GUIDE_URI, REFERENCED } from "./common.js";
+import { firstLine, TITLE_LINES, GUIDE_URI, REFERENCED, sentByHerdr } from "./common.js";
 import { activeAccount, agyFacts, ready, setAgyFacts, splitEnv, withAccount } from "./accounts.js";
 import { remember } from "./relay.js";
 
@@ -67,7 +67,7 @@ function sessionTitle(id, modified, lines, userLines) {
       const o = JSON.parse(line);
       if (o.type === "custom-title" || (o.type === undefined && o.customTitle)) custom = o.customTitle ?? custom;
       else if (o.type === "ai-title") ai = o.aiTitle ?? ai;
-      else if (o.type === "last-prompt") prompt = o.lastPrompt ?? prompt;
+      else if (o.type === "last-prompt" && !sentByHerdr(o.lastPrompt, translate)) prompt = o.lastPrompt ?? prompt;
     } catch { /* 모양이 다른 줄 */ }
   }
   return { kind: "claude", id, at: Math.floor(modified / 1000), title: firstLine(custom || ai || promptTitle(prompt) || first || id, 80) };
