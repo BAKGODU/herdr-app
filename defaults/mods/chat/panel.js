@@ -1014,14 +1014,14 @@ function toggleView(t, id, on) {
     .child(div().size(12).rounded_full().bg(on ? t.accent_foreground : "#ffffff"));
 }
 
-// 계정 · 요금제 한 줄입니다. 아직 못 읽었거나 읽기에 실패했으면 null 입니다.
+// 요금제 · 계정 한 줄입니다. 좁으면 뒤가 잘리므로, 짧고 자주 보는 요금제를 앞에 둡니다. 아직 못 읽었거나 읽기에 실패했으면 null 입니다.
 function whoText(account) {
   return !account ? null
     : account.none ? "Not logged in"
     : account.failed ? null
     : !account.email && account.plan === "API key" ? "API key"
     // 조각마다 raw 를 붙입니다. 번역표는 " · " 로 나눈 조각도 따로 찾아, 요금제 Max 가 "최대" 로 바뀌었습니다.
-    : [account.email, account.plan].filter(Boolean).map(raw).join(" · ");
+    : [account.plan, account.email].filter(Boolean).map(raw).join(" · ");
 }
 
 // 옆에 열 창입니다: 초점이 있는 창, 없으면 지금 탭의 첫 창입니다. 빈 스페이스면 null(새 탭으로 엽니다).

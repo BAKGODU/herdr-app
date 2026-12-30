@@ -256,7 +256,8 @@
 - **다시 읽는 때**
   - 패널이 보일 때만 읽고, 상태는 4초, 목록은 30초마다 다시 읽습니다.
   - 스페이스를 바꾸거나 `↻` 를 누르면 바로 다시 읽습니다.
-- **에이전트 머리줄에 로그인한 계정과 요금제를 적습니다.**
+- **에이전트 머리줄에 요금제와 로그인한 계정을 적습니다.**
+  - 좁으면 뒤가 잘리므로 `Max · 이메일` 처럼 요금제를 앞에 둡니다.
   - Claude 는 `claude auth status --json` 의 `email` · `subscriptionType` 입니다.
   - Codex 는 `codex app-server` 를 잠깐 띄워 `account/read` 로 묻고, 모델을 부르지 않아 사용량이 들지 않습니다.
   - 패널을 처음 볼 때, `↻` 를 누를 때, 패널이 보이는 동안 5분마다 읽습니다.(`defaults/mods/chat/sessions.js` 의 `claudeAccount` · `codexAccount`)

@@ -236,3 +236,15 @@ test("a chat reattached after a restart forgets the time once it has continued",
   const base = { name: "claude-1", session: "s1", title: "t", busy: false, remoteSeq: 4 };
   expect(store).toEqual([{ ...base, continueAt: START }, base, null]);
 });
+
+test("an account line starts with the plan, so a narrow panel cuts the address and not the plan", async () => {
+  const panel = await source("panel");
+  const at = panel.indexOf("function whoText(account) {");
+  const whoText = new Function("raw", `${panel.slice(at, panel.indexOf("\n}\n", at) + 3)}; return whoText;`)((x: string) => x);
+  expect(whoText({ email: "me@example.com", plan: "Max" })).toBe("Max · me@example.com");
+  expect(whoText({ email: "me@example.com", plan: null })).toBe("me@example.com");
+  expect(whoText({ email: null, plan: "API key" })).toBe("API key");
+  expect(whoText({ none: true })).toBe("Not logged in");
+  expect(whoText({ failed: true })).toBeNull();
+  expect(whoText(null)).toBeNull();
+});

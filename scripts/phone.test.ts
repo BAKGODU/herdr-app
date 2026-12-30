@@ -149,9 +149,11 @@ test("account usage is shown in whole percents, like the app's own menu", () => 
   const usage = [{ label: "Weekly Gemini", percent: 8.970636129379272, resets: null }, { label: "Weekly", percent: 59.3, resets: null }, { label: "5-hour", percent: 100, resets: null }, { label: "5-hour Gemini", percent: 0, resets: null }, { label: "Weekly Claude", percent: 50, resets: null }];
   const list = { replaceChildren() {}, append() {} };
   const draw = new Function("tabData", "el", "T", "KINDS", "avatar", "note", "document", "$", `${paint}\n${source}; return drawModels;`)(
-    { models: { accounts: [{ kind: "antigravity", usage }] } }, el, T, {}, () => ({}), () => {}, { getElementById: () => list }, () => list);
+    { models: { accounts: [{ kind: "antigravity", email: "me@example.com", plan: "Pro", usage }] } }, el, T, {}, () => ({}), () => {}, { getElementById: () => list }, () => list);
   try { draw(); } catch { /* 사용량 다음 칸(순위)은 여기서 보지 않습니다. */ }
   expect(texts.filter(t => /%/.test(t))).toEqual(["9%", "59%", "100%", "0%", "50%"]);
+  // 좁은 화면에서는 뒤가 잘리므로 요금제를 이메일 앞에 둡니다(PC 대화 패널의 whoText 와 같음).
+  expect(texts).toContain("Pro · me@example.com");
   // Antigravity 는 네 색 그라데이션을 쓴 만큼만 보이고, 그 안의 Claude 한도는 Claude 색이며, 90% 부터는 빨강입니다.
   expect(bars[1]).toMatch(/^width:59\.3%;background:linear-gradient\(90deg,#4285f4,#34a853,#fbbc04,#ea4335\) 0 0\/168\.\d+% 100% no-repeat$/);
   expect(bars[2]).toBe("width:100%;background:var(--err)");
@@ -191,8 +193,6 @@ function piece(from: string, to: string, scope: Record<string, unknown>, out: st
   return new Function(...Object.keys(scope), `${outer}\n${page.slice(at, end)}\nreturn ${out};`)(...Object.values(scope));
 }
 
-test("a paired device keeps the public address it was told, and only a Cloudflare one", async () => {
-  const kept = new Map<string, any>();
 test("branching a chat from an answer needs a second tap", () => {
   const at = page.indexOf('    if (e.k === "answer") {'), end = page.indexOf('    if (e.k === "error") return el(', at);
   expect(at).toBeGreaterThan(0);
@@ -226,6 +226,8 @@ test("branching a chat from an answer needs a second tap", () => {
   expect(buttons({ id: "abcd-1234" })).toHaveLength(1);
 });
 
+test("a paired device keeps the public address it was told, and only a Cloudflare one", async () => {
+  const kept = new Map<string, any>();
   const open = (host: string) => piece('  const PUBLIC = "public:"', "  if (secure && saved) await readPublic();", {
     location: { host }, secure: true,
     pairStore: async (_mode: string, use: (st: any) => unknown) => use({ get: (k: string) => kept.get(k), put: (v: unknown, k: string) => kept.set(k, v), delete: (k: string) => kept.delete(k) }),

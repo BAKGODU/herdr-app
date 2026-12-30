@@ -1291,7 +1291,7 @@
     const out = [el("div", { className: "section", textContent: T("Account usage") })];
     for (const a of data.accounts || []) {
       const box = el("div", { className: "usage" }, el("div", { className: "top", style: "display:flex;gap:8px;align-items:center" }, avatar(a.kind, true),
-        el("b", { textContent: KINDS[a.kind]?.[0] ?? a.kind }), el("span", { className: "time", textContent: [a.email, a.plan].filter(Boolean).join(" · ") })));
+        el("b", { textContent: KINDS[a.kind]?.[0] ?? a.kind }), el("span", { className: "time", textContent: [a.plan, a.email].filter(Boolean).join(" · ") })));
       for (const u of a.usage || []) {
         const resets = u.resets ? new Date(u.resets) : null;
         box.append(el("div", { className: "row" }, el("span", { textContent: { Weekly: T("Weekly"), "5-hour": T("5 hours"), "Weekly Fable": T("Weekly Fable") }[u.label]
