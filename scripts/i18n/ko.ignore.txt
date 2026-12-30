@@ -530,6 +530,15 @@ GIT_AUTHOR_NAME=herdr GIT_AUTHOR_EMAIL=herdr@localhost GIT_COMMITTER_NAME=herdr 
 # 계정 여러 개가 쓰는 환경 변수 · 셸 줄(defaults/mods/chat/accounts.js)입니다. 화면에 나오지 않습니다
 CODEX_HOME={}/accounts/codex/{}
 set -e
+HOME={}
+ZDOTDIR={}
+BASH_ENV={}/.bash_env
+antigravity {}
+Herdr Antigravity account
+re:umask 077\n[\s\S]*
+re:in=\$\(head -n [\s\S]*
+re:(# Herdr: |export HOME=)[\s\S]*
+re:("\{\}/Library/Keychains/|(add-generic-password|create-keychain|unlock-keychain|list-keychains|default-keychain|set-keychain-settings) )[\s\S]*
 
 # 계정 메뉴의 순서 이름(defaults/mods/chat/panel.js)입니다. 짧은 틀 번역이 다른 글을 바꾸지 않게 코드가 언어별로 쓰고 번역표를 거치지 않습니다
 Account {}

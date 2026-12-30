@@ -17,8 +17,8 @@ const tr = (lang: string) => (s: string) => (lang === "ko" ? ko[s] ?? s : s);
 // measured 는 이 컴퓨터의 실측 기록(~/.config/herdr-core/measured.json)을 refreshRoster 가 읽어 둔 목록입니다.
 function guide(value: unknown, measured: unknown[] = [], lang = "ko") {
   const stub = () => { throw new Error("not in this test"); };
-  return new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile", "measured", "translate",
-    `${strengths}\n${turnlog}\n${measure}\n${roster}; localMeasured = measured; return hcGuide;`)(stub, stub, stub, stub, stub, () => value, stub, stub, stub, stub, stub, stub, measured, tr(lang));
+  return new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile", "measured", "translate", "activeAccount",
+    `${strengths}\n${turnlog}\n${measure}\n${roster}; localMeasured = measured; return hcGuide;`)(stub, stub, stub, stub, stub, () => value, stub, stub, stub, stub, stub, stub, measured, tr(lang), () => null);
 }
 
 const model = (value: string) => ({ value, description: value, efforts: [] });
@@ -96,6 +96,8 @@ function app(files: Record<string, string>, codexModels: () => string[], google 
   const written = new Map<string, string>();
   // off 면 인터넷이 끊겨 Antigravity 를 확인하지 못합니다.
   const net = { off: false };
+  // Antigravity 를 물은 계정입니다(null 은 기본 계정).
+  const asked: unknown[] = [];
   const values: Record<string, unknown> = {
     appHome: () => "/home/me/.config/herdr-app", home: () => "/home/me", coreConfigDir: () => "/home/me/.config/herdr-core", window: () => ({ platform: "macos" }),
     readTextFile: async (p: string) => written.get(p) ?? files[p] ?? null,
@@ -104,15 +106,16 @@ function app(files: Record<string, string>, codexModels: () => string[], google 
     knownAgents: async () => [{ key: "codex", installed: true }, { key: "antigravity", installed: google }], machines: () => [],
     shared: (k: string) => (store.has(k) ? store.get(k) : null),
     setShared: (k: string, v: unknown) => { store.set(k, v == null ? null : JSON.parse(JSON.stringify(v))); },
+    activeAccount: (kind: string) => (store.get("chat.accounts.active") as any)?.[kind] ?? null,
     claudeAccount: async () => null, claudeFacts: async () => null,
     codexAccount: async () => ({ plan: "Team", usage: [], models: codexModels().map(v => ({ ...model(v), ...(v === base ? { isDefault: true } : {}) })) }),
-    antigravityAccount: async () => { if (net.off) throw new Error("offline"); return { email: "me@example.com", plan: "Free" }; },
-    antigravityUsage: async () => { if (net.off) throw new Error("offline"); return [{ label: "Weekly", percent: 18, resets: null }]; },
+    antigravityAccount: async (id: unknown) => { asked.push(id); if (net.off) throw new Error("offline"); return { email: "me@example.com", plan: "Free" }; },
+    antigravityUsage: async (id: unknown) => { asked.push(id); if (net.off) throw new Error("offline"); return [{ label: "Weekly", percent: 18, resets: null }]; },
     translate: tr("ko"),
   };
   const names = Object.keys(values);
   const api = new Function(...names, `${strengths}\n${turnlog}\n${measure}\n${roster}; return { refreshRoster, refreshRanking, rankingStale, choicesChanged, hcGuide, nextModels, redirectNote, inheritedNote };`)(...names.map(n => values[n]));
-  return { api, store, written, files, net };
+  return { api, store, written, files, net, asked };
 }
 
 test("refreshRoster records a family's new version against the last one it saw, but not on the first run", async () => {
@@ -140,6 +143,18 @@ test("an installed Antigravity carries its plan and weekly usage into the guide"
   await api.refreshRoster(true);
   expect((store.get("chat.roster") as any).agents.find((a: any) => a.kind === "antigravity")).toEqual({ kind: "antigravity", plan: "Free", usage: [{ label: "Weekly", percent: 18, resets: null }], models: [] });
   expect(api.hcGuide("codex")).toContain("- Antigravity · Free · 주간 18% 사용");
+});
+
+test("while chats use an added Antigravity account, work handed to agy is still judged by the default one", async () => {
+  const { api, store, asked } = app({}, () => ["gpt-6.2-sol"], true);
+  store.set("chat.accounts.active", { antigravity: "a1" });
+  store.set("chat.accounts", { at: Date.now(), accounts: {}, usage: { antigravity: [{ label: "Weekly", percent: 99, resets: null }] } });
+  await api.refreshRoster(true);
+  expect(asked).toEqual([null, null]);
+  expect(api.hcGuide("codex")).toContain("- Antigravity · Free · 주간 18% 사용");
+  // 기본 계정을 쓰면 대화 목록이 읽어 둔 값을 그대로 씁니다.
+  store.set("chat.accounts.active", { antigravity: null });
+  expect(api.hcGuide("codex")).toContain("- Antigravity · Free · 주간 99% 사용");
 });
 
 test("Antigravity keeps its plan and usage while it cannot be checked, and is asked again a minute later", async () => {

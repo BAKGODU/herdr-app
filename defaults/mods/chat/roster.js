@@ -6,6 +6,7 @@
 // 모을 때마다 같은 계열이 새 판으로 바뀌었는지 보고(versionChanges), 강점 · 공개 수치 · 단가 표는 앱 밖 파일(STRENGTHS_FILE)로 덮을 수 있습니다(loadStrengths).
 // 부를 때 쓰는 역할 템플릿(~/.config/herdr-core/templates/<에이전트>-review · -work)도 설치된 에이전트마다 씁니다.
 import { coreConfigDir, knownAgents, listDir, machines, readTextFile, removeFile, shared, setShared, translate, writeTextFile, window } from "herdr";
+import { activeAccount } from "./accounts.js";
 import { antigravityAccount, antigravityUsage, claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
 import { STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES, STRENGTHS_FILE, companyKind, dropReplaced, isUnranked, overrideTables } from "./strengths.js";
 import { measureDelegations } from "./measure.js";
@@ -64,9 +65,11 @@ const FRESH = 10 * 60 * 1000;
 // HERDR 한국어 판: limits.js 가 자주 읽어 두는 계정별 사용량입니다({ at, usage: { claude: […], … } }).
 // 안내 · 한도에 닿은 회사 가리기는 목록을 모은 때의 값 대신 이 값을 씁니다. 목록이 더 새것이면 목록의 값입니다.
 const LIVE = "chat.accounts";
+// 다른 에이전트가 맡기는 agy 는 늘 기본 계정으로 돕니다. 대화 탭이 추가한 계정을 쓰는 동안 그 값(LIVE)은 다른 계정의 것이라 쓰지 않습니다.
+const liveIsOurs = kind => kind !== "antigravity" || !activeAccount(kind);
 const withLiveUsage = roster => {
   const now = shared(LIVE);
-  return (roster?.agents ?? []).map(a => (now?.usage?.[a.kind]?.length && (now.at ?? 0) >= (roster.at ?? 0) ? { ...a, usage: now.usage[a.kind] } : a));
+  return (roster?.agents ?? []).map(a => (liveIsOurs(a.kind) && now?.usage?.[a.kind]?.length && (now.at ?? 0) >= (roster.at ?? 0) ? { ...a, usage: now.usage[a.kind] } : a));
 };
 const full = a => (a.usage ?? []).some(u => !u.extra && (u.percent ?? 0) >= 100);
 const NAMES = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
@@ -161,13 +164,13 @@ export async function refreshRoster(force = false) {
     const has = key => known.some(a => a.key === key && a.installed);
     // 사용량은 limits.js 가 자주 읽어 두므로, 그 값이 새것이면 다시 묻지 않습니다(Claude 의 사용량 주소는 자주 물으면 막힘).
     const kept = shared(LIVE);
-    const live = kind => (kept?.at && Date.now() - kept.at < FRESH && kept.usage?.[kind]?.length ? kept.usage[kind] : null);
+    const live = kind => (liveIsOurs(kind) && kept?.at && Date.now() - kept.at < FRESH && kept.usage?.[kind]?.length ? kept.usage[kind] : null);
     const [cAccount, cFacts, xAccount, gAccount, gUsage] = await Promise.all([
       has("claude") ? claudeAccount().catch(() => null) : null,
       has("claude") ? claudeFacts(undefined, { limits: !live("claude") }).catch(() => null) : null,
       has("codex") ? codexAccount().catch(() => null) : null,
-      has("antigravity") ? antigravityAccount().catch(() => null) : null,
-      has("antigravity") ? live("antigravity") ?? antigravityUsage().catch(() => null) : null,
+      has("antigravity") ? antigravityAccount(null).catch(() => null) : null,
+      has("antigravity") ? live("antigravity") ?? antigravityUsage(null).catch(() => null) : null,
     ]);
     const agents = [];
     // HERDR 한국어 판: 조회가 잠깐 실패하면(null · 모델 목록 없음) 직전 값을 그대로 두고 1분 뒤 다시 모읍니다.

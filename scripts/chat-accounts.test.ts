@@ -4,14 +4,18 @@ import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 
 const source = async (name: string) => (await readFile(new URL(`../defaults/mods/chat/${name}.js`, import.meta.url), "utf8")).replace(/^import [\s\S]*?;\n/gm, "").replace(/^export /gm, "");
-const [accounts, main] = await Promise.all(["accounts", "main"].map(source));
+const [accounts, main, panel, antigravity] = await Promise.all(["accounts", "main", "panel", "antigravity"].map(source));
 const cut = (text: string, from: string) => { const at = text.indexOf(from); if (at < 0) throw new Error(`missing ${from}`); return text.slice(at, text.indexOf("\n  }\n", at) + 4); };
 const method = (name: string) => cut(main, `\n  ${name} {`);
-// 1초 반복에서 이어 할 시각을 보는 부분입니다(main.js).
+// 1초 반복에서 계정을 옮기는 부분(moves)과 이어 할 시각을 보는 부분(loop)입니다(main.js).
+const moves = main.slice(main.indexOf("if (this.comesBack())"), main.indexOf("continue;", main.indexOf("if (this.switchTo && !this.busy")) + 9) + "}";
 const loop = main.slice(main.indexOf("if (this.continueAt && Date.now()"), main.indexOf("\n        }\n", main.indexOf("if (this.continueAt && Date.now()")) + 10);
 
 // 턴이 끝났을 때 한도 기록을 지우는 부분입니다(main.js 의 done).
 const answered = main.slice(main.indexOf('if (ran && stats.end === "ok"'), main.indexOf("\n    }\n", main.indexOf('if (ran && stats.end === "ok"')) + 6);
+
+// 떠났던 계정으로 돌아왔을 때 그때의 모델로 되돌리는 부분입니다(antigravity.js 의 start).
+const restores = antigravity.slice(antigravity.indexOf("const away = this.away;"), antigravity.indexOf("\n", antigravity.indexOf("if (away && away.id === this.account")));
 
 const START = Date.parse("2026-12-28T09:00:00Z"), MIN = 60000, HOUR = 60 * MIN;
 afterEach(() => { setSystemTime(); });
@@ -20,8 +24,10 @@ function app(saved = ["a1", "a2"]) {
   const store = new Map<string, any>([["chat.accounts.saved", { claude: saved.map(id => ({ id })) }]]);
   const api = new Function("shared", "setShared", "appHome", "removeFile", `${accounts};
     const translate = x => x, CONTINUE_TEXT = "continue";
-    class Chat { ${["limited(resetsAt)", "picked()", "continueHere()", "modelId()"].map(method).join("\n")} tick(cx) { ${loop} } answered(ran, stats) { ${answered} } }
-    return { Chat, markLimited, clearLimited, availableAccount, removeAccount, setAutoSwitch };`)(
+    const movedAccount = () => {}, accountBound = () => false;
+    class Chat { ${["limited(resetsAt)", "picked()", "comesBack()", "continueHere()", "leaving()", "modelId()"].map(method).join("\n")} tick(cx) { ${loop} } move(cx) { do { ${moves} } while (false); } answered(ran, stats) { ${answered} } }
+    function restore() { ${restores} }
+    return { Chat, restore, markLimited, clearLimited, availableAccount, removeAccount, setAutoSwitch, autoSwitch, activate, activeAccount };`)(
     (k: string) => store.get(k) ?? null, (k: string, v: unknown) => { store.set(k, JSON.parse(JSON.stringify(v))); }, () => "/app", async () => {});
   // 계정마다 풀리는 시각입니다. 그 시각 전에 보내면 거절됩니다.
   const until: Record<string, number> = {};
@@ -247,4 +253,196 @@ test("an account line starts with the plan, so a narrow panel cuts the address a
   expect(whoText({ none: true })).toBe("Not logged in");
   expect(whoText({ failed: true })).toBeNull();
   expect(whoText(null)).toBeNull();
+});
+
+// Antigravity 대화를 앱의 1초 반복 그대로 돌립니다. 기본 계정에는 Neon 이 있고, 추가한 계정(free)에는 Helium 만 있습니다.
+function google(kinds: string[] | null = ["claude", "codex", "antigravity"]) {
+  const a = app([]);
+  a.store.set("chat.accounts.saved", { antigravity: [{ id: "free" }] });
+  if (kinds) a.store.set("chat.accounts.auto-kinds", kinds);
+  const models: Record<string, string[]> = { default: ["gemini-4-neon", "gemini-helium", "claude-opus-5-5"], free: ["gemini-helium"] };
+  const c = Object.assign(new a.api.Chat(), { busy: false, started: true, switching: false, turn: null as any, continueAt: null, switchTo: null, entries: [], notes: [] as string[], sent: [] as string[], opened: [] as string[], lost: false, waiting: () => false, save() {}, notice: (text: string) => { c.notes.push(text); } });
+  // antigravity.js 의 start 처럼 엽니다. lost 면 agy 가 그 대화를 열지 못해 새 대화를 엽니다.
+  const start = async () => {
+    c.chat.account = a.api.activeAccount("antigravity");
+    a.api.restore.call(c.chat);
+    if (c.lost) c.chat.session = "new";
+    const have = models[c.chat.account ?? "default"];
+    if (!have.includes(c.chat.model)) Object.assign(c.chat, { model: have[0], effortLevel: "high" });
+    c.opened.push(`${c.chat.account ?? "default"} ${c.chat.model} ${c.chat.effortLevel}`);
+  };
+  c.chat = { kind: "antigravity", account: null, away: null, model: "gemini-4-neon", effortLevel: "xhigh", session: "s1", end() {}, start, resume: start, get pool() { return /^gemini/.test(this.model) ? "gemini" : "other"; } };
+  c.launch = (cx: any, work: (cx: any) => Promise<void>) => { c.running = work(cx); };
+  // 한도마다 풀리는 시각을 따로 둘 때는 "계정:한도" 로 적습니다.
+  const now = () => a.until[`${c.chat.account ?? "default"}:${c.chat.pool}`] ?? a.until[c.chat.account ?? "default"] ?? 0;
+  c.submit = () => {
+    c.sent.push(c.chat.account ?? "default");
+    c.turn = { picked: c.picked(), start: Date.now() };
+    if (now() > Date.now()) c.limited(now());
+    else c.answered(true, { end: "ok", output: 5 });
+  };
+  let clock = START;
+  const pass = async (ms: number) => {
+    for (const end = clock + ms; clock < end;) {
+      setSystemTime(new Date(clock += MIN));
+      c.move(null);
+      await c.running;
+      if (!c.switchTo) c.tick(null);
+    }
+  };
+  return { ...a, c, pass };
+}
+
+test("an Antigravity chat waits for its own reset unless that agent is set to switch by itself", async () => {
+  const a = google(null);
+  expect([a.api.autoSwitch("claude"), a.api.autoSwitch("codex"), a.api.autoSwitch("antigravity")]).toEqual([true, true, false]);
+  a.until.default = START + 2 * HOUR;
+  a.c.submit();
+  await a.pass(3 * HOUR);
+  expect([a.c.sent, a.c.opened, a.api.activeAccount("antigravity")]).toEqual([["default", "default"], [], null]);
+});
+
+test("a moved Antigravity chat goes back to its account and model after the reset", async () => {
+  const a = google(), { c } = a;
+  a.until.default = START + 2 * HOUR;
+  c.submit();
+  await a.pass(5 * MIN);
+  expect([c.sent, c.opened, a.api.activeAccount("antigravity")]).toEqual([["default", "free"], ["free gemini-helium high"], "free"]);
+  expect(c.chat.away).toEqual({ id: null, until: START + 2 * HOUR, pool: "gemini", model: "gemini-4-neon", effort: "xhigh" });
+  // 일하는 중 · 물어보는 중에는 옮기지 않습니다.
+  c.busy = true;
+  await a.pass(2 * HOUR);
+  expect(c.opened.length).toBe(1);
+  c.busy = false;
+  await a.pass(5 * MIN);
+  expect([c.opened.at(-1), c.chat.away, a.api.activeAccount("antigravity"), c.sent.length]).toEqual(["default gemini-4-neon xhigh", null, null, 2]);
+  expect(c.notes.at(-1)).toBe("The usage limit of the earlier account has reset, so this chat moved back to it.");
+});
+
+test("with both Antigravity accounts limited, the chat continues on the first to reset, with that account's model", async () => {
+  const a = google(), { c } = a;
+  Object.assign(a.until, { default: START + 3 * HOUR, free: START + 5 * HOUR });
+  c.submit();
+  await a.pass(4 * HOUR);
+  expect([c.sent, c.opened]).toEqual([["default", "free", "default"], ["free gemini-helium high", "default gemini-4-neon xhigh"]]);
+  expect([c.chat.away, c.continueAt]).toEqual([null, null]);
+});
+
+test("a chat back from a limited account keeps the other model until its own limit resets", async () => {
+  const a = google(), { c } = a;
+  // 기본 계정은 Claude 한도에, 추가한 계정은 Gemini 한도에 걸렸습니다. 추가한 계정에는 Claude 가 없습니다.
+  c.chat.model = "claude-opus-5-5";
+  Object.assign(a.until, { "default:other": START + 3 * HOUR, "free:gemini": START + 5 * HOUR });
+  c.submit();
+  await a.pass(2 * HOUR);
+  expect([c.sent, c.opened]).toEqual([["default", "free", "default"], ["free gemini-helium high", "default gemini-helium high"]]);
+  await a.pass(2 * HOUR);
+  expect([c.sent.length, c.opened.length, c.opened.at(-1), c.chat.away]).toEqual([3, 3, "default claude-opus-5-5 xhigh", null]);
+});
+
+test("a move that couldn't start agy doesn't say it moved or send anything", async () => {
+  const a = google(), { c } = a;
+  const { resume } = c.chat;
+  c.chat.resume = async () => { await resume(); c.chat.pid = null; };
+  a.until.default = START + HOUR;
+  c.submit();
+  await a.pass(5 * MIN);
+  expect([c.sent, c.opened.length, c.notes]).toEqual([["default"], 1, []]);
+});
+
+test("a message sent while the chat is moving waits in the queue", () => {
+  const submit = new Function("tsvTables", `return class { ${method("submit(cx, given = null, steer = false)")} }`)((x: string) => x).prototype.submit;
+  const c = { started: true, switching: true, busy: false, queue: [] as any[], queueSeq: 0, images: [], files: [], tables: new Map(), composed: () => "hello", input: { set_value() {} } };
+  submit.call(c, { notify() {} });
+  expect(c.queue.map(x => x.text)).toEqual(["hello"]);
+  // 그 글은 다 옮긴 뒤에 보냅니다.
+  for (const what of ["this.queue.length", "this.unloggedText"]) expect(main).toMatch(new RegExp(`if \\(${what.replace(".", "\\.")} && !this\\.busy && !this\\.switching`));
+});
+
+test("a moved Antigravity chat waits longer when another chat hits the earlier account's limit again", async () => {
+  const a = google(), { c } = a;
+  a.until.default = START + HOUR;
+  c.submit();
+  await a.pass(5 * MIN);
+  a.api.markLimited("antigravity", null, "gemini", START + 5 * HOUR);
+  await a.pass(2 * HOUR);
+  expect(c.opened.length).toBe(1);
+  await a.pass(3 * HOUR);
+  expect(c.opened.at(-1)).toBe("default gemini-4-neon xhigh");
+});
+
+test("nothing is sent into a new chat when agy could not reopen the one that moved", async () => {
+  const a = google(), { c } = a;
+  c.lost = true;
+  a.until.default = START + HOUR;
+  c.submit();
+  await a.pass(5 * MIN);
+  expect([c.sent, c.opened.length]).toEqual([["default"], 1]);
+});
+
+test("a moved Antigravity chat stays where it is once the user picks an account or turns switching off", async () => {
+  for (const choose of [(a: any) => { a.store.set("chat.accounts.saved", { antigravity: [{ id: "free" }, { id: "other" }] }); return a.api.activate("antigravity", "other"); }, (a: any) => a.api.setAutoSwitch(false)]) {
+    const a = google(), { c } = a;
+    a.until.default = START + HOUR;
+    c.submit();
+    await a.pass(5 * MIN);
+    await choose(a);
+    await a.pass(2 * HOUR);
+    expect([c.opened.length, c.chat.away]).toEqual([1, null]);
+  }
+});
+
+test("Antigravity limits count per shared quota, not per model", async () => {
+  const a = google(), { c } = a;
+  c.chat.model = "claude-opus-5-5";
+  a.until.default = START + HOUR;
+  c.submit();
+  expect(Object.keys(a.store.get("chat.accounts.limited").antigravity.default)).toEqual(["other"]);
+  // 같은 계정의 Gemini 한도는 남아 있어, Gemini 로 이어 가는 대화는 그 계정을 씁니다.
+  expect(a.api.availableAccount("antigravity", null, "gemini")).toEqual({ id: null });
+});
+
+test("adding an account that is called off or fails removes its folder, and a finished one becomes the active account", async () => {
+  const run = async (end: (p: any, finish: (r: any) => void) => void) => {
+    const log: string[] = [];
+    let finish = (_: any) => {};
+    const flow = () => ({ done: new Promise(resolve => { finish = resolve; }), cancel: () => finish({ ok: false, error: null }) });
+    const Panel = new Function("antigravityLogin", "claudeLogin", "codexLogin", "activeAccount", "rememberAccount", "activate", "removeAccount", "clearLimited",
+      `return class { ${cut(panel, "\n  switchAccount(kind, cx, fresh = null) {")} ${cut(panel, "\n  cancelLogin(kind, cx) {")} };`)(
+      (id: string) => { log.push(`login ${id}`); return flow(); }, flow, flow, () => null, (_: string, id: string) => log.push(`remember ${id}`), async (_: string, id: string) => { log.push(`activate ${id}`); }, async (_: string, id: string) => { log.push(`remove ${id}`); }, () => {});
+    const p = Object.assign(new Panel(), { login: {}, accountsTick() {} });
+    let running: Promise<void> = Promise.resolve();
+    const cx = { spawn: (f: any) => { running = f(cx); }, notify() {} };
+    p.switchAccount("antigravity", cx, "new1");
+    end(p, r => finish(r));
+    await running;
+    return [log, p.login.antigravity?.error ?? null];
+  };
+  expect(await run(p => p.cancelLogin("antigravity", { notify() {} }))).toEqual([["login new1", "remove new1"], null]);
+  expect(await run((_p, finish) => finish({ ok: false, error: "refused" }))).toEqual([["login new1", "remove new1"], "refused"]);
+  expect(await run((_p, finish) => finish({ ok: true, error: null }))).toEqual([["login new1", "remember new1", "activate new1"], null]);
+});
+
+test("clicking Add account twice makes one folder, and canceling while it is made removes it", async () => {
+  const log: string[] = [];
+  let made = (_: any) => {}, broken = (_: any) => {};
+  const Panel = new Function("createAccount", "removeAccount", `return class { ${cut(panel, "\n  addAccount(kind, cx) {")} ${cut(panel, "\n  cancelLogin(kind, cx) {")} };`)(
+    () => { log.push("make"); return new Promise((resolve, reject) => { made = resolve; broken = reject; }); }, async (_: string, id: string) => { log.push(`remove ${id}`); });
+  const p = Object.assign(new Panel(), { login: {} as any, switchAccount: (_kind: string, _cx: any, id: string) => log.push(`login ${id}`) });
+  let running: Promise<void> = Promise.resolve();
+  const cx = { spawn: (f: any) => { running = f(cx); }, notify() {} };
+  p.addAccount("antigravity", cx);
+  p.addAccount("antigravity", cx);
+  made("n1");
+  await running;
+  expect(log.splice(0)).toEqual(["make", "login n1"]);
+  p.addAccount("antigravity", cx);
+  p.cancelLogin("antigravity", cx);
+  made("n2");
+  await running;
+  expect([log.splice(0), p.login.antigravity]).toEqual([["make", "remove n2"], null]);
+  p.addAccount("antigravity", cx);
+  broken(new Error("disk full"));
+  await running;
+  expect([log, p.login.antigravity]).toEqual([["make"], { error: "disk full" }]);
 });

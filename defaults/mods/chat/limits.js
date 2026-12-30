@@ -92,12 +92,12 @@ export function movedAccount(kind) {
 // 한 에이전트를 읽습니다. who 면 계정도, limits 면 한도도 묻습니다. 묻는 동안 계정을 바꿨으면 버립니다.
 // changed 는 계정이 바뀐 뒤의 읽기입니다. 그때 확인하지 못하면 앞 계정을 두지 않습니다.
 async function read(kind, who, limits, changed) {
-  const s = state[kind], id = kind === "antigravity" ? null : activeAccount(kind);
+  const s = state[kind], id = activeAccount(kind);
   const now = Date.now();
   if (who) s.who = now;
   if (limits) s.tried = now;
   const done = ({ account, ...got }) => {
-    if (kind !== "antigravity" && activeAccount(kind) !== id) return;
+    if (activeAccount(kind) !== id) return;
     const keep = account?.failed && !changed && shared(ACCOUNTS)?.accounts?.[kind];
     put(kind, keep ? got : { ...got, account });
   };
@@ -112,11 +112,11 @@ async function read(kind, who, limits, changed) {
       let account = shared(ACCOUNTS)?.accounts?.antigravity ?? null;
       if (who) {
         await checkTargets();
-        account = installed("antigravity") ? await antigravityAccount().catch(() => ({ failed: true })) : null;
+        account = installed("antigravity") ? await antigravityAccount(id).catch(() => ({ failed: true })) : null;
         done({ account, usage: !account || account.none ? [] : undefined });
       }
       asked = limits && Boolean(account) && !account.none;
-      if (asked) done({ usage: await antigravityUsage() });
+      if (asked) done({ usage: await antigravityUsage(id) });
     } else {
       const usageOf = kind === "claude" ? claudeUsage : codexUsage;
       await Promise.all([

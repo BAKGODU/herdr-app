@@ -8,9 +8,9 @@ import { spaces, run, layout, home, focused, panes, setShared, shared, settings,
 import { when, raw } from "./common.js";
 import { saved, markMoving } from "./relay.js";
 import { coreReady } from "./roster.js";
-import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAccount, activate, autoSwitch, setAutoSwitch, clearLimited } from "./accounts.js";
-import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, claudeLogin, codexLogin, antigravityLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, deliver, openChat, orphanRelay, CONTINUE_IN, terminalArgv, installed, missing, ANTIGRAVITY_INSTALL, antigravitySessions } from "./sessions.js";
-import { ACCOUNTS, readLimits } from "./limits.js";
+import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAccount, activate, autoKind, autoSwitch, setAutoSwitch, clearLimited, manyAccounts } from "./accounts.js";
+import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, antigravityAccount, claudeLogin, codexLogin, antigravityLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, deliver, openChat, orphanRelay, CONTINUE_IN, terminalArgv, installed, missing, ANTIGRAVITY_INSTALL, antigravitySessions } from "./sessions.js";
+import { ACCOUNTS, movedAccount, readLimits } from "./limits.js";
 import { sendPicker } from "./sendpick.js";
 import { GROUPS, groupsOf, sections, addGroup, moveToGroup, renameGroup, forgetChat } from "./groups.js";
 import { phoneListPlan, lastKnown } from "./phonelist.js";
@@ -170,14 +170,18 @@ export class SessionPanel {
   // fresh 는 새로 추가하는 계정의 id 입니다(그 계정 폴더로 로그인하고, 성공하면 저장한 뒤 그 계정으로 바꿈).
   switchAccount(kind, cx, fresh = null) {
     if (this.login[kind]?.cancel) return;
-    const id = fresh ?? (kind === "antigravity" ? null : activeAccount(kind));
+    const id = fresh ?? activeAccount(kind);
     cx.spawn(async cx => {
-      const flow = kind === "claude" ? claudeLogin(fresh ?? undefined) : kind === "antigravity" ? antigravityLogin() : codexLogin(url => cx.open_url(url), fresh ?? undefined);
+      const flow = kind === "claude" ? claudeLogin(fresh ?? undefined) : kind === "antigravity" ? antigravityLogin(fresh ?? undefined) : codexLogin(url => cx.open_url(url), fresh ?? undefined);
       const mine = { cancel: flow.cancel };
       this.login[kind] = mine;
       cx.notify();
       const r = await flow.done.catch(e => ({ ok: false, error: e?.message ?? String(e) }));
-      if (this.login[kind] !== mine) return;
+      if (this.login[kind] !== mine) {
+        // HERDR 한국어 판: 계정 추가를 그만뒀으면 만들어 둔 계정 폴더를 지웁니다.
+        if (fresh) await removeAccount(kind, fresh).catch(() => {});
+        return;
+      }
       // 오류는 닫거나 다시 로그인할 때까지 둡니다. 잠깐 보였다 사라지면 까닭 · 확인 주소를 놓칩니다.
       this.login[kind] = r.error ? { error: r.error, link: r.link ?? null } : null;
       if (fresh && r.ok) {
@@ -189,6 +193,21 @@ export class SessionPanel {
       // 다른 계정으로 로그인했을 수 있어, 그 칸이 한도에 걸렸다고 적은 것을 지웁니다.
       if (r.ok) clearLimited(kind, id);
       if (r.ok) this.accountsTick(cx, { changed: true });
+      cx.notify();
+    });
+  }
+
+  // HERDR 한국어 판: 새 계정 폴더를 만들고 그 폴더로 로그인합니다. 만드는 동안에도 로그인 중으로 두어, 또 눌러 쓰지 않는 폴더가 하나 더 생기지 않게 합니다.
+  addAccount(kind, cx) {
+    if (this.login[kind]?.cancel) return;
+    const making = this.login[kind] = { cancel() {} };
+    cx.notify();
+    cx.spawn(async cx => {
+      let id = null, error = null;
+      try { id = await createAccount(kind); } catch (e) { error = { error: String(e?.message ?? e) }; }
+      if (this.login[kind] !== making) return id && removeAccount(kind, id).catch(() => {});
+      this.login[kind] = error;
+      if (id) this.switchAccount(kind, cx, id);
       cx.notify();
     });
   }
@@ -726,18 +745,17 @@ export class SessionPanel {
       .on_click((_e, cx) => action(cx)).child(label);
     if (this.absent(kind)) return link(`install-${where}${kind}`, "How to install", cx => cx.open_url(ANTIGRAVITY_INSTALL));
     if (login?.cancel) return link(`login-cancel-${where}${kind}`, "Cancel", cx => this.cancelLogin(kind, cx));
-    if (account?.none && (kind === "antigravity" || !savedAccounts(kind).length)) return link(`login-${where}${kind}`, "Log in", cx => this.switchAccount(kind, cx));
+    if (account?.none && !savedAccounts(kind).length) return link(`login-${where}${kind}`, "Log in", cx => this.switchAccount(kind, cx));
     const key = `acct:${kind}`;
     const button = link(`login-${where}${kind}`, "Switch account", cx => {
       this.menu = this.menu === key ? null : key;
-      if (this.menu && kind !== "antigravity") this.readAccounts(kind, cx);
+      if (this.menu && manyAccounts(kind)) this.readAccounts(kind, cx);
       cx.notify();
     });
-    return Popup.new(`acct-pop-${where}${kind}`, button).anchor("top_right").when(this.menu === key, el => el.content(kind === "antigravity" ? this.antigravityMenu(t) : this.accountMenu(t, kind)));
+    return Popup.new(`acct-pop-${where}${kind}`, button).anchor("top_right").when(this.menu === key, el => el.content(manyAccounts(kind) ? this.accountMenu(t, kind) : this.antigravityMenu(t)));
   }
 
-  // Antigravity 의 계정 메뉴입니다. agy 는 로그인을 컴퓨터에 하나만 둬서, 계정을 여러 개 저장하지 않고 다른 계정으로 다시 로그인하는 줄만 둡니다.
-  // 여러 로그인을 저장해 바꾸려면 키체인의 로그인 정보를 Herdr 가 다뤄야 해, 약관 6절(로그인 정보를 다른 프로그램이 쓰지 않음)과 맞지 않습니다.
+  // 윈도우의 Antigravity 계정 메뉴입니다. 윈도우의 agy 는 로그인을 컴퓨터에 하나만 둬서(accounts.js 의 manyAccounts), 다른 계정으로 다시 로그인하는 줄만 둡니다.
   antigravityMenu(t) {
     const key = "acct:antigravity";
     const line = id => h_flex().id(id).h(28).px(10).gap(6).items_center().rounded(6).text_size(12.5);
@@ -777,6 +795,8 @@ export class SessionPanel {
         this.menu = null;
         cx.spawn(async cx => {
           try { await activate(kind, id); } catch (e) { this.login[kind] = { error: String(e?.message ?? e) }; }
+          // HERDR 한국어 판: 맡길 후보(roster.js)가 앞 계정의 사용량을 기본 계정의 것으로 읽지 않게 비웁니다.
+          if (kind === "antigravity") movedAccount(kind);
           this.accountsTick(cx, { changed: true });
           cx.notify();
         });
@@ -798,6 +818,7 @@ export class SessionPanel {
           this.menu = null;
           cx.spawn(async cx => {
             try { await removeAccount(kind, id); } catch (e) { this.login[kind] = { error: String(e?.message ?? e) }; }
+            if (kind === "antigravity") movedAccount(kind);
             this.accountsTick(cx, { changed: true });
             cx.notify();
           });
@@ -807,14 +828,12 @@ export class SessionPanel {
       .child(div().h(1).my(3).bg(t.border))
       .child(item(`acct-add-${kind}`, "Add account…", cx => {
         this.menu = null;
-        cx.spawn(async cx => {
-          try { this.switchAccount(kind, cx, await createAccount(kind)); } catch (e) { this.login[kind] = { error: String(e?.message ?? e) }; cx.notify(); }
-        });
+        this.addAccount(kind, cx);
       }))
       // 다시 로그인은 ✓ 칸의 로그인을 브라우저 로그인으로 덮어씁니다. 어느 칸을 바꾸는지 이름에 드러냅니다.
       .child(item(`acct-relogin-${kind}`, "Log in again to the ✓ account", cx => { this.menu = null; this.switchAccount(kind, cx); }))
       // HERDR 한국어 판: 켜짐 · 꺼짐이 한눈에 보이게 설정 화면과 같은 모양의 스위치로 보입니다(☑ · ☐ 글자는 작아서 구분이 어려움).
-      .child(item(`acct-auto-${kind}`, "Switch accounts at limits", cx => { setAutoSwitch(!autoSwitch()); cx.notify(); }, toggleView(t, `acct-auto-switch-${kind}`, autoSwitch())));
+      .when(autoKind(kind), el => el.child(item(`acct-auto-${kind}`, "Switch accounts at limits", cx => { setAutoSwitch(!autoSwitch(kind)); cx.notify(); }, toggleView(t, `acct-auto-switch-${kind}`, autoSwitch(kind)))));
   }
 
   // 계정 메뉴를 열 때 계정마다 이메일 · 요금제를 읽습니다(모델을 부르지 않음).
@@ -824,7 +843,7 @@ export class SessionPanel {
     for (const id of [null, ...savedAccounts(kind).map(a => a.id)]) {
       // 읽지 못하면 이름은 옛 값으로 두고 stale 로 표시합니다(같은 계정 경고에서 뺌).
       const key = id ?? "default";
-      (kind === "claude" ? claudeAccount(id) : codexAccount(id))
+      (kind === "claude" ? claudeAccount(id) : kind === "antigravity" ? antigravityAccount(id) : codexAccount(id))
         .then(a => { this.acctInfo[kind][key] = a; cx.notify(); },
           () => { const old = this.acctInfo[kind][key]; if (old) { this.acctInfo[kind][key] = { ...old, stale: true }; cx.notify(); } });
     }

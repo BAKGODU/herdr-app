@@ -1281,9 +1281,24 @@ fn the_chat_list_groups_every_agents_chats(cx: &mut TestAppContext) {
         assert!(tree.contains(text), "{text}: {tree}");
     }
     assert!(!tree.contains("이름 전"), "{tree}");
-    // Antigravity 의 계정 메뉴는 다른 계정으로 로그인만 있고, 여러 계정 저장 · 자동 바꾸기는 없습니다. 브라우저를 기다리는 동안은 취소입니다.
+    // 맥이 아니면 Antigravity 의 계정 메뉴는 다른 계정으로 로그인만 있습니다. 브라우저를 기다리는 동안은 취소입니다.
     let tree = show(cx, r#"p.menu = "acct:antigravity";"#);
     assert!(tree.contains("acct-relogin-antigravity") && !tree.contains("acct-add-antigravity") && !tree.contains("acct-auto-antigravity"), "{tree}");
+    // 맥에서는 Claude 처럼 계정을 여러 개 두고 고릅니다. 한도에 닿으면 바꾸는 스위치는 그렇게 정한 에이전트에만 나옵니다.
+    let mac = |cx: &mut TestAppContext, extra: &str| {
+        let mut values = fixture(true, panel.clone(), updates("current", "current"));
+        values.insert("checking".into(), json!(true));
+        values.insert("window".into(), json!({"platform":"macos","titlebar":"none","fullscreen":false,"buttons":false}));
+        let script = format!(r#"{list} p.menu = "acct:antigravity"; herdr.setShared("chat.accounts.saved", {{ antigravity: [{{ id: "a1" }}] }});
+          p.acctInfo = {{ antigravity: {{ default: {{ email: "me@example.com", plan: "Pro" }}, a1: {{ email: "you@example.com", plan: "Free" }} }} }}; {extra}"#);
+        describe_with_values(cx, &staged, "mods/chat", values, Some(&script)).unwrap()
+    };
+    let tree = mac(cx, "");
+    for text in ["acct-antigravity-default", "acct-antigravity-a1", "you@example.com", "acct-x-antigravity-a1", "acct-add-antigravity", "acct-relogin-antigravity"] {
+        assert!(tree.contains(text), "{text}: {tree}");
+    }
+    assert!(!tree.contains("acct-auto-antigravity") && !tree.contains("agy keeps one login"), "{tree}");
+    assert!(mac(cx, r#"herdr.setShared("chat.accounts.auto-kinds", ["claude", "codex", "antigravity"]);"#).contains("acct-auto-antigravity"));
     let tree = show(cx, r#"p.login.antigravity = { cancel() {} };"#);
     assert!(tree.contains("login-cancel-antigravity") && tree.contains("Waiting for browser sign-in…"), "{tree}");
     // Google 이 계정 확인을 요구해 실패하면 쓰던 계정은 머리줄에 그대로 있고, 그 아래에 받은 글 전체 · 할 일 · 확인 주소를 여는 단추가 나옵니다.

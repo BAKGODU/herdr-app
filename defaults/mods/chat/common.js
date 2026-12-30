@@ -182,6 +182,9 @@ export function limitResetFromText(text, now = Date.now()) {
     const at = new Date(d.getFullYear(), d.getMonth(), d.getDate(), (Number(r[1]) % 12) + (r[3].toLowerCase() === "pm" ? 12 : 0), Number(r[2] ?? 0)).getTime();
     return at > now ? at : at + 24 * 60 * 60 * 1000;
   }
+  // Antigravity "Your quota will reset after 4h37m1s."
+  const left = /\breset after ((?:\d+[dhms])+)/i.exec(t);
+  if (left) return now + [...left[1].matchAll(/(\d+)([dhms])/gi)].reduce((ms, [, n, unit]) => ms + n * { d: 86400000, h: 3600000, m: 60000, s: 1000 }[unit.toLowerCase()], 0);
   const m = /\btry again at (?:([a-z]{3}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}):(\d{2}) ([ap]m)\./i.exec(t);
   if (!m) return null;
   const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -195,7 +198,7 @@ export function limitResetFromText(text, now = Date.now()) {
 
 // 한도에 걸렸다는 글인지 봅니다(초기화 시각을 못 읽어도).
 export function looksLimited(text) {
-  return /usage limit|hit your (?:[\w-]+ )*limit|rate limit|try again at|limit reached/i.test(String(text ?? ""));
+  return /usage limit|hit your (?:[\w-]+ )*limit|rate limit|try again at|limit reached|exhausted your (?:capacity|quota)|quota (?:limit )?reached/i.test(String(text ?? ""));
 }
 
 // HERDR 한국어 판: 일하는 중에 보낸 글(Claude 세션 파일의 queued_command 첨부)의 prompt 를 { text, pictures } 로 읽습니다.

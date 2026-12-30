@@ -19,6 +19,8 @@ function app() {
   const asked: string[] = [];
   const now: Record<string, Limit[] | Error> = { claude: [at("Weekly", 40)], codex: [at("5-hour", 10)], antigravity: [at("Weekly", 5)] };
   const active: Record<string, string | null> = {};
+  // Antigravity 를 물은 계정입니다(null 은 기본 계정).
+  const ids: unknown[] = [];
   const account: Record<string, any> = { claude: { email: "c" }, codex: { email: "x" }, antigravity: { email: "g" } };
   const ask = (kind: string) => async () => { asked.push(kind); const v = now[kind]; if (v instanceof Error) throw v; return v; };
   // 계정 자리에 오류를 두면 확인하지 못한 것입니다(인터넷 끊김 · 시간 초과).
@@ -35,7 +37,7 @@ function app() {
       return ask("codex")().then(usage => ({ ...account.codex, usage }), () => ({ ...account.codex, usage: [], limitsFailed: true }));
     },
     codexUsage: ask("codex"),
-    antigravityAccount: async () => who("antigravity"), antigravityUsage: ask("antigravity"),
+    antigravityAccount: async (id: unknown) => { ids.push(id); return who("antigravity"); }, antigravityUsage: (id: unknown) => { ids.push(id); return ask("antigravity")(); },
   };
   const names = Object.keys(values);
   const api = new Function(...names, `${limits}; return { readLimits, pushLimits, movedAccount, mergeLimits, waitMs, state };`)(...names.map(n => values[n]));
@@ -53,7 +55,7 @@ function app() {
     return Object.fromEntries(["claude", "codex", "antigravity"].map(k => [k, asked.filter(a => a === k).length]));
   };
   const usage = (kind: string) => store.get("chat.accounts").usage[kind].map((u: Limit) => u.percent);
-  return { api, store, asked, now, active, account, pass, usage };
+  return { api, store, asked, ids, now, active, account, pass, usage };
 }
 
 test("asks all three once at first, then every minute, and Claude every five minutes", async () => {
@@ -132,6 +134,24 @@ test("a switched account is read even while another question is running, and the
   await Promise.all([old, a.api.readLimits()]);
   expect(a.usage("claude")).toEqual([3]);
   expect(a.store.get("chat.accounts").accounts.claude).toEqual({ email: "second" });
+});
+
+test("Antigravity is asked about the account chats use, and the old account's answer is dropped", async () => {
+  const a = app();
+  await a.api.readLimits();
+  expect(a.ids).toEqual([null, null]);
+  await a.pass(300);
+  a.ids.length = 0;
+  setSystemTime(new Date(START + 700 * SEC));
+  const old = a.api.readLimits({ force: true });
+  await Promise.resolve();
+  a.active.antigravity = "a1";
+  a.account.antigravity = { email: "second" };
+  a.now.antigravity = [at("Weekly", 3)];
+  a.store.set("chat.accounts-changed", START + 700 * SEC);
+  await Promise.all([old, a.api.readLimits()]);
+  expect(a.ids.slice(-2)).toEqual(["a1", "a1"]);
+  expect([a.usage("antigravity"), a.store.get("chat.accounts").accounts.antigravity]).toEqual([[3], { email: "second" }]);
 });
 
 test("an agent that is not logged in is only checked for a login", async () => {

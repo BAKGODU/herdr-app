@@ -8,6 +8,8 @@
 // FAKE_ANTIGRAVITY_LOGIN=needed 면 authenticate 를 받을 때까지 세션을 열지 않습니다. 안 넣으면 로그인된 것으로 봅니다.
 // FAKE_ANTIGRAVITY_STEER=now 면 보탠 글에 바로, after 면 원래 글의 답 뒤에 답합니다. 안 넣으면 턴이 끝날 때 보탠 글부터 답합니다.
 // `agy login`(FAKE_ANTIGRAVITY_LOGIN_MS 만큼 기다린 뒤 계정을 바꿈, 안 넣으면 5000) · `agy login --status` · `agy usage --json` · `agy conversations clean --yes <id>` 에도 답합니다(대화 목록의 머리줄 · 삭제). FAKE_ANTIGRAVITY_LOGIN=needed 면 로그인 안 됨으로 답하고, offline 이면 인터넷이 안 돼 확인하지 못한 답을 하고, verify 면 agy login 이 계정 확인 요구로 실패합니다.
+// Herdr 가 추가한 계정(HOME 이 …/accounts/antigravity/<id>)은 계정마다 따로 로그인하고(account-<id>.txt, 처음에는 로그인 안 됨), 무료 계정처럼 Hydrogen · Flash-Lite 만 씁니다. 대화 기록은 같이 씁니다.
+// FAKE_ANTIGRAVITY_LIMITS(안 넣으면 한도 없음)는 {"default": <풀리는 시각(초)>, "<id>": …} 를 담은 파일입니다. 그 시각 전에 받은 질문은 한도 오류로 끝납니다.
 // 글에 logout 이 있으면 대화 중에 로그인이 풀린 것처럼 답하고, crash 가 있으면 답하다 끝납니다(exit 1).
 import fs from "node:fs";
 import os from "node:os";
@@ -28,11 +30,14 @@ const MODES = {
   // 처음 모드입니다. 승인 없이 끝까지 돌려 볼 때 FAKE_ANTIGRAVITY_MODE=auto 처럼 넣습니다. 안 넣으면 default
   currentModeId: process.env.FAKE_ANTIGRAVITY_MODE || "default",
 };
+const SLOT = /\/accounts\/antigravity\/([^/]+)\/?$/.exec(process.env.HOME ?? "")?.[1] ?? null;
 const MODELS = [
   { value: "gemini-4-neon", name: "Gemini 4 Neon", description: "Fast frontier model", levels: ["low", "medium", "high", "xhigh"] },
   { value: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen", description: "Fast everyday model", levels: ["low", "medium", "high"] },
   { value: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite", description: "", levels: [] },
-];
+].filter(m => !SLOT || m.value !== "gemini-4-neon");
+// 다른 계정에서 만든 대화의 모델이 이 계정에 없으면 있는 첫 모델로 엽니다.
+const fit = s => { if (!MODELS.some(m => m.value === s.model)) Object.assign(s, { model: MODELS[0].value, effort: "high" }); return s; };
 const LEVEL_NAMES = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra" };
 // 세션 설정입니다. 추론 수준(thought_level)은 고를 수 있는 모델일 때만 넣습니다.
 const optionsOf = s => {
@@ -45,7 +50,8 @@ const optionsOf = s => {
 };
 // 세션을 열 때 알려 주는 요금제입니다(무료 계정에서 받은 값).
 const TIER = { antigravity: { tier: { name: "Antigravity Starter Quota", id: "free-tier" } } };
-let loggedIn = process.env.FAKE_ANTIGRAVITY_LOGIN !== "needed";
+const ACCOUNT = path.join(DIR, SLOT ? `account-${SLOT}.txt` : "account.txt");
+let loggedIn = SLOT ? fs.existsSync(ACCOUNT) : process.env.FAKE_ANTIGRAVITY_LOGIN !== "needed";
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const send = m => {
@@ -63,7 +69,6 @@ const save = (id, s) => fs.writeFileSync(file(id), JSON.stringify(s));
 // 대화 목록이 부르는 한 번짜리 명령입니다. 답의 모양은 agy 1.6.1 에서 받은 것과 같습니다.
 const [command, sub] = process.argv.slice(2);
 // 로그인(계정 바꾸기)은 브라우저 대신 잠깐 기다렸다가 다음 계정으로 바꿉니다. 지금 계정은 파일에 두어 다음 명령도 압니다.
-const ACCOUNT = path.join(DIR, "account.txt");
 if (command === "login") {
   const kept = fs.existsSync(ACCOUNT) ? fs.readFileSync(ACCOUNT, "utf8") : loggedIn ? "me@example.com" : null;
   if (sub !== "--status") {
@@ -75,7 +80,7 @@ if (command === "login") {
       process.exit(1);
     }
     fs.mkdirSync(DIR, { recursive: true });
-    fs.writeFileSync(ACCOUNT, kept === "other@example.com" ? "me@example.com" : "other@example.com");
+    fs.writeFileSync(ACCOUNT, SLOT ? "second@example.com" : kept === "other@example.com" ? "me@example.com" : "other@example.com");
     console.log(`Signed in as ${fs.readFileSync(ACCOUNT, "utf8")} (Google OAuth).`);
     process.exit(0);
   }
@@ -158,6 +163,13 @@ async function prompt(id, params) {
   };
   if (!loggedIn) { turn = null; return send({ id, error: { code: -32000, message: "Authentication required" } }); }
   s.history.push({ role: "user", text: stored });
+  const until = process.env.FAKE_ANTIGRAVITY_LIMITS ? JSON.parse(fs.readFileSync(process.env.FAKE_ANTIGRAVITY_LIMITS, "utf8"))[SLOT ?? "default"] ?? 0 : 0;
+  const left = Math.ceil(until - Date.now() / 1000);
+  if (left > 0) {
+    turn = null;
+    save(sid, s);
+    return send({ id, error: { code: -32603, message: `You have exhausted your capacity on this model. Your quota will reset after ${Math.floor(left / 60)}m${left % 60}s.` } });
+  }
 
   // 질문에 logout 이 있으면 대화 중에 로그인이 풀린 것처럼, crash 가 있으면 답하다 죽은 것처럼 합니다.
   if (/logout/.test(text)) {
@@ -220,7 +232,7 @@ async function prompt(id, params) {
   }
 
   const model = MODELS.find(m => m.value === s.model)?.name ?? s.model;
-  const answer = `**Fake Antigravity** (${model}, ${s.effort}, ${s.mode}${s.system ? ", hc guide in the system prompt" : ""}) got: ${text || "(no text)"}${extras.length ? `\n\nAttached: ${extras.join(", ")}` : ""}\n\n- turn ${s.history.filter(h => h.role === "user").length}\n- files: ${listing.split("\n").length}`;
+  const answer = `**Fake Antigravity** (${SLOT ?? "default"}, ${model}, ${s.effort}, ${s.mode}${s.system ? ", hc guide in the system prompt" : ""}) got: ${text || "(no text)"}${extras.length ? `\n\nAttached: ${extras.join(", ")}` : ""}\n\n- turn ${s.history.filter(h => h.role === "user").length}\n- files: ${listing.split("\n").length}`;
   for (const piece of answer.match(/[\s\S]{1,24}/g)) {
     if (me.cancelled) return stop();
     update(sid, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: piece } });
@@ -276,6 +288,7 @@ function handle(m) {
       const s = load(p.sessionId);
       if (!s) return send({ id: m.id, error: { code: -32002, message: `Session not found: ${p.sessionId}` } });
       s.system = Boolean(p._meta?.antigravity?.systemPrompt?.append);
+      fit(s);
       for (const h of s.history) update(p.sessionId, { sessionUpdate: h.role === "user" ? "user_message_chunk" : "agent_message_chunk", content: { type: "text", text: h.text } });
       return send({ id: m.id, result: { modes: { ...MODES, currentModeId: s.mode }, configOptions: optionsOf(s), _meta: TIER } });
     }

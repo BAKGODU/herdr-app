@@ -3,9 +3,11 @@
 // 승인은 에이전트가 보내는 session/request_permission 요청에, 고른 선택지의 optionId 로 답합니다.
 // agy 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess, knownAgents, setShared, shared, home, readLines, readSqlite } from "herdr";
-import { fence, relative, firstLine, diff, looksLimited, GUIDE_URI, REFERENCED } from "./common.js";
+import { fence, relative, firstLine, diff, limitResetFromText, looksLimited, GUIDE_URI, REFERENCED } from "./common.js";
+import { activeAccount, agyFacts, limitOf, ready, setAgyFacts, splitEnv, withAccount } from "./accounts.js";
 import { launch, connect, end, moving, relayError, helloLine } from "./relay.js";
-import { hcGuide, inheritedNote, redirectNote, ANTIGRAVITY_MODELS } from "./roster.js";
+import { hcGuide, inheritedNote, redirectNote } from "./roster.js";
+import { antigravityUsage } from "./sessions.js";
 
 // 이어 열 때 agy 가 다시 보내는 지난 대화의 알림입니다.
 const REPLAYED = ["user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"];
@@ -106,6 +108,9 @@ export class Antigravity {
     this.wanted = null;
     // 이어 열 세션을 복제해 여는지입니다(대화 목록의 복제). 복제하면 끕니다(open).
     this.forking = false;
+    // HERDR 한국어 판: 이 대화를 띄운 계정(accounts.js)과, 한도 때 옮겨 왔으면 돌아갈 곳({ id, until, pool, model, effort })입니다(main.js 의 comesBack).
+    this.account = null;
+    this.away = null;
     // 일하는 중에 다시 붙어 지난 글을 아직 불러오지 못했는지입니다. 그 턴이 끝나면 불러옵니다.
     this.missed = false;
     // 다시 붙은 중계가 턴이 끝나면 넣을 글을 쥐고 있는지입니다. 그 글의 턴까지 끝난 뒤에 지난 글을 불러옵니다.
@@ -172,6 +177,12 @@ export class Antigravity {
   async start(cx, session = null) {
     this.end();
     const token = this.token = {};
+    // HERDR 한국어 판: 지금 계정으로 띄웁니다. 기다리는 사이 다른 대화가 계정을 바꿀 수 있어 먼저 정합니다.
+    // 한도 때문에 떠났던 계정으로 돌아왔고 그 한도가 풀렸으면 그때의 모델 · 추론 수준으로 되돌립니다.
+    // 아직 안 풀렸으면(옮겨 간 계정도 한도에 걸려 돌아옴) 지금 모델로 이어 가고, 풀린 뒤에 되돌립니다(main.js 의 comesBack). 바로 되돌리면 두 계정을 끝없이 오갑니다.
+    this.account = activeAccount("antigravity");
+    const away = this.away;
+    if (away && away.id === this.account && Date.now() >= Math.max(away.until, limitOf("antigravity", away.id, away.pool)?.until ?? 0)) Object.assign(this, { model: this.away.model, effortLevel: this.away.effort, away: null });
     // 중계는 프로그램을 못 찾으면 까닭을 남기지 않고 끝나므로, 띄우기 전에 설치됐는지 봅니다.
     // 앱의 knownAgents 가 macOS 는 로그인 셸, 윈도우는 코어의 PowerShell 로 PATH 를 찾습니다(못 물으면 띄워 봄).
     const found = await knownAgents({}).then(list => list.some(a => a.key === "antigravity" && a.installed), () => true);
@@ -181,9 +192,19 @@ export class Antigravity {
       this.ui.exited("", cx);
       return;
     }
+    // 그 계정을 못 열면 다른 계정으로 띄우지 않고 까닭을 적습니다.
+    try {
+      await ready("antigravity", this.account);
+    } catch (e) {
+      if (token !== this.token) return;
+      this.ui.notice(`Couldn't open this Antigravity account: ${e?.message ?? e}`, "error");
+      this.ui.exited("", cx);
+      return;
+    }
+    if (token !== this.token) return;
     let relay = null;
     try {
-      relay = await launch("antigravity", ["agy", "acp"], this.folder);
+      relay = await launch("antigravity", withAccount("antigravity", ["agy", "acp"], this.account), this.folder);
     } catch (e) {
       this.ui.notice(`No terminal address: ${e?.message ?? e}`, "dim");
     }
@@ -212,7 +233,8 @@ export class Antigravity {
       }
       if (!this.relay) {
         // 중계를 못 띄우면 agy 를 바로 띄웁니다(다른 에이전트가 이 대화에 보낼 수 없습니다).
-        this.pid = startProcess("agy", ["acp"], { cwd: this.folder });
+        const proc = splitEnv(withAccount("antigravity", ["agy", "acp"], this.account));
+        this.pid = startProcess(proc.command, proc.args, { cwd: this.folder, env: proc.env });
       }
     } catch (e) {
       this.ui.notice(`agy acp: ${e?.message ?? e}`, "error");
@@ -232,6 +254,8 @@ export class Antigravity {
   // 돌고 있는 중계에 다시 붙습니다(앱을 다시 켰을 때). 쉬는 중이면 session/load 로 지난 글을 다시 그립니다.
   async attach(cx, relay) {
     this.relay = relay;
+    this.account = relay.account ?? null;
+    this.away = relay.away ?? null;
     // 일하는 중에 붙으면 지난 글을 불러오지 않으므로, 저장해 둔 모드 · 모델 목록으로 단추를 채웁니다.
     if (relay.modes?.length) this.modes = relay.modes;
     if (relay.models?.length) this.models = relay.models;
@@ -433,6 +457,7 @@ export class Antigravity {
   // 세션의 모드 · 모델 목록을 받고, 저장해 둔 값(다시 켤 때)이 있으면 그것으로 맞춥니다.
   async adopt(r) {
     const wantMode = this.mode, wantModel = this.model, wantEffort = this.effortLevel;
+    const wantName = this.models.find(m => m.value === wantModel)?.label ?? wantModel;
     const modes = r?.modes?.availableModes ?? [];
     if (modes.length) {
       this.modes = modes.map(m => modeOf(m.id, m.name, m.description));
@@ -444,19 +469,23 @@ export class Antigravity {
       this.model = r.models.currentModelId ?? this.models[0].value;
     }
     this.optioned = this.take(r?.configOptions);
-    // HERDR 한국어 판: 이 계정에서 쓸 수 있는 모델 목록을 둡니다. 다른 대화 탭이 맡길 후보로 씁니다(roster.js 의 candidatesOf).
+    // HERDR 한국어 판: 이 계정에서 쓸 수 있는 모델 목록을 둡니다. 기본 계정의 것은 다른 대화 탭이 맡길 후보로 씁니다(roster.js 의 candidatesOf).
     // plan 은 이 계정의 요금제입니다. 세션을 열 때만 알려 줘, 대화 목록의 머리줄(sessions.js 의 antigravityAccount)이 여기서 읽습니다.
     const tier = r?._meta?.antigravity?.tier;
-    const plan = tier ? (tier.id === "free-tier" ? "Free" : tier.name ?? null) : shared(ANTIGRAVITY_MODELS)?.plan ?? null;
-    if (this.optioned || models.length) setShared(ANTIGRAVITY_MODELS, { at: Date.now(), models: this.models, plan });
+    const plan = tier ? (tier.id === "free-tier" ? "Free" : tier.name ?? null) : agyFacts(this.account)?.plan ?? null;
+    if (this.optioned || models.length) setAgyFacts(this.account, { at: Date.now(), models: this.models, plan });
     if (wantMode && wantMode !== this.mode && this.modes.some(m => m.value === wantMode)) await this.setMode(wantMode);
     if (wantModel && wantModel !== this.model && this.models.some(m => m.value === wantModel)) await this.setModel(wantModel);
+    // 계정마다 쓸 수 있는 모델이 다릅니다(무료 계정에는 Neon · Carbon 이 없음). 고른 모델이 없으면 agy 가 정한 모델로 이어 가고 알립니다.
+    else if (wantModel && this.models.length && wantModel !== this.model) {
+      this.ui.notice(`This account doesn't have ${wantName}, so this chat continues with ${this.models.find(m => m.value === this.model)?.label ?? this.model}.`, "dim");
+    }
     if (wantEffort && wantEffort !== this.shownEffort && this.levels.some(e => e.value === wantEffort)) await this.setEffort(wantEffort);
   }
 
   // 대화 탭에 다시 붙을 때 쓰는 값입니다(main.js 가 창 id 와 함께 둡니다).
   saved() {
-    return this.relay ? { ...this.relay, session: this.session ?? this.wanted, model: this.model, mode: this.mode, effort: this.effortLevel, shownEffort: this.shownEffort,
+    return this.relay ? { ...this.relay, account: this.account, away: this.away, session: this.session ?? this.wanted, model: this.model, mode: this.mode, effort: this.effortLevel, shownEffort: this.shownEffort,
       modes: this.modes, models: this.models, efforts: this.levels, optioned: this.optioned, guided: this.guided } : null;
   }
 
@@ -484,6 +513,7 @@ export class Antigravity {
   }
 
   async pump(pid, cx) {
+    this.redraw = () => this.ui.changed(cx);
     for (;;) {
       const line = await readProcess(pid);
       if (line === null || pid !== this.pid) break;
@@ -648,7 +678,32 @@ export class Antigravity {
   }
 
   // 턴이 끝났습니다. 시간과 토큰을 적습니다.
+  // HERDR 한국어 판: 지금 모델이 쓰는 한도입니다. agy 는 한도를 Gemini 모델끼리, 그 밖의 모델끼리 같이 쓰게 합니다(sessions.js 의 antigravityLimits).
+  get pool() {
+    return !this.model || /^gemini/i.test(this.model) ? "gemini" : "other";
+  }
+
+  // HERDR 한국어 판: 한도에 걸린 턴이면 풀리는 시각을 먼저 알리고(ui.limited) 끝냅니다. 글에 시각이 없으면 다 쓴 한도의 시각을 agy 에 묻습니다.
   finish(r, error) {
+    const text = error ? String(error.message ?? error) : "";
+    if (!looksLimited(text)) return this.close(r, error);
+    const at = limitResetFromText(text);
+    if (at) {
+      this.ui.limited?.(at);
+      return this.close(r, error);
+    }
+    const pid = this.pid, pool = this.pool;
+    return antigravityUsage(this.account).catch(() => []).then(list => {
+      // 묻는 사이 보탠 글이 있으면 그 글의 답이 턴을 끝냅니다.
+      if (pid !== this.pid || this.prompts) return;
+      const used = list.filter(u => (u.extra ? "other" : "gemini") === pool && u.percent >= 99.5 && u.resets).map(u => u.resets);
+      this.ui.limited?.(used.length ? Math.max(...used) : null);
+      this.close(r, error);
+      this.redraw?.();
+    });
+  }
+
+  close(r, error) {
     this.turning = false;
     this.stream = null;
     // HERDR 한국어 판: agy 는 하위 에이전트가 모두 끝나야 턴을 끝냅니다. 그래서 남은 하위 에이전트 항목은 끝난 것으로 둡니다.

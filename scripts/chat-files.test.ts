@@ -69,9 +69,9 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
     },
   };
   Object.assign(herdr, { translate }, extra);
-  const names = ["exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "openOverlay", "remember", "withAccount", "splitEnv", "translate"];
+  const names = ["exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "openOverlay", "remember", "withAccount", "splitEnv", "activeAccount", "agyFacts", "setAgyFacts", "ready", "translate"];
   const values = names.map(n => herdr[n] ?? (() => { throw new Error(`${n} is not in this test`); }));
-  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, entriesTalk, handoffParts, handoffTask, writeHandoff, recentTalk, terminalArgv, claudeAccount, codexAccount, antigravityAccount, deliver, handOff, openChats, closedChats };`)(...values);
+  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, entriesTalk, handoffParts, handoffTask, writeHandoff, recentTalk, terminalArgv, claudeAccount, codexAccount, antigravityAccount, antigravityLogin, deliver, handOff, openChats, closedChats };`)(...values);
   return { api, calls };
 }
 
@@ -326,7 +326,7 @@ test("a Codex account lookup that errors or gets no answer is a failure, not a l
 test("only a CLI that says it is not signed in counts as logged out", async () => {
   const answer = (r: { code: number | null; stdout?: string; stderr?: string }) => machine(new Map(), {
     exec: async () => ({ stdout: "", stderr: "", ...r }), shared: () => null,
-    withAccount: (_kind: string, argv: string[]) => argv,
+    withAccount: (_kind: string, argv: string[]) => argv, ready: async () => {}, agyFacts: () => null,
     splitEnv: (argv: string[]) => ({ command: argv[0], args: argv.slice(1), env: {} }),
   }).api;
   const agy = (r: Parameters<typeof answer>[0]) => answer(r).antigravityAccount();

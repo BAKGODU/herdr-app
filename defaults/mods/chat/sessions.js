@@ -10,7 +10,7 @@
 // 계정 바꾸기(claudeLogin · codexLogin · antigravityLogin)만 로그인을 씁니다. 로그아웃하지 않고 새 로그인으로 덮어써서, 취소하면 지금 계정이 남습니다.
 import { exec, hc, home, appHome, coreConfigDir, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors, appendTextFile, listDir, readLines, readTextFile, readSqlite, translate, writeTextFile, removeFile, aliveProcesses, openOverlay } from "herdr";
 import { firstLine, TITLE_LINES, GUIDE_URI, REFERENCED } from "./common.js";
-import { splitEnv, withAccount } from "./accounts.js";
+import { activeAccount, agyFacts, ready, setAgyFacts, splitEnv, withAccount } from "./accounts.js";
 import { remember } from "./relay.js";
 
 // HERDR 한국어 판: 다른 에이전트로 이어 하기 글은 영어 원문이고, 화면 언어가 한국어면 사전(defaults/i18n/ko.json)의 번역으로 바뀝니다.
@@ -213,10 +213,17 @@ export const missing = kind => Boolean(shared(KNOWN)?.[""]?.length) && !installe
 // Antigravity CLI(agy)의 설치 안내 쪽입니다(macOS · 윈도우 · Linux).
 export const ANTIGRAVITY_INSTALL = "https://antigravity.google/docs/install/?tab=cli";
 
+// 그 계정으로 agy 를 부르는 명령입니다({ command, args, env }). id 를 안 주면 지금 계정, null 이면 기본 계정입니다.
+async function agy(args, id) {
+  await ready("antigravity", id);
+  return splitEnv(withAccount("antigravity", ["agy", ...args], id));
+}
+
 // `agy acp` 를 잠깐 띄워 work(call, updates) 를 돌립니다. call(요청, 값)은 답을, updates 는 그사이 온 session/update 들을 줍니다.
 // 모델을 부르지 않는 요청만 씁니다. ms 가 넘으면 agy 를 끊어, 부르는 쪽이 멈추지 않게 합니다.
 async function agyAsk(folder, work, cx = null, ms = 15000) {
-  const pid = startProcess("agy", ["acp"], { cwd: folder });
+  const proc = await agy(["acp"]);
+  const pid = startProcess(proc.command, proc.args, { cwd: folder, env: proc.env });
   cx?.sleep?.(ms).then(() => stopProcess(pid), () => {});
   const updates = [];
   let seq = 0;
@@ -267,14 +274,16 @@ export async function antigravitySessions(folder, ids = [], limit = 60, cx = nul
 // agy 는 로그인이 안 됐을 때도, 인터넷이 안 돼 확인하지 못했을 때도 1 로 끝납니다. 글로 나눕니다(agy 1.6.1 에서 확인).
 // "not signed in" 과 만료 · 취소된 로그인(invalid_grant)만 로그아웃입니다.
 // 요금제는 agy 가 세션을 열 때만 알려 줘, 대화 탭이 남긴 값(antigravity.js 의 adopt)을 씁니다. 연 적이 없으면 null 입니다.
-export async function antigravityAccount() {
-  const r = await exec("agy", ["login", "--status"], { timeout: 20000 });
+// id 를 안 주면 지금 계정, null 이면 기본 계정입니다(antigravityUsage · antigravityLogin 도 같음).
+export async function antigravityAccount(id) {
+  const proc = await agy(["login", "--status"], id);
+  const r = await exec(proc.command, proc.args, { timeout: 20000, env: proc.env });
   if (r.code !== 0) {
     const said = `${r.stderr ?? ""}\n${r.stdout ?? ""}`.trim();
     if (/not (signed|logged) in|invalid_grant/i.test(said)) return { none: true };
     throw new Error(said ? `agy login --status: ${firstLine(said)}` : "agy login --status: no answer");
   }
-  return { email: /[^\s<>()]+@[^\s<>()]+/.exec(r.stdout)?.[0] ?? null, plan: shared("chat.antigravity-models")?.plan ?? null };
+  return { email: /[^\s<>()]+@[^\s<>()]+/.exec(r.stdout)?.[0] ?? null, plan: agyFacts(id)?.plan ?? null };
 }
 
 // Antigravity 계정의 사용량 한도입니다: [{label, percent, resets(ms)}]. agy 는 남은 비율(remaining_fraction)을 알려 줘, 쓴 비율로 바꿉니다.
@@ -283,8 +292,9 @@ export async function antigravityAccount() {
 // 그 묶음의 이름은 "Claude and GPT models" 이지만 들어 있는 모델(description)은 Claude 뿐이라, 이름 가운데 실제로 들어 있는 회사만 보입니다.
 // 쓴 적이 없는 그 묶음은 보이지 않고, 쓰면 extra 를 붙여 보입니다. extra 는 Antigravity 가 한도에 닿았는지 볼 때 셈하지 않습니다(roster.js 의 nextModels).
 // 답을 못 받으면 던집니다(빈 목록이면 한도가 없는 계정으로 보임).
-export async function antigravityUsage() {
-  const r = await exec("agy", ["usage", "--json"], { timeout: 60000 });
+export async function antigravityUsage(id) {
+  const proc = await agy(["usage", "--json"], id);
+  const r = await exec(proc.command, proc.args, { timeout: 60000, env: proc.env });
   const answer = JSON.parse(r.stdout || "{}");
   if (!Array.isArray(answer?.command?.data?.groups)) throw new Error("agy usage: no answer");
   return antigravityLimits(answer);
@@ -843,7 +853,7 @@ export async function renameClaude(folder, id, name) {
 // HERDR 한국어 판: 대화 목록의 지우기입니다. 되돌릴 수 없습니다.
 // Claude 는 기록 파일(~/.claude/projects/<폴더>/<id>.jsonl)과 같은 이름의 폴더(하위 에이전트 기록 · 정한 이름)를 지웁니다.
 // Codex 는 app-server 의 thread/delete 로 지웁니다(Codex 앱 목록에서도 사라짐).
-// Antigravity 는 agy conversations clean 으로 그 대화 하나만 지웁니다.
+// Antigravity 는 agy conversations clean 으로 그 대화 하나만 지웁니다(기록은 계정끼리 같이 써서 어느 계정이든 같음).
 export async function deleteChat(kind, folder, id) {
   if (kind === "antigravity") {
     if (!/^[0-9a-z-]{8,}$/i.test(id)) throw new Error(`not a session id: ${id}`);
@@ -928,26 +938,28 @@ export function loginFailure(text) {
 }
 
 // Antigravity 계정 바꾸기입니다. agy 의 공식 로그인 명령(agy login)이 브라우저를 열고, 마치면 끝납니다. 돌려주는 것은 claudeLogin 과 같습니다.
-// agy 는 로그인을 컴퓨터에 하나만 두므로(맥은 키체인, Antigravity 앱과 같이 씀) 새 로그인이 앞 계정을 대신합니다. Herdr 는 로그인 정보를 읽거나 저장하지 않습니다.
+// 새 로그인이 그 계정 칸의 앞 로그인을 대신합니다. 기본 계정의 로그인은 Antigravity 앱과 같이 쓰고(맥은 키체인), 추가한 계정은 그 계정 폴더에만 둡니다(accounts.js).
+// Herdr 는 로그인 정보를 읽거나 저장하지 않습니다.
 // 이미 로그인했어도 새 로그인을 시작하고, 그만두면 지금 계정이 남습니다(agy 1.6.1 에서 확인).
-export function antigravityLogin() {
-  const before = antigravityAccount().catch(() => null);
+export function antigravityLogin(id = activeAccount("antigravity")) {
+  const before = antigravityAccount(id).catch(() => null);
   let pid = null, canceled = false;
   const done = (async () => {
     const old = await before;
     if (canceled) return { ok: false, error: null };
-    pid = startProcess("agy", ["login"], { cwd: home() });
+    const proc = await agy(["login"], id);
+    if (canceled) return { ok: false, error: null };
+    pid = startProcess(proc.command, proc.args, { cwd: home(), env: proc.env });
     let said = "";
     try {
       for (let line; (line = await readProcess(pid)) !== null;) said += `${line}\n`;
       if (canceled) return { ok: false, error: null };
       // 오류 글이 비어 있으면 출력의 마지막 줄을 씁니다(앞줄은 브라우저를 여는 안내).
       const failed = loginFailure(processErrors(pid).trim() || (said.trim().split("\n").pop() ?? ""));
-      const now = await antigravityAccount().catch(() => null);
+      const now = await antigravityAccount(id).catch(() => null);
       if (!now?.email || (now.email === old?.email && !/signed in as/i.test(said))) return { ok: false, error: failed.error || "agy login failed", link: failed.link ?? loginFailure(said).link };
       // 요금제는 앞 계정의 값이라 지웁니다. 새 계정으로 대화 탭을 열면 다시 채워집니다.
-      const kept = shared("chat.antigravity-models");
-      if (kept?.plan) setShared("chat.antigravity-models", { ...kept, plan: null });
+      if (agyFacts(id)?.plan) setAgyFacts(id, { plan: null });
       return { ok: true, error: null };
     } finally {
       stopProcess(pid);
