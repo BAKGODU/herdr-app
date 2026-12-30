@@ -289,9 +289,11 @@ export default class SheetSide extends View {
       if (body?.active === "spaces" && ids.includes(before)) select(before);
     }
     const searchRow = mac && !window()?.fullscreen;
+    // 탭 이름 양옆의 여백입니다. 메뉴가 좁으면 7 에서 4 까지 줄입니다.
+    const pad = Math.max(4, Math.min(7, Math.floor((width - 240) / 16)));
     const tab = id => {
       const on = body?.active === id;
-      return h_flex().id(`sheet-switch-${id}`).h(24).px(7).flex_none().items_center().rounded(6)
+      return h_flex().id(`sheet-switch-${id}`).h(24).px(pad).flex_none().items_center().rounded(6)
         .text_size(12).text_color(on ? t.foreground : t.muted).when(on, el => el.bg(t.selected).font_medium())
         .hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => select(id)).child(TABS[id])
@@ -299,9 +301,10 @@ export default class SheetSide extends View {
     };
     return this.fit(v_flex().w_full().flex_none().pb(2)
       .when(searchRow, el => el.child(h_flex().flex_none().px(8).child(this.search(t, mac, width))))
-      .child(h_flex().h(30).mt(searchRow ? 4 : 0).px(8).gap(2).items_center()
-        .child(h_flex().flex_1().min_w(0).gap(2).items_center().overflow_hidden().children(ids.map(tab)))
-        .when(body?.active === "spaces", el => el.child(this.sortButton(t).size(24)).child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new")).size(24)))), root);
+      // 여백을 줄여도 한 줄에 다 못 들어가면 정렬 · 새 스페이스 단추부터 다음 줄로 내려갑니다(가려지는 탭이 없게).
+      .child(h_flex().min_h(30).mt(searchRow ? 4 : 0).px(8).py(3).gap(2).items_center().flex_wrap().children(ids.map(tab))
+        .when(body?.active === "spaces", el => el.child(h_flex().ml_auto().flex_none().gap(2).items_center()
+          .child(this.sortButton(t).size(24)).child(this.button(t, "sheet-new-space", "plus", "New space", () => run("space.new")).size(24))))), root);
   }
 
   // HERDR 한국어 판: 활동 탭입니다(props {part: "activity"}). 끝난 턴 · 오류 · 승인 기다림을 새 것부터 보이고, 누르면 그 대화로 갑니다.

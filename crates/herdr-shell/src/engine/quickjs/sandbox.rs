@@ -426,6 +426,9 @@ pub fn max_stack_size_bytes() -> usize {
 struct Budgets {
     /// Render and layout run inside GPUI's frame; overrunning here is visible
     /// as a dropped frame, so the budget is the tight one.
+    ///
+    /// HERDR 한국어 판: 끝나지 않는 화면 코드를 끊으려는 값입니다. 벽시계로 재므로 짧게 잡으면(원본 50ms)
+    /// 느리거나 바쁜 컴퓨터에서 멀쩡한 화면도 끊겨 "could not be re-rendered" 띠가 뜹니다. 늦게 그리는 편이 나아 250ms 로 둡니다.
     render: Duration,
     /// An event handler may legitimately do real work before it returns.
     event: Duration,
@@ -436,7 +439,7 @@ struct Budgets {
 impl Default for Budgets {
     fn default() -> Self {
         Self {
-            render: Duration::from_millis(50),
+            render: Duration::from_millis(250),
             event: Duration::from_millis(500),
             detached: Duration::from_secs(5),
         }
@@ -830,5 +833,11 @@ mod tests {
         let budgets = Budgets::default();
         assert!(budgets.render < budgets.event);
         assert!(budgets.event < budgets.detached);
+    }
+
+    /// HERDR 한국어 판: 느린 윈도우 VM 에서 설정 화면 한 번이 60~90ms 걸렸습니다. 그 정도로는 화면을 끊지 않습니다.
+    #[test]
+    fn a_slow_but_finite_render_is_not_cut_off() {
+        assert!(Budgets::default().render >= Duration::from_millis(200));
     }
 }
