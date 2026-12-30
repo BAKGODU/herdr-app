@@ -2,6 +2,14 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.37] - 2026-12-30
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Changed
+- "Switch accounts at limits" in the account menu is now separate for each agent. Until now, turning it off in one place turned it off everywhere.
+  - If you had it off, it starts off for every agent. Turn it back on only where you want it.
+
 ## [0.1.21-ko.0.1.36] - 2026-12-30
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.

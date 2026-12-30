@@ -75,7 +75,7 @@ release_notes() { # release_notes <ref>
     '## 한국어' '' \
     '원본(herdrdev/herdr-app)과 관계없는 비공식 포크입니다.' '' \
     "$(changelog_of "$1" CHANGELOG.md | sed -E -e 's/^비공식 (포크|한국어 판)입니다\.\((.*) 위\)$/\2 위에서 만들었습니다./' \
-      -e 's/^### New$/### 새 기능/' -e 's/^### Changed$/### 바뀐 점/' -e 's/^### Fixed$/### 고친 점/')" '' \
+      -e 's/^### (New|Added)$/### 새 기능/' -e 's/^### Changed$/### 바뀐 점/' -e 's/^### Fixed$/### 고친 점/')" '' \
     '### 설치' \
     '- 설치 파일(dmg · zip)은 최신 판에만 있습니다.' \
     '- 맥(Apple Silicon): dmg 를 열어 Herdr 를 Applications 로 끌어다 놓습니다. 원본 앱과 이름 · 설정 폴더가 같아 함께 쓰지 않습니다.' \
