@@ -2,6 +2,23 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.40] - 2026-12-31
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Changed
+- When you switch Claude accounts, open Claude chats move to the account you pick. Until now you had to close and reopen each tab.
+  - A chat that is answering moves after that reply. Click "Moves to the new account after this reply" under the input to stay on the current account.
+- Subagents stopped by the move continue where they left off. The same happens when a chat moves to the next account at a usage limit.
+  - A command that was running at that moment starts over.
+- Work a Claude chat started with `hc` keeps running when the chat changes accounts.
+  - Chats opened in 0.1.39 or earlier stop that work once, the first time they move after the update.
+
+### Fixed
+- Reopening a Claude chat no longer counts empty turns or announces them as finished.
+- The first reply after reopening a Claude chat no longer includes the cost of everything before it.
+- The text Herdr sends to continue a stopped chat no longer becomes the chat's title.
+
 ## [0.1.21-ko.0.1.39] - 2026-12-30
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
