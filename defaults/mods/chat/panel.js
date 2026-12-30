@@ -833,7 +833,7 @@ export class SessionPanel {
       // 다시 로그인은 ✓ 칸의 로그인을 브라우저 로그인으로 덮어씁니다. 어느 칸을 바꾸는지 이름에 드러냅니다.
       .child(item(`acct-relogin-${kind}`, "Log in again to the ✓ account", cx => { this.menu = null; this.switchAccount(kind, cx); }))
       // HERDR 한국어 판: 켜짐 · 꺼짐이 한눈에 보이게 설정 화면과 같은 모양의 스위치로 보입니다(☑ · ☐ 글자는 작아서 구분이 어려움).
-      .when(autoKind(kind), el => el.child(item(`acct-auto-${kind}`, "Switch accounts at limits", cx => { setAutoSwitch(!autoSwitch(kind)); cx.notify(); }, toggleView(t, `acct-auto-switch-${kind}`, autoSwitch(kind)))));
+      .when(autoKind(kind), el => el.child(item(`acct-auto-${kind}`, "Switch accounts at limits", cx => { setAutoSwitch(kind, !autoSwitch(kind)); cx.notify(); }, toggleView(t, `acct-auto-switch-${kind}`, autoSwitch(kind)))));
   }
 
   // 계정 메뉴를 열 때 계정마다 이메일 · 요금제를 읽습니다(모델을 부르지 않음).

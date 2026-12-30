@@ -10,7 +10,8 @@ import { appHome, copyFile, exec, home, linkPath, listDir, readLines, readProces
 // 추가한 계정: { claude: [{ id }], codex: [{ id }], antigravity: [{ id }] }. 지금 계정: { claude: id | null, … }.
 const SAVED = "chat.accounts.saved";
 const ACTIVE = "chat.accounts.active";
-// 한도에 닿으면 다음 계정으로 자동으로 바꿀지입니다. 안 넣으면 켬.
+// 한도에 닿으면 다음 계정으로 자동으로 바꿀지입니다: { claude: true | false, codex: …, antigravity: … }. 안 넣은 에이전트는 켬.
+// 0.1.36 까지는 셋이 같이 쓰는 true | false 하나였습니다. 그 값이 남아 있으면 에이전트마다 그 값에서 시작합니다.
 const AUTO = "chat.accounts.auto";
 // 자동으로 바꾸는 에이전트의 목록입니다(shared.json). 안 넣으면 claude · codex 입니다.
 const AUTO_KINDS = "chat.accounts.auto-kinds";
@@ -96,8 +97,12 @@ export async function activate(kind, id) {
 export const manyAccounts = kind => kind !== "antigravity" || window()?.platform === "macos";
 
 export const autoKind = kind => (shared(AUTO_KINDS) ?? ["claude", "codex"]).includes(kind);
-export const autoSwitch = kind => autoKind(kind) && shared(AUTO) !== false;
-export const setAutoSwitch = on => setShared(AUTO, Boolean(on));
+const autoOn = kind => {
+  const kept = shared(AUTO);
+  return (kept && typeof kept === "object" ? kept[kind] : kept) !== false;
+};
+export const autoSwitch = kind => autoKind(kind) && autoOn(kind);
+export const setAutoSwitch = (kind, on) => setShared(AUTO, { ...Object.fromEntries(Object.keys(VAR).map(k => [k, autoOn(k)])), [kind]: Boolean(on) });
 
 // 계정 폴더를 만들고 기본 폴더의 기록 · 설정을 링크합니다. Claude 는 전역 설정 파일(.claude.json)을 복사해 둡니다(로그인하면 그 계정으로 바뀜).
 // 앱의 linkPath 가 macOS 는 심볼릭 링크, 윈도우는 폴더면 정션 · 파일이면 심볼릭(안 되면 하드) 링크를 만들어 sh 없이 같습니다.

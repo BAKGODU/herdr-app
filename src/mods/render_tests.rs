@@ -1358,7 +1358,7 @@ fn the_account_menu_shows_auto_switch_as_a_switch(cx: &mut TestAppContext) {
     let mut panel = props();
     panel["panel"] = json!("sessions");
     let menu = |on: bool| format!(r#"const p = this.panel; p.folder = "/w"; p.claude = {{ vs: {{ groups: [], hidden: [], unread: [] }}, list: [] }}; p.codex = {{ threads: [], sections: [] }};
-      p.accounts.claude = {{ email: "me@example.com", plan: "Max" }}; p.menu = "acct:claude"; herdr.setShared("chat.accounts.auto", {on});"#);
+      p.accounts.claude = {{ email: "me@example.com", plan: "Max" }}; p.menu = "acct:claude"; herdr.setShared("chat.accounts.auto", {{ claude: {on}, codex: {} }});"#, !on);
     let tree = describe(cx, &staged, "mods/chat", true, panel.clone(), updates("current", "current"), Some(&menu(true))).unwrap();
     let at = tree.find("acct-auto-switch-claude").unwrap_or_else(|| panic!("{tree}"));
     let near = &tree[at..tree.len().min(at + 600)];

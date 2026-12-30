@@ -109,7 +109,7 @@ test("a waiting chat moves to another account when that one resets first", () =>
 
 test("with switching off, or one account, a chat waits for its own reset", () => {
   const a = app(), c = a.open("a2");
-  a.api.setAutoSwitch(false);
+  a.api.setAutoSwitch("claude", false);
   Object.assign(a.until, { a2: START + 2 * HOUR });
   c.submit();
   expect([c.switchTo, c.continueAt, c.notes]).toEqual([null, START + 2 * HOUR + MIN, []]);
@@ -120,6 +120,23 @@ test("with switching off, or one account, a chat waits for its own reset", () =>
   one.submit();
   b.pass(2 * HOUR, one);
   expect([one.sent, one.ok, one.notes]).toEqual([["default", "default"], 1, []]);
+});
+
+test("each agent has its own switch, starting from the one they used to share", () => {
+  const all = (a: any) => ["claude", "codex", "antigravity"].map(kind => a.api.autoSwitch(kind));
+  const a = app();
+  a.store.set("chat.accounts.auto-kinds", ["claude", "codex", "antigravity"]);
+  expect(all(a)).toEqual([true, true, true]);
+  a.api.setAutoSwitch("antigravity", false);
+  expect(all(a)).toEqual([true, true, false]);
+  a.api.setAutoSwitch("claude", false);
+  a.api.setAutoSwitch("antigravity", true);
+  expect(all(a)).toEqual([false, true, true]);
+  // 예전 판에서 꺼 두었으면 모두 꺼진 채로 시작하고, 켠 것만 켜집니다.
+  a.store.set("chat.accounts.auto", false);
+  expect(all(a)).toEqual([false, false, false]);
+  a.api.setAutoSwitch("codex", true);
+  expect(all(a)).toEqual([false, true, false]);
 });
 
 test("an unknown reset time holds the account for a while, and stops only when no time is known", () => {
@@ -381,7 +398,7 @@ test("nothing is sent into a new chat when agy could not reopen the one that mov
 });
 
 test("a moved Antigravity chat stays where it is once the user picks an account or turns switching off", async () => {
-  for (const choose of [(a: any) => { a.store.set("chat.accounts.saved", { antigravity: [{ id: "free" }, { id: "other" }] }); return a.api.activate("antigravity", "other"); }, (a: any) => a.api.setAutoSwitch(false)]) {
+  for (const choose of [(a: any) => { a.store.set("chat.accounts.saved", { antigravity: [{ id: "free" }, { id: "other" }] }); return a.api.activate("antigravity", "other"); }, (a: any) => a.api.setAutoSwitch("antigravity", false)]) {
     const a = google(), { c } = a;
     a.until.default = START + HOUR;
     c.submit();
