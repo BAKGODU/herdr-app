@@ -2,6 +2,22 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.39] - 2026-12-30
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Changed
+- A few lucky or unlucky results no longer decide the model ranking. Benchmark figures stay in the mix until a model has 20 results for that kind of work, and your own records count for more as they grow.
+  - Until now, benchmark figures were nearly ignored after 5 results.
+- Cost decides only between models whose accepted rate and benchmark figures are both close. Until now it came before the benchmark figures.
+  - To stop using an expensive model, choose Leave out in the tier table under Settings › Models.
+
+### Fixed
+- Code and text files open in the file editor again instead of showing "This file can't be shown". This was broken from 0.1.31 to 0.1.38.
+  - Syntax colors for about 220 languages are back as well.
+- On a busy computer, the Settings window and panels no longer show a "This view could not be re-rendered" error and get stuck.
+- Tab names at the top of the sidebar are no longer hidden when it is narrow. If there isn't enough room, the sort and new space buttons move to a second row.
+
 ## [0.1.21-ko.0.1.38] - 2026-12-30
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
