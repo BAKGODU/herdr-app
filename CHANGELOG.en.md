@@ -2,6 +2,17 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.41] - 2026-12-31
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Fixed
+- Claude subagents that hit the usage limit before the chat did are now listed by name among the work to continue after the chat changes accounts.
+  - 0.1.40 listed only the subagents still running at the moment of the move.
+- Commands a subagent was running are no longer listed separately. That subagent runs them again when it continues.
+- The list is no longer lost when another message is answered first or the app restarts before the list is sent.
+- A long subagent name no longer cuts off the ID needed to continue it.
+
 ## [0.1.21-ko.0.1.40] - 2026-12-31
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
