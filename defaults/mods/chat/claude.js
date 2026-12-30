@@ -544,16 +544,16 @@ export class Claude {
         } else if (m.subtype === "compact_boundary") {
           this.ui.compacted(m.compact_metadata?.duration_ms);
         } else if (m.subtype === "task_started") {
-          this.ui.taskStarted({ id: m.task_id, kind: m.task_type ?? "", description: m.description ?? "", agent: m.subagent_type ?? null, background: Boolean(m.is_backgrounded), owned: Boolean(m.owned_by_subagent) });
+          this.ui.taskStarted({ id: m.task_id, kind: m.task_type ?? "", description: m.description ?? "", agent: m.subagent_type ?? null, background: Boolean(m.is_backgrounded), owned: m.owned_by_subagent ? m.parent_task_id ?? true : false });
         } else if (m.subtype === "task_updated") {
           const status = m.patch?.status;
+          // HERDR 한국어 판: 한도에 걸려 끊긴 하위 에이전트는 적어 두었다가, 대화를 이어 갈 때 같이 이어 돌리라고 보냅니다(main.js 의 taskLimited).
+          // 까닭은 error 로 봅니다. 뒤이어 오는 task_notification 의 summary 는 기록 파일의 알림(Agent "이름" failed: …)과 달리 이름이 없습니다.
+          if (status === "failed" && looksLimited(m.patch.error)) this.ui.taskLimited?.(m.task_id);
           if (status && status !== "running" && status !== "pending") this.ui.taskEnded(m.task_id);
         } else if (m.subtype === "task_notification") {
           this.ui.taskEnded(m.task_id);
-          // HERDR 한국어 판: 한도에 걸려 끊긴 하위 에이전트는 적어 두었다가, 대화를 이어 갈 때 같이 이어 돌리라고 보냅니다(main.js 의 cutText).
-          const cut = m.status === "failed" && looksLimited(m.summary) && /^Agent "(.*?)" failed: /s.exec(m.summary);
-          if (cut) this.ui.workCut?.({ id: m.task_id, name: cut[1] });
-          // 이어 연 claude 는 앞 프로세스와 같이 끊긴 일을 처음에 알립니다. 앱을 다시 켜서 대화 탭이 돌던 일을 모를 때도 이것으로 압니다.
+          // HERDR 한국어 판: 이어 연 claude 는 앞 프로세스와 같이 끊긴 일을 처음에 알립니다. 앱을 다시 켜서 대화 탭이 돌던 일을 모를 때도 이것으로 압니다.
           // 명령은 이름 없이 알려, 기록에서 그 명령의 설명을 찾습니다.
           if (m.reason === "unfinished_at_resume") {
             const agent = m.task_type === "local_agent";
@@ -561,7 +561,8 @@ export class Claude {
           }
         } else if (m.subtype === "background_tasks_changed") {
           // 지금 뒤에서 도는 작업의 전체 목록입니다. 놓친 시작 · 끝을 이것으로 맞춥니다.
-          this.ui.backgroundTasks((m.tasks ?? []).map(k => ({ id: k.task_id, kind: k.task_type ?? "", description: k.description ?? "", background: true })));
+          // HERDR 한국어 판: 시작 알림(task_started)보다 먼저 오므로, 하위 에이전트가 돌리는 명령인지(owned)도 여기서 같이 적습니다.
+          this.ui.backgroundTasks((m.tasks ?? []).map(k => ({ id: k.task_id, kind: k.task_type ?? "", description: k.description ?? "", background: true, owned: (k.task_type !== "local_agent" && k.parent_task_id) || false })));
         }
         return;
       case "stream_event": return this.stream(m.event ?? {});

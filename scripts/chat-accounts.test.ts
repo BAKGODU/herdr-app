@@ -12,7 +12,7 @@ const moves = main.slice(main.indexOf("if (this.comesBack())"), main.indexOf("co
 const loop = main.slice(main.indexOf("if (this.cutLater && "), main.indexOf("\n        }\n", main.indexOf("if (this.continueAt && Date.now()")) + 10);
 
 // 턴이 끝났을 때 한도 기록을 지우는 부분입니다(main.js 의 done).
-const answered = main.slice(main.indexOf('if (ran && stats.end === "ok"'), main.indexOf("\n    }\n", main.indexOf('if (ran && stats.end === "ok"')) + 6);
+const answered = main.slice(main.indexOf("const turnCut = this.turnCut;"), main.indexOf("\n    }\n", main.indexOf('if (ran && stats.end === "ok"')) + 6);
 
 // 떠났던 계정으로 돌아왔을 때 그때의 모델로 되돌리는 부분입니다(antigravity.js 의 start).
 const restores = antigravity.slice(antigravity.indexOf("const away = this.away;"), antigravity.indexOf("\n", antigravity.indexOf("if (away && away.id === this.account")));
@@ -31,7 +31,7 @@ function app(saved = ["a1", "a2"]) {
     const claudeAccount = async id => (await hooks.asking?.(id), loggedOut.has(id) ? { none: true } : { email: (id ?? "me") + "@x", plan: "Max" }), whoText = a => a && a.plan + " · " + a.email;
     const terminals = () => running;
     let pickedMoveAt = 0;
-    class Chat { ${["limited(resetsAt)", "picked()", "comesBack()", "continueHere()", "leaving()", "modelId()", "leavesAccount()", "keepAccount()", "workCut({ id, name, agent = true, reopened = false })", "takeCut(relay)", "cutText()", "sendCut(cx)", "continueText()", "lateUsers()", "watchChildren()"].map(method).join("\n")} tick(cx) { ${loop} } move(cx) { do { ${moves} } while (false); } answered(ran, stats) { ${answered} } }
+    class Chat { ${["limited(resetsAt)", "picked()", "comesBack()", "continueHere()", "leaving()", "modelId()", "leavesAccount()", "keepAccount()", "taskStarted(task)", "taskLimited(id)", "taskEnded(id)", "backgroundTasks(list)", "workCut({ id, name, agent = true, reopened = false })", "takeCut(relay)", "cutText()", "sendCut(cx)", "continueText()", "lateUsers()", "watchChildren()"].map(method).join("\n")} tick(cx) { ${loop} } move(cx) { do { ${moves} } while (false); } answered(ran, stats) { ${answered} } }
     function restore() { ${restores} }
     return { Chat, restore, markLimited, clearLimited, availableAccount, removeAccount, setAutoSwitch, autoSwitch, activate, activeAccount, pickAccount, shouldMove };`)(
     (k: string) => store.get(k) ?? null, (k: string, v: unknown) => { store.set(k, JSON.parse(JSON.stringify(v))); }, () => "/app", async () => {}, ended, loggedOut, running, hooks);
@@ -889,6 +889,27 @@ test("the cut work survives a restart while the chat waits for a reset", () => {
   expect(kept.cut).toBeUndefined();
 });
 
+test("a list a move couldn't send yet goes out after another message is answered, or after a restart", async () => {
+  // 고른 계정이 로그인되지 않아 목록 보내기를 미룬 사이, 대기열이나 사용자의 글이 먼저 답을 받았습니다. 한도로 멈춘 대화면 이어 할 시각만 있습니다.
+  for (const waits of ["cutLater", "continueAt"]) {
+    const a = picking(null), { c } = a, listed = "Continue these subagents from where they stopped with SendMessage instead of starting new ones. Skip any you already continued.\n- Draw (a77)";
+    c.tasks = [{ id: "a77", kind: "local_agent", description: "Draw" }];
+    c.takeCut(false);
+    c.tasks = [];
+    c[waits] = waits === "cutLater" ? true : Date.now() + HOUR;
+    c.submit(null, "from the queue");
+    const before = c.sent.length;
+    await a.pass(3);
+    expect([c.sent.slice(before), c.cut, c.continueAt ?? null]).toEqual([[`default: moved\n\n${listed}`], null, null]);
+    await a.pass(3);
+    expect(c.sent.length).toBe(before + 1);
+  }
+  const line = [...main.matchAll(/this\.cut = mine\?\.cut[^\n]*|this\.cutLater = Boolean\([^\n]*/g)].map(x => x[0]).join("\n");
+  const back = (mine: object, continueAt: number | null = null) => { const c: any = { continueAt }; new Function("mine", line).call(c, mine); return c.cutLater; };
+  const cut = { agents: [["a77", "Draw"]], work: [], hc: [] };
+  expect([back({ cut: { ...cut, moved: true } }), back({ cut: { ...cut, moved: true } }, 5), back({ cut }), back({})]).toEqual([true, false, false, false]);
+});
+
 test("choosing to stay also cancels a move that is waiting for the relay", async () => {
   for (const owed of [false, true]) {
     const a = picking(null), { c } = a;
@@ -919,14 +940,117 @@ test("a chat that attaches in the middle of an empty turn goes idle with it", as
   expect(at({})).toEqual(["attached true"]);
 });
 
-test("a subagent cut by a limit is forgotten once it runs again or the agent finishes a turn", () => {
-  const started = new Function(`return class { ${method("taskStarted(task)")} }`)().prototype.taskStarted;
-  const a = picking(null), { c } = a;
-  for (const id of ["a1", "a2"]) c.workCut({ id, name: id });
-  started.call(c, { id: "a1", kind: "local_agent" });
-  expect([...c.cut.agents.keys()]).toEqual(["a2"]);
-  c.answered(true, { end: "ok", output: 5 });
-  expect([c.cut, c.continueText()]).toEqual([null, "continue"]);
+// claude(2.1.352 · 2.1.354)가 작업을 알리며 보낸 줄입니다. 가짜 API 서버로 한도 오류를 돌려주고 받아 적은 것에서 시각 · 사용량 칸만 뺐습니다.
+// 하위 에이전트가 한도로 멈췄을 때의 summary 에는 이름이 없습니다. 기록 파일의 알림(Agent "이름" failed: …)과 모양이 다릅니다.
+const LIMITED = "Agent terminated early due to an API error: You've hit your 5-hour limit · resets 9:01am (Asia/Seoul) (error type rate_limit, HTTP 429, model sent to the API: claude-haiku-5-5)";
+const claudeTasks = (await source("claude")).match(/if \(m\.subtype === "task_started"\) \{[\s\S]*?\n        \}\n(?=        return;)/)![0];
+const system = new Function("looksLimited", "m", claudeTasks), looksLimited = new Function(`${(await source("common")).match(/function looksLimited[\s\S]*?\n}/)![0]}; return looksLimited;`)();
+function claudeSays(c: any) {
+  const live = new Map<string, any>();
+  const say = (subtype: string, m: object) => system.call({ ui: c, tools: new Map([["use1", { target: "my own sleep" }]]) }, looksLimited, { type: "system", subtype, ...m });
+  const list = () => say("background_tasks_changed", { tasks: [...live.values()] });
+  return {
+    say,
+    // 뒤에서 도는 작업은 전체 목록이 시작 알림보다 먼저 옵니다. 목록에는 owned_by_subagent 가 없습니다.
+    start(task_id: string, description: string, { type = "local_agent", parent = null as string | null, background = true } = {}) {
+      const theirs = parent ? { parent_task_id: parent } : {};
+      if (background) { live.set(task_id, { task_id, task_type: type, description, ...theirs }); list(); }
+      say("task_started", { task_id, description, is_backgrounded: background, task_type: type, ...theirs, ...(parent && type === "local_bash" ? { owned_by_subagent: true } : {}) });
+    },
+    fail(task_id: string, error = LIMITED) { this.end(task_id, "failed", error, { error }); },
+    end(task_id: string, status: string, summary: string, patch = {}) {
+      say("task_updated", { task_id, patch: { status, end_time: 1798668081280, ...patch } });
+      say("task_notification", { task_id, status, summary });
+      if (live.delete(task_id)) list();
+    },
+  };
+}
+
+test("a subagent stopped by a limit is handed over by its real name, whenever it stops", () => {
+  // 턴 중에(뒤에서 돌던 것 · 앞에서 기다리던 것), 턴이 끝난 뒤에, 이어 돌린 뒤에 멈춘 경우입니다.
+  const a = picking(null), { c } = a, claude = claudeSays(c);
+  c.busy = true;
+  claude.start("a1", "Draw the boss");
+  claude.start("a2", "Check maps", { background: false });
+  claude.fail("a1");
+  claude.fail("a2");
+  c.busy = false;
+  claude.start("a3", "Write the plan");
+  claude.fail("a3");
+  expect([...c.cut.agents]).toEqual([["a1", "Draw the boss"], ["a2", "Check maps"], ["a3", "Write the plan"]]);
+  expect(c.tasks).toEqual([]);
+  // SendMessage 로 이어 돌리면 같은 id 로 다시 시작합니다.
+  claude.start("a1", "Draw the boss");
+  expect([...c.cut.agents.keys()]).toEqual(["a2", "a3"]);
+  claude.fail("a1");
+  // 이어 연 claude 가 다른 이름으로 다시 알려도 처음 적은 이름을 씁니다.
+  c.switching = true;
+  claude.say("task_notification", { task_id: "a1", status: "stopped", reason: "unfinished_at_resume", task_type: "local_agent", summary: `Background agent "Resuming agent a1" didn't finish before the previous session ended` });
+  expect(c.cutText()).toBe("Continue these subagents from where they stopped with SendMessage instead of starting new ones. Skip any you already continued.\n- Check maps (a2)\n- Write the plan (a3)\n- Draw the boss (a1)");
+  // 앱을 다시 켜서 이름을 모르는 하위 에이전트도 빠뜨리지 않습니다.
+  claude.fail("a9");
+  expect([...c.cut.agents]).toEqual([["a9", "Agent"]]);
+});
+
+test("only a limit counts: other failures, stops and commands aren't handed over", () => {
+  const a = picking(null), { c } = a, claude = claudeSays(c);
+  for (const id of ["a1", "a2"]) claude.start(id, "Check the usage limit");
+  claude.start("b1", 'echo "usage limit reached"', { type: "local_bash" });
+  claude.fail("a1", "Agent stalled: no progress for 600s (stream watchdog did not recover)");
+  claude.end("a2", "completed", "The usage limit reached is 5 hours");
+  claude.fail("b1", 'Background command "echo usage limit reached" failed with exit code 1');
+  expect([c.cut ?? null, c.tasks]).toEqual([null, []]);
+});
+
+test("a subagent cut during a turn that still ends well is kept until the agent has seen the notice", () => {
+  const a = picking(null), { c } = a, claude = claudeSays(c), ok = { end: "ok", output: 5 };
+  // 앱을 다시 켜서 답하던 중에 붙은 대화는 턴 기록(turn) 없이 일하는 중(busy)이기만 합니다.
+  c.busy = true;
+  claude.start("a1", "Draw the boss");
+  claude.fail("a1");
+  // 마지막 답을 받던 턴이라 잘 끝났습니다. 알림은 다음 턴에 들어가고, 그 턴이 한도에 걸립니다.
+  c.answered(true, ok);
+  c.answered(true, { end: "limit", output: 0 });
+  expect(c.continueText()).toContain("- Draw the boss (a1)");
+  // 다음 턴도 잘 끝났으면 알림을 받은 것이라 지웁니다. 턴이 끝난 뒤에 멈춘 것은 그다음 턴이 알림을 받습니다.
+  for (const during of [true, false]) {
+    c.busy = during;
+    claude.start("a2", "Check maps");
+    claude.fail("a2");
+    if (during) c.answered(true, ok);
+    expect([...c.cut.agents.keys()]).toEqual(["a2"]);
+    c.busy = true;
+    c.answered(true, ok);
+    expect([c.cut, c.continueText()]).toEqual([null, "continue"]);
+  }
+});
+
+test("a long name never pushes out the id", () => {
+  const a = picking(null), { c } = a, claude = claudeSays(c);
+  claude.start("a1", `Draw\n${"the boss ".repeat(40)}`);
+  claude.start("a2", "map ".repeat(80));
+  claude.start("b1", `sleep 9\nsecond line`, { type: "local_bash" });
+  c.takeCut(false);
+  const lines = c.cutText().split("\n").filter((l: string) => l.startsWith("- "));
+  expect(lines).toEqual(["- Draw (a1)", `- ${"map ".repeat(50)} (a2)`, "- sleep 9"]);
+});
+
+test("commands a subagent runs are left to that subagent, unless it isn't being continued", () => {
+  const a = picking(null), { c } = a, claude = claudeSays(c);
+  claude.start("a1", "Draw the boss");
+  claude.start("a2", "Check maps");
+  claude.start("b0", "my server", { type: "local_bash" });
+  claude.start("b1", "render the boss", { type: "local_bash", parent: "a1" });
+  claude.start("b2", "scan maps", { type: "local_bash", parent: "a2" });
+  claude.start("b3", "leftover", { type: "local_bash", parent: "gone" });
+  claude.start("a3", "A helper of a1", { parent: "a1" });
+  // 한도로 먼저 멈춘 하위 에이전트의 명령이 아직 도는 경우입니다.
+  claude.fail("a2");
+  // 목록에는 없고 시작 알림에만 주인이 있는 명령입니다.
+  claude.say("background_tasks_changed", { tasks: ["a1", "b0", "b1", "b2", "b3", "a3", "b4"].map(id => ({ task_id: id, task_type: id[0] === "a" ? "local_agent" : "local_bash", description: id })) });
+  claude.say("task_started", { task_id: "b4", description: "b4", is_backgrounded: true, task_type: "local_bash", owned_by_subagent: true });
+  c.takeCut(false);
+  expect([[...c.cut.agents.keys()].sort(), [...c.cut.work.values()]]).toEqual([["a1", "a2", "a3"], ["my server", "leftover"]]);
 });
 
 // claude.js 의 swap 이 중계와 주고받는 것을 봅니다.
@@ -1023,23 +1147,14 @@ test("what Herdr sends to continue a chat doesn't become its title", async () =>
   expect(title([last("The usage limit has reset. Continue from where you stopped.")])).toBe("id");
 });
 
-// claude 가 보낸 줄(claude.js 의 handle)과 저장 · 되살리기를 봅니다.
-test("only a subagent stopped by a limit counts as cut, and the time of the account survives a restart", async () => {
-  const claude = await source("claude");
-  const looks = new Function(`${(await source("common")).match(/function looksLimited[\s\S]*?\n}/)![0]}; return looksLimited;`)();
-  const at = claude.indexOf('} else if (m.subtype === "task_notification") {'), code = claude.slice(at + 7, claude.indexOf('} else if (m.subtype === "background_tasks_changed")', at)) + "}";
-  const seen: any[] = [];
-  const got = new Function("looksLimited", "m", code);
-  const say = (status: string, summary: string, more = {}) => got.call({ tools: new Map([["use1", { target: "my own sleep" }]]), ui: { taskEnded() {}, workCut: (x: any) => seen.push(x) } }, looks, { subtype: "task_notification", task_id: "a5", status, summary, ...more });
-  say("completed", 'Agent "Check the usage limit" finished');
-  say("failed", 'Background command "echo usage limit" failed with exit code 1');
-  say("failed", 'Agent "Draw" failed: Agent stalled: no progress for 600s (stream watchdog did not recover)');
-  say("failed", `Agent "Say "hi" twice" failed: Agent terminated early due to an API error: You've hit your 5-hour limit · resets 7:30pm (Asia/Seoul) (error type rate_limit, HTTP 429)`);
-  expect(seen.splice(0)).toEqual([{ id: "a5", name: 'Say "hi" twice' }]);
+test("work a reopened claude couldn't finish keeps its name, and the time of the account survives a restart", async () => {
+  const claude = await source("claude"), seen: any[] = [];
+  const { say } = claudeSays({ taskEnded() {}, workCut: (x: any) => seen.push(x) });
   // 이어 연 claude 가 끝나지 못했다고 알린 일입니다(2.1.354 가 보낸 모양). 사람이 멈춘 것은 세지 않습니다.
-  say("stopped", 'Agent "Draw" was stopped');
-  say("stopped", `Background agent "One "sleep"" didn't finish before the previous session ended`, { reason: "unfinished_at_resume", task_type: "local_agent" });
-  say("stopped", "Background shell command didn't finish before the previous session ended", { reason: "unfinished_at_resume", tool_use_id: "use1" });
+  const stopped = (summary: string, more = {}) => say("task_notification", { task_id: "a5", status: "stopped", summary, ...more });
+  stopped('Agent "Draw" was stopped');
+  stopped(`Background agent "One "sleep"" didn't finish before the previous session ended`, { reason: "unfinished_at_resume", task_type: "local_agent" });
+  stopped("Background shell command didn't finish before the previous session ended", { reason: "unfinished_at_resume", tool_use_id: "use1" });
   expect(seen).toEqual([{ id: "a5", reopened: true, agent: true, name: 'One "sleep"' }, { id: "a5", reopened: true, agent: false, name: "my own sleep" }]);
   const saved = new Function(`return class { ${cut(claude, "\n  saved() {")} }`)().prototype.saved;
   expect(saved.call({ relay: { name: "r", accountAt: 5 }, account: null, accountAt: 9 })).toMatchObject({ name: "r", account: null, accountAt: 9 });

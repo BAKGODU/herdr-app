@@ -409,7 +409,9 @@ export default class Chat extends View {
     if (mine?.away) this.chat.away = mine.away;
     if (mine?.title) this.title = mine.title;
     this.continueAt = mine?.continueAt ?? null;
-    this.cut = mine?.cut ? { agents: new Map(mine.cut.agents), work: new Map(mine.cut.work), hc: mine.cut.hc } : null;
+    this.cut = mine?.cut ? { agents: new Map(mine.cut.agents), work: new Map(mine.cut.work), hc: mine.cut.hc, moved: mine.cut.moved } : null;
+    // 계정을 옮기고 끊긴 목록을 보내기 전에 앱을 껐으면 지금 보냅니다. 한도가 풀리기를 기다리는 중이면 그때 같이 보냅니다.
+    this.cutLater = Boolean(this.cut?.moved && !this.continueAt);
     this.forked = mine?.forked ?? null;
     if (mine && await alive(mine.name)) {
       // 금액 누계는 같은 프로세스일 때만 이어 셉니다.
@@ -531,7 +533,7 @@ export default class Chat extends View {
     // 한도가 풀리기를 기다리는 사이 앱을 다시 켜도, 이어 할 때 끊긴 일을 같이 적게 둡니다(cutText).
     if (info) {
       delete info.cut;
-      if (this.cut) info.cut = { agents: [...this.cut.agents], work: [...this.cut.work], hc: this.cut.hc };
+      if (this.cut) info.cut = { agents: [...this.cut.agents], work: [...this.cut.work], hc: this.cut.hc, moved: this.cut.moved };
     }
     remember(this.pane, info);
     if (info?.session) rememberPrefs(this.chat.kind, info.session, { model: info.model ?? null, mode: info.mode ?? null, effort: info.effort ?? null });
@@ -711,7 +713,11 @@ export default class Chat extends View {
   // 작업(백그라운드 명령 · 하위 에이전트)이 시작 · 끝났습니다. 같은 작업이 두 번 와도 하나로 둡니다.
   taskStarted(task) {
     this.cut?.agents.delete(task.id);
-    if (!this.tasks.some(x => x.id === task.id)) this.tasks.push({ started: Date.now(), ...task });
+    const known = this.tasks.find(x => x.id === task.id);
+    if (!known) return void this.tasks.push({ started: Date.now(), ...task });
+    // HERDR 한국어 판: 뒤에서 도는 작업은 전체 목록(backgroundTasks)이 시작 알림보다 먼저 옵니다. 목록에 없던 칸을 시작 알림으로 채웁니다.
+    known.agent ??= task.agent;
+    known.owned ||= task.owned;
   }
 
   // HERDR 한국어 판: 3초 넘게 도는 명령을 작업 줄(걸린 시간 · 중지)에 둡니다. Claude 는 스스로 알리고(claude.js 의 task_started),
@@ -736,6 +742,15 @@ export default class Chat extends View {
     return changed;
   }
 
+  // HERDR 한국어 판: 하위 에이전트가 한도에 걸려 멈췄습니다. 이름을 작업 목록에서 찾으므로 taskEnded 보다 먼저 부릅니다.
+  // 턴 중에 적은 것은 turnCut 에도 둡니다. 에이전트가 그 알림을 다음 턴에야 받을 수 있어서, 이 턴이 잘 끝나도 지우지 않습니다(done).
+  taskLimited(id) {
+    const x = this.tasks.find(x => x.id === id);
+    if (x && x.kind !== "local_agent") return;
+    this.workCut({ id, name: x?.description || x?.agent });
+    if (this.busy) (this.turnCut ??= new Set()).add(id);
+  }
+
   taskEnded(id) {
     this.tasks = this.tasks.filter(x => x.id !== id);
     if (!this.tasks.length) this.tasksFolded = false;
@@ -757,12 +772,17 @@ export default class Chat extends View {
     // HERDR 한국어 판: 끝난 턴의 토큰 · 금액을 날짜 · 모델별 사용량 통계에 더합니다(stats.js). 요청이 시작도 못 한 턴({ end } 만 있음)은 빼고 셉니다.
     const ran = stats && typeof stats === "object" && ["ms", "input", "output"].some(k => typeof stats[k] === "number");
     if (ran) recordTurn(this.chat.kind, this.chat.modelLabel ?? this.chat.model, stats);
+    const turnCut = this.turnCut;
+    this.turnCut = null;
     // 모델이 답했으면 이 계정은 풀린 것이고(시각보다 먼저 풀렸거나 크레딧을 추가함), 이 대화도 더 기다리지 않습니다.
     if (ran && stats.end === "ok" && stats.output > 0) {
       clearLimited(this.chat.kind, this.chat.account ?? null, this.turn?.picked ?? this.picked(), this.turn?.start ?? 0);
       this.continueAt = null;
-      // 한도에 걸린 하위 에이전트가 있었어도 에이전트가 그 알림을 받고 턴을 마친 것입니다.
-      this.cut = null;
+      // 이 턴 앞에 한도에 걸린 하위 에이전트는 에이전트가 그 알림을 받고 턴을 마친 것이라 지웁니다. 이 턴에 걸린 것은 다음 턴까지 둡니다(taskLimited).
+      const late = [...(this.cut?.agents ?? [])].filter(([id]) => turnCut?.has(id));
+      // 계정을 옮기며 끊긴 목록(moved)이 남아 있으면, 그 목록을 보내기 전에 대기열이나 사용자의 글이 먼저 답을 받은 것입니다. 이어서 보냅니다.
+      if (this.cut?.moved) this.cutLater = true;
+      else this.cut = late.length ? { agents: new Map(late), work: new Map(), hc: [] } : null;
     }
     // HERDR 한국어 판: 턴 기록(turnlog.js)에 한 줄을 남깁니다. Claude · Codex · Antigravity 모두 같은 모양입니다.
     // HERDR 한국어 판: 이 턴의 마지막 항목 뒤에 보낸 글은 이 턴이 처리하지 못한 것이라 다음 턴(working)으로 넘깁니다(Claude · Codex 가 다음 턴으로 보냄).
@@ -1284,21 +1304,26 @@ export default class Chat extends View {
   }
 
   // 대화를 옮기며 끊긴 일(cut)을 적어 둡니다: agents 는 하위 에이전트, work 는 뒤에서 돌던 명령 등(둘 다 id → 이름), hc 는 중계를 새로 띄울 때 같이 끝난 터미널입니다.
-  // 한도에 걸린 하위 에이전트와, 이어 연 claude 가 끝나지 못했다고 알린 일(reopened)은 claude.js 가 부릅니다.
+  // 한도에 걸린 하위 에이전트는 taskLimited 가, 이어 연 claude 가 끝나지 못했다고 알린 일(reopened)은 claude.js 가 부릅니다.
   // 닫아 둔 대화를 다시 연 것뿐이면 묻지 않은 일을 이어 하지 않게, reopened 는 계정을 옮기는 중에만 적습니다.
   workCut({ id, name, agent = true, reopened = false }) {
     if (reopened && !this.switching) return;
     this.cut ??= { agents: new Map(), work: new Map(), hc: [] };
     const list = agent ? this.cut.agents : this.cut.work;
     if (!list.has(id)) list.set(id, name || (agent ? "Agent" : id));
+    if (reopened) this.cut.moved = true;
   }
 
-  // 앞 에이전트와 같이 끊긴 일을 적어 둡니다. 하위 에이전트가 돌리던 명령(owned)은 그 하위 에이전트가 이어 가며 다시 하므로 뺍니다.
+  // 앞 에이전트와 같이 끊긴 일을 적어 둡니다. 하위 에이전트가 돌리던 명령(owned = 그 하위 에이전트의 id, 모르면 true)은
+  // 그 하위 에이전트가 이어 가며 다시 하므로 뺍니다. 그 하위 에이전트가 이어 돌릴 목록에 없으면 뺄 수 없어 적습니다.
   // relay 는 중계까지 끝내는지입니다. 그때는 이 대화가 hc 로 띄운 터미널도 같이 끝납니다(--outlive-parent 로 띄운 것은 남음).
   takeCut(relay) {
-    for (const x of this.tasks) if (!x.owned) this.workCut({ id: x.id, name: x.description || x.agent || x.kind, agent: x.kind === "local_agent" });
+    const theirs = x => x.owned === true || (x.owned && (this.tasks.some(t => t.id === x.owned) || this.cut?.agents.has(x.owned)));
+    for (const x of this.tasks) if (!theirs(x)) this.workCut({ id: x.id, name: x.description || x.agent || x.kind, agent: x.kind === "local_agent" });
     const hc = relay ? [...(this.children?.values() ?? [])].filter(c => c.state !== "done" && !c.outlives).map(c => c.name) : [];
     if (hc.length) (this.cut ??= { agents: new Map(), work: new Map(), hc: [] }).hc.push(...hc);
+    // 아직 보내지 않은 목록이라는 표시입니다. 보내면 목록과 같이 지워집니다(cutText). Codex · Antigravity 는 옮기고도 보내지 않을 때가 있어 두지 않습니다.
+    if (this.cut && this.chat.kind === "claude") this.cut.moved = true;
   }
 
   // 끊긴 일을 이어 하라고 에이전트에게 보낼 글입니다. 없으면 null 이고, 한 번 보내면 비웁니다.
@@ -1306,18 +1331,22 @@ export default class Chat extends View {
   cutText() {
     const { agents = [], work = [], hc = [] } = this.cut ?? {};
     this.cut = null;
-    const part = (title, lines) => (lines.length ? [[translate(title), ...lines.map(l => `- ${String(l).split("\n")[0].slice(0, 200)}`)].join("\n")] : []);
+    // 이름만 줄입니다. 뒤에 붙는 하위 에이전트 id 가 잘리면 이어 돌릴 수 없습니다.
+    const short = name => String(name).split("\n")[0].slice(0, 200);
+    const part = (title, lines) => (lines.length ? [[translate(title), ...lines.map(l => `- ${l}`)].join("\n")] : []);
     return [
-      ...part("Continue these subagents from where they stopped with SendMessage instead of starting new ones. Skip any you already continued.", [...agents].map(([id, name]) => `${name} (${id})`)),
-      ...part("These background tasks stopped too. Run again only the ones you still need.", [...work].map(([, name]) => name)),
-      ...part("These terminals you started with hc stopped too. Start again only the ones you still need.", hc),
+      ...part("Continue these subagents from where they stopped with SendMessage instead of starting new ones. Skip any you already continued.", [...agents].map(([id, name]) => `${short(name)} (${id})`)),
+      ...part("These background tasks stopped too. Run again only the ones you still need.", [...work].map(([, name]) => short(name))),
+      ...part("These terminals you started with hc stopped too. Start again only the ones you still need.", hc.map(short)),
     ].join("\n\n") || null;
   }
 
   // 고른 계정으로 옮긴 대화에 끊긴 일을 이어 하라고 보냅니다. 끊긴 일이 없으면 보내지 않습니다.
   sendCut(cx) {
     const cut = this.cutText();
-    if (cut) this.submit(cx, `${translate(MOVED_TEXT)}\n\n${cut}`);
+    if (!cut) return;
+    this.submit(cx, `${translate(MOVED_TEXT)}\n\n${cut}`);
+    this.save();
   }
 
   // 한도로 멈춘 대화를 이어 하라고 보낼 글입니다. 끊긴 일이 있으면 같이 적습니다.
