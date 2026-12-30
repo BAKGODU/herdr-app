@@ -2219,6 +2219,7 @@ fn folders(shared: &Shared) -> Value {
 }
 
 /// 컴퓨터의 Herdr 에 새 대화 탭을 엽니다(`herdr-app do tab.new` 에 mod chat · agent · folder · task). 첫 질문이 있으면 열자마자 보냅니다.
+/// PC 의 새 대화와 같이 지금 보이는 그룹에 탭으로 들어갑니다(window.rs 의 group_target). group: false 로 열면 Herdr 탭이 하나 더 생겨, 탭 줄이 두 줄로 나뉘고 열어 둔 탭들이 한 칸으로 묶여 보입니다.
 fn new_chat(shared: &Shared, request: &Value) -> Value {
     let fail = |message: &str| json!({ "op": "error", "of": "new", "message": message });
     let agent = request["agent"].as_str().unwrap_or("");
@@ -2237,7 +2238,7 @@ fn new_chat(shared: &Shared, request: &Value) -> Value {
     if !task.trim().is_empty() {
         props["task"] = json!(task);
     }
-    let args = json!({ "mod": "chat", "name": name, "group": false, "props": props }).to_string();
+    let args = json!({ "mod": "chat", "name": name, "props": props }).to_string();
     match (shared.open_tab)(&args) {
         Ok(()) => json!({ "op": "done", "of": "new" }),
         Err(e) => fail(&crate::i18n::trf("Could not open a new chat: {}", &[&e])),
@@ -2628,7 +2629,7 @@ fn resume_chat(shared: &Shared, request: &Value) -> Value {
     if !task.trim().is_empty() {
         props["task"] = json!(task);
     }
-    let args = json!({ "mod": "chat", "name": request["title"].as_str().unwrap_or(name), "group": false, "props": props }).to_string();
+    let args = json!({ "mod": "chat", "name": request["title"].as_str().unwrap_or(name), "props": props }).to_string();
     match (shared.open_tab)(&args) {
         Ok(()) => json!({ "op": "done", "of": of, "id": id }),
         Err(e) => fail(&crate::i18n::trf("Could not open the chat: {}", &[&e])),
@@ -3047,12 +3048,36 @@ mod tests {
         assert_eq!(args["props"]["agent"], "codex");
         assert_eq!(args["props"]["folder"], folder.as_str());
         assert_eq!(args["props"]["task"], "테스트 돌려 줘");
+        // PC 의 새 대화처럼 지금 그룹에 들어갑니다(따로 Herdr 탭을 만들지 않음).
+        assert!(args.get("group").is_none());
         assert_eq!(new_chat(&shared, &json!({ "agent": "rm", "folder": folder }))["op"], "error");
         assert_eq!(new_chat(&shared, &json!({ "agent": "claude", "folder": "relative/path" }))["op"], "error");
         assert_eq!(new_chat(&shared, &json!({ "agent": "claude", "folder": dir.join("none").to_string_lossy() }))["op"], "error");
         assert_eq!(opened.lock().unwrap().len(), 1);
         let picks = folders(&shared);
         assert!(picks["folders"].as_array().unwrap().iter().any(|f| f["name"] == "Home"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_continued_or_copied_chat_joins_the_group_shown_on_the_computer() {
+        let dir = scratch("resume");
+        let opened = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen = opened.clone();
+        let mut shared = Arc::try_unwrap(shared_in(Arc::new(|_| Ok(r#"{"terminals":[]}"#.into())), dir.clone())).ok().unwrap();
+        shared.open_tab = Arc::new(move |args| {
+            seen.lock().unwrap().push(args.to_owned());
+            Ok(())
+        });
+        let folder = dir.to_string_lossy().into_owned();
+        let ask = |op: &str| json!({ "op": op, "agent": "claude", "id": "11112222-aaaa-bbbb", "at": "33334444-cccc", "title": "제목", "folder": folder });
+        assert_eq!(resume_chat(&shared, &ask("resume"))["op"], "done");
+        assert_eq!(resume_chat(&shared, &ask("fork"))["of"], "fork");
+        let args: Vec<Value> = opened.lock().unwrap().iter().map(|a| serde_json::from_str(a).unwrap()).collect();
+        // 따로 Herdr 탭을 만들면(group: false) 열어 둔 탭들이 한 칸으로 묶여 보입니다.
+        assert!(args.iter().all(|a| a.get("group").is_none()));
+        assert!(args[0]["props"].get("fork").is_none());
+        assert_eq!(args[1]["props"], json!({ "agent": "claude", "resume": "11112222-aaaa-bbbb", "fork": true, "at": "33334444-cccc", "folder": folder, "title": "제목" }));
         let _ = std::fs::remove_dir_all(dir);
     }
 

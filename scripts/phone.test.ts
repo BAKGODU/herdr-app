@@ -193,6 +193,39 @@ function piece(from: string, to: string, scope: Record<string, unknown>, out: st
 
 test("a paired device keeps the public address it was told, and only a Cloudflare one", async () => {
   const kept = new Map<string, any>();
+test("branching a chat from an answer needs a second tap", () => {
+  const at = page.indexOf('    if (e.k === "answer") {'), end = page.indexOf('    if (e.k === "error") return el(', at);
+  expect(at).toBeGreaterThan(0);
+  const asked: any[] = [], timers = new Map<number, () => void>();
+  let chat: any = { chat: "claude", session: "11112222-aaaa", folder: "/w" };
+  const el = (_tag: string, _props: unknown, ...kids: any[]) => ({ kids: kids.filter(Boolean), append(...more: any[]) { this.kids.push(...more.filter(Boolean)); } });
+  const button = (textContent: string, onclick: () => void) => ({ textContent, onclick });
+  const draw = new Function("e", "el", "markdown", "current", "button", "T", "ask", "titleOf", "copy", "setTimeout", "clearTimeout", page.slice(at, end));
+  const buttons = (e: any) => draw({ k: "answer", t: "글", ...e }, el, () => ({}), () => chat, button, (x: string) => x, (x: any) => { asked.push(x); return true; }, () => "제목", () => {},
+    (f: () => void) => { timers.set(timers.size + 1, f); return timers.size; }, (id: number) => { timers.delete(id); }).kids.at(-1).kids;
+  const [, fork] = buttons({ id: "abcd-1234" });
+  fork.onclick();
+  expect(asked).toEqual([]);
+  expect(fork.textContent).toBe("Tap again to open a copy on the computer");
+  // 화면이 꺼져 타이머가 밀렸어도, 5초가 지난 뒤의 한 번은 첫 번째로 셉니다.
+  const real = Date.now;
+  try { Date.now = () => real() + 6000; fork.onclick(); } finally { Date.now = real; }
+  expect(asked).toEqual([]);
+  expect(fork.textContent).toBe("Tap again to open a copy on the computer");
+  // 5초가 지나면 처음으로 돌아가, 그 뒤 한 번 누른 것으로는 열지 않습니다.
+  [...timers.values()].at(-1)!();
+  expect(fork.textContent).toBe("Fork from here");
+  fork.onclick();
+  expect(asked).toEqual([]);
+  fork.onclick();
+  expect(asked).toEqual([{ op: "fork", agent: "claude", id: "11112222-aaaa", at: "abcd-1234", title: "제목", folder: "/w" }]);
+  expect(fork.textContent).toBe("Fork from here");
+  // Codex 답과 기록 줄 id 가 없는 답에는 복사만 있습니다.
+  expect(buttons({})).toHaveLength(1);
+  chat = { chat: "codex", session: "x" };
+  expect(buttons({ id: "abcd-1234" })).toHaveLength(1);
+});
+
   const open = (host: string) => piece('  const PUBLIC = "public:"', "  if (secure && saved) await readPublic();", {
     location: { host }, secure: true,
     pairStore: async (_mode: string, use: (st: any) => unknown) => use({ get: (k: string) => kept.get(k), put: (v: unknown, k: string) => kept.set(k, v), delete: (k: string) => kept.delete(k) }),

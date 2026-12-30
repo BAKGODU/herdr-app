@@ -2254,6 +2254,7 @@
     "Sent to the computer's chat list": "컴퓨터의 대화 목록에 보냈습니다",
     "Chat menu": "대화 메뉴",
     "Tap again to delete": "한 번 더 누르면 지웁니다",
+    "Tap again to open a copy on the computer": "한 번 더 누르면 컴퓨터에 복제본을 엽니다",
     "This chat was started before phone approvals. Answer on the computer, or reopen the chat.": "폰 허용 기능 전에 연 대화입니다. 컴퓨터에서 답하거나 대화를 다시 열어 주세요.",
     "This chat was started before phone answers. Answer on the computer, or reopen the chat.": "폰 질문 답 기능 전에 연 대화입니다. 컴퓨터에서 답하거나 대화를 다시 열어 주세요.",
     "This chat runs on an older relay. Reopen it to answer approvals and questions from the browser.": "이 대화는 옛 중계에서 돕니다. 다시 열면 브라우저로 보기에서도 승인 · 질문에 답할 수 있습니다.",

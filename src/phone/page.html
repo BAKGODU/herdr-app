@@ -1656,9 +1656,18 @@
     if (e.k === "answer") {
       const box = el("div", { className: "msg answer" }, markdown(e.t));
       // 그 답까지의 기록으로 새 대화 탭을 PC 에 엽니다(PC 의 여기까지 대화 복제, Claude 만 기록 줄 uuid 가 있음).
+      // 복사 옆이라 잘못 누르기 쉽고 컴퓨터에 탭이 생기는 일이라, 한 번 더 눌러야 엽니다. 5초 안에 다시 누르지 않으면 처음으로 돌아갑니다.
       const it = current();
+      let sure = 0, until = 0;
+      const calm = () => { clearTimeout(sure); until = 0; fork.textContent = T("Fork from here"); };
       const fork = e.id && it?.chat === "claude" && it.session
-        ? button(T("Fork from here"), () => ask({ op: "fork", agent: "claude", id: it.session, at: e.id, title: titleOf(it), folder: it.folder || undefined }), "copy") : null;
+        ? button(T("Fork from here"), () => {
+          const again = Date.now() < until;
+          calm();
+          // 화면이 꺼져 타이머가 밀려도 시각으로 봐서, 한참 뒤의 한 번이 두 번째로 세어지지 않습니다.
+          if (!again) { until = Date.now() + 5000; sure = setTimeout(calm, 5000); fork.textContent = T("Tap again to open a copy on the computer"); return; }
+          ask({ op: "fork", agent: "claude", id: it.session, at: e.id, title: titleOf(it), folder: it.folder || undefined });
+        }, "copy") : null;
       box.append(el("div", { className: "acts" }, button(T("Copy"), () => copy(e.t), "copy"), fork));
       return box;
     }
