@@ -2,6 +2,19 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.35] - 2026-12-30
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Changed
+- A chat opened from the browser view joins the tab group you are looking at on the computer. Until now it opened apart from it, which split the tab row in two and showed your open tabs as one.
+- In the browser view, "Fork from here" needs a second tap. It sits next to Copy and was easy to tap by mistake.
+- Account lines show the plan before the email address, so a narrow panel no longer cuts off the plan.
+
+### Fixed
+- Reopening a closed chat tab, or restarting the app after moving a chat to another tab, no longer sends that chat's first message again.
+- An automation that runs again in the same tab group now sends its prompt. From the second run on, it opened a chat but sent nothing.
+
 ## [0.1.21-ko.0.1.34] - 2026-12-29
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
