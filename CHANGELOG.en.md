@@ -2,6 +2,21 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.43] - 2026-12-31
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Changed
+- The "Delegated work" group at the bottom of the chat list is now called "Agent history". The browser view uses the same name.
+- The model ranking gives more weight to pair comparisons, where the same task goes to several models. A model's lead on that kind of work is added to its accepted rate, and a lead based on only a few comparisons counts for less.
+- A pair comparison is won by the model that found more real problems with fewer wrong ones. Before, only the ratio counted, so one right out of one beat five right out of six.
+- When a pair comparison is due, the ranking file names the two models that have been compared with each other least often.
+
+### Fixed
+- `findings 3/4` and `pair <name>` are now read when they are written at the end of the reason in a delegation result line.
+- Pair comparisons given to three or more models now count in the ranking.
+- Reusing a pair name for a different task days later no longer mixes the two tasks.
+
 ## [0.1.21-ko.0.1.42] - 2026-12-31
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
