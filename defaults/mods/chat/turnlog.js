@@ -10,15 +10,15 @@
 // - 어떻게 끝났나: END 의 값. 되감기와 늦게 알려진 끝 상태는 그 턴 id 로 따로 한 줄(event: rewind · amend)
 // - 무슨 일: 성능 축(AXES)과 그 근거 신호
 //
-// 맡긴 결과: 에이전트가 DELEGATION_LOG 에 `날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 결과 | 이유` 로 남긴 줄에서 날짜 · 모델 · 축 · 결과만 읽습니다.
+// 맡긴 결과: 에이전트가 DELEGATION_LOG 에 `날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 결과 | 이유` 로 남긴 줄에서 날짜 · 모델 · 축 · 결과와 지적 · 짝 칸만 읽습니다.
 //
 // 고르기: 같은 등급 안의 모델끼리만 견줍니다.
 // - 탐색: 축 × 등급 칸마다, 그 축의 맡긴 결과가 모델별로 MIN_DELEGATIONS 건이 될 때까지 가장 적게 맡긴 모델에 먼저 맡깁니다.
 //   등급 단위로 세면 한 모델의 기록이 한 축에만 몰려도 탐색이 끝나, 다른 축은 끝까지 공개 수치로만 고르게 됩니다.
 //   드문 칸은 오래 비어 있을 수 있지만, 순위는 탐색 중에도 매기므로 다른 칸을 막지 않습니다.
 // - 순위: 축 칸마다 그 축 기록으로(basis "axis"), 그 축 결과가 PUBLIC_UNTIL 건이 안 되는 후보가 있으면 모자란 만큼을 그 축의 공개 수치로 채워(basis "mixed", expected)
-//   다른 축의 기록은 쓰지 않습니다. 맡긴 일의 종류가 달라, 그림 점검만 한 모델이 코딩을 한 모델보다 코딩에서 앞서는 일이 생깁니다.
-//   받아들임 비율(표본이 적으면 낮춰 봄) > 짝 비교 승률 > 턴 안정성 > 그 축의 공개 수치 > 환산 금액 > 걸린 시간 순입니다.
+//   다른 축의 기록은 받아들임 비율까지 비슷할 때만 봅니다(등급 전체의 짝 비교 승률). 맡긴 일의 종류가 달라, 그림 점검만 한 모델이 코딩을 한 모델보다 코딩에서 앞서는 일이 생깁니다.
+//   받아들임 비율(표본이 적으면 낮춰 보고, 그 축의 짝 비교에서 앞선 만큼 더함) > 등급 전체의 짝 비교 승률 > 턴 안정성 > 그 축의 공개 수치 > 환산 금액 > 걸린 시간 순입니다.
 //   EXPLORE_EVERY 번에 한 번은 1위가 아닌 모델에 차례로 맡겨, 판이 바뀌거나 패치로 달라진 것을 봅니다. 창 안 결과가 모자란 후보는 먼저 채웁니다.
 import { appendTextFile, appHome, home, listDir, readLines, removeFile } from "herdr";
 import { ANNOUNCED, BENCH, BENCH_CHECKED, DELEGATION_LOG, PRICES, STRENGTHS } from "./strengths.js";
@@ -73,8 +73,14 @@ export const MIN_TURNS = 10;
 export const EXPLORE_EVERY = 10;
 // HERDR 한국어 판: 등급에서 이만큼 맡길 때마다 한 번은 같은 일을 두 모델에 같이 맡겨 견줍니다(짝 비교, 검토 · 진단처럼 지적을 세는 일).
 export const PAIR_EVERY = 10;
-// 짝 비교 승률은 칸의 후보가 모두 이만큼 짝을 가질 때만 봅니다.
+// 등급 전체의 짝 비교 승률은 칸의 후보가 모두 이만큼 짝을 가질 때만 봅니다.
 export const MIN_PAIRS = 3;
+// 그 축의 짝 비교에서 앞선 만큼(pairEdge)을 받아들임 비율로 옮기는 비율입니다(정한 값). 같은 일로 견줘 일의 어려움이 같으므로, 비율이 비슷할 때만이 아니라 늘 더합니다.
+export const PAIR_WEIGHT = 0.3;
+// 짝 비교가 이만큼이면 이긴 정도의 절반을, 더 쌓이면 그보다 많이 칩니다(정한 값). 한 번의 짝 비교로는 두 모델의 차이가 순위 단위(5%p)보다 크게 움직이지 않습니다.
+export const PAIR_HALF = 5;
+// 같은 짝 이름이라도 날짜가 이만큼(일) 넘게 떨어지면 다른 일로 봅니다.
+export const PAIR_DAYS = 2;
 // 맡긴 일의 금액 · 시간은 칸의 후보가 모두 이만큼 재어 둔 값을 가질 때만 봅니다.
 export const MIN_MEASURED = 3;
 // 금액 · 시간은 이 비율 안의 차이를 같게 봅니다(맡긴 일마다 크기가 달라 작은 차이는 우연).
@@ -424,13 +430,17 @@ const axisIdOf = x => AXIS_ALIAS[squash(x)] ?? null;
 const bareOutcome = x => squash(String(x ?? "").replace(/\([^)]*\)\s*$/, "").replace(/[.!。]+\s*$/, ""));
 const outcomeOf = x => OUTCOME_ALIAS[bareOutcome(x)] ?? null;
 
+// 칸 끝의 지적과 그 앞뒤에 붙은 짝 이름입니다: 1 앞의 짝, 2 맞은 수, 3 전체 수, 4 뒤의 짝.
+const TAIL_FINDINGS = /(?:^|[\s,·(\[])(?:(?:짝|pair)(?:\s*:\s*|\s+)(\S+?)[\s,·]+)?(?:지적|findings?)\s*:?\s*(\d+)\s*\/\s*(\d+)\s*건?(?:[\s,·]+(?:짝|pair)(?:\s*:\s*|\s+)(\S+))?$/i;
+
 // 맡긴 결과 한 줄을 읽습니다. 축 칸이 없는 예전 줄(`날짜 | 회사/모델/수준 | 맡긴 일 | 결과 | 이유`)은 축이 null 입니다.
 // 결과는 그 칸이 결과 낱말과 같은 칸만 봅니다(이유 · 맡긴 일에 "버림" 이 들어 있어도 결과로 보지 않음). 맡긴 일에 | 가 있어도 읽습니다.
 // 날짜만 있으면 이 컴퓨터 시간대의 자정으로 봅니다. 줄 모양이 아니면 null, 줄 모양인데 못 읽으면 { bad: true } 입니다.
 // 결과가 안 씀인 줄은 { unused: true } 를 붙여 돌려줍니다(모델을 못 읽어도 날짜만 맞으면 읽음).
 // HERDR 한국어 판: 결과 칸 뒤의 칸에서 두 값을 더 읽습니다.
 // - `지적 <맞은 수>/<전체 수>`(findings): 검토 · 진단의 지적 가운데 맞은 비율입니다. 버림이 아니면 이 비율을 점수(score)로 씁니다.
-// - `짝 <이름>`(pair): 같은 일을 두 모델에 같이 맡긴 짝 비교입니다. 같은 이름의 두 줄을 견줍니다(summarize).
+// - `짝 <이름>`(pair): 같은 일을 여러 모델에 같이 맡긴 짝 비교입니다. 같은 이름의 줄끼리 견줍니다(pairsOf).
+// 앞의 | 를 빠뜨려 이유 칸 끝에 `지적 3/4` · `지적 3/4 · 짝 r1` · `짝 r1 지적 3/4` 로 붙은 것도 읽습니다. 짝만 붙은 것은 이유 글(`짝 맺기`)과 가릴 수 없어 읽지 않습니다.
 // 축 칸이 네 축이 아니면 axisBad 를 붙입니다(순위 파일이 그 줄을 알림). 그림 만들기 · 영상과 소리(MEDIA_ALIAS)는 안 씀처럼 순위에 넣지 않고 media 를 붙입니다.
 export function parseDelegation(line, aliases = {}) {
   // md 표 · 목록 모양(| … | · - …)으로 적은 줄도 읽습니다.
@@ -453,12 +463,14 @@ export function parseDelegation(line, aliases = {}) {
   if (k >= 4 && MEDIA_ALIAS.has(squash(f[2]))) return { ...out, unused: true, media: true };
   if (k >= 4 && !axis) out.axisBad = true;
   for (const cell of f.slice(k + 1)) {
-    const m = cell.match(/^(?:지적|findings?)\s*:?\s*(\d+)\s*\/\s*(\d+)$/i);
-    if (m && Number(m[2]) > 0 && Number(m[1]) <= Number(m[2])) out.findings = [Number(m[1]), Number(m[2])];
-    const p = cell.match(/^(?:짝|pair)\s*:?\s*(\S+)$/i);
-    if (p) out.pair = p[1];
+    const c = cell.replace(/[\s.)\]]+$/, "");
+    const m = c.match(TAIL_FINDINGS);
+    if (m && Number(m[2]) <= Number(m[3])) out.findings = [Number(m[2]), Number(m[3])];
+    const p = m?.[4] ?? m?.[1] ?? c.match(/^(?:짝|pair)(?:\s*:\s*|\s+)(\S+)$/i)?.[1];
+    if (p) out.pair = p;
   }
-  if (out.findings && outcome > 0) out.score = out.findings[0] / out.findings[1];
+  // 지적 0/0(짚은 것이 없음)은 비율이 없어 결과 값을 그대로 씁니다.
+  if (out.findings?.[1] && outcome > 0) out.score = out.findings[0] / out.findings[1];
   return out;
 }
 
@@ -500,24 +512,44 @@ function statsOf(g, now) {
   };
 }
 
-// HERDR 한국어 판: 짝 비교(같은 이름의 짝 칸이 붙은 두 줄, 모델이 다름)를 모델마다 셉니다. 점수가 높은 쪽이 이기고, 같으면 반씩입니다.
-// 돌려주는 값: { pairs: [{ label, at, a, b }], by: Map("kind:model" → { n, wins }) }.
+// HERDR 한국어 판: 같은 일을 한 두 결과를 견줍니다. a 가 이기면 1, 지면 0, 같으면 0.5 입니다.
+// 지적을 둘 다 적었으면 맞게 짚은 수와 틀린 수를 같이 봅니다: 2 × 맞은 수 ÷ (짚은 수 + 둘 가운데 많이 맞힌 쪽의 수).
+// 맞은 비율만 견주면 하나 짚어 하나 맞은 쪽(1/1)이 여섯 짚어 다섯 맞은 쪽(5/6)을 이깁니다.
+// 둘 다 맞은 것이 없으면 틀린 것이 적은 쪽입니다. 버림은 늘 지고, 지적이 같거나 한쪽만 적었으면 결과(받아들임 > 고쳐 씀)로 견줍니다.
+export function duel(a, b) {
+  const side = (x, y) => (x > y ? 1 : x < y ? 0 : 0.5);
+  if (a.outcome && b.outcome && a.findings && b.findings) {
+    const most = Math.max(a.findings[0], b.findings[0]);
+    const f = d => (d.findings[1] + most ? (2 * d.findings[0]) / (d.findings[1] + most) : 1);
+    if (f(a) !== f(b)) return side(f(a), f(b));
+    if (!most && a.findings[1] !== b.findings[1]) return side(b.findings[1], a.findings[1]);
+  }
+  return side(a.outcome, b.outcome);
+}
+
+// HERDR 한국어 판: 짝 비교(같은 이름의 짝 칸이 붙은 줄들)를 둘씩 견줍니다. 셋 이상에 맡겼으면 둘씩 모두입니다.
+// 이름은 대화마다 따로 지어 겹칠 수 있습니다. 날짜가 PAIR_DAYS 일 넘게 떨어진 줄은 다른 일로 보고, 가까운 줄에 같은 모델이 두 번 나오면 어느 줄과 짝인지 몰라 견주지 않습니다.
+// 돌려주는 값: [{ label, job(같은 일의 이름, 짝 이름 + 첫 줄의 날짜), at, axis(두 줄의 축이 다르면 null), a, b, won(a 가 이긴 몫, duel) }].
 export function pairsOf(delegations) {
   const groups = new Map();
-  for (const d of delegations) if (d?.pair && d.score != null) (groups.get(d.pair) ?? groups.set(d.pair, []).get(d.pair)).push(d);
-  const pairs = [], by = new Map();
-  const add = (d, w) => {
-    const k = `${d.kind}:${d.model}`, x = by.get(k) ?? { n: 0, wins: 0 };
-    by.set(k, { n: x.n + 1, wins: x.wins + w });
-  };
-  for (const [label, g] of groups) {
-    if (g.length !== 2 || `${g[0].kind}:${g[0].model}` === `${g[1].kind}:${g[1].model}`) continue;
-    const [a, b] = g, w = a.score > b.score ? 1 : a.score < b.score ? 0 : 0.5;
-    add(a, w);
-    add(b, 1 - w);
-    pairs.push({ label, at: a.at > b.at ? a.at : b.at, a: { kind: a.kind, model: a.model }, b: { kind: b.kind, model: b.model } });
+  for (const d of delegations) if (d?.pair && d.outcome != null) (groups.get(d.pair) ?? groups.set(d.pair, []).get(d.pair)).push(d);
+  const pairs = [];
+  const who = d => ({ kind: d.kind, model: d.model });
+  for (const [label, lines] of groups) {
+    const jobs = [];
+    for (const d of lines.sort((x, y) => Date.parse(x.at) - Date.parse(y.at))) {
+      const last = jobs.at(-1);
+      if (last && Date.parse(d.at) - Date.parse(last.at(-1).at) <= PAIR_DAYS * DAY) last.push(d);
+      else jobs.push([d]);
+    }
+    for (const job of jobs) {
+      if (new Set(job.map(d => `${d.kind}:${d.model}`)).size !== job.length) continue;
+      job.forEach((a, i) => {
+        for (const b of job.slice(i + 1)) pairs.push({ label, job: `${label} ${job[0].at}`, at: b.at, axis: a.axis === b.axis ? a.axis : null, a: who(a), b: who(b), won: duel(a, b) });
+      });
+    }
   }
-  return { pairs, by };
+  return pairs;
 }
 
 // 턴 기록과 맡긴 결과를 축 · 모델(정확한 id)별로 요약합니다. 최근 WINDOW_DAYS 만 씁니다.
@@ -584,12 +616,7 @@ export function summarize(records, delegations = [], now = Date.now(), resets = 
     if (reset(m.kind, m.model) && Date.parse(m.at) < reset(m.kind, m.model).at) continue;
     (pool(m.kind, m.model).measured ??= []).push(m);
   }
-  // 짝 비교는 창 안의 결과 줄만 봅니다.
-  const paired = pairsOf(kept.filter(inWindow));
-  const overall = [...pooled.values()].map(g => {
-    const p = paired.by.get(`${g.kind}:${g.model}`);
-    return { ...statsOf(g, now), pairN: p?.n ?? 0, pairWins: p?.wins ?? 0 };
-  });
+  const overall = [...pooled.values()].map(g => statsOf(g, now));
   const counted = delegations.filter(d => d && !d.unused && inWindow(d));
   // 턴 기록이 센 맡김(hc run · Agent 도구) 가운데 맡긴 결과가 적히지 않은 수입니다. 턴 기록이 있는 기간만 견줍니다.
   // v3 기록부터 실제로 에이전트를 띄운 hc run 만 세므로(launchesAgent), 그 전 기록(글에 hc run 이 든 명령까지 셈)은 뺍니다.
@@ -616,7 +643,8 @@ export function summarize(records, delegations = [], now = Date.now(), resets = 
     delegatedTurns, unlogged: Math.max(0, settledTurns - loggedSince), inherited, unparsed, axes, overall,
     // 축 칸을 네 축으로 못 읽은 결과 줄의 번호(1부터)입니다. 순위 파일이 고치라고 알립니다.
     axisBad: delegations.filter(d => d?.axisBad && inWindow(d)).map(d => (typeof d.line === "number" ? d.line + 1 : null)).filter(x => x != null),
-    pairs: paired.pairs,
+    // 짝 비교 차례는 누적으로 세므로 창 밖의 것까지 담고, 순위에는 rank 가 창 안의 것만 씁니다.
+    pairs: pairsOf(kept),
   };
 }
 
@@ -680,12 +708,31 @@ export function companyEdge(axis, pool) {
   return pool.map(c => mean(pool.filter(o => o !== c).map(o => pair(c, o))));
 }
 
+// HERDR 한국어 판: 짝 비교(pairs, pairsOf 의 값)에서 그 모델이 같은 칸의 다른 모델과 견준 수 · 이긴 수와 앞선 만큼입니다. pool 과 같은 순서로 { n, wins, edge(-1~1) } 를 돌려줍니다.
+// 상대마다 (이긴 수 - 진 수) ÷ (견준 수 + PAIR_HALF) 로 적은 수를 낮춰 본 뒤 더해 칸의 모델 수로 나눕니다. 약한 상대와 많이 견준 모델이 유리해지지 않게 하려는 것입니다.
+// 견준 적이 없는 상대는 0 으로 봅니다. 칸 밖의 모델(다른 등급 · 이전 판 · 뺀 모델)과 견준 것은 세지 않습니다.
+export function pairEdge(pool, pairs) {
+  const is = (x, c) => x.kind === c.kind && x.model === c.id;
+  return pool.map(c => {
+    let n = 0, wins = 0, lead = 0;
+    for (const o of pool) {
+      if (o === c) continue;
+      const won = pairs.flatMap(x => (is(x.a, c) && is(x.b, o) ? [x.won] : is(x.b, c) && is(x.a, o) ? [1 - x.won] : []));
+      const sum = won.reduce((a, w) => a + w, 0);
+      n += won.length;
+      wins += sum;
+      lead += (2 * sum - won.length) / (won.length + PAIR_HALF);
+    }
+    return { n, wins, edge: lead / pool.length };
+  });
+}
+
 // 공개 수치를 확인한 지 오래됐는지입니다.
 export function publicStale(now = Date.now()) {
   return (now - Date.parse(BENCH_CHECKED)) / DAY > STALE_DAYS;
 }
 
-const EMPTY = { delegations: 0, allDelegations: 0, delN: 0, delSum: 0, turns: 0, judged: 0, relN: 0, relSum: 0, rewound: 0, ms: null, cost: null, measured: 0, dms: null, dcost: null, pairN: 0, pairWins: 0 };
+const EMPTY = { delegations: 0, allDelegations: 0, delN: 0, delSum: 0, turns: 0, judged: 0, relN: 0, relSum: 0, rewound: 0, ms: null, cost: null, measured: 0, dms: null, dcost: null };
 
 // 후보 하나의 요약입니다. 그 판의 맡긴 결과가 모자라면 같은 계열의 이전 판 기록을 비율에만 더해 보고 older 로 표시합니다.
 // 탐색 건수 · 아래 순위 확인 주기(allDelegations)와 창 안 건수(delegations)는 그 판의 기록만 셉니다. 이전 판도 후보면(둘 다 목록에 있음) 더하지 않습니다.
@@ -702,8 +749,8 @@ function candidateStats(c, models, candidateIds, fresh = false) {
     relN: add("relN"), relSum: add("relSum"), rewound: add("rewound"),
     ms: own.ms ?? older.find(m => m.ms != null)?.ms ?? null, cost: own.cost ?? older.find(m => m.cost != null)?.cost ?? null,
     shifted: all.some(m => m.delShifted || m.relShifted), older: older.some(m => m.delegations || m.turns),
-    // 맡긴 일의 재어 둔 값 · 짝 비교는 그 판의 것만 씁니다.
-    measured: own.measured ?? 0, dms: own.dms ?? null, dcost: own.dcost ?? null, pairN: own.pairN ?? 0, pairWins: own.pairWins ?? 0,
+    // 맡긴 일의 재어 둔 값은 그 판의 것만 씁니다.
+    measured: own.measured ?? 0, dms: own.dms ?? null, dcost: own.dcost ?? null,
   };
   s.accepted = s.delN ? s.delSum / s.delN : null;
   s.acceptedLow = lowerBound(s.delSum, s.delN);
@@ -711,15 +758,16 @@ function candidateStats(c, models, candidateIds, fresh = false) {
   return s;
 }
 
-// 한 칸 안의 순서입니다: 받아들임 하한(5% 단위) > 짝 비교 승률(10% 단위) > 턴 안정성(5% 단위) > 공개 점수(회사 발표의 차이를 더함, PUBLIC_STEP 단위) > 환산 금액 > 걸린 시간 > 공개 점수의 남은 차이.
+// 한 칸 안의 순서입니다: 받아들임 하한 + 그 축의 짝 비교에서 앞선 만큼(5% 단위) > 등급 전체의 짝 비교 승률(10% 단위) > 턴 안정성(5% 단위) > 공개 점수(회사 발표의 차이를 더함, PUBLIC_STEP 단위) > 환산 금액 > 걸린 시간 > 공개 점수의 남은 차이.
 // 비용을 공개 점수 뒤에 두는 까닭: 업무에 쓰는 순위라 품질이 먼저이고, 비싼 모델은 사용자가 설정에서 직접 뺄 수 있습니다.
 // HERDR 한국어 판: 금액 · 시간은 맡긴 일을 재어 둔 값(dcost · dms)을 먼저 쓰고, 없으면 대화 탭 턴의 값(cost · ms)을 씁니다.
 // 맡긴 일의 금액 · 시간은 NEAR 배 안의 차이를 같게 봅니다.
-// 짝 비교 · 턴 안정성 · 금액은 칸의 모든 후보가 알 때만 봅니다(일부만 알면 모르는 쪽이 늘 지고, 금액은 순서가 돌고 돌아 입력 순서에 따라 1위가 바뀜).
+// 등급 전체의 짝 비교 승률 · 턴 안정성 · 금액은 칸의 모든 후보가 알 때만 봅니다(일부만 알면 모르는 쪽이 늘 지고, 금액은 순서가 돌고 돌아 입력 순서에 따라 1위가 바뀜).
 // use 는 rank 가 칸마다 정합니다: { cost, rel, pair, del }(del: 맡긴 일의 재어 둔 값을 씀). 예전처럼 (a, b, useCost, useRel) 로도 부릅니다.
 export function byMerit(a, b, use = {}, useRel = false) {
   if (typeof use !== "object" || use === null) use = { cost: Boolean(use), rel: useRel };
-  const q = x => (x.expectedLow != null ? Math.round(x.expectedLow * 20) : x.delegations >= MIN_DELEGATIONS ? Math.round(x.acceptedLow * 20) : -1);
+  const low = x => x.expectedLow ?? (x.delegations >= MIN_DELEGATIONS ? x.acceptedLow : null);
+  const q = x => (low(x) == null ? -1 : Math.max(0, Math.round((low(x) + (x.duel ?? 0)) * 20)));
   const p = x => (use.pair && x.pairN ? Math.round((x.pairWins / x.pairN) * 10) : -1);
   const r = x => (use.rel && x.reliable != null ? Math.round(x.reliable * 20) : -1);
   const near = v => Math.round(Math.log(v) / Math.log(NEAR));
@@ -759,6 +807,8 @@ export function expected(rows) {
 // 순위(rank, 1부터)는 탐색 중에도 매깁니다. order 는 다음에 맡길 모델이 맨 앞이고 나머지는 순위대로입니다. left 는 그 축에서 더 채울 건수입니다.
 // mixed 칸의 후보에는 공개 수치로 채운 건수(short)와 견줄 때 쓴 하한(expectedLow)이 붙습니다.
 // announced: 그 칸의 모델이 둘 이상 나온 회사 발표 줄(announcedIn), 후보의 edge 는 거기서 앞선 만큼에 COMPANY_WEIGHT 를 곱한 값입니다(화면 · 순위 파일의 참고 수치).
+// 후보의 duelN · duelWins 는 그 축에서 같은 칸의 모델과 견준 수 · 이긴 수(pairN · pairWins 는 등급 전체), duel 은 거기서 앞선 만큼(pairEdge)에 PAIR_WEIGHT 를 곱해 받아들임 하한에 더하는 값입니다.
+// tiers[].pairWith 는 짝 비교 차례일 때 같이 맡길 두 모델입니다. 서로 견준 수가 가장 적은 둘을 골라, 견준 적 없는 상대가 남지 않게 합니다.
 // saved: 아끼는 회사이거나 하나씩 빼서(off: true) cands 에 없는 모델들입니다(cands 와 같은 모양, roster.js 의 withoutSaving · withoutOff). 고르는 데는 쓰지 않고, 등급마다 기록만 붙여 tiers[].saved 로 화면에 보입니다.
 // explore: 전체 탐색 진행 { need, got, settled(다 채운 칸), total(채울 칸), per(칸마다 모델별 건수) }. 회사를 지정한 축과 후보가 하나인 등급은 셈에서 뺍니다.
 export function rank(cands, summary, manual = {}, now = Date.now(), resets = {}, saved = []) {
@@ -767,6 +817,7 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {},
   const pinnedIn = (axisId, pool) => Boolean(manual?.[axisId] && pool.some(c => c.kind === manual[axisId]));
   const statsIn = (models, c) => candidateStats(c, models ?? [], candidateIds, fresh(c));
   const axisModels = id => summary?.axes?.find(x => x.id === id)?.models;
+  const recentPairs = (summary?.pairs ?? []).filter(x => Date.parse(x.at) >= now - WINDOW_DAYS * DAY);
   // 칸의 탐색에서 모자란 건수입니다(누적). 판정 창(90일)에서 빠져도 탐색으로 되돌아가지 않고, 창 안 기록만 모자라면 refill 로 다시 채웁니다.
   const need = st => Math.max(MIN_DELEGATIONS - st.allDelegations, 0);
   const tierInfo = TIERS.map(tier => {
@@ -797,11 +848,13 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {},
         }));
         ti.pool.forEach((c, i) => filled.set(c, { expectedLow: out[i].low, short: out[i].short }));
       }
-      // 맡긴 일의 재어 둔 값 · 짝 비교는 축을 모르므로 등급 기록의 값을 씁니다.
-      const tierOnly = c => { const t = ti.stats.get(c); return { measured: t.measured, dms: t.dms, dcost: t.dcost, pairN: t.pairN, pairWins: t.pairWins }; };
+      // 맡긴 일의 재어 둔 값은 축을 몰라 등급 기록의 값을 씁니다.
+      const tierOnly = c => { const t = ti.stats.get(c); return { measured: t.measured, dms: t.dms, dcost: t.dcost }; };
+      const here = pairEdge(ti.pool, recentPairs.filter(x => x.axis === axis.id)), across = pairEdge(ti.pool, recentPairs);
+      const duels = new Map(ti.pool.map((c, i) => [c, { duelN: here[i].n, duelWins: here[i].wins, duel: PAIR_WEIGHT * here[i].edge, pairN: across[i].n, pairWins: across[i].wins }]));
       const rows = ti.pool.map(c => ({
         ...c, public: pub.get(c), values: c.bench ? publicValues(axis, c.bench) : [], edge: edge.get(c),
-        ...own.get(c), ...tierOnly(c), ...filled.get(c),
+        ...own.get(c), ...tierOnly(c), ...filled.get(c), ...duels.get(c),
         tierDelegations: ti.stats.get(c).delegations, explored: own.get(c).allDelegations, left: Math.max(MIN_DELEGATIONS - own.get(c).delegations, 0),
         reset: resets?.[`${c.kind}:${c.id}`]?.at ?? null,
       }));
@@ -862,11 +915,16 @@ export function rank(cands, summary, manual = {}, now = Date.now(), resets = {},
     }
     // 짝 비교 차례: 이 등급에 맡긴 결과 PAIR_EVERY 건마다 한 번입니다(탐색 중에도, 두 모델의 건수를 같이 채움).
     const inPool = x => ti.pool.some(c => c.kind === x.kind && c.id === x.model);
-    const pairsDone = (summary?.pairs ?? []).filter(x => inPool(x.a) && inPool(x.b)).length;
+    // 셋 이상에 같이 맡긴 짝은 견준 수가 아니라 한 번으로 셉니다.
+    const done = (summary?.pairs ?? []).filter(x => inPool(x.a) && inPool(x.b));
+    const pairsDone = new Set(done.map(x => x.job)).size;
     const results = rows.reduce((a, c) => a + c.allDelegations, 0);
     const pair = rows.length > 1 && Math.floor(results / PAIR_EVERY) > pairsDone;
+    const met = (a, b) => done.filter(x => [a, b].every(c => [x.a, x.b].some(y => y.kind === c.kind && y.model === c.id))).length;
+    const pairWith = pair ? rows.flatMap((a, i) => rows.slice(i + 1).map(b => [a, b]))
+      .sort((p, q) => met(...p) - met(...q) || p[0].allDelegations + p[1].allDelegations - q[0].allDelegations - q[1].allDelegations)[0] : [];
     const kept = saved.filter(c => c.tier === ti.id).map(c => rowOf(c, statsIn(summary?.overall, c), Object.fromEntries(AXES.map(a => [a.id, statsIn(axisModels(a.id), c).allDelegations])), open));
-    return { id: ti.id, exploring: ti.filling.length > 0, needed: ti.open.length > 0, state, next, pair, pairsDone, order: rows, saved: kept };
+    return { id: ti.id, exploring: ti.filling.length > 0, needed: ti.open.length > 0, state, next, pair, pairWith, pairsDone, order: rows, saved: kept };
   });
   const all = tierInfo.flatMap(ti => ti.open.map(id => ({ done: !ti.filling.includes(id), left: ti.pool.map(c => need(ti.cells.get(id).get(c))) })));
   const explore = {

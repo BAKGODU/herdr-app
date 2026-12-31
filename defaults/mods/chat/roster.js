@@ -415,9 +415,11 @@ function basis(m) {
   if (m.short) parts.push(L("public figures count as {} of {} results", m.short, PUBLIC_UNTIL));
   if (m.judged) parts.push(L("{} turns · {} normal", m.judged, pc(m.reliable)));
   if (m.cost != null) parts.push(L("${} per turn", m.cost.toFixed(3)));
-  // HERDR 한국어 판: 맡긴 일 한 건의 걸린 시간 · 환산 금액(세션 기록에서 잰 중앙값)과 짝 비교 승패입니다.
+  // HERDR 한국어 판: 맡긴 일 한 건의 걸린 시간 · 환산 금액(세션 기록에서 잰 중앙값)과 짝 비교 승패(이 축 · 등급 전체)입니다.
   if (m.measured) parts.push(L("{} delegations measured · median {} · ${} each", m.measured, duration(m.dms), m.dcost == null ? "?" : m.dcost.toFixed(3)));
-  if (m.pairN) parts.push(L("pair comparisons {} · won {}", m.pairN, Number.isInteger(m.pairWins) ? m.pairWins : m.pairWins.toFixed(1)));
+  const won = w => (Number.isInteger(w) ? w : w.toFixed(1));
+  if (m.duelN) parts.push(L("pair comparisons on this axis {} · won {}", m.duelN, won(m.duelWins)));
+  if (m.pairN > (m.duelN ?? 0)) parts.push(L("pair comparisons across the tier {} · won {}", m.pairN, won(m.pairWins)));
   if (m.values?.length) {
     const shown = [...new Set(m.values.map(([, , by]) => by))].map(by => `${by}: ${m.values.filter(x => x[2] === by).map(([k, v]) => `${k} ${v}`).join(" · ")}`).join(" / ");
     parts.push(m.benchOther ? L("public {} ({} figures)", shown, m.benchOther) : L("public {}", shown));
@@ -437,11 +439,11 @@ export function rankingText(auto) {
     L("Herdr rewrites this every time a turn ends. Pick the axis and tier of the piece you delegate, and give it to the \"next\" model in that cell."),
     L("If that company is at its limit or unavailable, go to the next model in the same cell. If the user picked a model, follow that."),
     L("- Exploring: a cell is one axis in one tier. Until every model in a cell has {} delegated results on that axis, the model with the fewest there is next. The order so far is shown too.", MIN_DELEGATIONS),
-    L("- Chosen by records: the model with the higher accepted rate on that axis (lowered when samples are few) is next. Until a model has {} results on that axis, the missing ones are filled in from the public figures for that axis, so the records count for more as they grow. Records of other axes are not used.", PUBLIC_UNTIL),
+    L("- Chosen by records: the model with the higher accepted rate on that axis (lowered when samples are few) is next. Until a model has {} results on that axis, the missing ones are filled in from the public figures for that axis, so the records count for more as they grow.", PUBLIC_UNTIL),
     L("- Public figures: three independent organisations (Artificial Analysis, Vals AI, Zapier) with one vote each, compared only on tests both models took. Company comparison tables are used only for tests none of them has run; they count half as much, half again when the announcer's own model wins and half again when only one company made the comparison. Only the latest version of each model is compared."),
     L("- One in every {} goes to a model below 1st place, to see whether the order still holds (rechecking a lower rank; in turn when there are three or more candidates).", EXPLORE_EVERY),
-    L("- When accepted rates are close, pair comparison wins come next, then the public figures, the measured cost of a delegation (differences within 25% count as equal) and the measured time. Cost decides only between models of similar quality."),
-    L("- Pair comparison: once in every {} delegated results in a tier, give the same review or diagnosis job to both of its models and compare.", PAIR_EVERY),
+    L("- Pair comparisons on that axis move the accepted rate up or down by how far a model leads the others (a few comparisons count less). When that is close, wins across the tier's pair comparisons (every axis) come next, then how often turns end normally, the public figures, the measured cost of a delegation (differences within 25% count as equal) and the measured time. Cost decides only between models of similar quality."),
+    L("- Pair comparison: once in every {} delegated results in a tier, give the same review or diagnosis job to two of its models and compare.", PAIR_EVERY),
     L("- Axis: Agent coding if it edits and also runs, Code writing if it only edits, Image understanding if it handles pictures without editing, Reasoning otherwise."),
     L("- Jobs not every company can do are not ranked. Send them to a company that can: {}", ABILITIES.map(x => L(x)).join(" ")),
     L("- Tier: Top tier (diagnosing a stuck cause · hard design calls), Standard tier (non-overlapping edits · diff review of risky changes), Light tier (fixed repetitive edits · tidying many files · reading screenshots), Mini tier (searching · short summaries · listing)."),
@@ -454,7 +456,7 @@ export function rankingText(auto) {
   if (auto.explore?.total) lines.push(L("Exploration: {}% ({}/{} delegated results), cells filled {}/{}.", Math.round(auto.explore.got / auto.explore.need * 100), auto.explore.got, auto.explore.need, auto.explore.settled, auto.explore.total));
   if ((auto.tiers ?? []).some(t => t.exploring)) lines.push(L("When a piece fits a cell that is still exploring, give it to that cell's \"next\" model even if it is small, to build records. If the user is in a hurry or says not to delegate, follow that."));
   for (const t of (auto.tiers ?? []).filter(x => x.pair)) {
-    const names = (t.order ?? []).map(r => who(r)).join(" · ");
+    const names = (t.pairWith?.length ? t.pairWith : t.order ?? []).map(r => who(r)).join(" · ");
     lines.push(L("{} is due for a pair comparison: give its next review or diagnosis job to both {} with the same task, start the Agent description with [pair], and log both lines with the same `pair <name>` cell.", tierName(t.id), names));
   }
   if (auto.axisBad?.length) lines.push(L("Delegation log lines {} have an axis that is not one of the four. Fix the axis to Agent coding · Code writing · Image understanding · Reasoning.", auto.axisBad.slice(-10).join(", ")));
@@ -716,9 +718,9 @@ export function hcGuide(me) {
     "  " + L("- For making pictures write Image making as the axis, and for video or audio write Video · audio. They are logged but not ranked."),
     "  " + L("- Write the company as claude · codex · antigravity. Example: `{}`", L("2026-12-18 | codex/gpt-6.2-sol/medium | Reasoning | diff review | accepted | the problems found were right")),
     "  " + L("- Write the model as the actual id shown in the result (like claude-sonnet-5-5); if you do not know it, write the value you used to start it. The date is YYYY-MM-DD."),
-    "  " + L("- The ranking reads only the date · model · axis · result. Do not write secrets · personal information · customer names in the task · reason."),
-    "  " + L("- For a review or diagnosis, add a cell `{}` after the reason: of the problems it pointed out, how many were right out of all. Unless rejected, this ratio is used as the score.", L("findings <right>/<total>")),
-    "  " + L("- For a pair comparison (the ranking file says a tier is due), give the same task to both models of that tier, and add the same `{}` cell to both lines.", L("pair <name>")),
+    "  " + L("- The ranking reads only the date · model · axis · result and the findings · pair cells. Do not write secrets · personal information · customer names in the task · reason."),
+    "  " + L("- For a review or diagnosis, add a cell `{}` after the reason: of the problems it pointed out, how many were right out of all. Unless rejected, this ratio is used as the score. If you checked only a sample, leave the cell out.", L("findings <right>/<total>")),
+    "  " + L("- For a pair comparison (the ranking file says a tier is due), give the same task to the two models it names, and add the same `{}` cell to both lines. Check every problem of both in the same way, because the one that found more right problems with fewer wrong ones wins.", L("pair <name>")),
   );
   lines.push(...evidence({ ...roster, agents }));
   return lines.join("\n");

@@ -188,7 +188,7 @@ export const ADVICE = [
 ];
 
 // 맡긴 결과를 한 줄씩 남기는 파일입니다(`날짜 | 회사/모델/수준 | 축 | 맡긴 일 | 결과 | 이유`).
-// turnlog.js 가 날짜 · 모델 · 축 · 결과만 읽어 축 · 등급마다 받아들임 비율로 씁니다. 맡긴 일 · 이유 글은 읽지 않습니다.
+// turnlog.js 가 날짜 · 모델 · 축 · 결과와 이유 뒤의 지적 · 짝 칸만 읽어 축 · 등급마다 받아들임 비율로 씁니다. 맡긴 일 · 이유 글은 읽지 않습니다.
 export const DELEGATION_LOG = "~/.config/herdr-core/delegations.log";
 
 // HERDR 한국어 판: 앱 밖에서 위 STRENGTHS · BENCH · PRICES · ANNOUNCED 를 덮는 파일입니다. 앱을 새로 내지 않고 새 계열 · 새 판 · 수치 · 단가를 넣습니다.

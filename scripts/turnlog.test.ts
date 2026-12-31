@@ -12,7 +12,7 @@ const translate = (s: string) => ko[s] ?? s;
 
 const stub = () => { throw new Error("not in this test"); };
 const api = new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile", "translate",
-  `${strengths}\n${turnlog}\n${roster}; return { menuModels, launchesOf, launchesIn, delegationTally, pairsOf, PAIR_EVERY, signalsOf, axisOf, shellKind, launchesAgent, agentLaunches, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, nextModels, displayName, lowerBound, publicEdge, publicValues, companyEdge, announcedIn, ANNOUNCED, tierOf, cleanModel, byMerit, AXES, TIERS, MIN_DELEGATIONS, EXPLORE_EVERY, overrideTables, rebuildTiers, versionChanges, recentChanges, PRICES, STRENGTHS, BENCH };`)(
+  `${strengths}\n${turnlog}\n${roster}; return { menuModels, launchesOf, launchesIn, delegationTally, pairsOf, pairEdge, duel, PAIR_WEIGHT, PAIR_HALF, PAIR_DAYS, PAIR_EVERY, signalsOf, axisOf, shellKind, launchesAgent, agentLaunches, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, nextModels, displayName, lowerBound, publicEdge, publicValues, companyEdge, announcedIn, ANNOUNCED, tierOf, cleanModel, byMerit, AXES, TIERS, MIN_DELEGATIONS, EXPLORE_EVERY, overrideTables, rebuildTiers, versionChanges, recentChanges, PRICES, STRENGTHS, BENCH };`)(
   stub, stub, stub, stub, stub, () => null, stub, stub, stub, stub, stub, stub, translate);
 
 const DAY = 86400000;
@@ -827,20 +827,18 @@ test("findings and pair cells after the result are read, findings become the sco
   expect(api.rankingText({ ...api.rank(api.candidatesOf(agents, null), s, {}, NOW), axisBad: [5] })).toContain("5");
 });
 
-// HERDR 한국어 판: 같은 짝 이름의 두 줄을 견줘 점수가 높은 쪽이 이기고, 칸의 후보가 모두 짝 비교를 3번 넘게 하면 받아들임 다음으로 봅니다.
+// HERDR 한국어 판: 같은 짝 이름의 두 줄을 견줘 이긴 수를 세고, 칸의 후보가 모두 짝 비교를 3번 넘게 하면 등급 전체의 승률을 받아들임 다음으로 봅니다.
 test("pair comparisons count wins per model and order the cell right after the accepted rate", () => {
   const line = (model: string, kind: string, pair: string, out: string, findings = "") =>
     api.parseDelegation(`2026-12-17 | ${kind}/${model}/x | 추론 · 판단 | 검토 | ${out} | 이유${findings ? ` | 지적 ${findings}` : ""} | 짝 ${pair}`);
   const dels = [];
   for (let i = 0; i < 10; i++) dels.push(api.parseDelegation(`2026-12-17 | claude/claude-sonnet-5-5/x | 추론 · 판단 | 일 | 받아들임 | 맞음`), api.parseDelegation(`2026-12-17 | codex/gpt-6.1-terra/x | 추론 · 판단 | 일 | 받아들임 | 맞음`));
   for (const p of ["a", "b", "c"]) dels.push(line("claude-sonnet-5-5", "claude", p, "받아들임", "5/10"), line("gpt-6.1-terra", "codex", p, "받아들임", "9/10"));
-  const { pairs, by } = api.pairsOf(dels);
-  expect(pairs.length).toBe(3);
-  expect(by.get("codex:gpt-6.1-terra")).toEqual({ n: 3, wins: 3 });
+  expect(api.pairsOf(dels).length).toBe(3);
   const r = api.rank(api.candidatesOf(agents, null), api.summarize([], dels, NOW), {}, NOW);
   const light = r.axes.find((a: any) => a.id === "reason").tiers.find((t: any) => t.id === "light");
   expect(light.use.pair).toBe(true);
-  expect(light.order[0].launch).toBe("gpt-6.1-terra");
+  expect(light.order[0]).toMatchObject({ launch: "gpt-6.1-terra", pairN: 3, pairWins: 3 });
   // 짝 비교 차례: 등급 결과 PAIR_EVERY 건마다 한 번입니다(26건에 3번이라 아직 아님, 결과가 늘면 차례).
   expect(r.tiers.find((t: any) => t.id === "light").pair).toBe(false);
   const more = [...dels, ...Array.from({ length: 14 }, () => api.parseDelegation("2026-12-17 | codex/gpt-6.1-terra/x | 추론 · 판단 | 일 | 받아들임 | 맞음"))];
@@ -848,6 +846,145 @@ test("pair comparisons count wins per model and order the cell right after the a
   expect(r2.tiers.find((t: any) => t.id === "light").pair).toBe(true);
   expect(api.rankingText(r2)).toContain("경량 등급은 짝 비교 차례입니다");
   expect(api.nextModels(r2, [], {}, NOW).tiers.light.pair).toBe(true);
+});
+
+// HERDR 한국어 판: 앞의 | 를 빠뜨려 이유 칸 끝에 붙은 지적 · 짝도 읽고, 짚은 것이 없으면(0/0) 결과 값을 점수로 씁니다.
+test("findings and a pair name stuck to the end of the reason are read, a lone pair word there is not, and 0/0 keeps the result as the score", () => {
+  const p = (tail: string) => api.parseDelegation(`2026-12-31 | codex/gpt-6.1-terra/medium | 그림 이해 | 점검 | 받아들임 | ${tail}`);
+  expect(p("타격점이 약한 것을 정확히 짚음 지적 3/4 짝 pal-look")).toMatchObject({ findings: [3, 4], pair: "pal-look", score: 0.75 });
+  expect(p("흠을 고침, 지적 6/7")).toMatchObject({ findings: [6, 7] });
+  expect(p("중계 · 짝 맺기").pair).toBeUndefined();
+  expect(p("지적 3/4 가운데 하나만 씀").findings).toBeUndefined();
+  expect(p("통과 | 지적 0/0 | 짝 v2")).toMatchObject({ findings: [0, 0], pair: "v2", score: 1 });
+  // 사이에 가운뎃점 · 쉼표가 있거나, 짝이 앞에 오거나, 괄호 · 마침표 · 건으로 끝나도 읽습니다.
+  for (const tail of ["맞음 · 지적 3/4 · 짝 r1", "맞음, 지적 3/4건, 짝 r1.", "맞음 (지적 3/4 짝: r1)", "맞음 짝 r1 지적 3/4", "맞음 | 지적 3/4, 짝 r1"])
+    expect(p(tail)).toMatchObject({ findings: [3, 4], pair: "r1" });
+  expect(p("맞음 | 지적 3/4 | 짝 제목·맡긴일-diff").pair).toBe("제목·맡긴일-diff");
+  // 짝으로 시작하는 다른 낱말은 짝 이름이 아닙니다.
+  expect(p("맞음 | 짝짓기").pair).toBeUndefined();
+  expect(p("맞음 | paired").pair).toBeUndefined();
+});
+
+// HERDR 한국어 판: 짝 비교는 맞게 짚은 수와 틀린 수를 같이 봅니다.
+test("a pair is won by finding more real problems with fewer wrong ones, then by the result", () => {
+  const d = (outcome: number, findings?: number[]) => ({ outcome, findings });
+  // 하나 짚어 하나 맞은 쪽이 여섯 짚어 다섯 맞은 쪽을 이기지 않습니다.
+  expect(api.duel(d(1, [5, 6]), d(1, [1, 1]))).toBe(1);
+  expect(api.duel(d(1, [1, 1]), d(1, [5, 6]))).toBe(0);
+  // 맞은 수가 같으면 틀린 것이 적은 쪽입니다.
+  expect(api.duel(d(1, [5, 5]), d(1, [5, 9]))).toBe(1);
+  // 지적이 같으면 결과로, 그것도 같으면 반씩입니다.
+  expect(api.duel(d(1, [4, 4]), d(0.5, [4, 4]))).toBe(1);
+  expect(api.duel(d(1, [4, 4]), d(1, [4, 4]))).toBe(0.5);
+  expect(api.duel(d(1, [0, 0]), d(1, [0, 0]))).toBe(0.5);
+  expect(api.duel(d(1, [0, 0]), d(1, [1, 1]))).toBe(0);
+  // 둘 다 맞은 것이 없으면 틀린 것이 적은 쪽입니다.
+  expect(api.duel(d(1, [0, 1]), d(1, [0, 5]))).toBe(1);
+  expect(api.duel(d(1, [0, 5]), d(1, [0, 0]))).toBe(0);
+  // 한쪽만 지적을 적었으면 결과로 견주고, 버림은 지적이 많아도 집니다.
+  expect(api.duel(d(0.5), d(1, [1, 5]))).toBe(0);
+  expect(api.duel(d(0, [9, 9]), d(0.5, [1, 5]))).toBe(0);
+});
+
+// HERDR 한국어 판: 셋에 같이 맡긴 짝은 둘씩 견주되, 짝 비교 차례를 셀 때는 한 번입니다. 같은 모델이 두 번 나온 이름은 견주지 않습니다.
+test("a job given to three models is compared two by two and counts once, and a label with the same model twice is skipped", () => {
+  const line = (who: string, label: string, findings: string, axis = "추론 · 판단") => api.parseDelegation(`2026-12-17 | ${who}/x | ${axis} | 검토 | 받아들임 | 이유 | 지적 ${findings} | 짝 ${label}`);
+  const three = [line("claude/claude-sonnet-5-5", "t", "9/9"), line("codex/gpt-6.1-terra", "t", "5/9"), line("codex/gpt-6-luna", "t", "1/9")];
+  const pairs = api.pairsOf(three);
+  expect(pairs.map((x: any) => [x.a.model, x.b.model, x.won, x.axis])).toEqual([["claude-sonnet-5-5", "gpt-6.1-terra", 1, "reason"], ["claude-sonnet-5-5", "gpt-6-luna", 1, "reason"], ["gpt-6.1-terra", "gpt-6-luna", 1, "reason"]]);
+  expect(api.pairsOf([line("codex/gpt-6.1-terra", "s", "1/1"), line("codex/gpt-6.1-terra", "s", "2/2"), line("claude/claude-sonnet-5-5", "s", "1/1")])).toEqual([]);
+  // 두 줄의 축이 다르면 어느 축에도 넣지 않습니다.
+  expect(api.pairsOf([line("codex/gpt-6.1-terra", "m", "1/1"), line("claude/claude-sonnet-5-5", "m", "1/1", "그림 이해")])[0].axis).toBe(null);
+  const google = [...agents.slice(0, 2), { kind: "antigravity", models: [] }];
+  const r = api.rank(api.candidatesOf(google, [{ value: "gemini-helium" }]), api.summarize([], [line("claude/claude-sonnet-5-5", "h", "3/3"), line("codex/gpt-6.1-terra", "h", "3/3"), line("antigravity/gemini-helium", "h", "3/3")], NOW), {}, NOW);
+  expect(r.tiers.find((t: any) => t.id === "light").pairsDone).toBe(1);
+});
+
+// HERDR 한국어 판: 그 축의 짝 비교에서 앞선 만큼을 받아들임 비율에 더합니다. 몇 번 안 되면 적게, 다른 축의 짝은 더하지 않습니다.
+test("leading pair comparisons on an axis outweigh a somewhat higher accepted rate there, a single win does not, and other axes are untouched", () => {
+  const plain = (who: string, axis: string, out: string, n: number) => Array.from({ length: n }, () => api.parseDelegation(`2026-12-17 | ${who}/x | ${axis} | 일 | ${out} | 이유`));
+  const S = "claude/claude-sonnet-5-5", T = "codex/gpt-6.1-terra";
+  // 두 축 모두 Terra 가 받아들임 비율에서 앞섭니다. 짝 비교를 받아들임 비율이 같을 때만 보면 순서가 바뀌지 않는 차이입니다.
+  const base = ["추론 · 판단", "그림 이해"].flatMap(axis => [...plain(T, axis, "받아들임", 28), ...plain(T, axis, "고쳐 씀", 2), ...plain(S, axis, "받아들임", 20), ...plain(S, axis, "고쳐 씀", 10)]);
+  const pairs = (n: number) => Array.from({ length: n }, (_, i) => [[S, "9/9"], [T, "6/9"]].map(([who, f]) => api.parseDelegation(`2026-12-17 | ${who}/x | 추론 · 판단 | 검토 | 받아들임 | 이유 | 지적 ${f} | 짝 p${i}`))).flat();
+  const first = (n: number, axis: string) => {
+    const r = api.rank(api.candidatesOf(agents, null), api.summarize([], [...base, ...pairs(n)], NOW), {}, NOW);
+    return [...r.axes.find((a: any) => a.id === axis).tiers.find((t: any) => t.id === "light").order].sort((a: any, b: any) => a.rank - b.rank)[0];
+  };
+  expect(first(0, "reason").launch).toBe("gpt-6.1-terra");
+  expect(first(1, "reason")).toMatchObject({ launch: "gpt-6.1-terra", duelN: 1, duelWins: 0 });
+  expect(first(6, "reason")).toMatchObject({ launch: "sonnet", duelN: 6, duelWins: 6 });
+  expect(first(2, "image")).toMatchObject({ launch: "gpt-6.1-terra", duelN: 0, duel: 0 });
+  // 1번 이긴 것은 6번 이긴 것보다 훨씬 적게 칩니다.
+  const pool = [{ kind: "claude", id: "claude-sonnet-5-5" }, { kind: "codex", id: "gpt-6.1-terra" }];
+  const edge = (n: number) => api.pairEdge(pool, api.pairsOf(pairs(n))).map((x: any) => x.edge);
+  expect(edge(0)).toEqual([0, 0]);
+  expect(edge(1)[0]).toBeCloseTo(0.5 / (1 + api.PAIR_HALF));
+  expect(edge(6)[0]).toBeCloseTo(3 / (6 + api.PAIR_HALF));
+  expect(edge(6)[1]).toBeCloseTo(-edge(6)[0]);
+  // 한 번의 짝 비교로는 두 모델의 차이가 순위 단위(5%p)보다 크게 움직이지 않습니다.
+  expect(api.PAIR_WEIGHT * (edge(1)[0] - edge(1)[1])).toBeLessThanOrEqual(0.05 + 1e-9);
+  // 순위 파일에 이 축의 짝 비교 승패를 적습니다.
+  const r = api.rank(api.candidatesOf(agents, null), api.summarize([], [...base, ...pairs(6)], NOW), {}, NOW);
+  expect(api.rankingText(r)).toContain("이 축 짝 비교 6번 · 6번 이김");
+  expect(api.rankingText(r)).toContain("등급 전체 짝 비교 6번 · 0번 이김");
+});
+
+// HERDR 한국어 판: 후보가 셋인 칸에서 견준 적 없는 상대는 0 으로 보고, 더 이겨서 앞선 만큼이 줄지 않습니다. 칸 밖의 모델과 견준 것은 세지 않습니다.
+test("with three candidates an extra win never lowers the lead, and models outside the cell are not counted", () => {
+  const pool = [["claude", "claude-sonnet-5-5"], ["codex", "gpt-6.1-terra"], ["antigravity", "gemini-helium"]].map(([kind, id]) => ({ kind, id }));
+  const [S, T, H] = pool.map(c => ({ kind: c.kind, model: c.id })), old = { kind: "claude", model: "claude-sonnet-5" };
+  const won = (a: any, b: any, n: number) => Array.from({ length: n }, () => ({ a, b, won: 1 }));
+  const edges = (pairs: any[]) => api.pairEdge(pool, pairs).map((x: any) => x.edge);
+  const four = edges(won(S, T, 4)), five = edges([...won(S, T, 4), ...won(S, H, 1)]);
+  expect(four[0]).toBeCloseTo(4 / (4 + api.PAIR_HALF) / 3);
+  expect(four[2]).toBe(0);
+  expect(five[0]).toBeGreaterThan(four[0]);
+  expect(five[2]).toBeLessThan(0);
+  expect(api.pairEdge(pool, [...won(S, T, 1), ...won(old, S, 5)])[0]).toMatchObject({ n: 1, wins: 1 });
+});
+
+// HERDR 한국어 판: 다른 대화가 몇 주 뒤에 같은 짝 이름을 또 쓰면 다른 일로 봅니다. 순위에는 최근 90일의 것만, 짝 비교 차례에는 누적으로 셉니다.
+test("a pair name reused weeks later is another job, and only pairs inside the window move the order while the turn counts all of them", () => {
+  const line = (day: string, who: string, label: string, out = "받아들임") => api.parseDelegation(`${day} | ${who}/x | 추론 · 판단 | 검토 | ${out} | 이유 | 짝 ${label}`);
+  const S = "claude/claude-sonnet-5-5", T = "codex/gpt-6.1-terra";
+  const reused = [line("2026-11-20", S, "r1"), line("2026-11-21", T, "r1", "고쳐 씀"), line("2026-12-16", S, "r1", "고쳐 씀"), line("2026-12-17", T, "r1")];
+  expect(api.pairsOf(reused).map((x: any) => x.won)).toEqual([1, 0]);
+  const light = (dels: any[]) => { const r = api.rank(api.candidatesOf(agents, null), api.summarize([], dels, NOW), {}, NOW); return { cell: r.axes.find((a: any) => a.id === "reason").tiers.find((t: any) => t.id === "light"), tier: r.tiers.find((t: any) => t.id === "light") }; };
+  expect(light(reused).tier.pairsDone).toBe(2);
+  const old = light([line("2026-08-01", S, "old"), line("2026-08-01", T, "old", "고쳐 씀")]);
+  expect(old.tier.pairsDone).toBe(1);
+  expect(old.cell.order.map((x: any) => [x.duelN, x.pairN])).toEqual([[0, 0], [0, 0]]);
+});
+
+// HERDR 한국어 판: 다른 축에서 견준 짝은 그 축의 받아들임 비율까지 비슷할 때만, 등급 전체의 승률로 봅니다.
+test("pairs on other axes decide only when the accepted rates of the axis are alike", () => {
+  const S = "claude/claude-sonnet-5-5", T = "codex/gpt-6.1-terra";
+  const plain = (who: string, n: number, out = "받아들임") => Array.from({ length: n }, () => api.parseDelegation(`2026-12-17 | ${who}/x | 그림 이해 | 일 | ${out} | 이유`));
+  const pairs = (win: string, lose: string) => Array.from({ length: 4 }, (_, i) => [[win, "9/9"], [lose, "6/9"]].map(([who, f]) => api.parseDelegation(`2026-12-17 | ${who}/x | 추론 · 판단 | 검토 | 받아들임 | 이유 | 지적 ${f} | 짝 p${i}`))).flat();
+  const first = (dels: any[]) => [...api.rank(api.candidatesOf(agents, null), api.summarize([], dels, NOW), {}, NOW).axes.find((a: any) => a.id === "image").tiers.find((t: any) => t.id === "light").order].sort((a: any, b: any) => a.rank - b.rank)[0].launch;
+  const even = [...plain(S, 25), ...plain(T, 25)];
+  expect(first([...even, ...pairs(S, T)])).toBe("sonnet");
+  expect(first([...even, ...pairs(T, S)])).toBe("gpt-6.1-terra");
+  const apart = [...plain(S, 25), ...plain(T, 15), ...plain(T, 10, "버림")];
+  expect(first([...apart, ...pairs(T, S)])).toBe("sonnet");
+});
+
+// HERDR 한국어 판: 짝 비교 차례에는 서로 견준 수가 가장 적은 두 모델을 적습니다.
+test("the pair comparison line names the two models compared with each other least often", () => {
+  const google = [...agents.slice(0, 2), { kind: "antigravity", models: [] }];
+  const line = (who: string, label: string) => api.parseDelegation(`2026-12-17 | ${who}/x | 추론 · 판단 | 검토 | 받아들임 | 이유 | 지적 1/1${label ? ` | 짝 ${label}` : ""}`);
+  const S = "claude/claude-sonnet-5-5", T = "codex/gpt-6.1-terra", H = "antigravity/gemini-helium";
+  const dels = [...[S, T].flatMap(w => [line(w, "a")]), ...[S, H].flatMap(w => [line(w, "b")]), ...[[S, 4], [T, 14], [H, 14]].flatMap(([w, n]: any) => Array.from({ length: n }, () => line(w, "")))];
+  const r = api.rank(api.candidatesOf(google, [{ value: "gemini-helium" }]), api.summarize([], dels, NOW), {}, NOW);
+  const light = r.tiers.find((t: any) => t.id === "light");
+  expect(light.pair).toBe(true);
+  // 맡긴 건수는 Sonnet 이 가장 적지만, 서로 견준 적이 없는 것은 Terra 와 Helium 입니다.
+  expect(light.pairWith.map((x: any) => x.id).sort()).toEqual(["gemini-helium", "gpt-6.1-terra"]);
+  const said = api.rankingText(r).split("\n").find((l: string) => l.includes("경량 등급은 짝 비교 차례입니다"));
+  expect(said).toContain("gemini-helium");
+  expect(said).toContain("gpt-6.1-terra");
+  expect(said).not.toContain("sonnet");
 });
 
 // HERDR 한국어 판: 받아들임이 같으면 맡긴 일을 재어 둔 금액이 싼 쪽이 먼저이고, 25% 안의 차이는 같게 봅니다.
