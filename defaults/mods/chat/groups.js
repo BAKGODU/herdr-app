@@ -45,9 +45,12 @@ export function groupsOf(store, folder, kind, base) {
   return { groups, of, placed: id => `${kind}:${id}` in assign };
 }
 
+// HERDR 한국어 판: 에이전트 기록 묶음을 보이는 에이전트들입니다: { claude: true, … }. 없으면 숨깁니다(머리줄 메뉴에서 켜고 끔, panel.js 의 showHistory).
+export const HISTORY = "chat.history-shown";
+
 // 화면에 보이는 순서대로 나눈 묶음입니다: 고정됨 → 묶음들 → 기본 묶음(name null) → 보관됨(archived) → 에이전트 기록(delegated).
-// items 의 pinned · archived · delegated 를 봅니다. 에이전트 기록(다른 대화가 한 번 맡긴 일)은 접어 두고, 고정하거나 묶음으로 옮긴 것은 그 자리에 보입니다. named 는 이름을 바꾸고 지울 수 있는 묶음, own 은 비어도 보이는 묶음(Herdr 에서 만든 것과 기본 묶음)입니다.
-export function sections(kind, items, { groups, of, placed }) {
+// items 의 pinned · archived · delegated 를 봅니다. 에이전트 기록(다른 대화가 맡긴 일)은 켰을 때만 보이고(shown, 아니면 hidden), 고정하거나 묶음으로 옮긴 것은 그 자리에 보입니다. named 는 이름을 바꾸고 지울 수 있는 묶음, own 은 비어도 보이는 묶음(Herdr 에서 만든 것과 기본 묶음)입니다.
+export function sections(kind, items, { groups, of, placed }, shown = false) {
   const live = items.filter(x => !x.archived), free = live.filter(x => !x.pinned);
   const byId = new Map(free.map(x => [x.id, x]));
   const rest = free.filter(x => !of(x.id)), aside = x => Boolean(x.delegated) && !placed(x.id);
@@ -58,7 +61,7 @@ export function sections(kind, items, { groups, of, placed }) {
       items: [...new Set([...g.ids, ...byId.keys()])].filter(id => byId.has(id) && of(id) === g.name).map(id => byId.get(id)) })),
     { key: `${kind}-ungrouped`, name: null, own: true, items: rest.filter(x => !aside(x)) },
     { key: `${kind}-archived`, name: null, archived: true, collapsed: true, items: items.filter(x => x.archived) },
-    { key: `${kind}-delegated`, name: "Agent history", delegated: true, collapsed: true, items: rest.filter(aside) },
+    { key: `${kind}-delegated`, name: "Agent history", delegated: true, hidden: !shown, items: rest.filter(aside) },
   ];
 }
 

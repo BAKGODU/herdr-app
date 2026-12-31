@@ -8,15 +8,18 @@
 //   Codex 는 originator codex-tui(hc run) · codex_exec(codex exec), Claude 는 entrypoint 가 cli 인 세션입니다(대화 탭은 sdk-cli).
 //
 // 파일마다 크기로 읽은 값을 앱 폴더의 data/chat/measured.json 에 두고, 크기가 바뀐 파일만 다시 읽습니다. 읽기는 SCAN_EVERY 에 한 번입니다.
+// 대화 목록이 맡긴 일을 알아볼 때도 같은 잇기를 씁니다(launchBook, sessions.js).
 import { appHome, home, listDir, readLines, readTextFile, writeTextFile } from "herdr";
 import { PRICES } from "./strengths.js";
-import { WINDOW_DAYS, cleanModel, costOf } from "./turnlog.js";
+import { WINDOW_DAYS, cleanModel, costOf, launchRecords, launching } from "./turnlog.js";
 
 const MDAY = 86400000;
 // 세션 기록을 다시 훑는 간격입니다. 턴마다 순위를 다시 매겨도 파일은 이 간격으로만 훑습니다.
 const SCAN_EVERY = 10 * 60000;
 // 턴 기록의 띄우기와 세션 시작을 잇는 여유입니다(턴이 끝난 뒤 늦게 뜬 세션).
 const LATE = 2 * 60000;
+// 띄운 시각을 아는 기록이면 그 뒤 이만큼 안에 시작한 세션만 봅니다(한 명령이 여럿을 차례로 띄우기도 함).
+const SOON = 10 * 60000;
 
 const cacheFile = () => `${appHome()}/data/chat/measured.json`;
 let last = null;
@@ -28,6 +31,8 @@ const unescape = s => { try { return JSON.parse(`"${s}"`); } catch { return s; }
 export function samePath(p) {
   if (!p) return null;
   let s = String(p).replace(/\\/g, "/");
+  // 윈도우의 Git Bash 는 C:\\x 를 /c/x 로 적습니다.
+  if (/^[A-Za-z]:/.test(home())) s = s.replace(/^\/([A-Za-z])(?=\/|$)/, "$1:");
   if (s.startsWith("~")) s = `${home().replace(/\\/g, "/")}${s.slice(1)}`;
   if (!/^(?:\/|[A-Za-z]:\/)/.test(s)) return null;
   return s.replace(/\/+$/, "").toLowerCase();
@@ -58,9 +63,26 @@ export async function readCodexRollout(path) {
   };
 }
 
+// Claude 세션 기록의 시작 시각 · 폴더 · 띄운 방식(entrypoint)입니다. 보통 첫 줄에 다 있습니다.
+// 터미널에서 연 세션의 첫 줄은 권한 모드 줄이라 없고, 긴 첫 질문은 그 뒤에 적히므로, 모자라면 처음으로 entrypoint 가 든 줄을 자르지 않고 읽습니다.
+export async function claudeHead(path) {
+  const first = (await readLines(path, { count: 1, cut: 4000 }).catch(() => null))?.[0];
+  if (!first) return null;
+  const pick = line => {
+    const cwd = firstMatch(line, /"cwd":"((?:[^"\\]|\\.)*)"/);
+    return { start: firstMatch(line, /"timestamp":"([^"]+)"/), cwd: cwd == null ? null : unescape(cwd), entrypoint: firstMatch(line, /"entrypoint":"([^"]*)"/) };
+  };
+  const head = pick(first);
+  if (head.start && head.entrypoint && head.cwd) return head;
+  const next = pick((await readLines(path, { contains: ['"entrypoint":"'], bytes: 1000000, count: 1 }).catch(() => null))?.[0] ?? "");
+  return { start: head.start ?? next.start, cwd: head.cwd ?? next.cwd, entrypoint: head.entrypoint ?? next.entrypoint };
+}
+// entrypoint 로 본 띄운 방식입니다: cli 는 터미널(hc run), sdk-cli 는 대화 탭이나 한 번 실행(claude -p)입니다.
+export const claudeRole = entrypoint => (entrypoint === "cli" ? "hc" : entrypoint === "sdk-cli" ? "exec" : null);
+
 // Claude 세션 기록(하위 에이전트 기록 포함) 하나를 읽습니다. 메시지 id 마다 한 번만 토큰을 더합니다(한 메시지가 여러 줄로 나뉨).
 export async function readClaudeSession(path) {
-  const head = (await readLines(path, { count: 1, cut: 4000 }).catch(() => null))?.[0];
+  const head = await claudeHead(path);
   if (!head) return null;
   const lines = (await readLines(path, { contains: ['"usage"'] }).catch(() => null)) ?? [];
   const seen = new Map();
@@ -85,8 +107,7 @@ export async function readClaudeSession(path) {
     t.output += u.output_tokens ?? 0;
   }
   return {
-    start: firstMatch(head, /"timestamp":"([^"]+)"/), end,
-    entrypoint: firstMatch(head, /"entrypoint":"([^"]*)"/), cwd: (c => (c == null ? null : unescape(c)))(firstMatch(head, /"cwd":"((?:[^"\\]|\\.)*)"/)),
+    ...head, end,
     model: cleanModel(model), effort: null, tokens: t,
   };
 }
@@ -144,40 +165,52 @@ async function sessionFiles(now) {
   return out;
 }
 
-// 세션의 첫 줄만 읽어 맡김인지 가릴 값을 냅니다: { role, start, cwd }. 대화 탭 기록은 커서 통째로 읽지 않습니다.
+// 세션의 앞줄 하나만 읽어 맡김인지 가릴 값을 냅니다: { role, start, cwd }. 대화 탭 기록은 커서 통째로 읽지 않습니다.
 // role: agent(하위 에이전트) · hc(hc run 으로 띄운 터미널 에이전트) · exec(한 번 돌고 끝나는 실행) · null(맡김이 아님).
 // Claude 의 한 번 실행(claude -p)은 대화 탭과 같은 sdk-cli 라 exec 로 두고, 턴 기록의 띄우기와 이어진 것만 셉니다.
 async function readHead(f) {
+  if (f.kind === "claude") {
+    const h = await claudeHead(f.path);
+    return h && { start: h.start, cwd: h.cwd, role: f.sub ? "agent" : claudeRole(h.entrypoint) };
+  }
   const head = (await readLines(f.path, { count: 1, cut: 4000 }).catch(() => null))?.[0];
   if (!head) return null;
   const cwd = firstMatch(head, /"cwd":"((?:[^"\\]|\\.)*)"/);
-  const base = { start: firstMatch(head, /"timestamp":"([^"]+)"/), cwd: cwd == null ? null : unescape(cwd) };
-  if (f.kind === "codex") {
-    const o = firstMatch(head, /"originator":"([^"]*)"/), src = firstMatch(head, /"thread_source":"([^"]*)"/);
-    return { ...base, role: o === "herdr" && src === "subagent" ? "agent" : o === "codex_exec" ? "exec" : o === "codex-tui" ? "hc" : null };
-  }
-  const entry = firstMatch(head, /"entrypoint":"([^"]*)"/);
-  return { ...base, role: f.sub ? "agent" : entry === "cli" ? "hc" : entry === "sdk-cli" ? "exec" : null };
+  const o = firstMatch(head, /"originator":"([^"]*)"/), src = firstMatch(head, /"thread_source":"([^"]*)"/);
+  return { start: firstMatch(head, /"timestamp":"([^"]+)"/), cwd: cwd == null ? null : unescape(cwd),
+    role: o === "herdr" && src === "subagent" ? "agent" : o === "codex_exec" ? "exec" : o === "codex-tui" ? "hc" : null };
 }
 
-// 턴 기록의 띄우기(launches)와 세션을 잇습니다. 띄운 턴의 시간 안에서 시작한, 같은 회사 · 같은 방식(hc · exec) · 같은 폴더(알면)의 세션을
-// 이른 것부터 하나씩 짝짓습니다. 이은 세션만 맡김으로 셉니다(사용자가 따로 연 codex · claude 는 빠짐).
-export function matchLaunches(records, sessions) {
-  const slots = [];
+// 턴 기록의 띄우기(launches)를 세션을 찾을 자리로 바꿉니다: 회사 · 방식(hc · exec) · 폴더와 세션이 시작했을 시각(from ~ to).
+// 띄운 시각(at)을 아는 기록은 그때부터 그 명령이 끝날 때(done, 길어도 SOON)까지, 모르는 옛 기록은 그 턴의 시간 전체를 봅니다. 세션이 늦게 시작할 수 있어 LATE 를 더합니다.
+// 같은 띄우기가 공유 값과 턴 기록에 함께 있으면 한 번만 셉니다(id). lost 는 어느 폴더에서 띄웠는지 모르는 것입니다.
+function slotsOf(records) {
+  const slots = [], seen = new Set();
   for (const r of records ?? []) {
     if (r?.event || !Array.isArray(r.launches) || !r.launches.length) continue;
     const end = Date.parse(r.at);
     if (!Number.isFinite(end)) continue;
-    const start = end - (typeof r.ms === "number" ? r.ms : 30 * 60000) - 5000;
-    for (const l of r.launches) slots.push({ ...l, from: start, to: end + LATE });
+    const start = end - (typeof r.ms === "number" ? r.ms : 30 * 60000);
+    for (const l of r.launches) {
+      const known = typeof l.at === "number", folder = samePath(l.cwd);
+      if (l.id && seen.has(l.id)) continue;
+      if (l.id) seen.add(l.id);
+      slots.push({ kind: l.kind, via: l.via, folder, tree: Boolean(l.tree), lost: known && !folder && !l.tree,
+        from: (known ? l.at : start) - 5000, to: (known ? Math.min(end, l.done ?? end, l.at + SOON) : end) + LATE });
+    }
   }
-  slots.sort((a, b) => a.from - b.from);
+  return slots.sort((a, b) => a.from - b.from);
+}
+const inTree = p => /\/\.worktrees\//.test(samePath(p) ?? "");
+const suits = (slot, s, t) => s.role === slot.via && (!slot.kind || s.kind === slot.kind) && t >= slot.from && t <= slot.to
+  && (slot.tree ? inTree(s.cwd) : !slot.folder || samePath(s.cwd) === slot.folder);
+
+// 자리마다 맞는 세션을 이른 것부터 하나씩 짝짓습니다. 이은 세션만 맡김으로 셉니다(사용자가 따로 연 codex · claude 는 빠짐).
+function pairUp(slots, sessions) {
   const taken = new Set(), out = [];
   const pool = sessions.filter(s => s.role === "hc" || s.role === "exec").map(s => ({ ...s, t: Date.parse(s.start) })).filter(s => Number.isFinite(s.t)).sort((a, b) => a.t - b.t);
   for (const slot of slots) {
-    const want = samePath(slot.cwd);
-    const hit = pool.find(s => !taken.has(s.id) && s.role === slot.via && (!slot.kind || s.kind === slot.kind) && s.t >= slot.from && s.t <= slot.to
-      && (!want || samePath(s.cwd) === want));
+    const hit = pool.find(s => !taken.has(s.id) && suits(slot, s, s.t));
     if (hit) {
       taken.add(hit.id);
       out.push(hit);
@@ -185,16 +218,33 @@ export function matchLaunches(records, sessions) {
   }
   return out;
 }
+export const matchLaunches = (records, sessions) => pairUp(slotsOf(records), sessions);
+
+// HERDR 한국어 판: 대화 목록이 맡긴 일을 알아볼 때 쓰는 띄우기 모음입니다(sessions.js). 대화는 { id, kind, role, start, cwd } 입니다.
+// fits(대화): 띄우기 하나와 맞을 수 있는지, match(대화들): 하나씩 짝지어 이어진 대화의 id 들입니다.
+// 턴 기록에 아직 없는 값(launching)을 턴 기록보다 먼저 꺼냅니다. 거꾸로면 그사이 턴 기록으로 옮겨진 띄우기를 둘 다에서 놓칩니다.
+// 목록은 한 폴더의 대화만 넘기므로, 폴더를 모르는 띄우기(lost)는 직접 연 대화와 잘못 이을 수 있어 쓰지 않습니다.
+export async function launchBook(now = Date.now()) {
+  const live = { at: new Date(now).toISOString(), launches: launching() };
+  const slots = slotsOf([...await launchRecords(now).catch(() => []), live]).filter(s => !s.lost);
+  return {
+    fits: s => slots.some(slot => suits(slot, s, Date.parse(s.start))),
+    match: list => new Set(pairUp(slots, list).map(s => s.id)),
+  };
+}
 
 // 재어 둔 맡김 목록입니다: [{ id, at, kind, via, model, effort, ms, cost }]. SCAN_EVERY 안에 다시 부르면 지난 값을 돌려줍니다(force 면 다시 읽음).
-// 파일마다 첫 줄(head)과, 맡김으로 쓰는 세션만 통째로 읽은 값(full)을 크기와 같이 둡니다. 크기가 바뀌면 다시 읽습니다.
+// 파일마다 앞줄에서 읽은 값(head)과, 맡김으로 쓰는 세션만 통째로 읽은 값(full)을 크기와 같이 둡니다. 크기가 바뀌면 다시 읽습니다.
 export async function measureDelegations(records, { now = Date.now(), force = false } = {}) {
   if (!force && last && now - last.at < SCAN_EVERY) return last.list;
   // 앱의 writeTextFile 은 읽은 내용(prior)이 지금도 그대로일 때만 씁니다. 그래서 읽은 글을 두었다가 쓸 때 넘깁니다.
   let cache = {}, prior = null;
   try {
     prior = (await readTextFile(cacheFile())) ?? null;
-    cache = JSON.parse(prior ?? "{}")?.files ?? {};
+    const kept = JSON.parse(prior ?? "{}");
+    cache = kept?.files ?? {};
+    // v1 은 Claude 터미널 세션의 시작 시각 · 띄운 방식을 못 읽은 채 두었습니다(claudeHead 참고). 그런 파일은 다시 읽습니다.
+    if (kept?.v !== 2) cache = Object.fromEntries(Object.entries(cache).filter(([, x]) => x?.head?.start && x.head.role));
   } catch { cache = {}; }
   const files = await sessionFiles(now);
   const next = {}, sessions = [];
@@ -213,7 +263,7 @@ export async function measureDelegations(records, { now = Date.now(), force = fa
   for (const s of sessions.filter(x => x.role === "agent")) list.push(measuredOf(await full(s), s.kind, "agent", s.id));
   for (const s of matchLaunches(records, sessions)) list.push(measuredOf(await full(s), s.kind, s.role, s.id));
   // 그사이 다른 창이 먼저 고쳐 써서 거부되면 이번 값은 버리고, 다음 훑기에 다시 씁니다.
-  writeTextFile(cacheFile(), JSON.stringify({ v: 1, files: next }), prior).catch(() => {});
+  writeTextFile(cacheFile(), JSON.stringify({ v: 2, files: next }), prior).catch(() => {});
   last = { at: now, list: list.filter(Boolean) };
   return last.list;
 }

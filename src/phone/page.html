@@ -139,6 +139,7 @@
   .agent { padding: 10px 0; }
   .agent > .section { margin: 4px 16px; align-items: center; font-size: 15px; letter-spacing: 0; color: var(--ink); }
   .agent .group > summary .section { margin: 0; padding: 10px 16px; }
+  .agent > .section > .more { flex: none; width: 40px; height: 36px; margin: 0 -6px 0 auto; padding: 0; font-size: 18px; color: var(--muted); }
   .item { display: flex; gap: 12px; width: calc(100% - 20px); margin: 6px 10px; padding: 12px; text-align: left; border-radius: 14px; align-items: flex-start; }
   .item.selected { background: var(--sel); border-color: var(--accent); }
   .item.busy { opacity: .55; }
@@ -1203,7 +1204,13 @@
     const out = [];
     if (data.folder) out.push(el("div", { className: "small", style: "margin:10px 16px 0;text-align:left", textContent: T("{} · as of {}", data.folder, ago(data.at)) }));
     for (const sec of data.sections) {
-      const box = el("section", { className: "agent" }, el("div", { className: "section" }, avatar(sec.kind, true), el("span", { textContent: KINDS[sec.kind]?.[0] ?? sec.kind })));
+      const head = el("div", { className: "section" }, avatar(sec.kind, true), el("span", { textContent: KINDS[sec.kind]?.[0] ?? sec.kind }));
+      if (sec.history) {
+        const more = button("⋯", () => openHistoryMenu(sec), "more");
+        more.setAttribute("aria-label", T("Agent menu"));
+        head.append(more);
+      }
+      const box = el("section", { className: "agent" }, head);
       out.push(box);
       // 컴퓨터가 읽지 못해 앞서 읽은 목록이면 알리고, 대화가 정말 없으면 없다고 적습니다(둘 다 빈 칸이면 지워진 것처럼 보임).
       if (sec.failed) box.append(el("div", { className: "small why", textContent: T("Could not read this list. Showing the last one.") + (sec.failed === "macos" ? " " + T("If the Mac is asking for folder access, click Allow there.") : "") }));
@@ -1232,6 +1239,21 @@
       }
     }
     $("list").replaceChildren(...out);
+  }
+  // HERDR 한국어 판: 에이전트 머리줄의 메뉴입니다(PC 대화 목록과 같음). 에이전트 기록(다른 대화가 맡긴 일)을 보이고 숨깁니다. PC 와 같은 설정이라 두 화면이 함께 바뀝니다.
+  function openHistoryMenu(sec) {
+    const { count, shown } = sec.history;
+    const toggle = button(shown ? T("Hide agent history") : `${T("Show agent history")} (${count})`, () => {
+      closeSheet("picker");
+      if (!ask({ op: "chat-action", action: "history", kind: sec.kind, on: !shown })) return;
+      listAsked++;
+      groupOpen.set(`${sec.kind}:delegated`, true);
+      setTimeout(() => ask({ op: "index" }), 2500);
+      setTimeout(() => ask({ op: "index" }), 6000);
+    });
+    $("pickerTitle").textContent = KINDS[sec.kind]?.[0] ?? sec.kind;
+    $("pickerOptions").replaceChildren(toggle, el("div", { className: "small", style: "text-align:left;word-break:keep-all;white-space:pre-line", textContent: `${T("Work that other chats handed off.")}\n${T("Hiding it does not delete any chat.")}` }));
+    openSheet("picker");
   }
   // HERDR 한국어 판: 대화 목록 줄의 메뉴입니다(PC 대화 목록의 오른쪽 클릭 메뉴와 같음). 컴퓨터의 대화 목록이 같은 함수로 처리합니다(op chat-action).
   // 지우기는 한 번 더 눌러야 지우고, 지금 열린 대화는 컴퓨터처럼 지우지 않습니다.

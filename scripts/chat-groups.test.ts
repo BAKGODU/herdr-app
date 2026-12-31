@@ -7,8 +7,8 @@ const F = "/w";
 // VS Code 에서 만든 묶음 하나(대화 a · b)와 기본 묶음의 c 입니다.
 const base = () => [{ id: "g1", name: "팀 공용", ids: ["b", "a"], collapsed: false }];
 const chats = ["a", "b", "c"].map(id => ({ kind: "claude", id, title: id }));
-const shown = (store: any, items: any[] = chats, b = base()) => sections("claude", items, groupsOf(store, F, "claude", b))
-  .filter((g: any) => g.items.length || g.own).map((g: any) => [g.archived ? "보관됨" : g.name ?? "기본", g.items.map((x: any) => x.id).join("")]);
+const shown = (store: any, items: any[] = chats, b = base(), history = true) => sections("claude", items, groupsOf(store, F, "claude", b), history)
+  .filter((g: any) => (g.items.length || g.own) && !g.hidden).map((g: any) => [g.archived ? "보관됨" : g.name ?? "기본", g.items.map((x: any) => x.id).join("")]);
 
 test("groups made in VS Code can be renamed and deleted in Herdr without losing a chat", () => {
   const store: any = {};
@@ -86,14 +86,33 @@ const pick = (name: string, args: string[] = [], values: unknown[] = []) => {
   return new Function(...args, `${sessions.slice(from, sessions.indexOf("\n}\n", from) + 3).replace("export ", "")}; return ${name};`)(...values);
 };
 
-test("work handed off once sits folded at the very end, unless it is pinned, archived or moved", () => {
+test("work handed off by other chats is hidden until it is turned on, unless it is pinned, archived or moved", () => {
   const items = [{ id: "a" }, { id: "b", delegated: true }, { id: "c", delegated: true, pinned: true }, { id: "d", delegated: true, archived: true }, { id: "e", delegated: true }, { id: "f", delegated: true }];
   const store: any = {};
   moveToGroup(store, F, "claude", [], "e", "할 일");
   moveToGroup(store, F, "claude", [], "f", null);
   expect(shown(store, items, [])).toEqual([["Pinned", "c"], ["할 일", "e"], ["기본", "af"], ["보관됨", "d"], ["Agent history", "b"]]);
+  // 켜지 않으면 고정 · 묶음 · 보관한 것만 남고, 숨긴 수는 알 수 있습니다(머리줄 메뉴).
+  expect(shown(store, items, [], false)).toEqual([["Pinned", "c"], ["할 일", "e"], ["기본", "af"], ["보관됨", "d"]]);
   const last = sections("claude", items, groupsOf(store, F, "claude", [])).at(-1)!;
-  expect([last.delegated, last.collapsed]).toEqual([true, true]);
+  expect([last.delegated, last.hidden, last.items.length]).toEqual([true, true, 1]);
+});
+
+test("the agent's heading menu turns its agent history on and off, for that agent only", async () => {
+  const panel = await readFile(new URL("../defaults/mods/chat/panel.js", import.meta.url), "utf8");
+  const at = panel.indexOf("  showHistory(kind, on, cx) {"), from = panel.indexOf("  sectionsOf(kind) {");
+  const store = new Map<string, any>(), published: unknown[] = [];
+  const methods = new Function("shared", "setShared", "HISTORY", "sections", `return { ${[from, at].map(i => panel.slice(i, panel.indexOf("\n  }\n", i) + 4)).join(", ")} };`)(
+    (k: string) => store.get(k) ?? null, (k: string, v: unknown) => { store.set(k, v); }, "chat.history-shown", sections);
+  const self = { ...methods, menu: "agent:claude", collapsed: new Map(), publishIndex() { published.push(1); },
+    chatsOf: () => [{ id: "a" }, { id: "b", delegated: true }], groupsOf: (kind: string) => groupsOf({}, F, kind, []) };
+  const hidden = (kind: string) => self.sectionsOf(kind).at(-1).hidden;
+  expect([hidden("claude"), hidden("codex")]).toEqual([true, true]);
+  self.showHistory("claude", true, { notify() {} });
+  // 보이면 펼쳐 두고 메뉴를 닫으며, 폰의 목록도 바로 바뀝니다.
+  expect([hidden("claude"), hidden("codex"), self.menu, self.collapsed.get("claude-delegated"), published.length]).toEqual([false, true, null, false, 1]);
+  self.showHistory("claude", false, { notify() {} });
+  expect(hidden("claude")).toBe(true);
 });
 
 test("a failed agy login keeps the whole message and finds Google's verification link", () => {

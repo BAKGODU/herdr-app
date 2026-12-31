@@ -13,7 +13,7 @@ import { saved, remember, alive, gone, end as endRelay, moving, moved, rememberC
 import { SessionPanel, whoText } from "./panel.js";
 import { GROUPS } from "./groups.js";
 import { recordTurn, statsView } from "./stats.js";
-import { END, appendRecord, axisOf, cleanModel, delegationTally, launchesIn, signalsOf } from "./turnlog.js";
+import { END, LAUNCHING, WINDOW_DAYS, appendRecord, axisOf, cleanModel, delegationTally, launchesIn, launching, signalsOf } from "./turnlog.js";
 import { chatTargets, checkTargets, handOff, deliver, DELIVERIES, AGENT_NAMES, CONTINUE_IN, terminalArgv, claudeDir, claudeAccount, codexAccount, claudeLogin, codexLogin } from "./sessions.js";
 import { sendPicker } from "./sendpick.js";
 import { refreshRoster, refreshRanking, rankingStale, choicesChanged, coreReady, unloggedNote, TURNLOG_OFF, TURNLOG_ERROR } from "./roster.js";
@@ -479,6 +479,8 @@ export default class Chat extends View {
   async close() {
     if (this.panel) return;
     this.closed = true;
+    // HERDR 한국어 판: 도는 중에 닫으면 턴 기록이 남지 않으므로, 띄운 맡김을 먼저 둡니다.
+    if (this.busy) this.tellLaunches();
     // 닫히는 대화의 하위 에이전트는 에이전트 목록에서 뺍니다.
     const subs = { ...(shared(SUBAGENTS) ?? {}) };
     if (this.subagentsAt && subs[this.subagentsAt]) {
@@ -553,8 +555,21 @@ export default class Chat extends View {
     entry.key = ++this.keys;
     this.entries.push(entry);
     // HERDR 한국어 판: 도는 턴에 생긴 항목을 턴 기록용으로 모읍니다(사용자 글은 보낸 곳에서 따로 붙임).
-    if (this.turn && entry.kind !== "user") this.turn.items.push(entry);
+    // began 은 생긴 때입니다. 띄운 맡김을 세션과 시각으로 이을 때 씁니다(turnlog.js 의 launchesIn).
+    // 도는 대화에 다시 붙었으면(열린 턴 없음) 처음 5초에 오는 것은 지난 항목이라 두지 않고, 그 뒤에 생긴 것만 답니다.
+    if (entry.kind !== "user") {
+      if (this.turn || (this.busy && this.started && Date.now() - (this.startedAt ?? Infinity) > 5000)) entry.began ??= Date.now();
+      this.turn?.items.push(entry);
+    }
     return entry;
+  }
+
+  // HERDR 한국어 판: 지금(방금 끝난) 턴의 사용자 글과 항목입니다. 턴을 열지 못한 경우(다시 붙은 대화)는 마지막 사용자 글부터입니다.
+  turnParts() {
+    if (this.turn) return this.turn;
+    let i = this.entries.length - 1;
+    while (i >= 0 && this.entries[i].kind !== "user") i--;
+    return { users: i >= 0 ? [this.entries[i]] : [], items: this.entries.slice(i + 1) };
   }
 
   // HERDR 한국어 판: 턴 기록(turnlog.js)용으로 새 턴을 엽니다. user 는 그 턴을 시작한 사용자 글입니다.
@@ -625,6 +640,7 @@ export default class Chat extends View {
 
   ready() {
     this.started = true;
+    this.startedAt ??= Date.now();
   }
 
   // 세션을 여는 중입니다(Antigravity). ready 가 올 때까지 입력을 받지 않습니다.
@@ -835,15 +851,10 @@ export default class Chat extends View {
   // 그 턴에 실제로 보낸 사용자 글과 그 턴에 생긴 항목으로 셉니다(beginTurn). 턴을 열지 못한 경우(다시 붙은 대화)는 마지막 사용자 글부터 셉니다.
   // 저장에 실패하면 공유 값 chat.turnlog-error 에 남겨 왼쪽 메뉴 모델 탭이 알립니다. 저장하면 순위를 다시 매깁니다.
   logTurn(stats) {
-    if (checking() || shared(TURNLOG_OFF)) return;
-    const turn = this.turn;
-    let users = turn?.users, items = turn?.items;
-    if (!turn) {
-      let i = this.entries.length - 1;
-      while (i >= 0 && this.entries[i].kind !== "user") i--;
-      users = i >= 0 ? [this.entries[i]] : [];
-      items = this.entries.slice(i + 1);
-    }
+    if (checking()) return;
+    this.tellLaunches();
+    if (shared(TURNLOG_OFF)) return;
+    const turn = this.turn, { users, items } = this.turnParts();
     const signals = signalsOf(users, items);
     // HERDR 한국어 판: 훅이 없는 대화 탭은 결과를 받은 맡김보다 적은 줄이 적으면, 그 수가 늘었을 때 한 번만 알립니다(멈춘 턴은 빼고).
     // 이 창에서 처음 남기는 턴 앞의 항목(다시 연 지난 대화)은 기준으로 빼, 이 창에서 생긴 맡김만 셉니다(Claude 훅의 since 와 같음).
@@ -857,7 +868,12 @@ export default class Chat extends View {
       }
     }
     // HERDR 한국어 판: 이 턴에 띄운 맡김(hc run · codex exec · claude -p)입니다. 재어 둔 사용량(measure.js)과 시각 · 폴더로 잇습니다.
-    const launches = launchesIn(items);
+    // 다시 붙은 턴의 지난 항목은 띄운 때를 모르므로, 앱을 끄거나 탭을 옮기기 전에 공유 값에 둔 것이 있으면 그것을 씁니다.
+    const found = launchesIn(items, this.folder), known = new Set(found.map(l => l.id)), kept = launching().filter(l => !known.has(l.id));
+    const launches = found.map(l => {
+      const i = l.id ? -1 : kept.findIndex(k => k.kind === l.kind && k.name === l.name);
+      return i < 0 ? l : kept.splice(i, 1)[0];
+    });
     const n = v => (typeof v === "number" ? v : null);
     const id = turn?.id ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     for (const u of users) u.turnId ??= id;
@@ -879,6 +895,9 @@ export default class Chat extends View {
       ms: n(stats.ms), wait: this.turnWait(turn), end: END.includes(stats.end) ? stats.end : "ok", axis: axisOf(signals), signals,
       ...(launches.length ? { launches } : {}),
     }).then(() => {
+      // 턴 기록에 저장했으므로 공유 값에서 뺍니다.
+      const saved = new Set(launches.map(l => l.id).filter(Boolean)), rest = launching().filter(l => !saved.has(l.id));
+      if (rest.length !== launching().length) setShared(LAUNCHING, rest);
       if (shared(TURNLOG_ERROR)) setShared(TURNLOG_ERROR, null);
       refreshRanking().catch(() => {});
     }, e => setShared(TURNLOG_ERROR, { at: Date.now(), message: String(e?.message ?? e) }));
@@ -1096,6 +1115,8 @@ export default class Chat extends View {
     this.waited(tool.ask.at);
     const used = tool.ask.answer(choice, reason);
     if (choice === "deny") tool.status = "denied";
+    // 승인을 기다린 명령은 이제 시작합니다(launchesIn 의 띄운 시각).
+    else if (tool.began) tool.began = Date.now();
     if (choice === "deny" && reason) {
       tool.ask.said = reason;
       if (used !== true) this.submit(cx, reason, true);
@@ -1105,12 +1126,27 @@ export default class Chat extends View {
     cx.notify();
   }
 
+  // HERDR 한국어 판: 지금 턴이 hc run 으로 띄운 맡김을 공유 값 chat.launching 에 더합니다(바뀌었을 때만, 도는 동안 1초마다와 턴이 끝날 때).
+  // 대화 목록이 이것으로, 턴이 도는 동안에도 맡긴 일을 알아봅니다(measure.js 의 launchBook). 턴 기록에 저장하면 뺍니다(logTurn).
+  // 이 턴에 넣은 것(told)이 그사이 실패 · 거부로 바뀌었으면 뺍니다. 턴 기록이 끝내 남지 않은 것은 판정에 쓰는 동안(WINDOW_DAYS) 최근 300개까지 둡니다.
+  tellLaunches() {
+    const turn = this.turn ?? null;
+    if (this.toldTurn !== turn) { this.toldTurn = turn; this.told = new Set(); }
+    const found = launchesIn(this.turnParts().items, this.folder).filter(l => l.id && l.via === "hc"), ids = new Set(found.map(l => l.id));
+    if (!found.length && !this.told.size) return;
+    const all = launching(), since = Date.now() - WINDOW_DAYS * 86400000;
+    const next = [...all.filter(l => !ids.has(l.id) && !this.told.has(l.id) && l.at > since), ...found].sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1)).slice(-300);
+    this.told = ids;
+    if (JSON.stringify(next) !== JSON.stringify(all)) setShared(LAUNCHING, next);
+  }
+
   // HERDR 한국어 판: 폰에서 보기용으로 이 탭의 상태를 공유 값 chat.live 에 창 id 로 둡니다(바뀌었을 때만, 닫히면 지움).
   // { name: 중계 터미널 이름, kind, model · modelLabel · models, effort · efforts, mode · modes, context: %, busy, title, at }
   // 1초마다 부릅니다. 하위 에이전트 목록도 여기서 내보냅니다. 그릴 때만 내보내면 다른 탭을 보거나 컴퓨터가 잠긴 동안 폰과 왼쪽 목록에 안 나옵니다.
   publishLive() {
     if (!this.pane || !this.started) return;
     this.publishSubagents();
+    if (this.busy) this.tellLaunches();
     const info = this.chat.saved?.();
     const live = {
       name: info?.name ?? null, kind: this.chat.kind, title: this.title,
@@ -1219,6 +1255,7 @@ export default class Chat extends View {
     tool.ask.elsewhere = true;
     this.waited(tool.ask.at);
     if (!allow) tool.status = "denied";
+    else if (tool.began) tool.began = Date.now();
     this.retitle();
   }
 

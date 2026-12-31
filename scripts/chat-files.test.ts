@@ -6,6 +6,8 @@ import { readFile } from "node:fs/promises";
 const strip = (s: string) => s.replace(/^import [\s\S]*?;\n/gm, "").replace(/^export /gm, "");
 const common = strip(await readFile(new URL("../defaults/mods/chat/common.js", import.meta.url), "utf8"));
 const sessions = strip(await readFile(new URL("../defaults/mods/chat/sessions.js", import.meta.url), "utf8"));
+// 맡긴 일을 띄우기 기록과 잇는 부분(launchBook)은 measure.js 를 그대로 씁니다. 이름이 겹치지 않게 따로 만들어 넘깁니다.
+const book = (await Promise.all(["strengths", "turnlog", "measure"].map(n => readFile(new URL(`../defaults/mods/chat/${n}.js`, import.meta.url), "utf8")))).map(strip).join("\n");
 // 이어 하기 글은 영어 원문이고 사전(defaults/i18n/ko.json)으로 한국어가 됩니다.
 const ko = JSON.parse(await readFile(new URL("../defaults/i18n/ko.json", import.meta.url), "utf8")).exact as Record<string, string>;
 const translate = (s: string) => ko[s] ?? s;
@@ -23,6 +25,7 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
       throw new Error(`cannot start ${cmd}: program not found`);
     },
     home: () => "C:/Users/me",
+    appHome: () => "C:/Users/me/.config/herdr-app",
     openedChats: () => new Set(),
     listDir: async (dir: string) => {
       const kids = new Map<string, { name: string; dir: boolean; size: number; modified: number }>();
@@ -70,7 +73,9 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
     },
   };
   Object.assign(herdr, { translate }, extra);
-  const names = ["exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "openOverlay", "openedChats", "remember", "withAccount", "splitEnv", "activeAccount", "agyFacts", "setAgyFacts", "ready", "translate"];
+  const parts = ["appHome", "home", "listDir", "readLines", "readTextFile", "shared", "writeTextFile"];
+  Object.assign(herdr, new Function(...parts, `${book}; return { claudeHead, claudeRole, launchBook };`)(...parts.map(n => herdr[n] ?? (() => null))));
+  const names = ["claudeHead", "claudeRole", "launchBook", "exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "openOverlay", "openedChats", "remember", "withAccount", "splitEnv", "activeAccount", "agyFacts", "setAgyFacts", "ready", "translate"];
   const values = names.map(n => herdr[n] ?? (() => { throw new Error(`${n} is not in this test`); }));
   const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, antigravitySessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, entriesTalk, handoffParts, handoffTask, writeHandoff, recentTalk, terminalArgv, claudeAccount, codexAccount, antigravityAccount, antigravityLogin, deliver, handOff, openChats, closedChats };`)(...values);
   return { api, calls };
@@ -112,6 +117,34 @@ test("work handed off with claude -p is marked and doesn't push the user's own c
   // Herdr 로 연 대화는 제목이 없어도 보통 대화로 셉니다.
   const herdr = machine(files, { openedChats: () => new Set(["claude:dddddddd-2"]) }).api;
   expect((await herdr.claudeSessions("C:/work/app", [], 1)).map((x: any) => [x.id, x.delegated])).toEqual([["dddddddd-3", true], ["dddddddd-2", false]]);
+});
+
+// 턴 기록(<앱 폴더>/data/chat/turns) 한 줄입니다. at 은 턴이 끝난 때, launches 의 at 은 띄운 때입니다.
+const TURNS = "C:/Users/me/.config/herdr-app/data/chat/turns";
+const now = Date.now(), iso = (minutes: number) => new Date(now + minutes * 60000).toISOString();
+const turnFile = (records: { at: string; ms: number; launches: any[] }[]) => [`${TURNS}/${iso(0).slice(0, 10)}.jsonl`,
+  { text: records.map(r => JSON.stringify({ v: 3, id: r.at, kind: "codex", model: "gpt-6.2-sol", end: "ok", axis: "reason", ...r })).join("\n") + "\n", modified: 1 }] as [string, File];
+
+test("Claude chats another chat started with hc run are marked by its launch record, even with a title", async () => {
+  // 터미널에서 연 세션입니다: 첫 줄은 권한 모드 줄이라 시각이 없고, 긴 첫 질문 뒤에야 시각 · 폴더 · entrypoint 가 나옵니다.
+  const terminal = (minutes: number, text: string) => `${JSON.stringify({ type: "mode", mode: "default" })}\n${JSON.stringify({ type: "user", message: { role: "user", content: text + "가".repeat(5000) }, timestamp: iso(minutes), entrypoint: "cli", cwd: "C:/work/app" })}\n${JSON.stringify({ type: "ai-title", aiTitle: text })}\n`;
+  const files = new Map<string, File>([
+    [`${DIR}/aaaaaaaa-1.jsonl`, { text: terminal(-50, "맡긴 검토"), modified: 5000 }],
+    // 같은 턴 동안 사람이 직접 연 터미널입니다. 띄운 시각과 멀어 잇지 않습니다.
+    [`${DIR}/aaaaaaaa-2.jsonl`, { text: terminal(-20, "직접 연 터미널"), modified: 6000 }],
+    [`${DIR}/aaaaaaaa-3.jsonl`, { text: terminal(-2, "도는 턴이 띄운 것"), modified: 7000 }],
+    // 맡긴 것 바로 뒤에 사람이 연 터미널입니다. 띄우기 하나는 세션 하나와만 잇습니다.
+    [`${DIR}/aaaaaaaa-4.jsonl`, { text: terminal(-49.5, "곧이어 연 것"), modified: 4000 }],
+    turnFile([{ at: iso(-10), ms: 60 * 60000, launches: [{ id: "a", kind: "claude", via: "hc", cwd: "C:/work/app", name: "rev", at: now - 51 * 60000, done: now - 50.9 * 60000 }] }]),
+  ]);
+  const values: Record<string, any> = { "chat.launching": [{ id: "b", kind: "claude", via: "hc", cwd: "C:/work/app", name: "x", at: now - 3 * 60000 }] };
+  const list = async (extra: any = {}) => Object.fromEntries((await machine(files, { shared: (k: string) => values[k] ?? null, ...extra }).api.claudeSessions("C:/work/app", [], 5)).map((x: any) => [x.title.slice(0, 9), x.delegated]));
+  expect(await list()).toEqual({ "도는 턴이 띄운 ": true, "직접 연 터미널": false, "맡긴 검토": true, "곧이어 연 것": false });
+  // Herdr 탭으로 연 적이 있으면 보통 대화입니다. 그 띄우기가 곧이어 사람이 연 것과 이어지지 않습니다.
+  expect(await list({ openedChats: () => new Set(["claude:aaaaaaaa-1"]) })).toEqual({ "도는 턴이 띄운 ": true, "직접 연 터미널": false, "맡긴 검토": false, "곧이어 연 것": false });
+  // 도는 턴의 값이 없어지면(기록도 없으면) 잇지 않습니다.
+  delete values["chat.launching"];
+  expect(await list()).toEqual({ "도는 턴이 띄운 ": false, "직접 연 터미널": false, "맡긴 검토": true, "곧이어 연 것": false });
 });
 
 test("a session that only ran a local command (/mcp) is titled by the command, not its caveat text", async () => {
@@ -271,10 +304,35 @@ test("Codex threads come from codex app-server and live Claude sessions from pro
   expect(calls.filter(c => c !== "pwd")).toEqual(["codex app-server"]);
 });
 
+test("Codex threads another chat started with hc run are marked, and many of them don't push the user's own off the list", async () => {
+  const replies: string[] = [], sent: any[] = [];
+  const cli = (id: string, minutes: number, more: any = {}) => ({ id, preview: `질문 ${id}`, name: null, updatedAt: Math.floor(now / 1000) + minutes * 60, createdAt: Math.floor(now / 1000) + minutes * 60, cwd: "C:/work/app", source: "cli", section: null, ...more });
+  // 맡긴 것 넷(-60 ~ -57분)과, 곧이어 터미널에서 직접 연 것 · 그 전에 VS Code 에서 연 것입니다.
+  const data = [cli("h1", -57), cli("h2", -58), cli("h3", -59), cli("h4", -60), cli("mine", -56.5), cli("app", -91, { source: "vscode" })];
+  const { api } = machine(new Map([turnFile([{ at: iso(-50), ms: 20 * 60000, launches: [60, 59, 58, 57].map(m => ({ kind: "codex", via: "hc", cwd: "C:/work/app", name: `n${m}`, at: now - m * 60000 - 2000 })) }])]), {
+    startProcess: () => 1, stopProcess: () => null, shared: () => null,
+    withAccount: (_kind: string, argv: string[]) => argv, splitEnv: (argv: string[]) => ({ command: argv[0], args: argv.slice(1), env: {} }), ready: async () => null,
+    openedChats: () => new Set(["codex:h4"]),
+    writeProcess: (_pid: number, line: string) => {
+      const m = JSON.parse(line);
+      sent.push(m);
+      const open = m.method === "thread/list" && m.params.archived === false && m.params.sourceKinds.length > 1;
+      if (m.id !== undefined) replies.push(JSON.stringify({ id: m.id, result: { data: open ? data.slice(0, m.params.limit) : [] } }));
+      return true;
+    },
+    readProcess: async () => replies.shift() ?? null,
+  });
+  // 탭으로 연 적이 있는 h4 는 보통 대화입니다. 최근 2개만 보여도 직접 연 것이 남습니다.
+  expect((await api.codexSessions("C:/work/app", [], 2)).threads.map((t: any) => [t.id, t.delegated])).toEqual([["mine", false], ["h4", false], ["h1", true], ["h2", true]]);
+  expect(sent.find(m => m.method === "thread/list").params.limit).toBe(6);
+});
+
 test("Antigravity chats run from a terminal are marked, and the list reads only a few chat files", async () => {
   // 최근 순으로 u0 · u1 … 이고, 열에 하나만 Herdr 로 열어 표시(acp_system_prompt)가 남은 대화입니다.
   const all = Array.from({ length: 400 }, (_, i) => `u${i}`), replies: string[] = [], read: string[] = [];
-  const { api } = machine(new Map(), {
+  // agy 화면에 친 글의 기록입니다. 사람이 친 u4 는 보통 대화이고, 다른 에이전트가 hc send 로 친 u5 는 맡긴 일입니다. id 없는 줄은 건너뜁니다.
+  const typed = [{ display: "/config" }, { display: "이거 봐 줘", conversationId: "u4" }, { display: '/plan <hc from="t1 codex-a">다시 봐 줘', conversationId: "u5" }];
+  const { api } = machine(new Map([["C:/Users/me/.gemini/antigravity-cli/history.jsonl", { text: typed.map(x => JSON.stringify(x)).join("\n"), modified: 1 }]]), {
     withAccount: (_kind: string, argv: string[]) => argv,
     splitEnv: (argv: string[]) => ({ command: argv[0], args: argv.slice(1), env: {} }),
     ready: async () => null,
@@ -297,9 +355,9 @@ test("Antigravity chats run from a terminal are marked, and the list reads only 
     },
   });
   const list = await api.antigravitySessions("C:/work/app", ["u395"], 5);
-  // 직접 연 대화와 맡긴 일을 따로 5개까지 세고, 묶음에 든 u395 는 늘 넣습니다. 한 번에 20개씩만 보고, Herdr 로 연 u1 은 파일을 읽지 않습니다.
-  expect(list.map((x: any) => [x.id, x.delegated])).toEqual([["u0", false], ["u1", false], ["u2", true], ["u3", false], ["u4", true], ["u5", true], ["u6", true], ["u7", true], ["u10", false], ["u395", true]]);
-  expect(read.length).toBe(20);
+  // 직접 연 대화와 맡긴 일을 따로 5개까지 세고, 묶음에 든 u395 는 늘 넣습니다. 한 번에 20개씩만 보고, Herdr 로 연 u1 과 직접 친 u4 는 파일을 읽지 않습니다.
+  expect(list.map((x: any) => [x.id, x.delegated])).toEqual([["u0", false], ["u1", false], ["u2", true], ["u3", false], ["u4", false], ["u5", true], ["u6", true], ["u7", true], ["u8", true], ["u10", false], ["u395", true]]);
+  expect(read.length).toBe(19);
 });
 
 test("deleting a Claude chat removes its record file and folder with the app's file functions", async () => {

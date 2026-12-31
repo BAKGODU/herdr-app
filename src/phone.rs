@@ -2705,23 +2705,28 @@ fn sub_log(shared: &Shared, request: &Value, t: &str) -> Value {
     json!({ "op": "sub", "t": t, "key": key, "log": log })
 }
 
-/// HERDR 한국어 판: 브라우저로 보기의 대화 목록 동작입니다(이름 바꾸기 · 보관 · 보관 풀기 · 지우기). PC 의 대화 목록(defaults/mods/chat/panel.js 의 applyListRequests)이
+/// HERDR 한국어 판: 브라우저로 보기의 대화 목록 동작입니다(이름 바꾸기 · 보관 · 보관 풀기 · 지우기, 에이전트 기록 보이기 · 숨기기). PC 의 대화 목록(defaults/mods/chat/panel.js 의 applyListRequests)이
 /// remote.json 의 list 요청을 읽어 목록 메뉴와 같은 함수로 처리합니다. 지우기도 메뉴처럼 탭 · VS Code · 터미널에 열린 대화는 지우지 않습니다.
 fn chat_action(shared: &Shared, request: &Value) -> Value {
     let fail = |message: &str| json!({ "op": "error", "of": "chat-action", "message": message });
+    let send = |action: &str, list: Value| match push_remote(shared, json!({ "pane": null, "list": list })) {
+        Ok(()) => json!({ "op": "done", "of": "chat-action", "action": action }),
+        Err(e) => fail(&crate::i18n::trf("Could not change it: {}", &[&e])),
+    };
     let action = request["action"].as_str().filter(|a| matches!(*a, "rename" | "archive" | "unarchive" | "delete"));
     let kind = request["kind"].as_str().filter(|k| matches!(*k, "claude" | "codex" | "antigravity"));
+    // 에이전트 기록 묶음은 대화 하나가 아니라 에이전트마다 켜고 끕니다.
+    let folder = shared_values(shared)["chat.index"]["folder"].clone();
+    if let (Some("history"), Some(kind), Some(on)) = (request["action"].as_str(), kind, request["on"].as_bool()) {
+        return send("history", json!({ "action": "history", "kind": kind, "on": on, "folder": folder }));
+    }
     let id = request["id"].as_str().filter(|i| !i.is_empty() && i.len() <= 100 && i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
     let name: Option<String> = request["name"].as_str().map(|n| n.trim().chars().take(200).collect());
     let (Some(action), Some(kind), Some(id)) = (action, kind, id) else { return fail(&crate::i18n::tr("Choose a chat to change.")) };
     if action == "rename" && name.as_deref().is_none_or(str::is_empty) {
         return fail(&crate::i18n::tr("Write a new name."));
     }
-    let folder = shared_values(shared)["chat.index"]["folder"].clone();
-    match push_remote(shared, json!({ "pane": null, "list": { "action": action, "kind": kind, "id": id, "name": name, "folder": folder } })) {
-        Ok(()) => json!({ "op": "done", "of": "chat-action", "action": action }),
-        Err(e) => fail(&crate::i18n::trf("Could not change it: {}", &[&e])),
-    }
+    send(action, json!({ "action": action, "kind": kind, "id": id, "name": name, "folder": folder }))
 }
 
 /// HERDR 한국어 판: 폰이 대화 목록을 볼 때 PC 의 대화 목록에 새로 읽기를 부탁합니다(remote.json 의 list.refresh, chat mod 의 panel.js 가 처리).
@@ -3390,9 +3395,14 @@ mod tests {
         assert_eq!(act(&shared, &json!({ "op": "chat-action", "action": "rename", "kind": "claude", "id": "abc-123", "name": " " }), &mut state).unwrap()["op"], "error");
         assert_eq!(act(&shared, &json!({ "op": "chat-action", "action": "delete", "kind": "claude", "id": "../x" }), &mut state).unwrap()["op"], "error");
         assert_eq!(act(&shared, &json!({ "op": "chat-action", "action": "archive", "kind": "gemini", "id": "abc-123" }), &mut state).unwrap()["op"], "error");
+        // 에이전트 기록 보이기 · 숨기기는 대화 id 없이 에이전트와 켤지(on)만 받습니다.
+        assert_eq!(act(&shared, &json!({ "op": "chat-action", "action": "history", "kind": "codex", "on": true }), &mut state).unwrap()["op"], "done");
+        assert_eq!(act(&shared, &json!({ "op": "chat-action", "action": "history", "kind": "codex" }), &mut state).unwrap()["op"], "error");
+        assert_eq!(act(&shared, &json!({ "op": "chat-action", "action": "history", "kind": "gemini", "on": true }), &mut state).unwrap()["op"], "error");
         let v: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("remote.json")).unwrap()).unwrap();
-        let last = v["requests"].as_array().unwrap().last().unwrap().clone();
-        assert_eq!((last["pane"].clone(), last["list"]["action"].clone(), last["list"]["name"].clone()), (Value::Null, json!("rename"), json!("새 이름")));
+        let lists: Vec<(Value, Value)> = v["requests"].as_array().unwrap().iter().rev().take(2).map(|r| (r["pane"].clone(), r["list"].clone())).collect();
+        assert_eq!(lists[0], (Value::Null, json!({ "action": "history", "kind": "codex", "on": true, "folder": null })));
+        assert_eq!((lists[1].0.clone(), lists[1].1["action"].clone(), lists[1].1["name"].clone()), (Value::Null, json!("rename"), json!("새 이름")));
         let _ = std::fs::remove_dir_all(dir);
     }
 

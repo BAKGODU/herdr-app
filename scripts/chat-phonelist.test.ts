@@ -66,6 +66,21 @@ test("a list that could not be read keeps the last one and says so, instead of l
   expect(p.seen().antigravity).toEqual([[], null]);
 });
 
+test("hidden agent history is left out of the phone's list, which still knows how many there are", async () => {
+  const p = listPanel(null), item = (id: string) => ({ kind: "claude", id, at: 1, title: id });
+  p.answers.installed = false;
+  let hidden = true;
+  p.self.sectionsOf = (kind: string) => [{ name: null, items: kind === "claude" ? [item("mine")] : [] }, { name: "Agent history", delegated: true, hidden, items: kind === "claude" ? [item("handed"), item("handed2")] : [] }];
+  await p.self.refresh(p.cx, true);
+  const claude = () => p.store.get("chat.index").sections.find((s: any) => s.kind === "claude");
+  expect([p.seen().claude[0], claude().history]).toEqual([["mine"], { count: 2, shown: false }]);
+  hidden = false;
+  p.self.publishIndex();
+  expect([p.seen().claude[0], claude().history, claude().groups[1].delegated]).toEqual([["mine", "handed", "handed2"], { count: 2, shown: true }, true]);
+  // 맡긴 일이 없으면 메뉴도 없습니다.
+  expect(p.store.get("chat.index").sections.find((s: any) => s.kind === "codex").history).toBeUndefined();
+});
+
 test("the last list is only used for its own folder, a signed-in account and an installed agent", async () => {
   const other = listPanel({ ...earlier, folder: "/other" });
   await other.self.refresh(other.cx, true);

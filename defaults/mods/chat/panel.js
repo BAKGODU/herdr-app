@@ -12,7 +12,7 @@ import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAcc
 import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, antigravityAccount, claudeLogin, codexLogin, antigravityLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, deliver, openChat, orphanRelay, CONTINUE_IN, terminalArgv, installed, missing, ANTIGRAVITY_INSTALL, antigravitySessions } from "./sessions.js";
 import { ACCOUNTS, movedAccount, readLimits } from "./limits.js";
 import { sendPicker } from "./sendpick.js";
-import { GROUPS, groupsOf, sections, addGroup, moveToGroup, renameGroup, forgetChat } from "./groups.js";
+import { GROUPS, HISTORY, groupsOf, sections, addGroup, moveToGroup, renameGroup, forgetChat } from "./groups.js";
 import { phoneListPlan, lastKnown } from "./phonelist.js";
 
 // 목록은 30초, 상태(점)는 4초마다 다시 읽습니다. 패널이 보일 때만 읽습니다.
@@ -101,7 +101,7 @@ export class SessionPanel {
     }
   }
 
-  // HERDR 한국어 판: src/phone.rs 가 <앱 폴더>/data/phone/remote.json 에 쌓은 목록 요청({ seq, at, list: { action, kind, id, name, folder } })입니다.
+  // HERDR 한국어 판: src/phone.rs 가 <앱 폴더>/data/phone/remote.json 에 쌓은 목록 요청({ seq, at, list: { action, kind, id, name, folder, on } })입니다.
   // 창이 여럿이면 목록도 여럿이라, 공유 값 chat.remote-list-seq 로 한 곳만 처리합니다. 메뉴와 같은 함수를 쓰고, 지우기도 메뉴처럼 열린 대화는 지우지 않습니다.
   // 폰이 목록을 볼 때(list.refresh, src/phone.rs 의 ask_list_refresh)나 목록을 아직 읽지 않았을 때는 먼저 읽습니다.
   // 목록은 이 칸이 보일 때만 읽어서(shown), 왼쪽 메뉴의 대화 탭이 닫혀 있으면 폰이 낡은 목록을 보고 지우기 요청도 버려졌습니다.
@@ -118,6 +118,7 @@ export class SessionPanel {
       if ((shared(LIST_SEQ) ?? 0) >= r.seq) continue;
       if (l.action === "refresh") { setShared(LIST_SEQ, r.seq); continue; }
       if (l.folder && l.folder !== this.folder) continue;
+      if (l.action === "history" && KINDS.includes(l.kind)) { setShared(LIST_SEQ, r.seq); this.showHistory(l.kind, l.on === true, cx); continue; }
       const item = KINDS.includes(l.kind) ? this.chatsOf(l.kind).find(x => x.id === l.id) : null;
       if (!item) continue;
       setShared(LIST_SEQ, r.seq);
@@ -278,7 +279,7 @@ export class SessionPanel {
   // ---- 목록 ----
 
   // 그 에이전트의 대화들입니다: [{ kind, id, at(초), title, unread, archived, pinned, delegated }].
-  // delegated 는 한 번 맡긴 일입니다(sessions.js). Herdr 대화 탭으로 연 적이 있으면 보통 대화로 봅니다.
+  // delegated 는 다른 대화가 맡긴 일입니다(sessions.js). Herdr 대화 탭으로 연 적이 있으면 보통 대화로 봅니다.
   // Claude 의 보관은 VS Code 확장이 보관한 것(hiddenSessionIds)에 Herdr 에서 보관 · 보관 풀기 한 것을 덮고, Antigravity 는 보관 · 이름을 Herdr 쪽에만 둡니다(groups.js).
   chatsOf(kind) {
     const opened = openedChats(), delegated = x => Boolean(x.delegated) && !opened.has(`${kind}:${x.id}`);
@@ -304,15 +305,26 @@ export class SessionPanel {
   }
 
   sectionsOf(kind) {
-    return sections(kind, this.chatsOf(kind), this.groupsOf(kind));
+    return sections(kind, this.chatsOf(kind), this.groupsOf(kind), Boolean(shared(HISTORY)?.[kind]));
+  }
+
+  // HERDR 한국어 판: 에이전트 기록 묶음을 보이거나 숨깁니다(에이전트마다 따로, 대화는 지우지 않음). 보이면 펼쳐 둡니다.
+  showHistory(kind, on, cx) {
+    setShared(HISTORY, { ...(shared(HISTORY) ?? {}), [kind]: on });
+    this.menu = null;
+    if (on) this.collapsed.set(`${kind}-delegated`, false);
+    this.publishIndex();
+    cx.notify();
   }
 
   // HERDR 한국어 판: 폰에서 보기(src/phone.rs)가 PC 와 같은 대화 목록을 보이도록, 이 목록을 공유 값 chat.index 로 둡니다(바뀌었을 때만).
-  // { folder, at, sections: [{ kind, failed, groups: [{ name, archived, delegated, items: [{ id, title, at, unread }] }] }] }. 묶음 나누기는 화면(agentRows)과 같습니다.
+  // { folder, at, sections: [{ kind, failed, history, groups: [{ name, archived, delegated, items: [{ id, title, at, unread }] }] }] }. 묶음 나누기는 화면(agentRows)과 같습니다.
+  // history 는 에이전트 기록입니다: { count, shown }. 숨겼으면 묶음은 넣지 않고 수만 둡니다. 하나도 없으면 없습니다.
   // failed 는 이번에 읽지 못해 앞서 읽은 목록이라는 뜻이고, 값은 이 컴퓨터의 OS("macos" 등)입니다. 읽었으면 없습니다.
   publishIndex() {
     const loaded = { claude: this.claude, codex: this.codex, antigravity: this.antigravity };
-    const all = KINDS.filter(kind => loaded[kind]).map(kind => ({ kind, ...(this.failed[kind] ? { failed: window()?.platform ?? "unknown" } : {}), groups: this.sectionsOf(kind).filter(g => g.items.length)
+    const history = groups => { const g = groups.find(g => g.delegated); return g?.items.length ? { history: { count: g.items.length, shown: !g.hidden } } : {}; };
+    const all = KINDS.filter(kind => loaded[kind]).map(kind => [kind, this.sectionsOf(kind)]).map(([kind, groups]) => ({ kind, ...(this.failed[kind] ? { failed: window()?.platform ?? "unknown" } : {}), ...history(groups), groups: groups.filter(g => g.items.length && !g.hidden)
       .map(g => ({ name: g.name, archived: Boolean(g.archived), ...(g.delegated ? { delegated: true } : {}), items: g.items.map(x => ({ id: x.id, title: x.title, at: (x.at ?? 0) * 1000, unread: Boolean(x.unread) })) })) }));
     const index = { folder: this.folder, sections: all };
     const text = JSON.stringify(index);
@@ -889,20 +901,39 @@ export class SessionPanel {
     return kind === "antigravity" && missing(kind);
   }
 
-  heading(t, kind, account, divided = false) {
+  // history 는 에이전트 기록 묶음입니다(sectionsOf 의 값). 하나라도 있으면 ⋯ 나 오른쪽 클릭으로 보이고 숨기는 메뉴를 엽니다.
+  heading(t, kind, account, divided = false, history = null) {
     const a = AGENTS[kind], login = this.login[kind];
     const text = this.loginText(kind, account);
     const tone = !login?.cancel && account?.none ? t.ansi1 : t.dim;
-    return h_flex().px(12).pt(10).pb(5).gap(6).items_center()
+    const menu = `agent:${kind}`, has = Boolean(history?.items.length);
+    const openMenu = cx => { this.menu = menu; this.confirmDelete = null; cx.notify(); };
+    const head = h_flex().id(`agent-head-${kind}`).px(12).pt(10).pb(5).gap(6).items_center()
       .when(divided, el => el.mt(8).border_t_1().border_color(t.border).pt(12))
+      .on_hover((on, cx) => this.hover(menu, on, cx))
+      .when(has, el => el.on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openMenu(cx); }))
       .child(image(a.icon).size(15).flex_none())
       .child(div().flex_none().text_size(12.5).font_semibold().child(brandName(t, a)))
       .child(div().flex_1().min_w(0).truncate().text_size(10.5).text_color(tone).when(Boolean(text), el => el.child(text)))
+      .when(has && (this.hovered === menu || this.menu === menu), el => el.child(this.dots(t, `adots-${kind}`, "Agent menu", openMenu)))
       .when(!this.absent(kind), el => el.child(h_flex().id(`group-add-${kind}`).size(20).flex_none().items_center().justify_center().rounded(5).cursor_pointer().text_color(t.dim)
         .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("New group")
         .on_click((_e, cx) => this.askName(`add:${kind}`, "", (name, cx) => this.saveGroups(store => addGroup(store, this.folder, kind, this.baseGroups(kind), name)), cx))
         .child(svg("mods/workspace-chrome/folder-plus.svg").size(13))))
       .children([this.loginLink(t, kind, account)].filter(Boolean));
+    return has ? Popup.new(`apop-${kind}`, head).anchor("top_right").when(this.menu === menu, el => el.content(this.historyMenu(t, kind, history, menu))) : head;
+  }
+
+  // HERDR 한국어 판: 에이전트 머리줄의 메뉴입니다: 에이전트 기록 보이기 · 숨기기와 그 수, 무엇인지 두 줄.
+  historyMenu(t, kind, history, menu) {
+    return v_flex().id(`amenu-${kind}`).w(250).p(4).rounded(8).border_1().border_color(t.border).bg(t.popover).text_color(t.foreground)
+      .on_mouse_down_out((_e, cx) => { if (this.menu === menu) { this.menu = null; cx.notify(); } })
+      .child(h_flex().id(`ahistory-${kind}`).h(28).px(10).gap(8).items_center().rounded(6).cursor_pointer().text_size(12.5)
+        .hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); this.showHistory(kind, history.hidden, cx); })
+        .child(div().flex_1().min_w(0).truncate().child(history.hidden ? "Show agent history" : "Hide agent history"))
+        .child(div().flex_none().text_size(11.5).text_color(t.dim).child(String(history.items.length))))
+      .child(v_flex().px(10).pt(2).pb(6).gap(2).text_size(11).text_color(t.dim)
+        .child("Work that other chats handed off.").child("Hiding it does not delete any chat."));
   }
 
   // HERDR 한국어 판: 대화 목록의 에이전트 머리줄 바로 아래에 그 에이전트의 사용량 한도를 막대로 보입니다(계정 · 사용량 · 계정 바꾸기를 한 자리에).
@@ -929,6 +960,7 @@ export class SessionPanel {
   // 묶음 하나입니다(sectionsOf 의 값). 이름이 있는 묶음(named)은 ⋯ 나 오른쪽 클릭으로 이름을 바꾸고 지웁니다. 빈 묶음은 Herdr 에서 만든 것과 기본 묶음(own)만 보입니다.
   group(t, kind, g) {
     const { key, named } = g;
+    if (g.hidden) return [];
     const items = g.items.filter(x => !this.gone.has(`${x.kind}:${x.id}`));
     if (!items.length && !g.own) return [];
     if (this.naming?.key === `group:${key}`) return [this.nameInput(`group-${key}`)];
@@ -1022,8 +1054,8 @@ export class SessionPanel {
   // 에이전트 하나의 줄들입니다: 머리줄 → 사용량 → (새 묶음 이름 칸) → 묶음들.
   agentRows(t, kind, divided) {
     if (this.absent(kind)) return [this.heading(t, kind, null, divided)];
-    const failed = this.loginError(t, kind);
-    const rows = [this.heading(t, kind, this.accounts[kind], divided), ...(failed ? [div().px(12).pb(6).child(failed)] : []), ...this.usageRows(t, kind)];
+    const failed = this.loginError(t, kind), groups = this.sectionsOf(kind);
+    const rows = [this.heading(t, kind, this.accounts[kind], divided, groups.find(g => g.delegated)), ...(failed ? [div().px(12).pb(6).child(failed)] : []), ...this.usageRows(t, kind)];
     if (this.naming?.key === `add:${kind}`) rows.push(this.nameInput(`group-new-${kind}`));
     // 읽지 못해 앞서 읽은 목록이면 알립니다. macOS 는 폴더 접근을 묻는 창에 답하기 전까지 읽지 못하는 일이 많아 같이 적습니다.
     if (this.failed[kind]) {
@@ -1032,7 +1064,7 @@ export class SessionPanel {
       if (window()?.platform === "macos") rows.push(line("If macOS is asking for folder access, click Allow."));
     }
     if (kind === "antigravity" && this.antigravity === null) return [...rows, div().px(12).py(4).text_size(11.5).text_color(t.dim).child("Loading…")];
-    return [...rows, ...this.sectionsOf(kind).flatMap(g => this.group(t, kind, g))];
+    return [...rows, ...groups.flatMap(g => this.group(t, kind, g))];
   }
 }
 

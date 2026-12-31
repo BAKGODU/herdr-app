@@ -20,7 +20,7 @@
 //   다른 축의 기록은 받아들임 비율까지 비슷할 때만 봅니다(등급 전체의 짝 비교 승률). 맡긴 일의 종류가 달라, 그림 점검만 한 모델이 코딩을 한 모델보다 코딩에서 앞서는 일이 생깁니다.
 //   받아들임 비율(표본이 적으면 낮춰 보고, 그 축의 짝 비교에서 앞선 만큼 더함) > 등급 전체의 짝 비교 승률 > 턴 안정성 > 그 축의 공개 수치 > 환산 금액 > 걸린 시간 순입니다.
 //   EXPLORE_EVERY 번에 한 번은 1위가 아닌 모델에 차례로 맡겨, 판이 바뀌거나 패치로 달라진 것을 봅니다. 창 안 결과가 모자란 후보는 먼저 채웁니다.
-import { appendTextFile, appHome, home, listDir, readLines, removeFile } from "herdr";
+import { appendTextFile, appHome, home, listDir, readLines, removeFile, shared } from "herdr";
 import { ANNOUNCED, BENCH, BENCH_CHECKED, DELEGATION_LOG, PRICES, STRENGTHS } from "./strengths.js";
 
 const DAY = 86400000;
@@ -182,30 +182,53 @@ function launchArgs(rest) {
 }
 const kindOfProgram = w => COMPANY_ALIAS[String(w ?? "").split(/[\\/]/).pop().match(/^(claude|codex|agy|antigravity|gemini)/)?.[1]] ?? null;
 
+// 명령에 적힌 폴더를 그 명령이 도는 폴더(base)에 맞춰 풉니다. 안 적었거나 . · $PWD · $(pwd) 면 base, 상대 경로면 base 아래입니다.
+// 다른 변수가 들어 있거나 base 를 모르면 null 입니다.
+export function folderAt(path, base) {
+  const p = String(path ?? ".").trim().replace(/^(?:\$\{?PWD\}?|pwd\))(?=$|[\\/])/, ".").replace(/^\$\{?HOME\}?(?=$|[\\/])/, "~");
+  if (/[$`%]/.test(p)) return null;
+  if (/^(?:~|[\\/]|[A-Za-z]:)/.test(p)) return p;
+  if (!base) return null;
+  const parts = String(base).replace(/[\\/]+$/, "").split(/[\\/]/);
+  for (const s of p.split(/[\\/]/)) {
+    if (s === "..") parts.pop();
+    else if (s && s !== ".") parts.push(s);
+  }
+  return parts.join("/") || "/";
+}
+
 // HERDR 한국어 판: 셸 명령이 실제로 다른 에이전트를 띄우는 것을 모읍니다(맡김). `hc run` 과, 한 번 돌고 끝나는 `codex exec` · `claude -p` · `agy -p` 입니다.
 // 파일 내용(heredoc)은 빼고, 따옴표 밖 구분자로 나눈 조각마다 앞의 변수 지정(HC_X=1) · $( 를 떼고 봅니다.
 // hc run 은 옵션을 건너뛴 첫 인자(띄우는 프로그램 · 템플릿)가 에이전트일 때만입니다. 그 뒤가 --help · --version 뿐이면 띄우기 확인이라 뺍니다.
 // 글 안에 "hc run" 이 들어 있을 뿐인 명령, 이름 · 폴더에 claude 가 든 명령(--name codex-build -- make)은 세지 않습니다.
 // 띄우기마다 { kind(모르면 null), via: "hc" · "exec", cwd(--cwd · -C, 없으면 null), model, effort } 입니다. 턴 기록에 남겨 재어 둔 사용량과 잇습니다(measure.js).
-export function launchesOf(command) {
+// folder 는 명령을 돌린 대화의 폴더입니다. 주면 cwd 를 앞의 cd 까지 따라가 실제 폴더로 풉니다(모르면 null).
+// tree 는 새 git worktree 를 만드는 템플릿(claude-work-wt 등)이라 cwd 가 아닌 <레포 옆 .worktrees/…> 에서 돈다는 뜻입니다.
+export function launchesOf(command, folder = null) {
+  let here = folder;
+  const placed = cwd => (folder ? folderAt(cwd, here) : cwd);
   const program = w => AGENT_PROGRAM.test(String(w ?? "").split(/[\\/]/).pop());
   const info = rest => rest.length > 0 && rest.every(a => ["--help", "-h", "--version", "-V"].includes(a));
   const out = [];
   for (const part of splitCommands(withoutHeredocs(command))) {
     const w = words(part.replace(/\$\(|`/g, " "));
     while (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) w.shift();
+    if (/^\(?cd$/.test(w[0] ?? "")) {
+      here = w[1]?.startsWith("-") ? null : folderAt(w[1] ?? "~", here);
+      continue;
+    }
     if (/^(?:\S*[\\/])?codex(?:\.exe|\.cmd)?$/.test(w[0] ?? "") && w[1] === "exec") {
       const rest = w.slice(2);
       if (info(rest)) continue;
       const cd = rest.findIndex(a => a === "-C" || a === "--cd");
-      out.push({ kind: "codex", via: "exec", cwd: cd >= 0 ? rest[cd + 1] ?? null : null, ...launchArgs(rest) });
+      out.push({ kind: "codex", via: "exec", cwd: placed(cd >= 0 ? rest[cd + 1] ?? null : null), ...launchArgs(rest) });
       continue;
     }
     // Claude · Antigravity 의 한 번 실행(claude -p · agy -p)도 같은 맡김입니다.
     const once = a => a === "-p" || a === "--print" || a === "--prompt";
     if (/^(?:\S*[\\/])?(?:claude|agy)(?:\.exe|\.cmd)?$/.test(w[0] ?? "") && w.slice(1).some(once)) {
       const rest = w.slice(1);
-      if (!info(rest.filter(a => !once(a)))) out.push({ kind: kindOfProgram(w[0]), via: "exec", cwd: null, ...launchArgs(rest) });
+      if (!info(rest.filter(a => !once(a)))) out.push({ kind: kindOfProgram(w[0]), via: "exec", cwd: placed(null), ...launchArgs(rest) });
       continue;
     }
     if (!/^(?:\S*[\\/])?hc(?:\.exe)?$/.test(w[0] ?? "") || w[1] !== "run") continue;
@@ -216,7 +239,7 @@ export function launchesOf(command) {
       if (w[i] === "--name") name = w[i + 1] ?? null;
       if (w[i] === "--" || !w[i].startsWith("-")) {
         const at = w[i] === "--" ? i + 1 : i, rest = w.slice(at + 1);
-        if (program(w[at]) && !info(rest)) out.push({ kind: kindOfProgram(w[at]), via: "hc", cwd, name, ...launchArgs(rest) });
+        if (program(w[at]) && !info(rest)) out.push({ kind: kindOfProgram(w[at]), via: "hc", cwd: placed(cwd), name, ...(/-wt$/.test(w[at]) ? { tree: true } : {}), ...launchArgs(rest) });
         break;
       }
       if (HC_RUN_VALUE.has(w[i])) i++;
@@ -276,15 +299,30 @@ export function signalsOf(users, items) {
   return s;
 }
 
-// HERDR 한국어 판: 한 턴에 띄운 맡김(hc run · codex exec)입니다. 거부 · 실패한 실행은 뺍니다. 턴 기록의 launches 로 남깁니다.
-export function launchesIn(items) {
+// HERDR 한국어 판: 한 턴에 띄운 맡김(hc run · codex exec)입니다. 거부 · 실패한 실행과 아직 허용을 기다리는 실행은 뺍니다. 턴 기록의 launches 로 남깁니다.
+// at 은 그 명령을 시작한 때(ms, main.js 의 add 가 단 began), done 은 끝난 것을 안 때입니다. 띄운 세션을 찾을 때 봅니다(measure.js). 백그라운드로 돌린 명령(run_in_background)은 바로 끝난 것으로 오므로 done 을 두지 않습니다.
+// id 는 그 띄우기의 이름표입니다. 같은 띄우기가 공유 값(LAUNCHING)과 턴 기록에 함께 있을 때 한 번만 셉니다. 시작한 때를 모르면 at · id 가 없습니다.
+// 도는 턴은 1초마다 다시 보므로(main.js 의 tellLaunches), 끝난 명령에서 읽은 것은 기억합니다.
+const launchMemo = new WeakMap();
+export function launchesIn(items, folder = null) {
   const out = [];
   for (const e of items ?? []) {
-    if (e?.kind !== "tool" || e.verb !== "Run" || e.status === "denied" || e.status === "error" || e.status === "stopped") continue;
-    out.push(...launchesOf(commandOf(e)));
+    if (e?.kind !== "tool" || e.verb !== "Run" || e.status === "denied" || e.status === "error" || e.status === "stopped" || (e.ask && !e.ask.picked)) continue;
+    let list = launchMemo.get(e);
+    if (!list) {
+      const over = e.status === "done", at = e.began;
+      list = launchesOf(commandOf(e), folder).map((l, i) => (typeof at === "number" ? { ...l, id: `${at.toString(36)}.${i}.${l.name ?? l.kind ?? ""}`, at, ...(over && !e.input?.run_in_background ? { done: Date.now() } : {}) } : l));
+      if (over) launchMemo.set(e, list);
+    }
+    out.push(...list);
   }
   return out;
 }
+
+// HERDR 한국어 판: 대화들이 hc run 으로 띄웠지만 아직 턴 기록에 없는 맡김을 두는 공유 값입니다: [launchesIn 의 값]. 대화 목록이 턴 기록과 함께 봅니다(measure.js 의 launchBook).
+// 턴 기록은 턴이 끝나야 남고, 턴 기록을 껐거나 턴 도중 앱 · 탭을 닫으면 남지 않습니다. 그래서 턴 기록에 저장한 것만 뺍니다(main.js 의 tellLaunches · logTurn).
+export const LAUNCHING = "chat.launching";
+export const launching = () => { const kept = shared(LAUNCHING); return Array.isArray(kept) ? kept : []; };
 
 // HERDR 한국어 판: 대화 하나의 항목에서 (결과를 받은 맡김 수, 맡긴 결과 기록에 적은 줄 수)를 셉니다. Claude 는 턴 끝 훅이 같은 일을 하고(chat_host.rs),
 // 훅이 없는 Codex · Antigravity 대화 탭은 이 값으로 턴이 끝날 때 한 번 적으라고 알립니다(main.js).
@@ -974,6 +1012,25 @@ export async function readRecords(now = Date.now()) {
       if (d < settled) days.set(d, lines);
     }
     out.push(...lines);
+  }
+  return out;
+}
+
+// HERDR 한국어 판: 최근 WINDOW_DAYS 의 턴 기록 가운데 맡김을 띄운 턴만 읽습니다(대화 목록이 30초마다 씀). 지난 날 것은 한 번 읽은 것을 둡니다.
+const launchDays = new Map();
+export async function launchRecords(now = Date.now()) {
+  const from = dayOf(now - WINDOW_DAYS * DAY), settled = dayOf(now - DAY), out = [];
+  for (const e of ((await listDir(dir()).catch(() => null)) ?? []).filter(e => !e.dir && /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(e.name))) {
+    const d = e.name.slice(0, 10);
+    if (d < from) continue;
+    let list = launchDays.get(d);
+    if (!list) {
+      const read = await readLines(`${dir()}/${e.name}`, { contains: ['"launches":['] }).catch(() => null);
+      if (!read) continue;
+      list = parseLines(read.join("\n"), now);
+      if (d < settled) launchDays.set(d, list);
+    }
+    out.push(...list);
   }
   return out;
 }

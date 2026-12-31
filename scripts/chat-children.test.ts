@@ -42,7 +42,7 @@ test("children that block, finish or end leave a notice; the first look stays qu
 test("running subagents reach the phone without the chat tab being drawn", () => {
   const take = (name: string) => { const at = source.indexOf(`  ${name}() {`); return source.slice(at, source.indexOf("\n  }\n", at) + 4).trim(); };
   const store = new Map<string, any>([["chat.subagents", { t9: [{ key: "e1", name: "다른 대화", model: null }] }]]);
-  const methods = new Function("shared", "setShared", "SUBAGENTS", "shownModel", "menuModels", "translate", `return { ${take("publishLive")}, ${take("publishSubagents")} };`)(
+  const methods = new Function("shared", "setShared", "SUBAGENTS", "shownModel", "menuModels", "translate", `return { ${take("publishLive")}, ${take("publishSubagents")}, tellLaunches() {} };`)(
     (k: string) => store.get(k) ?? null, (k: string, v: unknown) => { store.set(k, JSON.parse(JSON.stringify(v))); }, "chat.subagents", (x: unknown) => x, () => [], (x: unknown) => x);
   const self = { ...methods, pane: "p1", started: true, title: "app", busy: true, tasks: [], queue: [],
     chat: { kind: "antigravity", terminal: "t8k", model: "neon", models: [], modes: [], saved: () => ({ name: "antigravity-1" }) },
@@ -53,6 +53,81 @@ test("running subagents reach the phone without the chat tab being drawn", () =>
   self.entries[0].status = "done";
   self.publishLive();
   expect(Object.keys(store.get("chat.subagents"))).toEqual(["t9"]);
+});
+
+// 턴 기록은 턴이 끝나야 남습니다. 도는 동안과, 턴 기록이 남지 않는 때에도 대화 목록이 맡긴 일을 알아보도록 띄운 것을 공유 값에 둡니다.
+// 대화 탭(main.js)의 실제 함수와 턴 기록(turnlog.js)을 함께 돌려 봅니다.
+const strip = (s: string) => s.replace(/^import [\s\S]*?;\n/gm, "").replace(/^export /gm, "");
+const [strengths, turnlog] = await Promise.all(["strengths", "turnlog"].map(async n => strip(await readFile(new URL(`../defaults/mods/chat/${n}.js`, import.meta.url), "utf8"))));
+function launcher(store: Map<string, any>, log: string[]) {
+  const take = (head: string) => { const at = source.indexOf(`\n  ${head} {`) + 1; expect(at).toBeGreaterThan(0); return source.slice(at, source.indexOf("\n  }\n", at) + 4).trim(); };
+  const wrote: string[] = [];
+  const names = ["shared", "setShared", "appendTextFile", "appHome", "home", "checking", "TURNLOG_OFF", "TURNLOG_ERROR", "unloggedNote", "refreshRanking"];
+  const methods = new Function(...names, `${strengths}\n${turnlog}\nreturn { ${["add(entry)", "turnParts()", "tellLaunches()", "logTurn(stats)", "answeredElsewhere(tool, allow)"].map(take).join(", ")} };`)(
+    (k: string) => store.get(k) ?? null, (k: string, v: unknown) => { wrote.push(k); store.set(k, JSON.parse(JSON.stringify(v))); },
+    async (_p: string, text: string) => { log.push(text); }, () => "/app", () => "/home/me", () => false, "off", "error", () => "", async () => {});
+  const chat = (more: any = {}) => ({ ...methods, folder: "/w/app", keys: 0, entries: [], busy: true, started: true, startedAt: 0, turn: null, chat: { kind: "claude" }, modelId: () => "claude-opus-5-6", turnWait: () => 0, waited() {}, retitle() {}, ...more });
+  return { chat, wrote, names: () => (store.get("chat.launching") ?? []).map((l: any) => l.name).sort() };
+}
+const hcRun = (name: string, status = "running", more: any = {}) => ({ kind: "tool", verb: "Run", status, command: `hc run --bg --name ${name} claude-review "검토"`, ...more });
+const opened = () => ({ id: "t", users: [{ kind: "user" }], items: [] as any[] });
+
+test("what a turn launched is shared while it runs, follows approvals and failures, and leaves once the turn record has it", async () => {
+  const store = new Map<string, any>([["chat.launching", [{ id: "old", name: "아주 옛것", via: "hc", at: Date.now() - 100 * 86400000 }, { id: "other", name: "다른 창", via: "hc", at: Date.now() - 86400000 }]]]), log: string[] = [];
+  const { chat, wrote, names } = launcher(store, log), c: any = chat({ turn: opened() });
+  c.tellLaunches();
+  expect(wrote.length).toBe(0);
+  const rev = c.add(hcRun("rev")), bad = c.add(hcRun("bad")), wait = c.add(hcRun("wait", "running", { ask: { at: 1 } }));
+  c.tellLaunches();
+  c.tellLaunches();
+  // 허용을 기다리는 것은 아직 띄운 것이 아닙니다. 판정에 쓰는 동안(30일)이 지난 것은 버리고, 바뀌지 않으면 다시 쓰지 않습니다.
+  expect([names(), wrote.length]).toEqual([["bad", "rev", "다른 창"], 1]);
+  expect(store.get("chat.launching").find((l: any) => l.name === "rev")).toMatchObject({ kind: "claude", via: "hc", cwd: "/w/app", at: rev.began });
+  // 폰에서 늦게 허용하면 그때 띄운 것입니다.
+  wait.began -= 20 * 60000;
+  c.answeredElsewhere(wait, true);
+  expect(Date.now() - wait.began).toBeLessThan(1000);
+  Object.assign(bad, { status: "error" });
+  Object.assign(rev, { status: "done" });
+  c.tellLaunches();
+  expect(names()).toEqual(["rev", "wait", "다른 창"]);
+  expect(store.get("chat.launching").find((l: any) => l.name === "rev").done).toBeGreaterThan(0);
+  // 턴 기록에 저장한 뒤에만 뺍니다.
+  c.logTurn({ end: "ok" });
+  expect(names().length).toBe(3);
+  await new Promise(r => setTimeout(r, 1));
+  expect(names()).toEqual(["다른 창"]);
+  expect(JSON.parse(log[0]).launches.map((l: any) => [l.name, typeof l.id])).toEqual([["rev", "string"], ["wait", "string"]]);
+});
+
+test("launches of a turn that leaves no record stay shared, and a turn that ends after a restart keeps their exact time", async () => {
+  const store = new Map<string, any>(), log: string[] = [];
+  const { chat, names } = launcher(store, log), first: any = chat({ turn: opened() });
+  first.add(hcRun("rev", "done"));
+  first.tellLaunches();
+  const kept = store.get("chat.launching")[0];
+  // 앱을 다시 켜거나 탭을 옮기면 그 턴을 모릅니다. 되살린 지난 항목에는 시각이 없고, 그 뒤에 띄운 것에만 있습니다.
+  const again: any = chat({ entries: [{ kind: "user" }], startedAt: Date.now() });
+  expect(again.add(hcRun("rev", "done")).began).toBeUndefined();
+  again.startedAt -= 10000;
+  again.add(hcRun("later", "done"));
+  again.tellLaunches();
+  expect(names()).toEqual(["later", "rev"]);
+  again.logTurn({ end: "ok" });
+  await new Promise(r => setTimeout(r, 1));
+  expect(JSON.parse(log[0]).launches[0]).toEqual(kept);
+  expect(JSON.parse(log[0]).launches[1]).toMatchObject({ name: "later", at: expect.any(Number) });
+  expect(names()).toEqual([]);
+  // 턴 기록을 껐으면 공유 값에 남고, 다음 턴이 시작돼도 지우지 않습니다.
+  store.set("off", true);
+  const quiet: any = chat({ turn: opened() });
+  quiet.add(hcRun("quiet", "done"));
+  quiet.logTurn({ end: "ok" });
+  quiet.turn = opened();
+  quiet.add(hcRun("next"));
+  quiet.tellLaunches();
+  await new Promise(r => setTimeout(r, 1));
+  expect([log.length, names()]).toEqual([1, ["next", "quiet"]]);
 });
 
 // 폰이 하위 에이전트를 여는 동안에만 한 일을 파일로 내보내고, 그만 보면 지웁니다. 끝나 목록에서 빠진 것도 마지막 상태까지 내보냅니다.
