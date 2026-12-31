@@ -2,6 +2,21 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.42] - 2026-12-31
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Changed
+- One-shot delegated work (`claude -p`, `codex exec`, and Antigravity runs in a terminal) is folded into a "Delegated work" group at the bottom of the chat list. The browser view does the same.
+  - Open one in a tab, or move it to another group or the default group from the right-click menu, and it is listed as a normal chat.
+  - Antigravity chats you open in a terminal yourself also go into this group.
+- Antigravity chats write command summaries and progress notes in the language you use. Chats that are already open pick this up after Herdr restarts.
+
+### Fixed
+- Renaming a chat in the list now changes the title of a tab that isn't showing right away, and the new name stays after Herdr restarts.
+- Renaming a Claude chat no longer leaves the working mark (`⋯`) on its tab or announces the chat as finished.
+- The `agy` command that Herdr gives other chats now includes `-i`, so work delegated to a chosen model starts right away.
+
 ## [0.1.21-ko.0.1.41] - 2026-12-31
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
