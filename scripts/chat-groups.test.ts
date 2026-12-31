@@ -91,7 +91,7 @@ test("work handed off once sits folded at the very end, unless it is pinned, arc
   const store: any = {};
   moveToGroup(store, F, "claude", [], "e", "할 일");
   moveToGroup(store, F, "claude", [], "f", null);
-  expect(shown(store, items, [])).toEqual([["Pinned", "c"], ["할 일", "e"], ["기본", "af"], ["보관됨", "d"], ["Delegated work", "b"]]);
+  expect(shown(store, items, [])).toEqual([["Pinned", "c"], ["할 일", "e"], ["기본", "af"], ["보관됨", "d"], ["Agent history", "b"]]);
   const last = sections("claude", items, groupsOf(store, F, "claude", [])).at(-1)!;
   expect([last.delegated, last.collapsed]).toEqual([true, true]);
 });
@@ -110,7 +110,7 @@ test("a failed agy login keeps the whole message and finds Google's verification
   expect(failure("")).toEqual({ error: "", link: null });
 });
 
-test("a chat put under delegated work can be moved to the default group from the menu, and a just-renamed chat opens by its new name", async () => {
+test("a chat put under agent history can be moved to the default group from the menu, and a just-renamed chat opens by its new name", async () => {
   const panel = await readFile(new URL("../defaults/mods/chat/panel.js", import.meta.url), "utf8");
   const cut = (name: string) => { const at = panel.indexOf(`\n  ${name} {`) + 1; return panel.slice(at, panel.indexOf("\n  }\n", at) + 4); };
   // 화면 조각은 글자만 모으는 흉내입니다. when 은 조건이 맞을 때만 넣습니다.

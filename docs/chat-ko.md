@@ -126,7 +126,7 @@
 | 묶음 | VS Code · Herdr 묶음 | 고정 · Codex 앱 · Herdr 묶음 | Herdr 묶음 |
 | 기본 | 그 밖의 최근 40개 | 그 밖의 최근 60개 | 그 밖의 최근 60개 |
 | 보관됨(접힘) | VS Code · Herdr 에서 보관 | 보관한 스레드 | Herdr 에서 보관 |
-| 맡긴 일(접힘) | `claude -p` 로 돌린 것 | `codex exec` 로 돌린 것 | 터미널에서 돌린 것 |
+| 에이전트 기록(접힘) | `claude -p` 로 돌린 것 | `codex exec` 로 돌린 것 | 터미널에서 돌린 것 |
 
 <br>
 
@@ -141,7 +141,7 @@
 - **에이전트마다 `기본` 묶음이 늘 하나 있습니다.**
   - 다른 묶음에 넣지 않은 대화가 여기 모이고, 비어 있어도 보입니다.
   - 이름을 바꾸거나 지우지 않고, 같은 이름(`기본`)으로 묶음을 만들면 여기에 합칩니다.
-- **다른 대화가 한 번 맡긴 일은 맨 아래 `맡긴 일` 묶음에 접어 둡니다.**
+- **다른 대화가 한 번 돌린 에이전트의 대화는 맨 아래 `에이전트 기록` 묶음에 접어 둡니다.**
   - Claude 는 SDK 로 돌았고(기록의 `entrypoint` 가 `sdk-cli`) 제목이 없는 대화입니다.
   - Codex 는 `codex exec` 로 돌린 스레드(app-server 의 `source` 가 `exec`)입니다.
   - Antigravity 는 Herdr 대화 탭이 만들지 않은 대화입니다.(`defaults/mods/chat/sessions.js` 의 `outsideHerdr`)
