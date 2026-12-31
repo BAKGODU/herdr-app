@@ -2,6 +2,20 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.44] - 2026-12-31
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Changed
+- Work that other chats handed off ("Agent history") is no longer shown in the chat list. No chat is deleted.
+  - To see it, use the `⋯` on the agent's name row, or right-click the row, and choose "Show agent history". Each agent has its own setting.
+  - The browser view has the same `⋯` next to the agent's name and shares the setting with the computer.
+- Codex and Claude chats started with `hc run` are recognized as handed-off work too. They used to get a title and mix into the default group.
+- Antigravity chats you open in a terminal yourself now stay in the list. They used to be grouped with handed-off work.
+
+### Fixed
+- Time and cost in the model ranking now include Claude runs started with `hc run`.
+
 ## [0.1.21-ko.0.1.43] - 2026-12-31
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
