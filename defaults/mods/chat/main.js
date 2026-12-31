@@ -9,7 +9,7 @@ import { Claude } from "./claude.js";
 import { Codex } from "./codex.js";
 import { Antigravity } from "./antigravity.js";
 import { fence, tail, raw, diffLines, tint, codeBlocks, plainText, FULL_OUTPUT_LINES, CONTINUE_TEXT, RESUME_TEXT, MOVED_TEXT } from "./common.js";
-import { saved, remember, alive, gone, end as endRelay, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft, rememberPrefs, sessionPrefs, hadChat, claimFirst } from "./relay.js";
+import { saved, remember, alive, gone, end as endRelay, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft, rememberPrefs, sessionPrefs, renameOf, hadChat, claimFirst } from "./relay.js";
 import { SessionPanel, whoText } from "./panel.js";
 import { GROUPS } from "./groups.js";
 import { recordTurn, statsView } from "./stats.js";
@@ -44,9 +44,10 @@ const DEFAULT_MODES = "chat.default-mode";
 export default class Chat extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    // HERDR 한국어 판: 이 탭이 뜨기 전에 한 이름 바꾸기(chat.renamed)는 다시 적용하지 않습니다.
-    // 앱을 다시 켤 때마다 도는 claude 에 /rename 을 또 보내, 일하는 중이면 턴 끝을 놓치던 것을 막습니다.
-    this.renamedAt = shared("chat.renamed")?.at ?? null;
+    // HERDR 한국어 판: 이 탭에 마지막으로 적용한 이름 바꾸기의 시각입니다(followRename). 새 탭은 목록의 지금 이름으로 열려, 그 전에 바꾼 것은 보지 않습니다.
+    // 되살아난 탭은 begin() 이 저장해 둔 값으로 바꿉니다.
+    this.renamedAt = Date.now();
+    this.bornAt = 0;
     // HERDR 한국어 판: 에이전트에게 붙일 '다른 모델에 맡기기' 안내의 재료(설치 · 로그인 · 모델 · 사용량)를 10분에 한 번 모읍니다(roster.js).
     // 축 · 등급별 다음 모델(순위 파일)은 턴이 끝날 때마다 · 설정에서 고른 값(먼저 쓸 회사 · 아껴 쓰기 · 빼기 · 다시 쌓기)이 바뀌면 1초 안에 다시 매기고,
     // 그 밖의 바뀜(맡긴 결과 · 에이전트 목록)은 30초 안에,
@@ -118,6 +119,7 @@ export default class Chat extends View {
             this.save();
           }
         }
+        this.followRename();
         // HERDR 한국어 판: 이 대화가 hc 로 맡긴 일(하위 터미널)이 승인을 기다리거나 끝나면 대화에 알립니다.
         if (this.watchChildren()) cx.notify();
         // HERDR 한국어 판: 폰에서 보기(src/phone.rs)용입니다. 이 탭의 상태를 내보내고, 폰이 바꾼 모델 · 추론 수준 · 권한 모드를 적용합니다.
@@ -408,6 +410,8 @@ export default class Chat extends View {
     }
     if (mine?.away) this.chat.away = mine.away;
     if (mine?.title) this.title = mine.title;
+    // 앱이 꺼지기 직전에 바꾼 이름도 적용합니다. 0.1.41 까지 저장한 탭에는 값이 없어 0 입니다.
+    if (mine) this.renamedAt = mine.renamedAt ?? 0;
     this.continueAt = mine?.continueAt ?? null;
     this.cut = mine?.cut ? { agents: new Map(mine.cut.agents), work: new Map(mine.cut.work), hc: mine.cut.hc, moved: mine.cut.moved } : null;
     // 계정을 옮기고 끊긴 목록을 보내기 전에 앱을 껐으면 지금 보냅니다. 한도가 풀리기를 기다리는 중이면 그때 같이 보냅니다.
@@ -426,6 +430,8 @@ export default class Chat extends View {
         this.notice(`Could not reattach to ${info.name}: ${e?.message ?? e}`, "dim");
       }
     }
+    // 이제부터 띄우는 에이전트는 기록에 적힌 이름을 읽습니다(followRename).
+    this.bornAt = Date.now();
     if (info) remember(this.pane, null);
     // 예전 판의 Gemini 대화(gemini --acp) 중계는 더 쓰지 않아 끝냅니다. 이 탭은 Antigravity 로 새로 시작합니다.
     if (info?.kind === "gemini" && info.name) endRelay(info.name);
@@ -523,7 +529,7 @@ export default class Chat extends View {
   // 다시 켤 때 다시 붙을 수 있게 중계 · 모델 · 모드 · 제목을 창 id 와 함께 둡니다.
   save() {
     const kept = this.chat.saved();
-    const info = kept ? { ...kept, title: this.title, busy: this.busy } : null;
+    const info = kept ? { ...kept, title: this.title, renamedAt: this.renamedAt, busy: this.busy } : null;
     // HERDR 한국어 판: 앱을 다시 켜고 붙은 대화의 saved() 에는 앞서 저장한 값이 통째로 들어 있어, 이 셋은 지금 값으로 바꾸고 없으면 지웁니다.
     // 남겨 두면 이미 지난 이어 할 시각(continueAt)이 앱을 켤 때마다 되살아나, 이어 하라는 글을 또 보냅니다.
     for (const key of info ? ["continueAt", "remoteSeq", "forked"] : []) {
@@ -536,7 +542,9 @@ export default class Chat extends View {
       if (this.cut) info.cut = { agents: [...this.cut.agents], work: [...this.cut.work], hc: this.cut.hc, moved: this.cut.moved };
     }
     remember(this.pane, info);
-    if (info?.session) rememberPrefs(this.chat.kind, info.session, { model: info.model ?? null, mode: info.mode ?? null, effort: info.effort ?? null });
+    // 중계 없이 띄운 대화는 info 가 없습니다. 목록이 Herdr 로 연 대화로 알아보게(relay.js 의 openedChats) 그때도 남깁니다.
+    const session = info?.session ?? this.chat.session ?? this.chat.thread, from = info ?? { model: this.chat.model, mode: this.chat.mode, effort: this.chat.effortLevel };
+    if (session) rememberPrefs(this.chat.kind, session, { model: from.model ?? null, mode: from.mode ?? null, effort: from.effort ?? null });
   }
 
   // ---- 어댑터가 부르는 것 ----
@@ -1999,6 +2007,22 @@ export default class Chat extends View {
     run("tab.rename", { id: this.tab, name: names.length > 1 ? names.filter(Boolean).join(" | ") : name });
   }
 
+  // HERDR 한국어 판: 대화 목록에서 이 대화의 이름을 바꾸면(relay.js 의 rememberRename) 탭 · 창 이름도 따라 바꿉니다.
+  // 보이지 않는 탭은 그려지지 않으므로 1초마다 도는 고리에서 봅니다. 에이전트에 다 붙은 뒤(started)여야 claude 에도 알릴 수 있습니다.
+  followRename() {
+    const to = this.started ? renameOf(this.chat.kind, this.chat.session ?? this.chat.thread) : null;
+    if (!to || to.at <= this.renamedAt) return;
+    const title = `${this.chat.name}: ${short(to.title)}`;
+    // 도는 claude 에도 새 이름을 알립니다(안 그러면 claude 가 옛 이름을 다시 써서 목록 이름이 되돌아감).
+    // 0.1.41 까지 저장한 탭(renamedAt 0)의 제목이 이미 같으면 그때 알린 것이라 또 보내지 않습니다.
+    // 이름을 바꾼 뒤에 띄운 claude 는 기록에서 읽어 이미 알고, 그 뒤 터미널에서 또 바꾼 이름을 덮지 않게 보내지 않습니다.
+    if (to.at > this.bornAt && (this.renamedAt || title !== this.title)) this.chat.renameLive?.(to.title);
+    this.renamedAt = to.at;
+    this.title = title;
+    this.save();
+    this.retitle();
+  }
+
   // 다른 앱을 보고 있을 때만 시스템 알림을 띄웁니다. 앱 안에서는 앱이 중계 상태로 토스트 · 소리를 냅니다(src/window.rs 의 alert).
   // 중계 없이 띄운 대화(윈도우)는 앱이 상태를 모르므로, 이 탭을 보고 있지 않으면 띄웁니다.
   attention(kind) {
@@ -2207,16 +2231,6 @@ export default class Chat extends View {
     if (this.wantsArrows() !== this.arrowsOut) cx?.timer.after(0, () => this.passArrows());
     this.publishSubagents();
     if (this.deliverySlot()) cx?.timer.after(0, cx => this.takeDelivery(cx));
-    // 대화 목록에서 이 대화의 이름을 바꾸면(panel.js 의 chat.renamed) 탭 · 창 이름도 따라 바꿉니다.
-    const renamed = shared("chat.renamed");
-    if (renamed && renamed.at !== this.renamedAt && renamed.key === `${this.chat.kind}:${this.chat.session ?? this.chat.thread}`) {
-      this.renamedAt = renamed.at;
-      this.title = `${this.chat.name}: ${short(renamed.title)}`;
-      // HERDR 한국어 판: 도는 claude 에도 새 이름을 알립니다(안 그러면 claude 가 옛 이름을 다시 써서 목록 이름이 되돌아감).
-      this.chat.renameLive?.(renamed.title);
-      this.save();
-      cx?.timer.after(0, () => this.retitle());
-    }
     // 탭을 끌어 다른 탭에 붙이면 이 창의 탭이 바뀝니다. 자기 탭을 다시 잡고 그 탭 이름을 고칩니다.
     const tab = this.pane ? panes().find(x => x.pane === this.pane)?.tab : null;
     if (tab && tab !== this.tab) {

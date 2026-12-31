@@ -6,7 +6,7 @@ import { div, image, svg, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, Popup, InputState, Input } from "gpui-base";
 import { spaces, run, layout, home, focused, panes, setShared, shared, settings, readTextFile, appHome, window } from "herdr";
 import { when, raw } from "./common.js";
-import { saved, markMoving } from "./relay.js";
+import { saved, markMoving, rememberRename, openedChats } from "./relay.js";
 import { coreReady } from "./roster.js";
 import { savedAccounts, activeAccount, createAccount, rememberAccount, removeAccount, activate, autoKind, autoSwitch, setAutoSwitch, clearLimited, manyAccounts, pickAccount } from "./accounts.js";
 import { claudeSessions, vscodeClaude, claudeElsewhere, codexSessions, openInHerdr, relayStatus, claudeAccount, codexAccount, antigravityAccount, claudeLogin, codexLogin, antigravityLogin, renameClaude, renameCodex, deleteChat, archiveCodex, chatTargets, checkTargets, handOff, deliver, openChat, orphanRelay, CONTINUE_IN, terminalArgv, installed, missing, ANTIGRAVITY_INSTALL, antigravitySessions } from "./sessions.js";
@@ -277,16 +277,18 @@ export class SessionPanel {
 
   // ---- 목록 ----
 
-  // 그 에이전트의 대화들입니다: [{ kind, id, at(초), title, unread, archived, pinned }].
+  // 그 에이전트의 대화들입니다: [{ kind, id, at(초), title, unread, archived, pinned, delegated }].
+  // delegated 는 한 번 맡긴 일입니다(sessions.js). Herdr 대화 탭으로 연 적이 있으면 보통 대화로 봅니다.
   // Claude 의 보관은 VS Code 확장이 보관한 것(hiddenSessionIds)에 Herdr 에서 보관 · 보관 풀기 한 것을 덮고, Antigravity 는 보관 · 이름을 Herdr 쪽에만 둡니다(groups.js).
   chatsOf(kind) {
-    if (kind === "codex") return this.codex?.threads ?? [];
+    const opened = openedChats(), delegated = x => Boolean(x.delegated) && !opened.has(`${kind}:${x.id}`);
+    if (kind === "codex") return (this.codex?.threads ?? []).map(x => ({ ...x, delegated: delegated(x) }));
     const { archived = {}, names = {} } = shared(GROUPS) ?? {};
     const vs = kind === "claude" ? this.claude?.vs : null;
     const list = kind === "claude" ? this.claude?.list : this.antigravity;
     return (list ?? []).map(x => {
       const key = `${kind}:${x.id}`;
-      return { ...x, title: names[key] ?? x.title, unread: Boolean(vs?.unread.includes(x.id)), archived: archived[key] ?? Boolean(vs?.hidden.includes(x.id)) };
+      return { ...x, title: names[key] ?? x.title, unread: Boolean(vs?.unread.includes(x.id)), archived: archived[key] ?? Boolean(vs?.hidden.includes(x.id)), delegated: delegated(x) };
     });
   }
 
@@ -306,12 +308,12 @@ export class SessionPanel {
   }
 
   // HERDR 한국어 판: 폰에서 보기(src/phone.rs)가 PC 와 같은 대화 목록을 보이도록, 이 목록을 공유 값 chat.index 로 둡니다(바뀌었을 때만).
-  // { folder, at, sections: [{ kind, failed, groups: [{ name, archived, items: [{ id, title, at, unread }] }] }] }. 묶음 나누기는 화면(agentRows)과 같습니다.
+  // { folder, at, sections: [{ kind, failed, groups: [{ name, archived, delegated, items: [{ id, title, at, unread }] }] }] }. 묶음 나누기는 화면(agentRows)과 같습니다.
   // failed 는 이번에 읽지 못해 앞서 읽은 목록이라는 뜻이고, 값은 이 컴퓨터의 OS("macos" 등)입니다. 읽었으면 없습니다.
   publishIndex() {
     const loaded = { claude: this.claude, codex: this.codex, antigravity: this.antigravity };
     const all = KINDS.filter(kind => loaded[kind]).map(kind => ({ kind, ...(this.failed[kind] ? { failed: window()?.platform ?? "unknown" } : {}), groups: this.sectionsOf(kind).filter(g => g.items.length)
-      .map(g => ({ name: g.name, archived: Boolean(g.archived), items: g.items.map(x => ({ id: x.id, title: x.title, at: (x.at ?? 0) * 1000, unread: Boolean(x.unread) })) })) }));
+      .map(g => ({ name: g.name, archived: Boolean(g.archived), ...(g.delegated ? { delegated: true } : {}), items: g.items.map(x => ({ id: x.id, title: x.title, at: (x.at ?? 0) * 1000, unread: Boolean(x.unread) })) })) }));
     const index = { folder: this.folder, sections: all };
     const text = JSON.stringify(index);
     if (text === this.indexText) return;
@@ -322,7 +324,8 @@ export class SessionPanel {
   // ---- 누르면 ----
 
   props(item) {
-    return { agent: item.kind, folder: this.folder, resume: item.id, title: item.title };
+    // 막 바꾼 이름은 목록을 다시 읽기 전이라도 새 이름으로 엽니다.
+    return { agent: item.kind, folder: this.folder, resume: item.id, title: this.titles.get(`${item.kind}:${item.id}`) ?? item.title };
   }
 
   // Herdr 에서 열려 있으면 그 탭으로 가고, 아니면 지금 묶음의 새 탭(beside 면 지금 창 옆)에 엽니다(sessions.js 의 openChat).
@@ -371,7 +374,7 @@ export class SessionPanel {
     cx.notify();
   }
 
-  // 새 이름을 줄에 바로 보이고, Claude 는 세션 기록에 · Codex 는 app-server 로 · Antigravity 는 Herdr 쪽(chat.groups 의 names)에 저장합니다. 열린 대화 탭은 chat.renamed 를 보고 제목을 바꿉니다(main.js).
+  // 새 이름을 줄에 바로 보이고, Claude 는 세션 기록에 · Codex 는 app-server 로 · Antigravity 는 Herdr 쪽(chat.groups 의 names)에 저장합니다. 열린 대화 탭은 rememberRename 이 남긴 값을 보고 제목을 바꿉니다(main.js 의 followRename).
   finishRename(cx) {
     const r = this.renaming;
     if (!r) return;
@@ -389,7 +392,7 @@ export class SessionPanel {
         if (item.kind === "claude") await renameClaude(this.folder, item.id, name);
         else if (item.kind === "codex") await renameCodex(item.id, name);
         else this.saveGroups(store => { (store.names ??= {})[key] = name; });
-        setShared("chat.renamed", { key, title: name, at: Date.now() });
+        rememberRename(key, name);
         await this.refresh(cx, true);
         this.titles.delete(key);
         cx.notify();
@@ -501,13 +504,13 @@ export class SessionPanel {
 
   // 묶음으로 옮기기의 고르는 칸입니다: 다른 묶음들 · 기본 묶음 · 새 묶음.
   groupPicker(t, item, key) {
-    const { groups, of } = this.groupsOf(item.kind);
-    const now = of(item.id);
+    const { groups, of, placed } = this.groupsOf(item.kind);
+    const now = of(item.id), aside = Boolean(item.delegated) && !placed(item.id);
     const pick = (id, label, action) => h_flex().id(id).h(26).pl(18).pr(10).items_center().rounded(6).cursor_pointer().text_size(12)
       .hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(label);
     return v_flex().id(`group-pick-${key}`).pt(2).border_t_1().border_color(t.border)
       .children(groups.map(g => g.name).filter(n => n !== now).map((n, i) => pick(`group-to-${key}-${i}`, raw(n), cx => this.moveToGroup(item, n, cx))))
-      .when(Boolean(now), el => el.child(pick(`group-out-${key}`, "Default group", cx => this.moveToGroup(item, null, cx))))
+      .when(Boolean(now) || aside, el => el.child(pick(`group-out-${key}`, "Default group", cx => this.moveToGroup(item, null, cx))))
       .child(this.naming?.key === `new:${key}`
         ? h_flex().h(28).pl(14).pr(4).items_center().on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); this.naming = null; cx.notify(); } })
           .child(Input.new(this.naming.state).flex_1().h(24).text_size(12))

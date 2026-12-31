@@ -31,8 +31,9 @@ export function rememberClosed(pane, info) {
 
 // HERDR 한국어 판: 대화(세션)마다 마지막으로 고른 모델 · 권한 모드 · 추론 수준입니다: "종류:세션 id" → { model, mode, effort }(최근 PREFS_KEEP 개).
 // 대화 목록에서 연 탭은 새 창이라 창 id 로 저장한 값(chat.relays)이 없어, 이것으로 그 대화의 설정을 되살립니다.
+// Herdr 로 연 적이 있는 대화인지도 이것으로 봅니다(openedChats).
 const PREFS = "chat.session-prefs";
-const PREFS_KEEP = 200;
+const PREFS_KEEP = 500;
 
 export function rememberPrefs(kind, session, prefs) {
   if (!kind || !session) return;
@@ -51,6 +52,31 @@ export function sessionPrefs(kind, session) {
   const info = [...Object.values(shared(SAVED) ?? {}), ...Object.values(shared(CLOSED) ?? {}).reverse()]
     .find(x => x?.kind === kind && x?.session === session);
   return info ? { model: info.model ?? null, mode: info.mode ?? null, effort: info.effort ?? null } : null;
+}
+
+// HERDR 한국어 판: Herdr 대화 탭으로 연 적이 있는 대화들입니다("종류:세션 id"). 목록이 한 번 맡긴 일과 나눌 때 봅니다(panel.js 의 chatsOf).
+export function openedChats() {
+  const tabs = [...Object.values(shared(SAVED) ?? {}), ...Object.values(shared(CLOSED) ?? {})];
+  return new Set([...Object.keys(shared(PREFS) ?? {}), ...tabs.filter(x => x?.session).map(x => `${x.kind}:${x.session}`)]);
+}
+
+// HERDR 한국어 판: 대화 목록에서 바꾼 이름입니다: "종류:세션 id" → { title, at }(최근 RENAMED_KEEP 개). 열린 대화 탭이 보고 제목을 바꿉니다(main.js 의 followRename).
+// 0.1.41 까지는 마지막 하나만 { key, title, at } 로 두어, 잇달아 바꾸면 앞의 것을 잃었습니다. 그 모양도 읽습니다.
+const RENAMED = "chat.renamed";
+const RENAMED_KEEP = 100;
+
+function renames() {
+  const all = shared(RENAMED) ?? {};
+  return typeof all.key === "string" ? { [all.key]: { title: all.title, at: all.at } } : all;
+}
+
+export function rememberRename(key, title) {
+  const rest = Object.entries(renames()).filter(([k]) => k !== key);
+  setShared(RENAMED, Object.fromEntries([...rest, [key, { title, at: Date.now() }]].slice(-RENAMED_KEEP)));
+}
+
+export function renameOf(kind, session) {
+  return session ? renames()[`${kind}:${session}`] ?? null : null;
 }
 
 // HERDR 한국어 판: 첫 질문(props.task)을 보낸 창들입니다(최근 FIRST_KEEP 개). 첫 질문은 창 정보에 계속 남아 있어, 되살아난 창이 또 보내지 않게 적어 둡니다.

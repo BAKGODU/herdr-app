@@ -23,6 +23,7 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
       throw new Error(`cannot start ${cmd}: program not found`);
     },
     home: () => "C:/Users/me",
+    openedChats: () => new Set(),
     listDir: async (dir: string) => {
       const kids = new Map<string, { name: string; dir: boolean; size: number; modified: number }>();
       for (const [path, f] of files) {
@@ -69,9 +70,9 @@ function machine(files: Map<string, File>, extra: Record<string, unknown> = {}) 
     },
   };
   Object.assign(herdr, { translate }, extra);
-  const names = ["exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "openOverlay", "remember", "withAccount", "splitEnv", "activeAccount", "agyFacts", "setAgyFacts", "ready", "translate"];
+  const names = ["exec", "hc", "home", "appHome", "coreConfigDir", "run", "window", "knownAgents", "shared", "setShared", "panes", "startProcess", "writeProcess", "readProcess", "stopProcess", "processErrors", "appendTextFile", "listDir", "readLines", "readTextFile", "readSqlite", "writeTextFile", "removeFile", "aliveProcesses", "openOverlay", "openedChats", "remember", "withAccount", "splitEnv", "activeAccount", "agyFacts", "setAgyFacts", "ready", "translate"];
   const values = names.map(n => herdr[n] ?? (() => { throw new Error(`${n} is not in this test`); }));
-  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, entriesTalk, handoffParts, handoffTask, writeHandoff, recentTalk, terminalArgv, claudeAccount, codexAccount, antigravityAccount, antigravityLogin, deliver, handOff, openChats, closedChats };`)(...values);
+  const api = new Function(...names, `${common}\n${sessions}; return { claudeSessions, antigravitySessions, renameClaude, historyFile, codexSessions, claudeElsewhere, deleteChat, archiveCodex, vscodeClaude, talkText, entriesTalk, handoffParts, handoffTask, writeHandoff, recentTalk, terminalArgv, claudeAccount, codexAccount, antigravityAccount, antigravityLogin, deliver, handOff, openChats, closedChats };`)(...values);
   return { api, calls };
 }
 
@@ -89,11 +90,28 @@ test("the Claude session list reads titles with the app's file functions, withou
   // 최근 2개와, 묶음에 든 id 하나를 읽습니다. 정한 이름 > AI 제목 > 마지막 질문 > 첫 질문 순입니다.
   const list = await api.claudeSessions("C:/work/app", ["cccccccc-3333", "not-an-id!"], 2);
   expect(list).toEqual([
-    { kind: "claude", id: "aaaaaaaa-1111", at: 3, title: "AI 제목 a" },
-    { kind: "claude", id: "bbbbbbbb-2222", at: 2, title: "정한 이름 b" },
-    { kind: "claude", id: "cccccccc-3333", at: 1, title: "첫 질문 c" },
+    { kind: "claude", id: "aaaaaaaa-1111", at: 3, named: true, title: "AI 제목 a", delegated: false },
+    { kind: "claude", id: "bbbbbbbb-2222", at: 2, named: true, title: "정한 이름 b", delegated: false },
+    { kind: "claude", id: "cccccccc-3333", at: 1, named: false, title: "첫 질문 c", delegated: false },
   ]);
   expect(calls).toEqual(["pwd"]);
+});
+
+test("work handed off with claude -p is marked and doesn't push the user's own chats off the list", async () => {
+  const files = sessionFiles();
+  const user = (text: string, entrypoint: string) => `${JSON.stringify({ type: "user", message: { role: "user", content: text }, entrypoint })}\n`;
+  for (let i = 0; i < 4; i++) files.set(`${DIR}/dddddddd-${i}.jsonl`, { text: user(`읽기 전용 검토 ${i}`, "sdk-cli"), modified: 9000 + i });
+  // 제목이 붙은 것과 터미널에서 연 것은 보통 대화입니다. 글 안에 같은 글자가 있어도 속지 않습니다.
+  files.set(`${DIR}/eeeeeeee-1.jsonl`, { text: `${user("이어 하기", "sdk-cli")}${JSON.stringify({ type: "ai-title", aiTitle: "제목 있음" })}\n`, modified: 8001 });
+  files.set(`${DIR}/eeeeeeee-2.jsonl`, { text: user('이 줄 봐 줘 {"entrypoint":"sdk-cli"}', "cli"), modified: 8000 });
+  const { api } = machine(files);
+  const list = async (n: number) => (await api.claudeSessions("C:/work/app", [], n)).map((x: any) => [x.id, x.delegated]);
+  expect(await list(3)).toEqual([...[3, 2, 1, 0].map(i => [`dddddddd-${i}`, true]), ["eeeeeeee-1", false], ["eeeeeeee-2", false], ["aaaaaaaa-1111", false]]);
+  // 맡긴 일만 아주 많으면 limit 의 세 배에서 멈춥니다.
+  expect(await list(1)).toEqual([3, 2, 1].map(i => [`dddddddd-${i}`, true]));
+  // Herdr 로 연 대화는 제목이 없어도 보통 대화로 셉니다.
+  const herdr = machine(files, { openedChats: () => new Set(["claude:dddddddd-2"]) }).api;
+  expect((await herdr.claudeSessions("C:/work/app", [], 1)).map((x: any) => [x.id, x.delegated])).toEqual([["dddddddd-3", true], ["dddddddd-2", false]]);
 });
 
 test("a session that only ran a local command (/mcp) is titled by the command, not its caveat text", async () => {
@@ -229,7 +247,9 @@ test("Codex threads come from codex app-server and live Claude sessions from pro
     writeProcess: (_pid: number, line: string) => {
       const m = JSON.parse(line);
       sent.push(m);
-      if (m.method === "thread/list" && m.params.archived === false) replies.push(JSON.stringify({ id: m.id, result: { data: [thread("t1", 100, { name: "이름 1", section: { id: "sec", name: "묶음" } }), thread("t2", 300), thread("t3", 200, { preview: "" })] } }));
+      const once = m.params?.sourceKinds?.join() === "exec";
+      if (m.method === "thread/list" && once) replies.push(JSON.stringify({ id: m.id, result: { data: [thread("t5", 400, { source: "exec" })] } }));
+      else if (m.method === "thread/list" && m.params.archived === false) replies.push(JSON.stringify({ id: m.id, result: { data: [thread("t1", 100, { name: "이름 1", section: { id: "sec", name: "묶음" } }), thread("t2", 300), thread("t3", 200, { preview: "" })] } }));
       if (m.method === "thread/list" && m.params.archived === true) replies.push(JSON.stringify({ id: m.id, result: { data: [thread("t4", 250)] } }));
       if (m.method === "threadSection/list") replies.push(JSON.stringify({ id: m.id, result: { data: [{ id: "sec", name: "묶음", appearance: null }] } }));
       return true;
@@ -238,16 +258,48 @@ test("Codex threads come from codex app-server and live Claude sessions from pro
     stopProcess: () => null,
   });
   const codex = await api.codexSessions("C:/work/app");
-  // 고친 시각 순, 첫 질문이 없는 스레드는 빼고, 보관 · 묶음 · 이름을 그대로 옮깁니다.
-  expect(codex.threads.map((t: any) => [t.id, t.at, t.archived, t.section, t.title])).toEqual([
-    ["t2", 300, false, "", "질문 t2"], ["t4", 250, true, "", "질문 t4"], ["t1", 100, false, "sec", "이름 1"],
+  // 고친 시각 순, 첫 질문이 없는 스레드는 빼고, 보관 · 묶음 · 이름을 그대로 옮깁니다. codex exec 로 돌린 것은 뒤에 따로 표시해 둡니다.
+  expect(codex.threads.map((t: any) => [t.id, t.at, t.archived, t.section, t.title, t.delegated])).toEqual([
+    ["t2", 300, false, "", "질문 t2", false], ["t4", 250, true, "", "질문 t4", false], ["t1", 100, false, "sec", "이름 1", false], ["t5", 400, false, "", "질문 t5", true],
   ]);
+  expect(sent.find(m => m.method === "thread/list").params.sourceKinds).not.toContain("exec");
   expect(codex.sections).toEqual([{ id: "sec", name: "묶음" }]);
   expect(sent.find(m => m.method === "thread/list").params).toMatchObject({ cwd: ["C:/work/app"], sortKey: "updated_at", useStateDbOnly: true });
   // 살아 있는 프로세스의 세션만, Herdr 중계가 띄운 세션은 빼고 봅니다.
   const live = await api.claudeElsewhere();
   expect([...live.entries()]).toEqual([["s-term", { where: "Terminal", status: "working", pid: 111, cwd: undefined }]]);
   expect(calls.filter(c => c !== "pwd")).toEqual(["codex app-server"]);
+});
+
+test("Antigravity chats run from a terminal are marked, and the list reads only a few chat files", async () => {
+  // 최근 순으로 u0 · u1 … 이고, 열에 하나만 Herdr 로 열어 표시(acp_system_prompt)가 남은 대화입니다.
+  const all = Array.from({ length: 400 }, (_, i) => `u${i}`), replies: string[] = [], read: string[] = [];
+  const { api } = machine(new Map(), {
+    withAccount: (_kind: string, argv: string[]) => argv,
+    splitEnv: (argv: string[]) => ({ command: argv[0], args: argv.slice(1), env: {} }),
+    ready: async () => null,
+    startProcess: () => 1,
+    stopProcess: () => null,
+    openedChats: () => new Set(["antigravity:u1"]),
+    writeProcess: (_pid: number, line: string) => {
+      const m = JSON.parse(line);
+      const sessions = all.map((sessionId, i) => ({ sessionId, title: sessionId, updatedAt: new Date(1e12 - i * 1000).toISOString() }));
+      replies.push(JSON.stringify({ id: m.id, result: m.method === "session/list" ? { sessions } : {} }));
+      return true;
+    },
+    readProcess: async () => replies.shift() ?? null,
+    readSqlite: async (path: string) => {
+      const id = /conversations\/(.+)\.db$/.exec(path)![1];
+      read.push(id);
+      // 못 읽은 것은 보통 대화로 둡니다.
+      if (id === "u3") throw new Error("locked");
+      return [[Number(id.slice(1)) % 10 ? 0 : 42]];
+    },
+  });
+  const list = await api.antigravitySessions("C:/work/app", ["u395"], 5);
+  // 직접 연 대화와 맡긴 일을 따로 5개까지 세고, 묶음에 든 u395 는 늘 넣습니다. 한 번에 20개씩만 보고, Herdr 로 연 u1 은 파일을 읽지 않습니다.
+  expect(list.map((x: any) => [x.id, x.delegated])).toEqual([["u0", false], ["u1", false], ["u2", true], ["u3", false], ["u4", true], ["u5", true], ["u6", true], ["u7", true], ["u10", false], ["u395", true]]);
+  expect(read.length).toBe(20);
 });
 
 test("deleting a Claude chat removes its record file and folder with the app's file functions", async () => {

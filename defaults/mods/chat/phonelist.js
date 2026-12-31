@@ -8,7 +8,7 @@ export function lastKnown(index, folder, kind) {
   if (!section) return null;
   const items = new Map();
   for (const g of section.groups ?? []) for (const x of g.items ?? []) {
-    if (!items.has(x.id)) items.set(x.id, { kind, id: x.id, at: Math.floor((x.at ?? 0) / 1000), title: x.title, archived: Boolean(g.archived), pinned: g.name === "Pinned", section: "" });
+    if (!items.has(x.id)) items.set(x.id, { kind, id: x.id, at: Math.floor((x.at ?? 0) / 1000), title: x.title, archived: Boolean(g.archived), delegated: Boolean(g.delegated), pinned: g.name === "Pinned", section: "" });
   }
   return [...items.values()];
 }

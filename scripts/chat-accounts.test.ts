@@ -270,6 +270,17 @@ test("a chat reattached after a restart forgets the time once it has continued",
   expect(store).toEqual([{ ...base, continueAt: START }, base, null]);
 });
 
+test("a chat started without the relay is still remembered as opened in Herdr", () => {
+  const kept: any[] = [];
+  const Chat = new Function("remember", "rememberPrefs", `return class { ${method("save()")} };`)(() => {}, (...a: any[]) => kept.push(a));
+  const c = Object.assign(new Chat(), { pane: "p1", title: "t", busy: false, chat: { kind: "claude", session: null as string | null, model: "opus", mode: "plan", effortLevel: "high", saved: () => null } });
+  c.save();
+  expect(kept).toEqual([]);
+  c.chat.session = "s1";
+  c.save();
+  expect(kept).toEqual([["claude", "s1", { model: "opus", mode: "plan", effort: "high" }]]);
+});
+
 test("an account line starts with the plan, so a narrow panel cuts the address and not the plan", async () => {
   const panel = await source("panel");
   const at = panel.indexOf("function whoText(account) {");
@@ -1159,4 +1170,55 @@ test("work a reopened claude couldn't finish keeps its name, and the time of the
   const saved = new Function(`return class { ${cut(claude, "\n  saved() {")} }`)().prototype.saved;
   expect(saved.call({ relay: { name: "r", accountAt: 5 }, account: null, accountAt: 9 })).toMatchObject({ name: "r", account: null, accountAt: 9 });
   expect(claude).toContain("if (again) this.accountAt = relay?.accountAt ?? null;");
+});
+
+// 이름 바꾸기에 claude 가 내는 줄은 실제로 받은 것의 모양입니다(2.1.354). 예전에는 init 만 보고 일하는 중으로 남아, 다음 글이 대기열에 쌓였습니다.
+test("renaming a chat doesn't leave it working, and a turn that starts meanwhile still counts", async () => {
+  const claude = await source("claude");
+  const Agent = new Function(`${claude.match(/function renameReply[\s\S]*?\n}/)![0]} return class { ${["handle(m)", "woke()", "renameLive(name)"].map(n => cut(claude, `\n  ${n} {`)).join("")} }`)();
+  const seen: string[] = [], wrote: any[] = [];
+  const c = Object.assign(new Agent(), { pid: 1, turning: false, write: (v: any) => wrote.push(v), assistant: () => seen.push("answer"), finish(this: any) { this.turning = false; seen.push("done"); }, stream() {}, ui: { working: () => seen.push("working"), relayed() {} } });
+  const init = { type: "system", subtype: "init", session_id: "s" };
+  const say = (model: string, text: string) => ({ type: "assistant", message: { model, content: [{ type: "text", text }] } });
+  const renamed = [init, say("<synthetic>", "Session renamed to: 새 이름"), { type: "result", subtype: "success", num_turns: 0, result: "Session renamed to: 새 이름" }];
+  c.renameLive("새 이름");
+  expect(wrote).toEqual([{ type: "user", message: { role: "user", content: "/rename 새 이름" } }]);
+  for (const m of renamed) c.handle(m);
+  expect([seen, c.turning, c.silentRename]).toEqual([[], false, false]);
+  // 이름 바꾸기의 답을 기다리는 사이 다른 턴(하위 에이전트의 끝남 알림 등)이 먼저 시작돼도 일하는 중이 됩니다.
+  c.renameLive("또 다른 이름");
+  for (const m of [init, say("claude-opus-5-6", "봤습니다"), { type: "result", subtype: "success", num_turns: 1, result: "봤습니다" }, ...renamed]) c.handle(m);
+  expect([seen, c.turning]).toEqual([["working", "answer", "done"], false]);
+  // 앞의 이름 바꾸기가 끝나기 전에 또 바꾸면, 그 결과가 온 뒤에 마지막 이름만 보냅니다. 그사이 보낸 글의 턴은 끝나지 않습니다.
+  seen.length = wrote.length = 0;
+  for (const name of ["하나", "둘", "셋"]) c.renameLive(name);
+  for (const m of [...renamed, ...renamed]) c.handle(m);
+  expect([wrote.map(x => x.message.content), seen, c.turning, c.silentRename]).toEqual([["/rename 하나", "/rename 셋"], [], false, false]);
+});
+
+test("a new name from the list reaches a tab that isn't shown, once, and survives a restart", () => {
+  const renames: any = {}, calls: string[] = [];
+  const Tab = new Function("renameOf", "short", `return class { ${method("followRename()")} }`)((kind: string, id: string) => renames[`${kind}:${id}`] ?? null, (x: string) => x);
+  const tab = (more: object) => Object.assign(new Tab(), { started: true, renamedAt: 10, bornAt: 0, title: "Claude: 옛 이름", chat: { kind: "claude", name: "Claude", session: "s", renameLive: (x: string) => calls.push(x) }, save() { calls.push("save"); }, retitle() { calls.push("retitle"); }, ...more });
+  const t = tab({});
+  t.followRename();
+  renames["claude:s"] = { title: "새 이름", at: 20 };
+  // 에이전트에 다 붙기 전에는 기다립니다.
+  t.started = false;
+  t.followRename();
+  expect(calls).toEqual([]);
+  t.started = true;
+  t.followRename();
+  t.followRename();
+  expect([t.title, t.renamedAt, calls.splice(0)]).toEqual(["Claude: 새 이름", 20, ["새 이름", "save", "retitle"]]);
+  // 바꾼 뒤에 연 탭은 그대로 두고, 예전 버전이 저장한 탭은 제목이 이미 같으면 claude 에 다시 알리지 않습니다.
+  tab({ renamedAt: 30 }).followRename();
+  expect(calls).toEqual([]);
+  tab({ renamedAt: 0, title: "Claude: 새 이름" }).followRename();
+  expect(calls.splice(0)).toEqual(["save", "retitle"]);
+  tab({ renamedAt: 0 }).followRename();
+  expect(calls.splice(0)).toContain("새 이름");
+  // 이름을 바꾼 뒤에 띄운 claude 는 기록에서 읽으므로, 터미널에서 또 바꾼 이름을 덮지 않게 알리지 않습니다.
+  tab({ bornAt: 30 }).followRename();
+  expect(calls.splice(0)).toEqual(["save", "retitle"]);
 });

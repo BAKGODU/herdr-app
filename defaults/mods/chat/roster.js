@@ -79,11 +79,12 @@ const L = (s, ...a) => { let i = 0; return translate(s).replace(/\{\}/g, () => S
 
 // 역할 템플릿의 명령입니다: 프로그램 · 모델 옵션 · 추론 수준 옵션 · 검토(읽기 전용) 옵션 · 작업 옵션.
 // Codex 는 --no-daemon 이 있어야 명령이 hc 안에서 돕니다(hc --skill). ask 는 할 일 바로 앞에 두는 옵션입니다(agy 는 -p 뒤가 할 일).
+// first 는 hc 로 바로 띄우면서 할 일을 붙일 때 그 앞에 두는 옵션입니다. agy 1.6.1 은 -i 없이 붙인 할 일을 거부하고 끝납니다. 역할 템플릿은 hc 가 뜬 뒤에 글을 넣어 쓰지 않습니다.
 const COMMANDS = {
   // HERDR 한국어 판: once 는 한 번 돌고 답을 내고 끝나는 읽기 전용 실행입니다(터미널을 띄우지 않음, 찾기 · 요약 · 짧은 검토).
   claude: { bin: "claude", model: "--model", effort: "--effort <level>", review: "--permission-mode plan", work: "--permission-mode acceptEdits", once: "claude -p --permission-mode plan --model" },
   codex: { bin: "codex --no-daemon", model: "-m", effort: "-c model_reasoning_effort=<level>", review: "-s read-only -a never", work: "-s workspace-write -a never", once: "codex exec -c approval_policy=never -s read-only -o <answer file> -m" },
-  antigravity: { bin: "agy", model: "--model", effort: "--effort <level>", review: "--mode plan", work: "--mode accept-edits", once: "agy --mode plan --model", ask: "-p" },
+  antigravity: { bin: "agy", model: "--model", effort: "--effort <level>", review: "--mode plan", work: "--mode accept-edits", once: "agy --mode plan --model", ask: "-p", first: "-i" },
 };
 const REVIEW = [
   "You are a reviewer started by another agent.",
@@ -511,7 +512,7 @@ export function nextModels(auto, agents, manual, now) {
   const tiers = {};
   const start = row => {
     const c = row && COMMANDS[row.kind];
-    const cmd = role => (c ? [c.bin, c.model, row.launch, c[role]].filter(Boolean).join(" ") : null);
+    const cmd = role => (c ? [c.bin, c.model, row.launch, c[role], c.first].filter(Boolean).join(" ") : null);
     return row ? { kind: row.kind, launch: row.launch, name: row.name, review: cmd("review"), work: cmd("work"), exec: c?.once ? [c.once, row.launch, c.ask].filter(Boolean).join(" ") : null } : null;
   };
   for (const t of auto.tiers ?? []) {
@@ -641,6 +642,8 @@ export function hcGuide(me) {
     L("- If you start Claude in a folder it opens for the first time, it stops at the \"Do you trust this folder?\" check (default No, exit) and the task is not delivered (first_message.sent is false in the hc run reply). Look at the screen with `hc read`, and only when the folder is the same as this chat's, choose trust with `hc keys <name> down enter`, then send the task with `hc send`. If it is a different folder, ask the user."),
   ];
   if (me === "codex") lines.push(L("- hc cannot reach the core from inside the sandbox. Ask to run hc commands outside the sandbox, and run hc alone, not chained with other commands. If the user chooses \"allow hc for this chat\", the next hc commands are not asked about again."));
+  // Gemini 는 명령 요약(toolSummary)과 중간 설명을 영어로 적습니다. 생각(thinking)은 이 줄로도 영어 그대로입니다.
+  if (me === "antigravity") lines.push(L("- Text the user sees must be in the language the user writes in: the toolSummary of every tool call, and one short sentence before you start each new step that says what you are checking or doing."));
   lines.push("", L("## Delegating to other models"));
   const agents = withGoogle(withLiveUsage(roster));
   const off = modelsOff(), all = off.length ? candidatesOf(agents, shared(ANTIGRAVITY_MODELS)?.models) : [], left = withoutOff(all, off), dropped = all.filter(c => !left.includes(c));
@@ -659,8 +662,8 @@ export function hcGuide(me) {
       }
       if (c) {
         // 기본 모델을 뺐으면 모델 없이 띄우는 명령이 그 모델로 뜨지 않게 합니다.
-        const instead = startModel(a, left, off), plain = mode => [c.bin, ...(instead ? [c.model, instead] : []), mode].join(" ");
-        const start = mode => `${c.bin} ${c.model} ${L("<model>")}${c.effort ? ` ${L(c.effort)}` : ""} ${mode}`;
+        const instead = startModel(a, left, off), plain = mode => [c.bin, ...(instead ? [c.model, instead] : []), mode, ...(c.first ? [c.first] : [])].join(" ");
+        const start = mode => `${c.bin} ${c.model} ${L("<model>")}${c.effort ? ` ${L(c.effort)}` : ""} ${mode}${c.first ? ` ${c.first}` : ""}`;
         // HERDR 한국어 판: 윈도우의 herdr-core 는 역할 템플릿을 띄우지 못해("cannot start \"sh\""), 명령을 바로 띄우게 안내합니다.
         if (windows) lines.push("  - " + L("On Windows, hc can't start role templates, so start the command itself: review `{}`, work `{}`. To choose a model: review `{}`, work `{}`", plain(c.review), plain(c.work), start(c.review), start(c.work)));
         else lines.push("  - " + L("Role templates: `{}-review` (read-only) · `{}-work` (work). They start with that CLI's default model. To choose a model, start it yourself: review `{}`, work `{}`", a.kind, a.kind, start(c.review), start(c.work)));

@@ -11,7 +11,7 @@
 import { exec, hc, home, appHome, coreConfigDir, run, window, knownAgents, shared, setShared, panes, startProcess, writeProcess, readProcess, stopProcess, processErrors, appendTextFile, listDir, readLines, readTextFile, readSqlite, translate, writeTextFile, removeFile, aliveProcesses, openOverlay } from "herdr";
 import { firstLine, TITLE_LINES, GUIDE_URI, REFERENCED, sentByHerdr } from "./common.js";
 import { activeAccount, agyFacts, ready, setAgyFacts, splitEnv, withAccount } from "./accounts.js";
-import { remember } from "./relay.js";
+import { openedChats, remember } from "./relay.js";
 
 // HERDR 한국어 판: 다른 에이전트로 이어 하기 글은 영어 원문이고, 화면 언어가 한국어면 사전(defaults/i18n/ko.json)의 번역으로 바뀝니다.
 // 첫 인자는 큰따옴표 글자 하나(점검 스크립트가 뽑아 사전과 맞춰 봄), 값이 들어갈 자리는 "{}" 입니다. 값은 한 번에 앞에서부터 채웁니다.
@@ -43,19 +43,37 @@ export async function claudeSessions(folder, ids = [], limit = 40) {
   const dir = await claudeDir(folder);
   const files = new Map(((await listDir(dir).catch(() => null)) ?? []).filter(e => !e.dir && e.name.endsWith(".jsonl")).map(e => [e.name.slice(0, -".jsonl".length), e]));
   const ok = id => /^[0-9a-f-]{8,}$/i.test(id);
-  const recent = [...files.values()].sort((a, b) => b.modified - a.modified).slice(0, limit).map(e => e.name.slice(0, -".jsonl".length));
-  const out = [];
-  for (const id of new Set([...recent, ...ids.filter(ok)])) {
-    if (!files.has(id)) continue;
+  const recent = [...files.values()].sort((a, b) => b.modified - a.modified).map(e => e.name.slice(0, -".jsonl".length));
+  const out = [], want = new Set(ids.filter(ok));
+  // HERDR 한국어 판: 맡긴 일이 많아도 직접 연 대화가 최근 limit 개에서 밀리지 않게, 맡긴 일은 세지 않습니다(읽는 기록은 limit 의 세 배까지).
+  const opened = openedChats();
+  let own = 0;
+  for (const [n, id] of [...new Set([...recent, ...want])].entries()) {
+    if (!files.has(id) || ((own >= limit || n >= limit * 3) && !want.has(id))) continue;
     const file = `${dir}/${id}.jsonl`;
     const custom = await readTextFile(`${dir}/${id}/custom-title.json`).catch(() => null);
     const titles = (await readLines(file, { from: "end", bytes: 2000000, contains: TITLE_LINES, count: 6 }).catch(() => null)) ?? [];
     // 제목 · 마지막 질문 글이 없을 때 쓰는 첫 질문 줄입니다(앞 4000자만).
     // HERDR 한국어 판: 첫 줄이 명령 안내 글(<local-command-caveat>)뿐이면 다음 줄의 명령 이름을 쓰도록 세 줄까지 봅니다.
     const user = (await readLines(file, { contains: ['"type":"user"'], count: 3, cut: 4000 }).catch(() => null)) ?? [];
-    out.push(sessionTitle(id, files.get(id).modified, [custom?.replace(/\n/g, ""), ...titles].filter(Boolean), user));
+    const item = sessionTitle(id, files.get(id).modified, [custom?.replace(/\n/g, ""), ...titles].filter(Boolean), user);
+    item.delegated = !item.named && !opened.has(`claude:${id}`) && (await bySdk(file, id));
+    if (!item.delegated) own++;
+    out.push(item);
   }
   return out;
+}
+
+// HERDR 한국어 판: SDK 로 돌린 Claude 기록인지입니다. 다른 대화가 맡긴 일(claude -p)이 여기 들고, 제목이 붙지 않습니다.
+// Herdr 대화 탭의 기록도 같은 모양이라, Herdr 로 연 적이 있는지(relay.js 의 openedChats)를 먼저 봅니다.
+const sdk = new Map();
+async function bySdk(file, id) {
+  if (sdk.has(id)) return sdk.get(id);
+  const lines = await readLines(file, { contains: ['"entrypoint":"'], bytes: 1000000, count: 1 }).catch(() => null);
+  if (!lines?.length) return false;
+  const yes = lines[0].includes('"entrypoint":"sdk-cli"');
+  sdk.set(id, yes);
+  return yes;
 }
 
 // 기록 파일의 제목 줄들로 대화 목록 한 줄을 만듭니다. 뒤에 있는 줄이 앞 줄을 덮습니다.
@@ -70,7 +88,7 @@ function sessionTitle(id, modified, lines, userLines) {
       else if (o.type === "last-prompt" && !sentByHerdr(o.lastPrompt, translate)) prompt = o.lastPrompt ?? prompt;
     } catch { /* 모양이 다른 줄 */ }
   }
-  return { kind: "claude", id, at: Math.floor(modified / 1000), title: firstLine(custom || ai || promptTitle(prompt) || first || id, 80) };
+  return { kind: "claude", id, at: Math.floor(modified / 1000), named: Boolean(custom || ai), title: firstLine(custom || ai || promptTitle(prompt) || first || id, 80) };
 }
 
 // HERDR 한국어 판: 질문 글을 제목으로 쓸 때, Claude Code 가 직접 돌린 명령(/mcp 등)의 안내 글은 명령 이름으로 바꿉니다.
@@ -185,20 +203,22 @@ async function codexPinned() {
 // ids(Herdr 묶음에 든 스레드)는 최근 limit 개에 들지 않아도 넣습니다.
 export async function codexSessions(folder, ids = [], limit = 60, cx = null) {
   const cwd = [...new Set([folder, await real(folder)])];
-  const list = archived => ({ method: "thread/list", params: { cwd, limit, sortKey: "updated_at", archived, sourceKinds: CODEX_KINDS, useStateDbOnly: true } });
+  const list = (archived, sourceKinds = CODEX_KINDS) => ({ method: "thread/list", params: { cwd, limit, sortKey: "updated_at", archived, sourceKinds, useStateDbOnly: true } });
   const kept = ids.length ? [{ method: "thread/list", params: { cwd, includedThreadIds: ids, limit: ids.length, archived: false, sourceKinds: CODEX_KINDS, useStateDbOnly: true } }] : [];
-  const [open, archived, sections, grouped] = await codexAsk([list(false), list(true), { method: "threadSection/list", params: {} }, ...kept], cx).catch(() => [null, null, null]);
+  // HERDR 한국어 판: 한 번 실행한 것(codex exec)은 따로 받아, 많아도 직접 연 대화가 최근 limit 개에서 밀리지 않게 합니다.
+  const [open, archived, once, sections, grouped] = await codexAsk([list(false, CODEX_KINDS.filter(k => k !== "exec")), list(true), list(false, ["exec"]), { method: "threadSection/list", params: {} }, ...kept], cx).catch(() => [null, null, null, null]);
   const pinned = await codexPinned();
   const recent = [...(open?.data ?? []).map(t => [t, false]), ...(archived?.data ?? []).map(t => [t, true])]
     .filter(([t]) => t.preview)
     .sort(([a], [b]) => b.updatedAt - a.updatedAt)
-    .slice(0, limit);
+    .slice(0, limit)
+    .concat((once?.data ?? []).filter(t => t.preview).map(t => [t, false]));
   const have = new Set(recent.map(([t]) => t.id)), want = new Set(ids);
   // Codex 앱의 고정은 처음부터 있는 "Pinned" 묶음입니다. 묶음 목록에서 빼고 고정됨으로 보입니다.
   const groups = (sections?.data ?? []).filter(x => x.name !== "Pinned");
   const fixed = new Set((sections?.data ?? []).filter(x => x.name === "Pinned").map(x => x.id));
   const threads = [...recent, ...(grouped?.data ?? []).filter(t => t.preview && want.has(t.id) && !have.has(t.id)).map(t => [t, false])]
-    .map(([t, archived]) => ({ kind: "codex", id: t.id, at: t.updatedAt, archived, pinned: pinned.has(t.id) || fixed.has(t.section?.id), section: t.section?.id ?? "",
+    .map(([t, archived]) => ({ kind: "codex", id: t.id, at: t.updatedAt, archived, pinned: pinned.has(t.id) || fixed.has(t.section?.id), section: t.section?.id ?? "", delegated: t.source === "exec",
       title: firstLine(t.name || t.preview || t.id, 80) }));
   // failed 는 답을 받지 못한 것입니다(시간 초과 · 띄우지 못함). 대화가 없는 것과 달라, 부르는 쪽이 앞서 읽은 목록을 둡니다.
   return { threads, sections: groups.map(x => ({ id: x.id, name: x.name })), failed: !open };
@@ -252,7 +272,7 @@ async function agyAsk(folder, work, cx = null, ms = 15000) {
 // 이 폴더의 Antigravity 세션입니다. 질문을 한 번도 안 한 세션은 agy 가 목록에 넣지 않습니다.
 // ids(Herdr 묶음에 든 세션)는 최근 limit 개에 들지 않아도 넣습니다.
 export async function antigravitySessions(folder, ids = [], limit = 60, cx = null) {
-  const cwds = [...new Set([folder, await real(folder)])];
+  const cwds = [...new Set([folder, await real(folder)])], opened = openedChats();
   return agyAsk(folder, async call => {
     const found = new Map();
     for (const cwd of cwds) {
@@ -265,9 +285,36 @@ export async function antigravitySessions(folder, ids = [], limit = 60, cx = nul
         if (!cursor) break;
       }
     }
-    const want = new Set(ids);
-    return [...found.values()].sort((a, b) => b.at - a.at).filter((x, i) => i < limit || want.has(x.id));
+    return recentOf([...found.values()].sort((a, b) => b.at - a.at), ids, limit, async id => !opened.has(`antigravity:${id}`) && outsideHerdr(id));
   }, cx);
+}
+
+// 최근 순의 대화(all)에 맡긴 일인지(delegated)를 달고 최근 limit 개와 ids 를 고릅니다. 맡긴 일이 많아도 직접 연 대화가 밀리지 않게 따로 셉니다.
+// outside(id) 는 대화마다 파일 하나를 읽으므로 스무 개씩, limit 의 세 배까지만 봅니다.
+async function recentOf(all, ids, limit, outside) {
+  const want = new Set(ids), look = list => Promise.all(list.map(async x => { x.delegated = await outside(x.id); }));
+  let seen = [];
+  while (seen.length < Math.min(all.length, limit * 3) && seen.filter(x => !x.delegated).length < limit) {
+    const next = all.slice(seen.length, seen.length + 20);
+    await look(next);
+    seen = [...seen, ...next];
+  }
+  await look(all.filter(x => want.has(x.id) && x.delegated === undefined));
+  const recent = new Set([true, false].flatMap(d => seen.filter(x => x.delegated === d).slice(0, limit)));
+  return all.filter(x => recent.has(x) || want.has(x.id));
+}
+
+// HERDR 한국어 판: 터미널에서 돌린 Antigravity 대화인지입니다. 다른 대화가 맡긴 일(agy -p · hc run)이 여기 들고, 사람이 터미널에서 직접 연 것과는 구분되지 않습니다.
+// Herdr 대화 탭은 안내를 붙여 세션을 열어(antigravity.js 의 opening) agy 가 그 대화의 DB 에 acp_system_prompt 를 남깁니다.
+// 바뀌지 않는 값이라 한 번 읽은 것은 기억합니다. 못 읽으면 보통 대화로 두고 다음에 다시 봅니다.
+const outside = new Map();
+async function outsideHerdr(id) {
+  if (outside.has(id)) return outside.get(id);
+  const rows = await readSqlite(`${home()}/.gemini/antigravity-cli/conversations/${id}.db`, "select max(instr(data, cast('acp_system_prompt' as blob))) from trajectory_metadata_blob").catch(() => null);
+  const at = rows?.[0]?.[0];
+  if (typeof at !== "number") return false;
+  outside.set(id, at === 0);
+  return at === 0;
 }
 
 // Antigravity 에 로그인한 계정입니다. { email, plan } 또는 { none: true }(로그인 안 됨)입니다. 확인하지 못했으면 던집니다.

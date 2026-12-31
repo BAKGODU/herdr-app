@@ -688,6 +688,9 @@ test("the next-model file names each tier's next model with the hc commands to l
     review: "codex --no-daemon -m gpt-6.1-terra -s read-only -a never", work: "codex --no-daemon -m gpt-6.1-terra -s workspace-write -a never",
     exec: "codex exec -c approval_policy=never -s read-only -o <answer file> -m gpt-6.1-terra" }, axes: {} });
   expect(n.tiers.medium).toEqual({ ko: "표준", exploring: false, pair: false, next: null, axes: {} });
+  // agy 는 뒤에 붙는 할 일을 -i 로만 받습니다.
+  const neon = { tiers: [{ id: "medium", next: "gemini-4-neon", order: [{ kind: "antigravity", launch: "gemini-4-neon", id: "gemini-4-neon", name: "Gemini 4 Neon" }] }] };
+  expect(api.nextModels(neon, [], {}, 5).tiers.medium.next).toMatchObject({ review: "agy --model gemini-4-neon --mode plan -i", work: "agy --model gemini-4-neon --mode accept-edits -i" });
   // 종류마다 다음 모델과 기록을 채우는 중인지를 같이 씁니다(훅이 description 의 [종류] 로 찾음).
   const cell = (state: string, order: any[]) => ({ id: "light", state, order });
   const axes = [{ id: "agent", tiers: [cell("explore", auto.tiers[0].order)] }, { id: "reason", tiers: [cell("mine", [...auto.tiers[0].order].reverse())] }, { id: "code", tiers: [cell("refill", auto.tiers[0].order)] }];

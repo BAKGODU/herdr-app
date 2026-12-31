@@ -1193,7 +1193,7 @@
     if (!out.length) { note("list", T("No results.")); return; }
     $("list").replaceChildren(...out);
   }
-  // 대화: PC 대화 목록과 같은 묶음(묶음 이름 · 기본 · 보관됨)입니다. 열려 있는 대화는 "열림" 으로, 누르면 그 대화로 갑니다.
+  // 대화: PC 대화 목록과 같은 묶음(묶음 이름 · 기본 · 보관됨 · 맡긴 일)입니다. 열려 있는 대화는 "열림" 으로, 누르면 그 대화로 갑니다.
   // 묶음을 접고 편 것을 기억합니다. 목록은 15초마다 다시 그려, 기억하지 않으면 접은 묶음이 다시 펼쳐집니다.
   const groupOpen = new Map();
   function drawChats() {
@@ -1211,9 +1211,9 @@
       for (const g of sec.groups) {
         const list = g.items.filter(x => matches(x.title));
         if (!list.length) continue;
-        const name = g.archived ? T("Archived") : g.name === "Pinned" ? T("Pinned") : g.name || T("Default group");
-        const key = `${sec.kind}:${g.archived ? "archived" : g.name || ""}`;
-        const details = el("details", { className: "group", open: Boolean(query) || (groupOpen.get(key) ?? !g.archived) },
+        const name = g.archived ? T("Archived") : g.delegated ? T("Delegated work") : g.name === "Pinned" ? T("Pinned") : g.name || T("Default group");
+        const key = `${sec.kind}:${g.archived ? "archived" : g.delegated ? "delegated" : g.name || ""}`;
+        const details = el("details", { className: "group", open: Boolean(query) || (groupOpen.get(key) ?? !(g.archived || g.delegated)) },
           el("summary", {}, el("div", { className: "section" }, el("span", { textContent: ` ${name}` }), el("small", { textContent: String(list.length) }))));
         // 찾는 동안 저절로 펼친 것은 기억하지 않습니다.
         details.addEventListener("toggle", () => { if (!query) groupOpen.set(key, details.open); });

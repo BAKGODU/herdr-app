@@ -86,6 +86,16 @@ const pick = (name: string, args: string[] = [], values: unknown[] = []) => {
   return new Function(...args, `${sessions.slice(from, sessions.indexOf("\n}\n", from) + 3).replace("export ", "")}; return ${name};`)(...values);
 };
 
+test("work handed off once sits folded at the very end, unless it is pinned, archived or moved", () => {
+  const items = [{ id: "a" }, { id: "b", delegated: true }, { id: "c", delegated: true, pinned: true }, { id: "d", delegated: true, archived: true }, { id: "e", delegated: true }, { id: "f", delegated: true }];
+  const store: any = {};
+  moveToGroup(store, F, "claude", [], "e", "할 일");
+  moveToGroup(store, F, "claude", [], "f", null);
+  expect(shown(store, items, [])).toEqual([["Pinned", "c"], ["할 일", "e"], ["기본", "af"], ["보관됨", "d"], ["Delegated work", "b"]]);
+  const last = sections("claude", items, groupsOf(store, F, "claude", [])).at(-1)!;
+  expect([last.delegated, last.collapsed]).toEqual([true, true]);
+});
+
 test("a failed agy login keeps the whole message and finds Google's verification link", () => {
   const failure = pick("loginFailure");
   const link = "https://accounts.google.com/v3/signin/continue?sarp=1&continue=https%3A%2F%2Fexample.com";
@@ -98,6 +108,35 @@ test("a failed agy login keeps the whole message and finds Google's verification
     expect(failure(`Error: nope ${url}`).link).toBeNull();
   }
   expect(failure("")).toEqual({ error: "", link: null });
+});
+
+test("a chat put under delegated work can be moved to the default group from the menu, and a just-renamed chat opens by its new name", async () => {
+  const panel = await readFile(new URL("../defaults/mods/chat/panel.js", import.meta.url), "utf8");
+  const cut = (name: string) => { const at = panel.indexOf(`\n  ${name} {`) + 1; return panel.slice(at, panel.indexOf("\n  }\n", at) + 4); };
+  // 화면 조각은 글자만 모으는 흉내입니다. when 은 조건이 맞을 때만 넣습니다.
+  const el = () => {
+    const labels: string[] = [];
+    const add = (x: any) => { labels.push(...(typeof x === "string" ? [x] : x.labels)); };
+    const me: any = new Proxy({ labels } as any, { get: (o, k) => (k in o ? o[k] : (...a: any[]) => {
+      if (k === "when" && a[0]) a[1](me);
+      if (k === "child") add(a[0]);
+      if (k === "children") a[0].forEach(add);
+      return me;
+    }) });
+    return me;
+  };
+  const Panel = new Function("h_flex", "v_flex", "raw", `return class { ${["groupPicker(t, item, key)", "props(item)"].map(cut).join("\n")} }`)(el, el, (x: string) => x);
+  const store: any = {};
+  const at = Object.assign(new Panel(), { folder: F, titles: new Map(), groupsOf: () => groupsOf(store, F, "claude", base()) });
+  const menu = (item: any) => at.groupPicker({}, { kind: "claude", ...item }, "k").labels;
+  expect(menu({ id: "c" })).toEqual(["팀 공용", "New group…"]);
+  expect(menu({ id: "c", delegated: true })).toEqual(["팀 공용", "Default group", "New group…"]);
+  moveToGroup(store, F, "claude", base(), "c", null);
+  expect(shown(store, chats.map(x => ({ ...x, delegated: x.id === "c" })))).toEqual([["팀 공용", "ba"], ["기본", "c"]]);
+  expect(menu({ id: "c", delegated: true })).toEqual(["팀 공용", "New group…"]);
+  // 이름을 바꾼 뒤 목록을 다시 읽기 전입니다.
+  at.titles.set("claude:c", "새 이름");
+  expect([at.props({ kind: "claude", id: "c", title: "옛 이름" }).title, at.props({ kind: "claude", id: "a", title: "그대로" }).title]).toEqual(["새 이름", "그대로"]);
 });
 
 test("agy usage reports what is left, and the list shows what is used", () => {

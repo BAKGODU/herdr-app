@@ -126,6 +126,7 @@
 | 묶음 | VS Code · Herdr 묶음 | 고정 · Codex 앱 · Herdr 묶음 | Herdr 묶음 |
 | 기본 | 그 밖의 최근 40개 | 그 밖의 최근 60개 | 그 밖의 최근 60개 |
 | 보관됨(접힘) | VS Code · Herdr 에서 보관 | 보관한 스레드 | Herdr 에서 보관 |
+| 맡긴 일(접힘) | `claude -p` 로 돌린 것 | `codex exec` 로 돌린 것 | 터미널에서 돌린 것 |
 
 <br>
 
@@ -140,6 +141,13 @@
 - **에이전트마다 `기본` 묶음이 늘 하나 있습니다.**
   - 다른 묶음에 넣지 않은 대화가 여기 모이고, 비어 있어도 보입니다.
   - 이름을 바꾸거나 지우지 않고, 같은 이름(`기본`)으로 묶음을 만들면 여기에 합칩니다.
+- **다른 대화가 한 번 맡긴 일은 맨 아래 `맡긴 일` 묶음에 접어 둡니다.**
+  - Claude 는 SDK 로 돌았고(기록의 `entrypoint` 가 `sdk-cli`) 제목이 없는 대화입니다.
+  - Codex 는 `codex exec` 로 돌린 스레드(app-server 의 `source` 가 `exec`)입니다.
+  - Antigravity 는 Herdr 대화 탭이 만들지 않은 대화입니다.(`defaults/mods/chat/sessions.js` 의 `outsideHerdr`)
+    - `agy` 가 맡긴 일과 사람이 터미널에서 연 대화를 구분해 주지 않아, 터미널에서 직접 연 대화도 여기 들어갑니다.
+  - 대화를 Herdr 탭에서 열거나 오른쪽 클릭 메뉴로 다른 묶음 · 기본 묶음에 옮기면 그 뒤로는 보통 대화로 보입니다.
+  - 최근 대화 수(40 · 60개)는 맡긴 일을 빼고 셉니다.
 - **세 에이전트 모두 묶음을 만들고, 이름을 바꾸고, 지웁니다.**
   | 하고 싶은 것 | 누르는 곳 |
   |---|---|
@@ -226,7 +234,8 @@
   - VS Code Claude 확장도 기록 끝 → `custom-title.json` 순서로 이름을 읽어, 같은 이름으로 보입니다.
   - Codex 는 `codex app-server` 를 잠깐 띄워 `thread/name/set` 으로 바꿉니다.
   - Antigravity 는 `agy` 에 이름 바꾸기가 없어 Herdr 쪽(`chat.groups` 의 `names`)에만 적습니다.
-  - 그 대화가 Herdr 탭에 열려 있으면 탭 · 창 이름도 따라 바뀝니다.(`shared.json` 의 `chat.renamed`)
+  - 그 대화가 Herdr 탭에 열려 있으면 탭 · 창 이름도 1초 안에 따라 바뀝니다.(`shared.json` 의 `chat.renamed`)
+    - 보이지 않는 탭도 바뀌고, 바꾼 직후 앱을 다시 켜도 새 이름으로 열립니다.
   - 열린 Claude 대화는 탭이 도는 claude 에도 `/rename <이름>` 을 보냅니다.
     - 도는 claude 는 들고 있는 이름을 턴마다 기록 파일에 다시 써서, 파일에만 쓰면 이름이 되돌아갑니다.
     - `/rename` 은 모델을 부르지 않고(비용 0), 그 합성 답 · 결과는 대화와 턴 기록에 넣지 않습니다.
@@ -751,6 +760,8 @@ Claude · Antigravity 는 바로 적용되고, Codex 는 다음 질문부터 적
   | Antigravity | 명령의 요약(`rawInput.toolSummary`) |
   | Codex | 읽기 · 찾기만 하는 명령은 파일 이름 · 찾는 말, 그 밖은 명령 |
   - 실제 명령은 줄을 펴면 나오고, 허용을 물을 때는 펼쳐져 있습니다.
+  - Antigravity 의 요약과 중간 설명은 사용자가 쓰는 말로 적으라고 안내에 넣습니다.(`defaults/mods/chat/roster.js` 의 `hcGuide`)
+    - Gemini 의 생각은 이 안내로도 영어로 와서, 접힌 `생각` 줄로 둡니다.
   - Codex 는 명령의 설명을 보내지 않아, 명령을 나눠 알려 주는 `commandActions` 로 만듭니다.(`defaults/mods/chat/codex.js` 의 `commandLabel`)
   - 폰과 `hc read` 화면의 글은 중계가 같은 규칙으로 씁니다.(`src/chat_host.rs` 의 `acp_label` · `codex_label`)
   - Antigravity 의 대화 기록은 중계가 쓰므로, 앱을 올리기 전부터 떠 있던 대화는 탭을 닫았다가 다시 연 뒤부터 폰에 요약이 나옵니다.

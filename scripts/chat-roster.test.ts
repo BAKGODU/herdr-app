@@ -83,6 +83,8 @@ test("Antigravity, whose model list hasn't been read yet, gets every Google mode
   // 한 번 실행은 -p 바로 뒤가 할 일입니다.
   expect(text).toContain("`agy --mode plan --model <모델> -p \"<할 일>\"`");
   expect(text).toContain("`antigravity-review`(읽기 전용) · `antigravity-work`(작업)");
+  // 직접 띄울 때는 -i 뒤가 할 일입니다.
+  expect(text).toContain("작업 `agy --model <모델> --effort <수준> --mode accept-edits -i`");
 });
 
 // HERDR 한국어 판: refreshRoster 를 앱 기능 흉내로 돌립니다. 공유 값은 앱처럼 JSON 으로 복사해 두고, 파일은 files(읽기) · written(쓴 것)에 둡니다.

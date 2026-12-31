@@ -10,7 +10,7 @@ function relay(initial: Record<string, unknown> = {}) {
   let writes = 0;
   const stub = () => { throw new Error("not in this test"); };
   const api = new Function("hc", "home", "appHome", "appExecutable", "programPath", "connectProcess", "writeProcess", "readProcess", "stopProcess", "shared", "setShared", "window",
-    `${source}; return { rememberPrefs, sessionPrefs, remember, rememberClosed, takeClosed, hadChat, claimFirst };`)(
+    `${source}; return { rememberPrefs, sessionPrefs, remember, rememberClosed, takeClosed, hadChat, claimFirst, rememberRename, renameOf, openedChats };`)(
     stub, stub, stub, stub, stub, stub, stub, stub, stub, (k: string) => store[k], (k: string, v: unknown) => { writes++; store[k] = v; }, stub,
   );
   return { ...api, store, writes: () => writes };
@@ -40,9 +40,9 @@ test("chats saved before per-chat settings fall back to their open or closed tab
 
 test("only the most recent chats are kept", () => {
   const r = relay();
-  for (let i = 0; i < 205; i++) r.rememberPrefs("claude", `s${i}`, { model: null, mode: "auto", effort: null });
+  for (let i = 0; i < 505; i++) r.rememberPrefs("claude", `s${i}`, { model: null, mode: "auto", effort: null });
   const kept = Object.keys(r.store["chat.session-prefs"] as object);
-  expect(kept).toHaveLength(200);
+  expect(kept).toHaveLength(500);
   expect(kept[0]).toBe("claude:s5");
 });
 
@@ -107,4 +107,28 @@ test("the chat tab checks for an earlier chat before it starts its agent", async
   expect(had).toBeGreaterThan(0);
   expect(main.indexOf("this.launch(cx, cx => this.begin(cx));")).toBeGreaterThan(had);
   expect(main).toContain("this.firstTask(String(p.task), had, cx)");
+});
+
+test("renaming two chats in a row keeps both names, and a name kept by an older version still reads", () => {
+  const r = relay({ "chat.renamed": { key: "antigravity:old", title: "rea", at: 5 } });
+  expect(r.renameOf("antigravity", "old")).toEqual({ title: "rea", at: 5 });
+  r.rememberRename("claude:a", "하나");
+  r.rememberRename("claude:b", "둘");
+  expect([r.renameOf("claude", "a").title, r.renameOf("claude", "b").title, r.renameOf("antigravity", "old").title]).toEqual(["하나", "둘", "rea"]);
+  expect(r.renameOf("claude", "c")).toBeNull();
+  expect(r.renameOf("claude", null)).toBeNull();
+  // 오래된 것부터 버리고 100개만 둡니다.
+  for (let i = 0; i < 100; i++) r.rememberRename(`codex:${i}`, `${i}`);
+  expect(Object.keys(r.store["chat.renamed"] as object).length).toBe(100);
+  expect(r.renameOf("claude", "b")).toBeNull();
+  expect(r.renameOf("codex", "99").title).toBe("99");
+});
+
+test("chats opened in a Herdr tab are known by their kind and session", () => {
+  const r = relay();
+  r.rememberPrefs("codex", "s1", { model: null, mode: null, effort: null });
+  r.remember("pane-1", { kind: "antigravity", session: "s2", name: "x" });
+  r.remember("pane-2", { kind: "claude", session: null, name: "y" });
+  r.rememberClosed("pane-3", { kind: "claude", session: "s3" });
+  expect([...r.openedChats()].sort()).toEqual(["antigravity:s2", "claude:s3", "codex:s1"]);
 });

@@ -264,6 +264,7 @@ re:(ObjC\.import|function run\(argv\)|const (doc|count|page|scale|rep|json) |let
 select value from ItemTable where key = ?
 Anthropic.claude-code
 select id from threads where is_pinned = 1
+select max(instr(data, cast('acp_system_prompt' as blob))) from trajectory_metadata_blob
 {}{}Code{}User{}globalStorage{}state.vscdb
 re:^# AGENTS\.md instructions$
 <environment_context>

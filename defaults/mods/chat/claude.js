@@ -160,6 +160,7 @@ export class Claude {
     this.turning = false;
     this.interrupting = false;
     this.owed = false;
+    this.silentRename = false;
     this.carried = null;
     this.costTotal = 0;
     this.limitReset = undefined;
@@ -334,6 +335,7 @@ export class Claude {
     this.turning = false;
     this.interrupting = false;
     this.owed = false;
+    this.silentRename = false;
   }
 
   async pump(pid, cx) {
@@ -446,11 +448,12 @@ export class Claude {
 
   // HERDR 한국어 판: 대화 목록에서 이름을 바꾸면 도는 claude 에도 /rename 으로 알립니다.
   // 기록 파일에만 쓰면 claude 가 들고 있는 옛 이름을 턴마다 다시 써서(세션 머리 정보 custom-title) 이름이 되돌아갑니다.
-  // 일하는 중이면 턴이 끝난 뒤 보냅니다. /rename 은 모델을 부르지 않고, 그 합성 답 · 결과는 대화와 턴 기록에 넣지 않습니다.
+  // 일하는 중이면 턴이 끝난 뒤, 앞의 /rename 이 아직 끝나지 않았으면 그 결과 뒤에 보냅니다(마지막 이름만).
+  // /rename 은 모델을 부르지 않고, 그 합성 답 · 결과는 대화와 턴 기록에 넣지 않습니다.
   renameLive(name) {
     const clean = String(name ?? "").replace(/\s+/g, " ").trim();
     if (this.pid === null || !clean) return;
-    if (this.turning) { this.pendingRename = clean; return; }
+    if (this.turning || this.silentRename) { this.pendingRename = clean; return; }
     this.pendingRename = null;
     this.silentRename = true;
     this.write({ type: "user", message: { role: "user", content: `/rename ${clean}` } });
@@ -532,11 +535,8 @@ export class Claude {
           if (m.permissionMode) this.mode = m.permissionMode;
           if (m.model) this.activeModel = m.model;
           // 일하는 중에 보낸 글이 다음 턴으로 넘어가 새 턴이 시작됐습니다.
-          if (!this.turning) {
-            this.turning = true;
-            this.interrupting = false;
-            this.ui.working();
-          }
+          // HERDR 한국어 판: 이름 바꾸기(/rename)도 init 으로 시작합니다. 모델을 부르지 않아 일하는 중으로 두지 않고, 다른 턴이면 그 답이 올 때 둡니다.
+          if (!this.silentRename) this.woke();
         } else if (m.subtype === "status") {
           // 대화 요약(압축)의 시작은 compacting, 끝은 compact_result(success · failed)로 옵니다. 멈춘 요약도 failed 입니다.
           if (m.status === "compacting") this.ui.compacting(true);
@@ -565,11 +565,14 @@ export class Claude {
           this.ui.backgroundTasks((m.tasks ?? []).map(k => ({ id: k.task_id, kind: k.task_type ?? "", description: k.description ?? "", background: true, owned: (k.task_type !== "local_agent" && k.parent_task_id) || false })));
         }
         return;
-      case "stream_event": return this.stream(m.event ?? {});
+      case "stream_event":
+        if (this.silentRename) this.woke();
+        return this.stream(m.event ?? {});
       case "assistant":
         // HERDR 한국어 판: 이름 바꾸기(/rename)의 합성 답("Session renamed to: …")은 대화에 넣지 않습니다.
         // 그 글인지 내용으로 가립니다(다른 합성 답 · 진짜 답을 버리지 않게).
         if (this.silentRename && m.message?.model === "<synthetic>" && renameReply(m.message)) return;
+        if (this.silentRename) this.woke();
         // HERDR 한국어 판: API 오류 · 한도 · 로그인 만료 · 거절 때 Claude Code 가 만든 답은 모델이 <synthetic> 이라 모델로 쓰지 않습니다
         // (그 턴의 실패가 고른 모델의 기록에서 빠져 정상 비율이 부풀지 않게).
         if (m.message?.model && !m.message.model.startsWith("<")) {
@@ -582,7 +585,11 @@ export class Claude {
       case "result":
         // 이름 바꾸기의 결과(모델을 부르지 않아 턴 0 · "Session renamed to: …")는 턴이 아니라 턴 기록 · 화면에 넣지 않습니다.
         // 일하는 중에 보낸 /rename 이 진짜 턴 끝 결과보다 늦게 오므로, 그 결과인지 꼭 가려서 버립니다(턴 끝을 놓치면 탭이 작업 중으로 남음).
-        if (this.silentRename && !m.num_turns && /^Session renamed/.test(String(m.result ?? ""))) { this.silentRename = false; return; }
+        if (this.silentRename && !m.num_turns && /^Session renamed/.test(String(m.result ?? ""))) {
+          this.silentRename = false;
+          if (this.pendingRename) this.renameLive(this.pendingRename);
+          return;
+        }
         return this.finish(m);
       // HERDR 한국어 판: 한도 상태입니다. 막혔으면(rejected) 초기화 시각(초)을 기억했다가 실패한 턴 끝에 화면에 알립니다.
       case "rate_limit_event": {
@@ -660,6 +667,14 @@ export class Claude {
       if (t.status === "running") t.status = b.is_error ? "error" : "done";
       if (blocks.length === 1 && /^claude-/.test(detail?.resolvedModel ?? "")) t.model = modelName(detail.resolvedModel);
     }
+  }
+
+  // 에이전트가 턴을 시작했습니다. 보낸 글로 이미 일하는 중이면 그대로 둡니다.
+  woke() {
+    if (this.turning) return;
+    this.turning = true;
+    this.interrupting = false;
+    this.ui.working();
   }
 
   finish(m) {

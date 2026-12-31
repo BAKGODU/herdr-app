@@ -16,7 +16,7 @@ const DEFAULT_NAMES = ["기본", "Default", "Default group"];
 const isDefault = name => DEFAULT_NAMES.includes(name);
 
 // 이 폴더 · 에이전트의 묶음과 대화마다 소속입니다. base 는 VS Code · Codex 앱의 묶음([{ id, name, ids, collapsed }])입니다.
-// 돌려주는 것: groups [{ key, name, ids, collapsed, own(Herdr 에서 만듦) }], of(대화 id) → 묶음 이름(기본 묶음이면 null).
+// 돌려주는 것: groups [{ key, name, ids, collapsed, own(Herdr 에서 만듦) }], of(대화 id) → 묶음 이름(기본 묶음이면 null), placed(대화 id) → 사람이 옮긴 것인지.
 export function groupsOf(store, folder, kind, base) {
   const over = store?.base ?? {}, assign = store?.assign ?? {};
   const groups = [], home = new Map();
@@ -41,21 +41,24 @@ export function groupsOf(store, folder, kind, base) {
     // 없어진 묶음에 적힌 대화는 기본 묶음에 둡니다(목록에서 사라지지 않게).
     return names.has(name) ? name : null;
   };
-  return { groups, of };
+  // placed 는 사람이 자리를 정한 대화입니다(기본 묶음으로 옮긴 것 포함).
+  return { groups, of, placed: id => `${kind}:${id}` in assign };
 }
 
-// 화면에 보이는 순서대로 나눈 묶음입니다: 고정됨 → 묶음들 → 기본 묶음(name null) → 보관됨(archived).
-// items 의 pinned · archived 를 봅니다. named 는 이름을 바꾸고 지울 수 있는 묶음, own 은 비어도 보이는 묶음(Herdr 에서 만든 것과 기본 묶음)입니다.
-export function sections(kind, items, { groups, of }) {
+// 화면에 보이는 순서대로 나눈 묶음입니다: 고정됨 → 묶음들 → 기본 묶음(name null) → 보관됨(archived) → 맡긴 일(delegated).
+// items 의 pinned · archived · delegated 를 봅니다. 맡긴 일은 접어 두고, 고정하거나 묶음으로 옮긴 것은 그 자리에 보입니다. named 는 이름을 바꾸고 지울 수 있는 묶음, own 은 비어도 보이는 묶음(Herdr 에서 만든 것과 기본 묶음)입니다.
+export function sections(kind, items, { groups, of, placed }) {
   const live = items.filter(x => !x.archived), free = live.filter(x => !x.pinned);
   const byId = new Map(free.map(x => [x.id, x]));
+  const rest = free.filter(x => !of(x.id)), aside = x => Boolean(x.delegated) && !placed(x.id);
   return [
     { key: `${kind}-pinned`, name: "Pinned", items: live.filter(x => x.pinned) },
     // 묶음 안의 순서는 VS Code 가 둔 순서(ids), 그 뒤에 목록 순서(최근)입니다.
     ...groups.map(g => ({ key: g.key, name: g.name, named: true, own: g.own, collapsed: g.collapsed,
       items: [...new Set([...g.ids, ...byId.keys()])].filter(id => byId.has(id) && of(id) === g.name).map(id => byId.get(id)) })),
-    { key: `${kind}-ungrouped`, name: null, own: true, items: free.filter(x => !of(x.id)) },
+    { key: `${kind}-ungrouped`, name: null, own: true, items: rest.filter(x => !aside(x)) },
     { key: `${kind}-archived`, name: null, archived: true, collapsed: true, items: items.filter(x => x.archived) },
+    { key: `${kind}-delegated`, name: "Delegated work", delegated: true, collapsed: true, items: rest.filter(aside) },
   ];
 }
 

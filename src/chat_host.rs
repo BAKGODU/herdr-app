@@ -105,6 +105,8 @@ struct Host {
     clients: u32,
     /// Claude 에 보낸 글이 있고 그 답의 턴이 아직 끝나지 않았습니다(claude_out 의 빈 턴 가리기).
     owed: bool,
+    /// 쉬는 Claude 에 이름 바꾸기(/rename)를 보냈고 그 답이 아직 오지 않았습니다. 모델을 부르지 않으므로 기록 · 상태 · 끝남 알림에 넣지 않습니다.
+    renaming: bool,
     client: Option<Client>,
     state: State,
     /// Claude 세션 id, Codex 스레드 id 또는 Antigravity(ACP) 세션 id.
@@ -292,6 +294,10 @@ impl Host {
     }
 
     /// 상태를 OSC 7501 로 알립니다(hc 가 status · wait · 알림에 씁니다).
+    fn busy(&self) -> bool {
+        matches!(self.state, State::Working | State::Blocked)
+    }
+
     fn report(&mut self, state: State) {
         self.state = state;
         let kind = if state == State::Blocked { ":kind=permission" } else { "" };
@@ -342,6 +348,7 @@ impl Host {
         self.starting = true;
         self.tag = tag;
         self.owed = false;
+        self.renaming = false;
         self.session = resumed(argv);
         self.stderr = stderr;
         self.turn = None;
@@ -472,7 +479,8 @@ impl Host {
             "system" if v["subtype"] == "init" => {
                 self.session = v["session_id"].as_str().map(str::to_owned).or(self.session.take());
                 // 일하는 중에 보낸 글이 그 턴에 들어가지 못하면, 결과(result) 뒤에 새 턴이 init 으로 시작합니다.
-                if !matches!(self.state, State::Working | State::Blocked) {
+                // 이름 바꾸기도 init 으로 시작합니다. 다른 턴이면 그 답이 올 때 일하는 중으로 둡니다.
+                if !self.busy() && !self.renaming {
                     self.report(State::Working);
                 }
             }
@@ -495,7 +503,16 @@ impl Host {
                 }
                 self.watch.retain(|(w, _)| *w != id);
             }
+            "assistant" if self.renaming && v["message"]["model"] == "<synthetic>" && v["message"]["content"][0]["text"].as_str().is_some_and(renamed) => {}
+            "result" if self.renaming && v["num_turns"] == 0 && v["result"].as_str().is_some_and(renamed) => {
+                self.renaming = false;
+            }
+            // 이름 바꾸기 사이에 시작한 다른 턴입니다. 그 턴의 init 을 넘겼으므로 첫 출력에서 일하는 중으로 둡니다(이름 바꾸기는 stream_event 를 내지 않음).
+            "stream_event" if self.renaming && v["parent_tool_use_id"].is_null() && !self.busy() => self.report(State::Working),
             "assistant" if v["parent_tool_use_id"].is_null() => {
+                if self.renaming && !self.busy() {
+                    self.report(State::Working);
+                }
                 for block in v["message"]["content"].as_array().into_iter().flatten() {
                     match block["type"].as_str().unwrap_or("") {
                         "text" => {
@@ -785,8 +802,14 @@ impl Host {
                     self.watch.push((id, v["request"]["subtype"].as_str().unwrap_or("").to_owned()));
                 }
                 "user" => {
-                    self.owed = true;
                     let content = &v["message"]["content"];
+                    // 이름 바꾸기입니다(defaults/mods/chat/claude.js 의 renameLive). 턴이 끝나자마자 대기하던 글이 들어가 일하는 중에 올 수도 있습니다.
+                    if content.as_str().is_some_and(|c| c.starts_with("/rename ")) {
+                        self.renaming = true;
+                        self.send_agent(&v);
+                        return;
+                    }
+                    self.owed = true;
                     let text = match content.as_str() {
                         Some(text) => text.to_owned(),
                         None => content.as_array().into_iter().flatten().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join("\n"),
@@ -1555,6 +1578,11 @@ fn next_models() -> Option<Value> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
     let text = std::fs::read_to_string(std::path::Path::new(&home).join(NEXT_FILE)).ok()?;
     serde_json::from_str(&text).ok()
+}
+
+/// claude 가 /rename 에 스스로 만든 답입니다.
+fn renamed(text: &str) -> bool {
+    text.starts_with("Session renamed")
 }
 
 /// Claude 모델 이름(sonnet · claude-sonnet-5-5 등)에서 등급을 봅니다. 모르면 None 입니다.
@@ -2327,6 +2355,7 @@ pub fn main(args: &[String]) -> i32 {
         tag: Value::Null,
         clients: 0,
         owed: false,
+        renaming: false,
         client: None,
         state: State::Idle,
         session: match kind { Kind::Claude => resumed(&argv), Kind::Codex | Kind::Antigravity => None },
@@ -2509,6 +2538,9 @@ fn resumed(argv: &[String]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// EVENTS 를 바꾸는 시험들이 하나씩 돌게 합니다.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
     /// agy 가 실제로 보내는 모양입니다(agy 1.6.1). 도구 줄에는 요약을, 허용을 묻는 줄에는 실제 명령을 보입니다.
     #[test]
@@ -2863,8 +2895,10 @@ mod tests {
     /// 터미널의 /허용 · /거부 가 에이전트마다 맞는 승인 답이 됩니다. 질문 도구와 승인 아닌 요청은 건너뜁니다.
     /// 화면에 쓴 내용이 종류별 한 줄로 남고(폰에서 보기가 읽음), 4MB 를 넘으면 뒤 절반만 남는지 봅니다.
     /// EVENTS 는 프로세스 하나에 하나라, 다른 시험이 같이 쓴 줄이 섞여도 되도록 들어 있는지만 봅니다.
+    /// 중계를 통째로 띄우는 시험(a_swap_…)은 EVENTS 를 자기 파일로 바꾸므로, 겹쳐 돌지 않게 합니다(ONE_AT_A_TIME).
     #[test]
     fn shown_lines_are_kept_by_kind_for_the_phone() {
+        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("herdr-events-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join("claude-abc123.sock");
@@ -2943,6 +2977,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_swap_replaces_the_agent_and_keeps_the_relay() {
+        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("herdr-swap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -2953,7 +2988,7 @@ mod tests {
                 r#"trap 'echo ended >> {log}; exit 0' TERM
 echo "started $WHO" >> {log}
 [ "$WHO" = two ] && {{ echo '{{"type":"system","subtype":"init","session_id":"s1"}}'; echo '{{"type":"result","num_turns":0,"is_error":false,"origin":{{"kind":"task-notification"}}}}'; }}
-while :; do if read -r line; then echo "$line" >> {log}; case "$line" in *initialize*) echo '{{"type":"control_response","response":{{"request_id":"'$WHO'","subtype":"success","response":{{}}}}}}';; *user*|*poke*) echo '{{"type":"system","subtype":"init","session_id":"s1"}}'; echo '{{"type":"result","num_turns":0,"is_error":false,"origin":{{"kind":"task-notification"}}}}'; esac; else sleep 0.05; fi; done"#
+while :; do if read -r line; then echo "$line" >> {log}; case "$line" in *"rename busy"*) echo '{{"type":"system","subtype":"init","session_id":"s1"}}'; echo '{{"type":"stream_event","parent_tool_use_id":null,"event":{{"type":"message_start"}}}}';; *rename*) echo '{{"type":"system","subtype":"init","session_id":"s1"}}'; echo '{{"type":"assistant","message":{{"model":"<synthetic>","content":[{{"type":"text","text":"Session renamed to: x"}}]}}}}'; echo '{{"type":"result","num_turns":0,"result":"Session renamed to: x"}}';; *initialize*) echo '{{"type":"control_response","response":{{"request_id":"'$WHO'","subtype":"success","response":{{}}}}}}';; *user*|*poke*) echo '{{"type":"system","subtype":"init","session_id":"s1"}}'; echo '{{"type":"result","num_turns":0,"is_error":false,"origin":{{"kind":"task-notification"}}}}'; esac; else sleep 0.05; fi; done"#
             );
             vec!["env".to_owned(), format!("WHO={name}"), "/bin/sh".to_owned(), "-c".to_owned(), script, "sh".to_owned(), "--resume".to_owned(), "s1".to_owned()]
         };
@@ -2983,6 +3018,19 @@ while :; do if read -r line; then echo "$line" >> {log}; case "$line" in *initia
         let hello = next();
         assert_eq!((hello["herdr_host"]["type"].as_str(), hello["herdr_host"]["caps"][3].as_str(), &hello["herdr_host"]["owed"]), (Some("hello"), Some("swap"), &json!(false)));
 
+        // 이름 바꾸기는 일로 보지 않습니다. 끝났다는 알림이 나가지 않게 쉬는 상태 그대로입니다.
+        write(json!({ "type": "user", "message": { "role": "user", "content": "/rename x" } }));
+        assert_eq!((next()["subtype"].clone(), next()["type"].clone(), next()["type"].clone()), (json!("init"), json!("assistant"), json!("result")));
+        let (mut next, write) = connect();
+        assert_eq!(next()["herdr_host"]["state"], json!("idle"));
+        // 그 답을 기다리는 사이 다른 턴이 시작되면 첫 출력부터 일하는 중입니다.
+        write(json!({ "type": "user", "message": { "role": "user", "content": "/rename busy" } }));
+        assert_eq!((next()["subtype"].clone(), next()["type"].clone()), (json!("init"), json!("stream_event")));
+        let (mut next, write) = connect();
+        assert_eq!(next()["herdr_host"]["state"], json!("working"));
+        // 일하는 중에 온 이름 바꾸기도 보낸 글로 세지 않습니다. 세면 아래 빈 턴 뒤에도 일하는 중으로 남아 swap 이 거절됩니다.
+        write(json!({ "type": "user", "message": { "role": "user", "content": "/rename y" } }));
+        assert_eq!((next()["subtype"].clone(), next()["type"].clone(), next()["type"].clone()), (json!("init"), json!("assistant"), json!("result")));
         // 보낸 글이 없을 때의 빈 턴은 쉬는 상태로 돌아갑니다. 일하는 중으로 남으면 아래 swap 이 거절됩니다.
         write(json!({ "type": "control_request", "request_id": "x", "request": { "subtype": "poke" } }));
         assert_eq!((next()["subtype"].clone(), next()["type"].clone()), (json!("init"), json!("result")));

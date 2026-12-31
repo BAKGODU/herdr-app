@@ -52,7 +52,7 @@ test("a list that could not be read keeps the last one and says so, instead of l
   const p = listPanel(earlier);
   await p.self.refresh(p.cx, true);
   expect(p.seen()).toEqual({ claude: [[], null], codex: [["지난 스레드"], "macos"], antigravity: [["REA"], "macos"] });
-  expect(p.self.codex.threads[0]).toMatchObject({ kind: "codex", id: "c1", at: 7, archived: true });
+  expect(p.self.codex.threads[0]).toMatchObject({ kind: "codex", id: "c1", at: 7, archived: true, delegated: false });
   // 계속 못 읽어도 남고, 읽히면 새 목록으로 바뀌며 알림이 사라집니다.
   await p.self.refresh(p.cx, true);
   expect(p.seen().antigravity).toEqual([["REA"], "macos"]);
