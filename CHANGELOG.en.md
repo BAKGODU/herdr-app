@@ -2,6 +2,18 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.48] - 2027-01-01
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Changed
+- In the browser view, scrolling up a chat loads earlier messages by itself. The message you are reading stays in place.
+- Opening a chat in the browser view shows about 20 of the latest messages. Before, chats with a lot of tool output showed only a few.
+
+### Fixed
+- "Load earlier messages" could bring nothing no matter how often it was tapped. It got stuck on very long lines, such as tool output with pictures.
+- "Load earlier messages" had to be tapped many times before messages appeared. Each load now brings about 20 messages.
+
 ## [0.1.21-ko.0.1.47] - 2027-01-01
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
