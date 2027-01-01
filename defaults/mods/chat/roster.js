@@ -582,6 +582,16 @@ function startModel(agent, left, off) {
   return ["medium", "heavy", "light", "lightest"].map(tier => mine.find(c => c.tier === tier)).find(Boolean)?.launch ?? null;
 }
 
+// HERDR 한국어 판: 새 대화 탭이 기본 모델 대신 시작할 모델입니다(역할 템플릿과 같은 규칙). 기본 모델을 빼지 않았거나 대신할 모델이 없으면 null 입니다.
+// models 는 어댑터가 받은 모델 목록이고, 안 넣으면 모아 둔 에이전트 목록(chat.roster)에서 봅니다(Claude 는 띄우기 전에 정해야 함). 사용자가 모델을 고른 대화에는 부르지 않습니다.
+export function freshModel(kind, models = null) {
+  const off = modelsOff();
+  const agent = !off.length ? null : models ? { kind, models } : (shared(KEY)?.agents ?? []).find(a => a.kind === kind);
+  if (!agent?.models?.length) return null;
+  const start = startModel(agent, candidatesOf([agent], kind === "antigravity" ? agent.models : null), off);
+  return agent.models.some(m => m.value === start) ? start : null;
+}
+
 // 역할 템플릿을 맞춰 씁니다. 에이전트 목록을 모을 때(force)와, 뺀 모델이 바뀌어 띄울 모델이 달라졌을 때 씁니다.
 let templated = null;
 async function syncTemplates(agents, force = false) {

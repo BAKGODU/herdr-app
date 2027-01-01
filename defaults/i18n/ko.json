@@ -2282,7 +2282,7 @@
     "Kept edited project mod": "고친 프로젝트 모드를 따로 남겨 두었습니다",
     "Could not clean up project mods": "프로젝트 모드를 정리하지 못했습니다",
     "Skipped project mod": "프로젝트 모드를 건너뛰었습니다",
-    "Squares and numbers are delegated results per kind of work; 5 fills a cell. ↻ rebuilds a model's records from now after it changes (earlier records stay but are not used). Leave out stops delegating to that one model.": "칸과 숫자는 일의 종류별 맡긴 결과 수이고, 5건이면 칸이 찹니다. ↻ 는 모델이 바뀌었을 때 그 모델의 기록을 지금부터 다시 쌓습니다(지난 기록은 남기고 쓰지 않음). 빼기를 누르면 그 모델 하나에만 맡기지 않습니다.",
+    "Squares and numbers are delegated results per kind of work; 5 fills a cell. ↻ rebuilds a model's records from now after it changes (earlier records stay but are not used). Leave out stops delegating to that one model, and new chats don't start with it.": "칸과 숫자는 일의 종류별 맡긴 결과 수이고, 5건이면 칸이 찹니다. ↻ 는 모델이 바뀌었을 때 그 모델의 기록을 지금부터 다시 쌓습니다(지난 기록은 남기고 쓰지 않음). 빼기를 누르면 그 모델 하나에만 맡기지 않고, 새 대화도 그 모델로 시작하지 않습니다.",
     "Comparison tables from the companies' own announcements. No independent organisation has run these tests, so they count half as much or less.": "회사가 자기 발표에 실은 비교표입니다. 독립 기관이 재지 않은 시험이라 절반 아래로만 칩니다.",
     "Hide company figures": "회사 발표 접기",
     "1 company figure": "회사 발표 1개",

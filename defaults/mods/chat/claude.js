@@ -5,7 +5,7 @@
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess, exec, home, listDir, readLines, readTextFile, settings, translate } from "herdr";
 import { fence, relative, firstLine, diff, language, limitResetFromText, looksLimited, TITLE_LINES, queuedPrompt, sentByHerdr } from "./common.js";
 import { launch, connect, end, moving, relayError, helloLine, chatHooks } from "./relay.js";
-import { hcGuide } from "./roster.js";
+import { freshModel, hcGuide } from "./roster.js";
 import { splitEnv, withAccount, activeAccount } from "./accounts.js";
 import { koReason } from "./reasons.js";
 import { olderVersion, savedEffort, carriedEffort } from "./carry.js";
@@ -88,6 +88,8 @@ export class Claude {
     // 새 프로세스는 금액 누계를 0 부터 셉니다. 앞 계정의 한도 시각도 버립니다.
     this.costTotal = 0;
     this.limitReset = undefined;
+    // HERDR 한국어 판: 새 대화인데 기본 모델을 설정 › 모델에서 뺐으면 다른 모델로 시작합니다. 이어 여는 대화는 쓰던 대로 둡니다.
+    if (!resume && this.model === "default") this.model = freshModel("claude") ?? "default";
     const token = this.token = {};
     let relay = null;
     try {

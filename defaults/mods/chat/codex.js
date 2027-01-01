@@ -4,7 +4,7 @@
 import { startProcess, writeProcess, readProcess, processErrors, stopProcess } from "herdr";
 import { fence, relative, firstLine, limitResetFromText, looksLimited } from "./common.js";
 import { launch, connect, end, moving, relayError, helloLine } from "./relay.js";
-import { hcGuide, inheritedNote, redirectNote } from "./roster.js";
+import { freshModel, hcGuide, inheritedNote, redirectNote } from "./roster.js";
 import { activeAccount } from "./accounts.js";
 import { codexLimits } from "./sessions.js";
 
@@ -156,7 +156,8 @@ export class Codex {
       }));
       if (models.length) {
         this.models = models;
-        if (!this.model) this.model = (models.find(m => m.isDefault) ?? models[0]).value;
+        // HERDR 한국어 판: 기본 모델을 설정 › 모델에서 뺐으면 그 회사의 표준 모델로 시작합니다. 고른 모델이 있으면 그대로 둡니다.
+        if (!this.model) this.model = freshModel("codex", models) ?? (models.find(m => m.isDefault) ?? models[0]).value;
       }
     } catch (e) {
       this.ui.notice(`initialize: ${e?.message ?? e}`, "error");

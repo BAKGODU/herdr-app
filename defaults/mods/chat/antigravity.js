@@ -6,7 +6,7 @@ import { startProcess, writeProcess, readProcess, processErrors, stopProcess, kn
 import { fence, relative, firstLine, diff, limitResetFromText, looksLimited, GUIDE_URI, REFERENCED } from "./common.js";
 import { activeAccount, agyFacts, limitOf, ready, setAgyFacts, splitEnv, withAccount } from "./accounts.js";
 import { launch, connect, end, moving, relayError, helloLine } from "./relay.js";
-import { hcGuide, inheritedNote, redirectNote } from "./roster.js";
+import { freshModel, hcGuide, inheritedNote, redirectNote } from "./roster.js";
 import { antigravityUsage } from "./sessions.js";
 
 // 이어 열 때 agy 가 다시 보내는 지난 대화의 알림입니다.
@@ -408,7 +408,7 @@ export class Antigravity {
     }
     this.loggedOut = false;
     this.wanted = null;
-    await this.adopt(r);
+    await this.adopt(r, !session);
     this.ui.relayed(this.saved());
   }
 
@@ -454,8 +454,8 @@ export class Antigravity {
     return Boolean(model || mode || effort);
   }
 
-  // 세션의 모드 · 모델 목록을 받고, 저장해 둔 값(다시 켤 때)이 있으면 그것으로 맞춥니다.
-  async adopt(r) {
+  // 세션의 모드 · 모델 목록을 받고, 저장해 둔 값(다시 켤 때)이 있으면 그것으로 맞춥니다. fresh 는 새로 연 세션인지입니다.
+  async adopt(r, fresh = false) {
     const wantMode = this.mode, wantModel = this.model, wantEffort = this.effortLevel;
     const wantName = this.models.find(m => m.value === wantModel)?.label ?? wantModel;
     const modes = r?.modes?.availableModes ?? [];
@@ -479,6 +479,11 @@ export class Antigravity {
     // 계정마다 쓸 수 있는 모델이 다릅니다(무료 계정에는 Neon · Carbon 이 없음). 고른 모델이 없으면 agy 가 정한 모델로 이어 가고 알립니다.
     else if (wantModel && this.models.length && wantModel !== this.model) {
       this.ui.notice(`This account doesn't have ${wantName}, so this chat continues with ${this.models.find(m => m.value === this.model)?.label ?? this.model}.`, "dim");
+    }
+    // HERDR 한국어 판: 새 대화인데 agy 가 정한 모델을 설정 › 모델에서 뺐으면 다른 모델로 시작합니다.
+    else if (fresh && !wantModel) {
+      const start = freshModel("antigravity", this.models.map(m => ({ ...m, isDefault: m.value === this.model })));
+      if (start) await this.setModel(start);
     }
     if (wantEffort && wantEffort !== this.shownEffort && this.levels.some(e => e.value === wantEffort)) await this.setEffort(wantEffort);
   }

@@ -116,7 +116,7 @@ function app(files: Record<string, string>, codexModels: () => string[], google 
     translate: tr("ko"),
   };
   const names = Object.keys(values);
-  const api = new Function(...names, `${strengths}\n${turnlog}\n${measure}\n${roster}; return { refreshRoster, refreshRanking, rankingStale, choicesChanged, hcGuide, nextModels, redirectNote, inheritedNote, unreadableNote };`)(...names.map(n => values[n]));
+  const api = new Function(...names, `${strengths}\n${turnlog}\n${measure}\n${roster}; return { refreshRoster, refreshRanking, rankingStale, choicesChanged, hcGuide, nextModels, redirectNote, inheritedNote, unreadableNote, freshModel };`)(...names.map(n => values[n]));
   return { api, store, written, files, net, asked };
 }
 
@@ -256,6 +256,63 @@ test("a company the user is saving is left out of the next models, and the files
   expect(kinds()).toEqual(new Set(["codex", "antigravity"]));
   expect(saved()).toEqual({ heavy: [], medium: [], light: [] });
   expect(api.hcGuide("claude")).not.toContain("사용량을 아끼고 있습니다");
+});
+
+// HERDR 한국어 판: 어댑터(codex.js · claude.js · antigravity.js)의 실제 시작 함수를 돌려, 새 대화가 어느 모델로 시작하는지 봅니다.
+// 대화를 띄우는 것(launch)은 실패하게 두어 바로 띄우는 길로 보내고, 에이전트에 보낸 요청만 적습니다.
+const adapters = Object.fromEntries(await Promise.all(["codex", "claude", "antigravity"].map(async n => [n, strip(await readFile(new URL(`../defaults/mods/chat/${n}.js`, import.meta.url), "utf8"))])));
+function chat(kind: "codex" | "claude" | "antigravity", freshModel: unknown, models: any[] = []) {
+  const sent: any[] = [], argv: string[][] = [], notices: string[] = [];
+  const ui = { entries: [], notice: (x: string) => notices.push(x), ready() {}, effort() {}, relayed() {}, changed() {} };
+  const values: Record<string, unknown> = {
+    freshModel, hcGuide: () => "", chatHooks: () => "{}", activeAccount: () => null, withAccount: (_k: string, a: string[]) => a, splitEnv: ([command, ...args]: string[]) => ({ command, args, env: {} }),
+    launch: async () => { throw new Error("no core"); }, connect: async () => 1, end() {}, moving: () => false, relayError: (m: string) => new Error(m), helloLine: async () => null,
+    startProcess: (cmd: string, args: string[]) => { argv.push([cmd, ...args]); return 1; }, writeProcess() {}, readProcess: async () => null, processErrors: () => "", stopProcess() {},
+    agyFacts: () => null, setAgyFacts() {}, settings: () => ({}), home: () => "/home/me", translate: (x: string) => x, shared: () => null, setShared() {}, TITLE_LINES: 1,
+  };
+  const names = Object.keys(values), name = kind[0].toUpperCase() + kind.slice(1);
+  const Agent = new Function(...names, `${adapters[kind]}; return ${name};`)(...names.map(n => values[n]));
+  const c = new Agent("/w", ui);
+  c.call = async (method: string, params: any) => {
+    sent.push([method, params.model ?? params.modelId ?? null]);
+    if (method === "model/list") return { data: models.map(m => ({ model: m.value, displayName: m.value, isDefault: m.isDefault, supportedReasoningEfforts: [] })) };
+    if (method === "session/new") return { sessionId: "s1", models: { currentModelId: models.find(m => m.isDefault).value, availableModels: models.map(m => ({ modelId: m.value, name: m.value })) } };
+    return { thread: { id: "t1" } };
+  };
+  c.write = () => {};
+  c.pump = async () => {};
+  if (kind === "claude") c.initialize = async () => {};
+  return { c, sent, argv, notices, cx: { spawn() {} } };
+}
+
+test("a new chat doesn't start with a default model the user left out", async () => {
+  const list = (base: string, ...ids: string[]) => ids.map(value => ({ value, description: value, efforts: [], isDefault: value === base }));
+  const gpt = list("gpt-6.3-astra", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-luna");
+  const { api, store } = app({}, () => []);
+  const started = async (kind: "codex" | "claude" | "antigravity", models: any[], resume: string | null = null, picked: string | null = null) => {
+    const x = chat(kind, api.freshModel, models);
+    if (picked) x.c.model = picked;
+    if (kind === "antigravity") { x.c.pid = 1; await x.c.open(resume); return x.sent.filter(r => r[0] === "session/set_model").at(-1)?.[1] ?? x.c.model; }
+    await x.c.start(x.cx, resume);
+    return kind === "codex" ? x.sent.find(r => r[0] === (resume ? "thread/resume" : "thread/start"))![1] : x.argv[0][x.argv[0].indexOf("--model") + 1 || -1] ?? "default";
+  };
+  const claude = [{ ...list("default", "default")[0], resolved: "claude-fable-5-2" }, ...["opus", "fable", "sonnet"].map(v => ({ ...list("", v)[0], resolved: `claude-${v}-5-${v === "fable" ? 2 : 6}` }))];
+  store.set("chat.roster", { at: Date.now(), agents: [{ kind: "claude", plan: "Max", usage: [], models: claude }] });
+  const agy = list("gemini-4-carbon", "gemini-4-carbon", "gemini-helium", "gemini-4-neon");
+  // 뺀 모델이 없으면 그 CLI 의 기본 모델로 시작합니다.
+  expect([await started("codex", gpt), await started("claude", claude), await started("antigravity", agy)]).toEqual(["gpt-6.3-astra", "default", "gemini-4-carbon"]);
+  // 기본 모델을 빼면 그 회사의 표준 모델로 시작합니다.
+  store.set("chat.models-off", ["codex:astra", "claude:fable", "antigravity:carbon"]);
+  expect([await started("codex", gpt), await started("claude", claude), await started("antigravity", agy)]).toEqual(["gpt-6.2-sol", "opus", "gemini-4-neon"]);
+  // 직접 고른 모델은 뺀 것이어도 그대로 쓰고, 이어 여는 Claude 대화는 쓰던 대로 둡니다.
+  expect([await started("codex", gpt, null, "gpt-6.3-astra"), await started("claude", claude, null, "fable"), await started("claude", claude, "s0")]).toEqual(["gpt-6.3-astra", "fable", "default"]);
+  // 기본이 아닌 모델을 뺀 것은 시작 모델을 바꾸지 않습니다. 대신할 모델이 없으면 기본 모델로 시작합니다.
+  store.set("chat.models-off", ["codex:sol"]);
+  expect(await started("codex", gpt)).toBe("gpt-6.3-astra");
+  store.set("chat.models-off", ["codex:astra"]);
+  expect(await started("codex", list("gpt-6.3-astra", "gpt-6.3-astra"))).toBe("gpt-6.3-astra");
+  // 등급을 모르는 새 모델이 기본이 되어도 그대로 시작합니다.
+  expect(await started("codex", list("gpt-9-nova", "gpt-9-nova", "gpt-6.2-sol"))).toBe("gpt-9-nova");
 });
 
 // HERDR 한국어 판: 설정 › 모델에서 하나씩 뺀 모델(chat.models-off, "회사:계열")은 그 회사의 다른 모델은 두고 혼자 빠집니다.

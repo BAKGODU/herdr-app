@@ -112,7 +112,7 @@ export const modelsPage = {
     const tiers = this.group(t, "By tier", [this.kindHead(t), ...(auto.tiers ?? []).map(x => this.tierRow(t, `st-tier-${x.id}`, x.id,
       x.exploring ? STATE.explore : x.needed === false && x.order.length > 1 ? STATE.pinned : x.order.length > 1 ? "Filled" : STATE.only, t.muted, x.order,
       { isNext: m => m.id === x.next, per, saved: x.saved ?? [], choose: true, note: !x.next && x.order.length > 1 ? SPLIT_NOTE : null }))],
-      "Squares and numbers are delegated results per kind of work; 5 fills a cell. ↻ rebuilds a model's records from now after it changes (earlier records stay but are not used). Leave out stops delegating to that one model.");
+      "Squares and numbers are delegated results per kind of work; 5 fills a cell. ↻ rebuilds a model's records from now after it changes (earlier records stay but are not used). Leave out stops delegating to that one model, and new chats don't start with it.");
     // 고를 수 있는 회사는 순위에 모델이 하나라도 있는 회사이고, 이미 고른 회사가 빠졌으면 "쓸 수 없음" 으로 둡니다.
     const present = new Set(auto.axes.flatMap(a => a.tiers.flatMap(x => x.order.map(m => m.kind))));
     const axes = auto.axes.map(a => {
