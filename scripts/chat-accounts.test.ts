@@ -603,7 +603,7 @@ function swaps(a: any, c: any, ...answers: any[]) {
 
 test("a new relay swaps only its agent, so terminals started with hc keep running and go unmentioned", async () => {
   const a = picking(null), { c } = a, calls = swaps(a, c);
-  a.running.push({ address: "t5", name: "painter", parent: "t0-0", state: "live", status: { state: "working" } });
+  a.running.push({ address: "t5", name: "painter", parent: "t0-0", state: "live", status: "working" });
   c.watchChildren();
   await a.pick("a1");
   await a.pass(3);
@@ -645,7 +645,7 @@ test("a swap waits while a message from elsewhere is being answered, and starts 
 
 test("the work an old relay takes down with it is handed over by name", async () => {
   const a = picking(null), { c } = a;
-  a.running.push({ address: "t5", name: "painter", parent: "t0-0", state: "live", status: { state: "working" } }, { address: "t6", name: "over", parent: "t0-0", state: "live", status: { state: "idle" } }, { address: "t7", name: "server", parent: "t0-0", state: "live", die_with_parent: false });
+  a.running.push({ address: "t5", name: "painter", parent: "t0-0", state: "live", status: "working" }, { address: "t6", name: "over", parent: "t0-0", state: "live", status: "idle" }, { address: "t7", name: "server", parent: "t0-0", state: "live", die_with_parent: false });
   c.watchChildren();
   c.tasks = [{ id: "a77", kind: "local_agent", description: "Draw the boss" }, { id: "b1", kind: "local_bash", description: "npm run dev\nsecond line" }];
   await a.pick("a2");

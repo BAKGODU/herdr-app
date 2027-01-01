@@ -434,7 +434,9 @@ export class Claude {
 
   // 일하는 중에 보내도 됩니다. claude 가 그 턴에 넣거나, 턴이 끝난 뒤 새 턴으로 처리합니다(system init 이 다시 옵니다).
   // 붙인 파일 · 폴더는 글 앞에 @경로 로 적습니다. claude 가 그 파일을 읽어 함께 봅니다(빈칸이 든 경로는 @"경로").
-  async send(text, cx, images = [], files = []) {
+  // HERDR 한국어 판: into 는 지금 턴에만 넣을 글(맡긴 일의 알림)입니다. 턴이 막 끝났으면 false 를 돌려줍니다.
+  async send(text, cx, images = [], files = [], into = false) {
+    if (into && !this.midTurn) return false;
     if (this.pid === null) await this.start(cx, this.session);
     this.owed = true;
     this.turning = true;
@@ -443,7 +445,13 @@ export class Claude {
     if (mentions) text = text ? `${mentions}\n\n${text}` : mentions;
     const pictures = images.map(i => ({ type: "image", source: { type: "base64", media_type: i.mediaType, data: i.data } }));
     const content = pictures.length ? [...pictures, ...(text ? [{ type: "text", text }] : [])] : text;
-    this.write({ type: "user", message: { role: "user", content } });
+    const wrote = this.write({ type: "user", message: { role: "user", content } });
+    if (into && wrote === false) return false;
+  }
+
+  // HERDR 한국어 판: 지금 글을 넣을 수 있는 턴이 돌고 있는지입니다(main.js 의 takesNotes).
+  get midTurn() {
+    return this.pid !== null && this.turning;
   }
 
   // HERDR 한국어 판: 대화 목록에서 이름을 바꾸면 도는 claude 에도 /rename 으로 알립니다.

@@ -321,20 +321,30 @@ export class Codex {
     this.write(params === undefined ? { method } : { method, params });
   }
 
+  // HERDR 한국어 판: 지금 글을 넣을 수 있는 턴이 돌고 있는지입니다(main.js 의 takesNotes).
+  get midTurn() {
+    return this.pid !== null && Boolean(this.turn);
+  }
+
   // 턴이 돌고 있으면 turn/steer 로 그 턴에 넣고, 그사이 끝났으면 새 턴을 엽니다. 그림은 파일 경로(localImage)로 보냅니다.
   // 붙인 파일 · 폴더는 글 끝에 경로 목록으로 적습니다. codex 가 필요하면 그 경로를 읽습니다.
-  async send(text, cx, images = [], files = []) {
+  // HERDR 한국어 판: into 는 지금 턴에만 넣을 글(맡긴 일의 알림)입니다. 턴이 없거나 받지 않는 턴(압축 · 리뷰)이면 새 턴을 열지 않고 false 를 돌려줍니다.
+  async send(text, cx, images = [], files = [], into = false) {
+    if (into && !this.midTurn) return false;
+    const turn = this.turn;
     if (files.length) text = [text, `Attached files:\n${files.map(f => `- ${f.path}`).join("\n")}`].filter(Boolean).join("\n\n");
     const input = [...(text ? [{ type: "text", text, text_elements: [] }] : []), ...images.map(i => ({ type: "localImage", path: i.path }))];
     try {
       if (this.pid === null) await this.start(cx, this.thread);
       await this.ready;
       if (!this.thread) await this.open(null);
+      if (into && this.turn !== turn) return false;
       if (this.turn) {
         try {
           await this.call("turn/steer", { threadId: this.thread, input, expectedTurnId: this.turn });
           return;
         } catch {
+          if (into) return false;
           // 턴이 막 끝났습니다. 새 턴으로 보냅니다.
         }
       }
@@ -347,6 +357,7 @@ export class Codex {
       });
       this.turn = r.turn?.id ?? this.turn;
     } catch (e) {
+      if (into) return false;
       this.ui.notice(String(e?.message ?? e), "error");
       // HERDR 한국어 판: 턴을 시작하지 못했습니다(started: false). 모델의 실패가 아니라 턴 기록에는 남기지 않습니다.
       this.ui.done({ end: "error", started: false });

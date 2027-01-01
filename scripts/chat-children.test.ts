@@ -9,40 +9,77 @@ const method = source.slice(start, end).trim().replace(/^watchChildren\(\) \{/, 
 
 function chat(list: () => any[]) {
   const added: any[] = [];
-  const watch = new Function("terminals", `return ${method};`)(list);
+  const clock = { now: 1_000_000 };
+  const watch = new Function("terminals", "BLOCKED_HOLD", "Date", `return ${method};`)(list, 8000, { now: () => clock.now });
   const self = { chat: { terminal: "t20" }, children: undefined, add: (e: any) => added.push(e) };
-  return { run: () => watch.call(self), added };
+  return { run: (ms = 1000) => { clock.now += ms; return watch.call(self); }, added, texts: () => added.splice(0).map(e => e.text), self };
 }
 
+// terminals() 의 status 는 낱말입니다. 앱이 hc 의 { state } 를 낱말로 바꿔 줍니다(src/window.rs 의 terminals_listed).
 test("children that block, finish or end leave a notice; the first look stays quiet", () => {
   let list: any[] = [
-    { address: "t30", name: "worker", parent: "t20", state: "live", status: { state: "working" } },
-    { address: "t31", name: "reviewer", parent: "t20", state: "live", status: { state: "working" } },
-    { address: "t32", name: "other", parent: "t9", state: "live", status: { state: "working" } },
+    { address: "t30", name: "worker", parent: "t20", state: "live", status: "working" },
+    { address: "t31", name: "reviewer", parent: "t20", state: "live", status: "working" },
+    { address: "t32", name: "other", parent: "t9", state: "live", status: "working" },
   ];
   const c = chat(() => list);
   expect(c.run()).toBe(false);
   expect(c.added).toEqual([]);
   list = [
-    { ...list[0], status: { state: "blocked" } },
-    { ...list[1], status: { state: "idle" } },
-    { ...list[2], status: { state: "blocked" } },
-    { address: "t33", name: "late", parent: "t20", state: "live", status: { state: "working" } },
+    { ...list[0], status: "blocked" },
+    { ...list[1], status: "idle" },
+    { ...list[2], status: "blocked" },
+    { address: "t33", name: "late", parent: "t20", state: "live", status: "working" },
   ];
   expect(c.run()).toBe(true);
-  expect(c.added.map(e => e.text)).toEqual(["worker is waiting for approval or input", "reviewer finished its work"]);
+  expect(c.texts()).toEqual(["reviewer finished its work"]);
+  // 막힘은 8초 이어질 때 한 번만 알립니다.
+  expect(c.run(7000)).toBe(false);
+  expect(c.run()).toBe(true);
   expect(c.added[0].child).toEqual({ address: "t30", name: "worker" });
+  expect(c.texts()).toEqual(["worker is waiting for approval or input"]);
+  expect(c.run(60_000)).toBe(false);
   list = [list[1], list[2]];
   c.run();
-  expect(c.added.map(e => e.text).slice(2)).toEqual(["worker has ended", "late has ended"]);
+  expect(c.texts()).toEqual(["worker has ended", "late has ended"]);
   expect(c.run()).toBe(false);
+});
+
+test("a child that only started, or was blocked for a moment, leaves no notice; each finished piece of work leaves one", () => {
+  const child: any = { address: "t40", name: "flash", parent: "t20", state: "live", status: null };
+  let list: any[] = [];
+  const c = chat(() => list);
+  c.run();
+  list = [child];
+  for (const status of [null, "blocked", "blocked", "idle", "working", "blocked", "working"]) { child.status = status; c.run(); }
+  expect(c.texts()).toEqual([]);
+  for (const status of ["idle", "done", "idle", "working", "done"]) { child.status = status; c.run(); }
+  expect(c.texts()).toEqual(["flash finished its work", "flash finished its work"]);
+  // 마친 뒤 끝나면 다시 알리지 않습니다.
+  Object.assign(child, { state: "exited", status: null, exit_code: 0 });
+  c.run();
+  expect(c.texts()).toEqual([]);
+});
+
+test("a program that is no agent finishes when it exits, and one already blocked at the first look stays quiet", () => {
+  const list: any[] = [
+    { address: "t50", name: "build", parent: "t20", state: "live", status: null },
+    { address: "t51", name: "asks", parent: "t20", state: "live", status: "blocked" },
+  ];
+  const c = chat(() => list);
+  c.run();
+  c.run(60_000);
+  expect(c.texts()).toEqual([]);
+  Object.assign(list[0], { state: "exited", exit_code: 0 });
+  c.run();
+  expect(c.texts()).toEqual(["build finished its work"]);
 });
 
 // 폰은 컴퓨터가 잠겼거나 다른 탭을 보는 동안에도 봅니다. 대화 탭을 그리지 않아도 1초 반복(publishLive)이 목록을 내보내야 합니다.
 test("running subagents reach the phone without the chat tab being drawn", () => {
   const take = (name: string) => { const at = source.indexOf(`  ${name}() {`); return source.slice(at, source.indexOf("\n  }\n", at) + 4).trim(); };
   const store = new Map<string, any>([["chat.subagents", { t9: [{ key: "e1", name: "다른 대화", model: null }] }]]);
-  const methods = new Function("shared", "setShared", "SUBAGENTS", "shownModel", "menuModels", "translate", `return { ${take("publishLive")}, ${take("publishSubagents")}, tellLaunches() {} };`)(
+  const methods = new Function("shared", "setShared", "SUBAGENTS", "shownModel", "menuModels", "translate", `return { ${take("publishLive")}, ${take("publishSubagents")}, ${take("shownQueue")}, tellLaunches() {} };`)(
     (k: string) => store.get(k) ?? null, (k: string, v: unknown) => { store.set(k, JSON.parse(JSON.stringify(v))); }, "chat.subagents", (x: unknown) => x, () => [], (x: unknown) => x);
   const self = { ...methods, pane: "p1", started: true, title: "app", busy: true, tasks: [], queue: [],
     chat: { kind: "antigravity", terminal: "t8k", model: "neon", models: [], modes: [], saved: () => ({ name: "antigravity-1" }) },
@@ -63,7 +100,7 @@ function launcher(store: Map<string, any>, log: string[]) {
   const take = (head: string) => { const at = source.indexOf(`\n  ${head} {`) + 1; expect(at).toBeGreaterThan(0); return source.slice(at, source.indexOf("\n  }\n", at) + 4).trim(); };
   const wrote: string[] = [];
   const names = ["shared", "setShared", "appendTextFile", "appHome", "home", "checking", "TURNLOG_OFF", "TURNLOG_ERROR", "unloggedNote", "refreshRanking"];
-  const methods = new Function(...names, `${strengths}\n${turnlog}\nreturn { ${["add(entry)", "turnParts()", "tellLaunches()", "logTurn(stats)", "answeredElsewhere(tool, allow)"].map(take).join(", ")} };`)(
+  const methods = new Function(...names, `${strengths}\n${turnlog}\nconst asksTurn = e => e.kind === "user" && !e.into;\nreturn { ${["add(entry)", "turnParts()", "tellLaunches()", "logTurn(stats)", "answeredElsewhere(tool, allow)"].map(take).join(", ")} };`)(
     (k: string) => store.get(k) ?? null, (k: string, v: unknown) => { wrote.push(k); store.set(k, JSON.parse(JSON.stringify(v))); },
     async (_p: string, text: string) => { log.push(text); }, () => "/app", () => "/home/me", () => false, "off", "error", () => "", async () => {});
   const chat = (more: any = {}) => ({ ...methods, folder: "/w/app", keys: 0, entries: [], busy: true, started: true, startedAt: 0, turn: null, chat: { kind: "claude" }, modelId: () => "claude-opus-5-6", turnWait: () => 0, waited() {}, retitle() {}, ...more });

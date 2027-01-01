@@ -23,6 +23,7 @@ import { activeAccount, autoSwitch, availableAccount, savedAccounts, activate, l
 import { ACCOUNTS_CHANGED, movedAccount, pushLimits } from "./limits.js";
 import { accountBound, BOUND_NOTE } from "./preserved.js";
 import { tsvTables, tableRows, markdownTable } from "./tsvtable.js";
+import { BLOCKED_HOLD, NOTE_HIDE, NOTE_RETRY, addNote, dueNotes, noteOf, returnNotes } from "./notes.js";
 
 // 화면에 그리는 마지막 항목 수입니다. 앞 항목은 숨긴 수만 알립니다.
 const SHOWN = 300;
@@ -238,12 +239,27 @@ export default class Chat extends View {
           });
           continue;
         }
+        // HERDR 한국어 판: 맡긴 일의 알림(notes.js)은 턴이 끝나기를 기다리지 않고 하던 일에 바로 넣습니다.
+        if (this.takesNotes()) {
+          const before = this.queue.length, note = this.takeNotes();
+          if (note) this.submit(cx, note, true);
+          // 보이지 않는 탭은 그리지 않아 초안이 그대로 남습니다. 전한 알림이 다시 켠 뒤 또 가지 않게 여기서 저장합니다.
+          if (before !== this.queue.length) { this.persistDraft(); cx.notify(); }
+        }
+        // 사람이 멈춘 턴에 전하지 못한 알림만 남았으면 그것으로 새 턴을 열지 않습니다. 다음 글을 보내면 그 턴에 같이 들어갑니다.
+        if (this.haltedAt && !this.busy && this.queue.length && this.queue.every(q => q.note)) {
+          this.haltedAt = null;
+          this.queuePaused = true;
+          cx.notify();
+        }
         // 턴이 끝났고 승인 · 질문을 기다리지 않으면 대기열의 맨 앞 글을 보냅니다.
         // HERDR 한국어 판: 턴 중에 보탠 글이 다음 턴으로 미뤄졌으면(deferredUsers) 에이전트가 그 글로 새 턴을 여는 동안(5초) 기다립니다.
         // 바로 보내면 새 턴이 대기열 글로 기록되고, 미룬 글의 턴이 남의 글로 기록됩니다.
         if (this.queue.length && !this.busy && !this.switching && !this.queuePaused && this.started && !this.waiting() && !this.lateUsers() && !this.loginNeeded) {
-          this.submit(cx, this.queue.shift());
-          continue;
+          const before = this.queue.length, next = this.nextQueued();
+          if (next) this.submit(cx, next);
+          if (before !== this.queue.length) { this.persistDraft(); cx.notify(); }
+          if (next) continue;
         }
         // HERDR 한국어 판: 훅이 없는 대화 탭(Codex · Antigravity)이 결과를 받은 맡김을 적지 않고 턴을 끝냈으면 한 번 적으라고 보냅니다(Claude 의 턴 끝 훅과 같음).
         if (this.unloggedText && !this.busy && !this.switching && this.started && !this.waiting() && !this.loginNeeded) {
@@ -568,8 +584,9 @@ export default class Chat extends View {
   turnParts() {
     if (this.turn) return this.turn;
     let i = this.entries.length - 1;
-    while (i >= 0 && this.entries[i].kind !== "user") i--;
-    return { users: i >= 0 ? [this.entries[i]] : [], items: this.entries.slice(i + 1) };
+    while (i >= 0 && !asksTurn(this.entries[i])) i--;
+    const after = this.entries.slice(i + 1), user = e => e.kind === "user";
+    return { users: [...(i >= 0 ? [this.entries[i]] : []), ...after.filter(user)], items: after.filter(e => !user(e)) };
   }
 
   // HERDR 한국어 판: 턴 기록(turnlog.js)용으로 새 턴을 엽니다. user 는 그 턴을 시작한 사용자 글입니다.
@@ -577,11 +594,13 @@ export default class Chat extends View {
   // 보낸 글로 여는 턴(submit · received)은 남아 있던 미룬 글을 버립니다(쉬는 동안 남은 글은 에이전트가 처리하지 않은 것).
   beginTurn(users = [], fresh = false) {
     if (fresh) this.deferredUsers = [];
+    this.haltedAt = null;
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     // starters: 이 턴을 시작한 글 수(그 뒤 users 는 턴 중에 보탠 글), waits: 승인 · 질문 카드가 떠 있던 구간들(겹친 곳은 한 번만 셈).
     this.turn = { id, users: [...users], items: [], model: this.modelId(), effort: this.chat.shownEffort ?? this.chat.effortLevel ?? null, actual: null,
       starters: users.length, start: Date.now(), waits: [], picked: this.picked() };
-    for (const u of users) u.turnId ??= id;
+    // 앞 턴에 넣으려던 알림이 새 턴을 열었으면 그 턴의 질문입니다(asksTurn).
+    for (const u of users) { u.turnId ??= id; if (u.into) u.into = false; }
   }
 
   // HERDR 한국어 판: 에이전트가 이 턴에 실제로 쓴 모델을 알렸습니다(Claude 의 응답 모델, Codex 의 모델 바꿈 알림).
@@ -827,18 +846,21 @@ export default class Chat extends View {
     // 턴 안에서 돈 작업(하위 에이전트 등)은 턴과 함께 끝납니다. 백그라운드 작업만 남깁니다.
     this.tasks = this.tasks.filter(x => x.background);
     const parts = typeof stats === "string" ? [stats].filter(Boolean) : turnParts(stats);
-    // HERDR 한국어 판: 턴이 오류로 끝났으면 대기열을 멈춥니다(이어 보내기를 눌러야 다시 보냄).
-    if (this.queue.length) {
-      for (let i = this.entries.length - 1; i >= 0 && this.entries[i].kind !== "user"; i--) {
-        if (this.entries[i].kind === "notice" && this.entries[i].tone === "error") { this.queuePaused = true; break; }
-      }
-    }
+    this.pauseAfterError();
     // HERDR 한국어 판: 이 턴에 바뀐 파일 수와 더하고 뺀 줄 수를 붙입니다.
     const changed = turnChanges(this.entries);
     if (changed) parts.push(changed);
     // 파일을 바꾼 턴이면 요약 끝에 "검토"(변경 사항 검토 탭, diff 줄 메모)를 붙입니다.
     if (parts.length) this.add({ kind: "notice", tone: "meta", parts, review: Boolean(changed) });
     this.attention("done");
+  }
+
+  // HERDR 한국어 판: 턴이 오류로 끝났으면 대기열을 멈춥니다(이어 보내기를 눌러야 다시 보냄).
+  pauseAfterError() {
+    if (!this.queue.length) return;
+    for (let i = this.entries.length - 1; i >= 0 && !asksTurn(this.entries[i]); i--) {
+      if (this.entries[i].kind === "notice" && this.entries[i].tone === "error") { this.queuePaused = true; break; }
+    }
   }
 
   // HERDR 한국어 판: 지금 쓰는 정확한 모델 id 입니다(Claude 는 claude 가 알린 실제 모델, 없으면 고른 값).
@@ -933,11 +955,13 @@ export default class Chat extends View {
 
   // 일하는 중에도 보냅니다. Claude 는 그 턴에 넣거나 끝난 뒤 새 턴으로, Codex 는 turn/steer 로 그 턴에 넣습니다.
   submit(cx, given = null, steer = false) {
-    this.recallAt = null;
     // given 은 입력 칸 대신 보낼 글(한도 풀린 뒤 이어 하기) 또는 대기열 항목입니다. 그때는 쓰던 글 · 첨부를 건드리지 않습니다.
     const item = given && typeof given === "object" ? given : null;
+    // HERDR 한국어 판: 일하는 중에 넣는 맡긴 일의 알림입니다. 사람이 보낸 것이 아니라 보던 자리 · 열린 메뉴를 그대로 둡니다.
+    const note = Boolean(item?.note) && this.busy;
+    if (!note) this.recallAt = null;
     // HERDR 한국어 판: 탭으로 나눈 표(엑셀 · 표 미리보기에서 복사한 칸)는 마크다운 표로 보내, 말풍선에도 표로 보입니다(tsvtable.js).
-    const text = tsvTables(item ? item.text : given ?? this.composed());
+    const text = item?.note ? item.text : tsvTables(item ? item.text : given ?? this.composed());
     const images = item ? item.images ?? [] : given ? [] : this.images;
     const files = item ? item.files ?? [] : given ? [] : this.files;
     if ((!text && !images.length && !files.length) || !this.started || this.remote) return;
@@ -947,7 +971,7 @@ export default class Chat extends View {
       return;
     }
     // HERDR 한국어 판: 활동에서 연 답을 보다가 보내면 전체 대화로 돌아가, 보낸 질문과 새 답이 보이게 합니다.
-    if (this.revealing) {
+    if (this.revealing && !note) {
       this.revealing = null;
       this.follow = true;
       this.stick = true;
@@ -967,15 +991,18 @@ export default class Chat extends View {
       cx.notify();
       return;
     }
-    const asked = this.add({ kind: "user", text, images: images.map(i => i.path), files });
+    const asked = this.add({ kind: "user", text, images: images.map(i => i.path), files, ...(note ? { into: true } : {}) });
+    const rewinds = this.rewinds;
     // HERDR 한국어 판: 턴 기록용으로, 쉬고 있었으면 새 턴을 열고 일하는 중이면 지금 턴에 보탠 글로 둡니다.
     if (!this.busy) this.beginTurn([asked], true);
     else this.turn?.users.push(asked);
     // HERDR 한국어 판: 새 턴을 열 때 작업 폴더 체크포인트를 찍어 이 질문에 붙입니다(되감기의 파일 되돌리기). 일하는 턴에 보태는 글은 찍지 않습니다.
     const checkpoint = !this.busy && this.canRewind();
     this.busy = true;
-    this.follow = true;
-    this.menu = null;
+    if (!note) {
+      this.follow = true;
+      this.menu = null;
+    }
     this.tab = panes().find(x => x.pane === this.pane)?.tab ?? mine()?.tab ?? this.tab;
     if (this.title === this.chat.name && text) {
       this.title = `${this.chat.name}: ${short(text)}`;
@@ -985,7 +1012,8 @@ export default class Chat extends View {
     this.launch(cx, async cx => {
       try {
         if (checkpoint) asked.checkpoint = await capture(this.folder, this.chat.session ?? this.chat.thread ?? this.pane ?? "chat").catch(() => null);
-        await this.chat.send(text, cx, images, files);
+        // HERDR 한국어 판: 알림은 지금 턴에만 넣습니다. 에이전트가 받지 않았으면(false) 대기열로 돌려놓습니다(그사이 되감았으면 버림).
+        if (await this.chat.send(text, cx, images, files, note) === false && rewinds === this.rewinds) this.putBack(item, asked);
       } finally {
         this.sending--;
       }
@@ -1104,6 +1132,7 @@ export default class Chat extends View {
 
   stop(cx) {
     if (!this.busy) return;
+    this.haltedAt = Date.now();
     this.chat.interrupt();
     cx.notify();
   }
@@ -1163,7 +1192,7 @@ export default class Chat extends View {
       compactSince: this.busy ? this.compactSince ?? null : null,
       tasks: this.tasks.map(x => ({ id: x.id, kind: x.kind ?? null, description: x.description || x.agent || x.id, started: x.started, stopping: Boolean(x.stopping), background: Boolean(x.background) })),
       // 보낼 차례를 기다리는 글(대기열)입니다. 폰도 PC 처럼 지금 턴에 보내기 · 빼기 · 모두 하나로 보내기를 합니다.
-      queue: this.queue.map(q => ({ id: q.id, text: q.text ?? "", files: (q.files ?? []).length + (q.images ?? []).length })), queuePaused: Boolean(this.queuePaused),
+      queue: this.shownQueue().map(q => ({ id: q.id, text: q.text ?? "", files: (q.files ?? []).length + (q.images ?? []).length })), queuePaused: Boolean(this.queuePaused),
     };
     const text = JSON.stringify(live);
     if (text === this.liveText) return;
@@ -1208,7 +1237,8 @@ export default class Chat extends View {
     const q = r.queue ?? {};
     const item = q.id != null ? this.queue.find(x => x.id === q.id) : null;
     if (q.action === "add" && q.text) this.queue.push({ id: ++this.queueSeq, text: q.text, images: [], files: [] });
-    else if (q.action === "edit" && item && typeof q.text === "string") item.text = q.text;
+    // HERDR 한국어 판: 알림을 고치면 사람이 쓴 글입니다. 알림으로 두면 막힘이 풀렸을 때나 새 상태가 왔을 때 지워집니다.
+    else if (q.action === "edit" && item && typeof q.text === "string") { item.text = q.text; item.note = null; }
     else if (q.action === "steer" && item && this.busy) { this.queue = this.queue.filter(x => x !== item); this.submit(cx, item, true); }
     else if (q.action === "drop" && item) this.queue = this.queue.filter(x => x !== item);
     else if (q.action === "all" && this.queue.length > 1) this.sendAllAsOne(cx);
@@ -1222,30 +1252,93 @@ export default class Chat extends View {
       else this.askRewind(e, cx);
     }
     // HERDR 한국어 판: 폰의 ↑ 입니다(PC 대기열의 ↑ 와 같이 한 칸 위로).
-    else if (q.action === "up" && item) {
-      const at = this.queue.indexOf(item);
-      if (at > 0) [this.queue[at - 1], this.queue[at]] = [this.queue[at], this.queue[at - 1]];
-    }
+    else if (q.action === "up" && item) this.moveUp(item);
     if (!this.queue.length) this.queuePaused = false;
   }
 
   // HERDR 한국어 판: 대기열의 글을 하나로 합쳐 보냅니다(PC · 폰의 모두 합쳐 보내기). 일하는 중이면 지금 턴에 보태고(지금 보태기와 같음),
   // 쉬는 중이면 대기열 맨 앞에 두어 1초 반복이 바로 보냅니다. 합치기만 하고 남겨 두면 보낸 줄 알고 기다리게 됩니다.
+  // 아직 보이지 않는 알림(shownQueue)은 합치지 않고 둡니다.
   sendAllAsOne(cx) {
-    if (this.queue.length < 2) return;
-    const all = this.queue;
-    this.queue = [];
+    const all = this.shownQueue();
+    if (all.length < 2) return;
+    this.queue = this.queue.filter(q => !all.includes(q));
     this.queuePaused = false;
     const merged = { id: ++this.queueSeq, text: all.map(x => x.text).filter(Boolean).join("\n\n"), images: all.flatMap(x => x.images ?? []), files: all.flatMap(x => x.files ?? []) };
     if (this.busy) this.submit(cx, merged, true);
     else this.queue.push(merged);
   }
 
+  // 대기열에서 보이는 것끼리 한 칸 위로 올립니다.
+  moveUp(item) {
+    const shown = this.shownQueue(), i = shown.findIndex(q => q.id === item.id);
+    if (i < 1) return;
+    const a = this.queue.indexOf(shown[i - 1]), b = this.queue.indexOf(shown[i]);
+    [this.queue[a], this.queue[b]] = [this.queue[b], this.queue[a]];
+  }
+
   // HERDR 한국어 판: 일하는 중에 중계 터미널(폰 · hc send)로 온 글입니다. 이 탭의 대기열에 넣어, 지금 턴에 보내기 · 고치기 · 빼기를 여기서(폰에서도) 할 수 있습니다.
+  // 맡긴 일의 알림(notes.js)이면 그렇게 표시해 두고, 1초 반복이 하던 일에 바로 넣습니다.
   queuedElsewhere(text) {
     if (!text) return;
-    this.queue.push({ id: ++this.queueSeq, text, images: [], files: [] });
+    const item = { id: ++this.queueSeq, text, images: [], files: [] };
+    const note = noteOf(text, address => this.launched(address));
+    if (note) {
+      const at = Date.now();
+      this.queue = addNote(this.queue, { ...item, note, at, after: at + (note.kind === "blocked" ? BLOCKED_HOLD : 0) });
+      return;
+    }
+    this.queue.push(item);
     this.follow = true;
+  }
+
+  // HERDR 한국어 판: 이 대화가 띄운 터미널인지 봅니다. 끝나서 목록에서 빠진 것도 압니다(watchChildren 이 본 것).
+  launched(address) {
+    const me = this.chat?.terminal;
+    return Boolean(this.family?.has(address)) || (Boolean(me) && terminals().some(t => t.address === address && t.parent === me));
+  }
+
+  // 맡긴 일의 알림을 지금 턴에 넣어도 되는지입니다. 승인 · 질문을 기다리거나, 멈추거나 요약하는 중이거나, 계정을 옮기는 중이면 기다립니다.
+  // 턴이 도는지는 어댑터의 midTurn 으로 봅니다. Antigravity 의 send 는 턴이 끝나야 돌아와, 보내는 중(sending)으로는 알 수 없습니다.
+  // 화면이 비어 있으면 지난 글을 읽는 중입니다(다시 붙은 Codex 는 화면이 비었을 때만 지난 글을 그림).
+  takesNotes() {
+    return this.busy && this.started && !this.remote && this.queue.some(q => q.note) && this.chat.midTurn && this.entries.length > 0 && !this.waiting() && !this.chat.interrupting
+      && !this.compactSince && !this.switching && !this.switchTo && !this.reopening && !this.loginNeeded && Date.now() - (this.haltedAt ?? 0) > NOTE_RETRY;
+  }
+
+  // 지금 전할 알림을 대기열에서 꺼냅니다. 여럿이면 한 글로 잇습니다(held 는 받지 않았을 때 되돌려 놓을 원래 것들). 없으면 null 입니다.
+  takeNotes() {
+    const { due, rest } = dueNotes(this.queue, Date.now(), address => {
+      const t = terminals().find(x => x.address === address);
+      if (!t) return this.family?.has(address) ? "gone" : null;
+      return t.state && t.state !== "live" ? "gone" : t.status ?? null;
+    });
+    this.queue = rest;
+    if (!rest.length) this.queuePaused = false;
+    if (!due.length) return null;
+    return { id: due[0].id, text: due.map(q => q.text).join("\n\n"), images: [], files: [], note: due[0].note, held: due };
+  }
+
+  // 쉬는 중에 다음으로 보낼 것입니다. 사람이나 다른 대화가 보낸 글부터 보내고(알림은 그 턴에 곧 들어감), 없으면 전할 알림을 모두 이어 한 턴으로 보냅니다.
+  nextQueued() {
+    const head = this.queue.find(q => !q.note);
+    if (!head) return this.takeNotes();
+    this.queue = this.queue.filter(q => q !== head);
+    return head;
+  }
+
+  // 에이전트가 받지 않은 알림을 대화에서 빼고 대기열 맨 앞에 돌려놓습니다.
+  putBack(item, asked) {
+    this.entries = this.entries.filter(e => e !== asked);
+    for (const users of [this.turn?.users, this.deferredUsers]) if (users?.includes(asked)) users.splice(users.indexOf(asked), 1);
+    this.queue = returnNotes(this.queue, item.held ?? [item], Date.now() + NOTE_RETRY);
+    // 그사이 턴이 오류로 끝났으면(한도 등) done 이 보지 못한 대기열입니다.
+    if (!this.busy) this.pauseAfterError();
+  }
+
+  // 대기열 카드와 폰에 보일 것입니다. 곧 전할 알림은 뺍니다.
+  shownQueue() {
+    return this.queue.filter(q => !q.note || Date.now() - (q.at ?? 0) > NOTE_HIDE);
   }
 
   // HERDR 한국어 판: 중계 터미널(폰 · hc send 의 /허용 · /거부)에서 답한 승인입니다. 카드를 그 답으로 닫고 다시 답하지 않습니다.
@@ -1445,6 +1538,7 @@ export default class Chat extends View {
       this.tasks = [];
       this.planSteps = [];
       this.queue = [];
+      this.rewinds = (this.rewinds ?? 0) + 1;
       this.busy = false;
       this.turn = null;
       this.deferredUsers = [];
@@ -1660,6 +1754,7 @@ export default class Chat extends View {
 
   // 입력 칸 위의 대기열 카드입니다. 카드마다 지금 보태기 · 고치기 · 위로 · 빼기, 둘 이상이면 모두 합쳐 보내기를 둡니다.
   queueView(t) {
+    const shown = this.shownQueue();
     const act = (id, label, action) => h_flex().id(id).h(20).px(6).flex_none().items_center().rounded(5).cursor_pointer()
       .text_size(11).text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => { cx.stop_propagation(); action(cx); cx.notify(); }).child(label);
@@ -1667,11 +1762,11 @@ export default class Chat extends View {
     return v_flex().id("chat-queue").w_full().flex_none().max_h(220).py(4).gap(2).rounded(8).border_1().border_color(t.border).bg(t.background)
       .child(h_flex().h(22).px(9).gap(6).items_center().text_size(11.5).text_color(t.dim)
         .child(div().flex_none().font_medium().child("Queued"))
-        .child(div().flex_none().child(String(this.queue.length)))
+        .child(div().flex_none().child(String(shown.length)))
         .child(div().flex_1())
         .when(this.queuePaused, el => el.child(act("queue-resume", "Resume", () => { this.queuePaused = false; })))
-        .when(this.queue.length > 1, el => el.child(act("queue-all", "Send all as one", cx => this.sendAllAsOne(cx)))))
-      .child(v_flex().id("chat-queue-items").overflow_y_scroll().px(5).children(this.queue.map((q, i) =>
+        .when(shown.length > 1, el => el.child(act("queue-all", "Send all as one", cx => this.sendAllAsOne(cx)))))
+      .child(v_flex().id("chat-queue-items").overflow_y_scroll().px(5).children(shown.map((q, i) =>
         h_flex().id(`queue-${q.id}`).px(4).py(3).gap(4).items_start().rounded(6).hover(s => s.bg(t.hover))
           // HERDR 한국어 판: 여러 줄 글(합친 글 등)은 " · " 로 이어 한 줄로 보입니다(둘째 줄이 단추 없는 다른 글처럼 보이지 않게).
           .child(div().flex_1().min_w(0).text_size(12).truncate().child(raw(String(q.text || "").trim().replace(/\s*\n+\s*/g, " · "))))
@@ -1685,10 +1780,7 @@ export default class Chat extends View {
             this.files = [...this.files, ...(q.files ?? [])];
             this.input.focus();
           }))
-          .when(i > 0, el => el.child(act(`queue-up-${q.id}`, "↑", () => {
-            const at = this.queue.findIndex(x => x.id === q.id);
-            if (at > 0) [this.queue[at - 1], this.queue[at]] = [this.queue[at], this.queue[at - 1]];
-          })))
+          .when(i > 0, el => el.child(act(`queue-up-${q.id}`, "↑", () => this.moveUp(q))))
           .child(act(`queue-drop-${q.id}`, "✕", () => drop(q.id))))));
   }
 
@@ -2014,7 +2106,7 @@ export default class Chat extends View {
     if (this.menu) this.menu = null;
     // HERDR 한국어 판: 활동에서 연 답을 보던 중이면 Esc 는 그것을 닫습니다(일하는 에이전트를 멈추지 않음).
     else if (this.revealing) this.closeReveal(cx);
-    else if (this.busy) this.chat.interrupt();
+    else if (this.busy) this.stop(cx);
     else return;
     cx.stop_propagation();
     cx.notify();
@@ -2073,15 +2165,23 @@ export default class Chat extends View {
   // HERDR 한국어 판: 이 대화의 터미널이 hc run 으로 띄운 하위 터미널(terminals() 의 parent)을 1초마다 봅니다.
   // 승인 · 입력을 기다리게 되면, 일을 마치면(에이전트가 쉬거나 프로그램이 끝나면) 알림 줄을 남기고 결과 읽기 · 열기 단추를 답니다.
   // 처음 볼 때 이미 있던 하위 터미널은 알리지 않습니다(다시 붙은 대화).
+  // 떠서 준비만 된 에이전트는 마친 것이 아니므로 일하는 것을 본 뒤에만 알리고, 막힘은 뜨면서 잠깐 그럴 때가 있어 BLOCKED_HOLD 만큼 이어질 때 알립니다.
   watchChildren() {
     const me = this.chat?.terminal;
     if (!me) return false;
-    const stateOf = t => (t.state && t.state !== "live") ? "done"
-      : t.status?.state === "blocked" ? "blocked"
-      : (t.status?.state === "done" || t.status?.state === "idle") ? "done" : "working";
-    const now = new Map(terminals().filter(t => t.parent === me).map(t => [t.address, { name: t.name || t.address, state: stateOf(t), code: t.exit_code ?? null, outlives: t.die_with_parent === false }]));
-    const before = this.children;
+    const before = this.children, at = Date.now();
+    const ended = t => Boolean(t.state && t.state !== "live");
+    // terminals() 의 status 는 낱말입니다(api/herdr.d.ts). 에이전트가 아닌 프로그램은 null 이라, 끝날 때까지 일하는 것으로 봅니다.
+    const stateOf = t => ended(t) || t.status === "done" || t.status === "idle" ? "done" : t.status === "blocked" ? "blocked" : "working";
+    const now = new Map(terminals().filter(t => t.parent === me).map(t => {
+      const was = before?.get(t.address), state = stateOf(t), same = was?.state === state;
+      return [t.address, {
+        name: t.name || t.address, state, code: t.exit_code ?? null, outlives: t.die_with_parent === false, ended: ended(t),
+        worked: t.status === "working" || (was?.state !== "done" && Boolean(was?.worked)), since: same ? was.since : at, told: same ? was.told : !before,
+      }];
+    }));
     this.children = now;
+    for (const address of now.keys()) (this.family ??= new Set()).add(address);
     if (!before) return false;
     let changed = false;
     const tell = (address, c, text) => {
@@ -2090,9 +2190,12 @@ export default class Chat extends View {
     };
     for (const [address, c] of now) {
       const was = before.get(address);
-      if (!was || was.state === c.state) continue;
-      if (c.state === "blocked") tell(address, c, `${c.name} is waiting for approval or input`);
-      else if (c.state === "done") tell(address, c, `${c.name} finished its work`);
+      if (!was) continue;
+      if (c.state === "blocked") {
+        if (c.told || at - c.since < BLOCKED_HOLD) continue;
+        c.told = true;
+        tell(address, c, `${c.name} is waiting for approval or input`);
+      } else if (c.state === "done" && was.state !== "done" && (c.ended || was.worked)) tell(address, c, `${c.name} finished its work`);
     }
     for (const [address, c] of before) {
       if (!now.has(address) && c.state !== "done") tell(address, c, `${c.name} has ended`);
@@ -2121,12 +2224,12 @@ export default class Chat extends View {
   // 보고 있던 대화의 일은 읽음으로 적습니다. 최근 60건까지 둡니다.
   logActivity(kind, read) {
     let k = kind === "ask" ? "ask" : "done";
-    for (let i = this.entries.length - 1; k === "done" && i >= 0 && this.entries[i].kind !== "user"; i--) {
+    for (let i = this.entries.length - 1; k === "done" && i >= 0 && !asksTurn(this.entries[i]); i--) {
       if (this.entries[i].kind === "notice" && this.entries[i].tone === "error") k = "error";
     }
     // 이번 턴(마지막 사용자 글 뒤)에서 찾습니다. 답 글이 없는 턴(오류 · 도구만)은 그 턴의 알림이나 마지막 항목을 가리킵니다.
     let from = this.entries.length - 1;
-    while (from >= 0 && this.entries[from].kind !== "user") from--;
+    while (from >= 0 && !asksTurn(this.entries[from])) from--;
     const turn = this.entries.slice(from + 1).reverse();
     const last = k === "ask"
       ? [...this.entries].reverse().find(e => (e.ask && !e.ask.picked) || (e.form && !e.form.done))
@@ -2237,7 +2340,11 @@ export default class Chat extends View {
     this.files = files(d.files);
     const queue = Array.isArray(d.queue) ? d.queue : [];
     this.queue = queue.filter(q => q && (q.text || (q.files ?? []).length || (q.images ?? []).length))
-      .map(q => ({ id: ++this.queueSeq, text: String(q.text ?? ""), images: images(q.images), files: files(q.files) }));
+      // HERDR 한국어 판: 맡긴 일의 알림은 다시 켠 뒤에도 알림으로 둡니다. note 가 없는 것은 옛 판이 남긴 것이라 글로 알아봅니다.
+      .map(q => {
+        const note = q.note === undefined ? noteOf(q.text) : q.note, at = Date.now();
+        return { id: ++this.queueSeq, text: String(q.text ?? ""), images: images(q.images), files: files(q.files), ...(note ? { note, at, after: at + (note.kind === "blocked" ? BLOCKED_HOLD : 0) } : {}) };
+      });
     if (this.queue.length) this.queuePaused = true;
     if (lost > 0) this.notice(`${lost} attached images could not be restored. Attach them again.`);
     this.draftSaved = null;
@@ -2252,7 +2359,7 @@ export default class Chat extends View {
     const draft = {
       text: this.input.value() ?? "", images: this.images.map(i => i.path), files: this.files,
       ...(tables ? { content: this.input.content?.() ?? null, tables } : {}),
-      queue: this.queue.map(q => ({ text: q.text ?? "", files: q.files ?? [], images: (q.images ?? []).map(i => i.path) })),
+      queue: this.queue.map(q => ({ text: q.text ?? "", files: q.files ?? [], images: (q.images ?? []).map(i => i.path), note: q.note ?? null })),
     };
     const key = JSON.stringify(draft);
     if (key === this.draftSaved) return;
@@ -2923,7 +3030,7 @@ export default class Chat extends View {
       .when(this.planSteps.some(s => s.status !== "completed"), el => el.child(this.planView(t)))
       .when(this.oldRelay(), el => el.child(this.oldRelayView(t)))
       .when(Boolean(this.loginNeeded), el => el.child(this.loginView(t)))
-      .when(this.queue.length > 0, el => el.child(this.queueView(t)))
+      .when(this.shownQueue().length > 0, el => el.child(this.queueView(t)))
       .when(!this.tasksFolded && this.tasks.length > 0, el => el.child(this.tasksView(t)))
       .when(this.menu === "handoff", el => el.child(this.handoffView(t)))
       .when(this.menu === "effort" && (this.chat.efforts ?? []).length > 0, el => el.child(this.effortRow(t, "composer-effort").px(2).pb(2)))
@@ -3058,11 +3165,16 @@ function turnParts(s = {}) {
   return parts;
 }
 
+// HERDR 한국어 판: 턴을 시작한 질문인지 봅니다. 도는 턴에 저절로 들어간 맡긴 일의 알림(into)은 질문이 아닙니다.
+function asksTurn(e) {
+  return e.kind === "user" && !e.into;
+}
+
 // HERDR 한국어 판: 마지막 질문 뒤로 파일을 바꾼 도구 항목(diffs)을 모아 "2 files changed (+10 −3)" 로 씁니다. 거부 · 오류는 뺍니다.
 function turnChanges(entries) {
   const files = new Set();
   let added = 0, removed = 0;
-  for (let i = entries.length - 1; i >= 0 && entries[i].kind !== "user"; i--) {
+  for (let i = entries.length - 1; i >= 0 && !asksTurn(entries[i]); i--) {
     const e = entries[i];
     if (e.kind !== "tool" || !Array.isArray(e.diffs) || e.status === "denied" || e.status === "error") continue;
     for (const d of e.diffs) {

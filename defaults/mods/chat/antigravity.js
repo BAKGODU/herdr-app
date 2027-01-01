@@ -595,7 +595,9 @@ export class Antigravity {
   }
 
   // 글 · 붙인 파일(resource_link) · 그림을 보냅니다. 일하는 중이면 agy 가 지금 턴에 넣어 하던 일의 방향을 바꿉니다(steering).
-  async send(text, cx, images = [], files = []) {
+  // HERDR 한국어 판: into 는 지금 턴에만 넣을 글(맡긴 일의 알림)입니다. 턴이 막 끝났거나 agy 가 거절하면 false 를 돌려줍니다(답은 턴이 끝날 때 옴).
+  async send(text, cx, images = [], files = [], into = false) {
+    if (into) return this.midTurn && await this.prompt([{ type: "text", text }], true) !== false ? undefined : false;
     const prompt = [];
     if (text) prompt.push({ type: "text", text });
     for (const f of files) prompt.push({ type: "resource_link", uri: `file://${f.path}`, name: f.path.split("/").pop() || f.path });
@@ -649,7 +651,7 @@ export class Antigravity {
     this.prompt([{ type: "text", text }]);
   }
 
-  async prompt(prompt) {
+  async prompt(prompt, into = false) {
     if (!this.turning) {
       this.begin();
       // 보탠 글을 준비하는 사이 앞 턴이 끝났으면, 이 글이 새 턴을 엽니다.
@@ -666,7 +668,14 @@ export class Antigravity {
       if (e === STOPPED) return;
       error = e;
     }
-    this.answered(r, error);
+    // HERDR 한국어 판: 거절된 알림은 다시 전하므로(send 의 into) 오류로 적지 않습니다. 이 턴의 마지막 답이면 턴의 끝이라 그대로 넘깁니다.
+    this.answered(r, into && this.prompts > 1 ? null : error);
+    return !error;
+  }
+
+  // HERDR 한국어 판: 지금 글을 넣을 수 있는 턴이 돌고 있는지입니다(main.js 의 takesNotes).
+  get midTurn() {
+    return this.pid !== null && Boolean(this.session) && this.turning;
   }
 
   // session/prompt 하나의 답이 왔습니다. 같은 턴에 보탠 글의 답이 남아 있으면 턴은 아직 끝나지 않았습니다.
