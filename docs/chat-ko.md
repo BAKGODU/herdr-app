@@ -634,6 +634,9 @@ Claude 에서 진행하던 대화를 Codex 나 Antigravity 로 넘겨줄 수 있
 - **하위 에이전트는 그 대화 줄 아래에 들여 씁니다.**
   - 다른 회사 모델이면 그 회사 아이콘을 붙입니다.(Claude 아래 GPT Luna 등)
   - 모델 뒤에 추론 수준을 같이 적습니다.
+  - `hc run` 으로 띄운 에이전트의 모델은 그 터미널을 띄운 명령의 프로그램 이름으로 알아봅니다.(`defaults/mods/sheet-side/agents.js` 의 `startedKind`, 폰 · 브라우저는 `src/phone.rs` 의 `started_kind`)
+    - 모델을 적지 않고 띄웠으면 그 CLI 의 기본 모델을 적습니다.
+    - 에이전트가 아닌 스크립트는 인자에 `codex` · `claude` 가 들어 있어도 모델을 적지 않습니다.
   - 간략히 보기(아이콘 칸)에서는 대화 아이콘에 `+N` 을 붙이고, 툴팁에 하위 에이전트를 적습니다.
 - **머리의 접기 단추로 대화마다 한 줄인 간략히 보기로 바꿉니다.(`shared.json` 의 `sheet-side.agents-compact`)**
 

@@ -2439,6 +2439,29 @@ fn child_model(shared: &Shared, values: &Value, t: &str) -> Option<String> {
     model
 }
 
+/// 실행 명령이 띄운 에이전트의 종류입니다. 프로그램 이름만 봅니다(다른 프로그램의 인자나 할 일 글에 든 codex · claude 는 보지 않음).
+/// node · env · sh -c 처럼 다른 프로그램을 띄우는 것은 건너뛰고 그다음 것을 봅니다(sheet-side 의 startedKind 와 같은 규칙).
+fn started_kind(argv: &Value) -> Option<&'static str> {
+    const RUNNERS: [&str; 13] = ["node", "bun", "bunx", "npx", "env", "nice", "sh", "bash", "zsh", "fish", "cmd", "powershell", "pwsh"];
+    for word in argv.as_array()?.iter().filter_map(Value::as_str) {
+        let switch = word.len() == 2 && word.starts_with('/') && word.as_bytes()[1].is_ascii_alphabetic();
+        let assign = word.split_once('=').is_some_and(|(name, _)| !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'));
+        if word.starts_with('-') || switch || assign {
+            continue;
+        }
+        let program = word.split_whitespace().next().unwrap_or("").rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
+        let program = [".exe", ".cmd", ".bat", ".ps1", ".mjs", ".js"].iter().find_map(|x| program.strip_suffix(x)).unwrap_or(&program);
+        match program {
+            "codex" => return Some("codex"),
+            "claude" | "claude-code" => return Some("claude"),
+            "agy" | "antigravity" => return Some("antigravity"),
+            p if RUNNERS.contains(&p) => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
 fn launched_model(terminal: &Value, values: &Value) -> Option<String> {
     static MODEL: std::sync::OnceLock<(regex::Regex, regex::Regex, regex::Regex)> = std::sync::OnceLock::new();
     let (model_rx, effort_rx, codex_effort_rx) = MODEL.get_or_init(|| {
@@ -2450,8 +2473,7 @@ fn launched_model(terminal: &Value, values: &Value) -> Option<String> {
     });
     let words: Vec<&str> = [&terminal["foreground"]["argv"], &terminal["argv"]].iter().flat_map(|a| a.as_array().into_iter().flatten()).filter_map(Value::as_str).collect();
     let words = words.join(" ");
-    let has = |w: &str| words.split(|c: char| !c.is_alphanumeric() && c != '-').any(|x| x == w);
-    let kind = if has("codex") { "codex" } else if has("claude") { "claude" } else if has("agy") || has("antigravity") { "antigravity" } else { return None };
+    let kind = started_kind(&terminal["foreground"]["argv"]).or_else(|| started_kind(&terminal["argv"]))?;
     let value = model_rx.captures(&words).map(|c| c[1].to_owned());
     let roster = values["chat.roster"]["agents"].as_array().into_iter().flatten().find(|a| a["kind"] == kind);
     let known = roster.and_then(|r| r["models"].as_array()?.iter().find(|m| match &value { Some(v) => m["value"] == v.as_str(), None => m["isDefault"] == true }).cloned());
@@ -3270,6 +3292,16 @@ mod tests {
         assert_eq!(launched_model(&t(json!(["claude", "-p", "일"])), &values).as_deref(), Some("Default"));
         assert_eq!(launched_model(&t(json!(["codex", "-m", "gpt-6.1-terra", "-c", "model_reasoning_effort=low"])), &values).as_deref(), Some("gpt-6.1-terra · low"));
         assert_eq!(launched_model(&t(json!(["zsh"])), &values), None);
+        // 다른 프로그램의 인자에 든 이름으로 기본 모델을 붙이지 않고, 할 일 글에 든 이름으로 회사를 바꾸지 않습니다.
+        for argv in [json!(["python3", "-I", "/w/baton.py", "--codex-notify", "t104"]), json!(["python3", "watch.py", "claude"]), json!(["vim", "/w/claude/notes.md"])] {
+            assert_eq!(launched_model(&t(argv.clone()), &values), None, "{argv}");
+        }
+        assert_eq!(launched_model(&t(json!(["claude", "-p", "codex 대화를 검토"])), &values).as_deref(), Some("Default"));
+        // 다른 프로그램을 거쳐 띄운 것과, 앞에서 도는 프로그램의 이름이 판 번호뿐인 것도 알아봅니다.
+        for argv in [json!(["/bin/zsh", "-lc", "claude --model sonnet"]), json!(["env", "A=1", "claude", "--model", "sonnet"]), json!(["cmd.exe", "/c", "C:\\x\\claude.cmd", "--model", "sonnet"]), json!(["node", "/opt/homebrew/bin/claude", "--model", "sonnet"])] {
+            assert_eq!(launched_model(&t(argv.clone()), &values).as_deref(), Some("Sonnet 5.5"), "{argv}");
+        }
+        assert_eq!(launched_model(&json!({ "foreground": { "argv": ["/x/versions/2.1.354", "--model", "sonnet"] }, "argv": ["claude", "--model", "sonnet"] }), &values).as_deref(), Some("Sonnet 5.5"));
         let agent = json!({ "type": "assistant", "message": { "content": [{ "type": "tool_use", "name": "Agent", "input": { "description": "문서 정리", "model": "haiku" } }] } });
         assert_eq!(claude_events(&agent)[0]["t"], "Agent 문서 정리 · haiku");
     }
@@ -3697,7 +3729,7 @@ mod tests {
             "chat.model-priority-auto": { "explore": { "need": 80, "got": 20 }, "turns": 12, "delegations": 3,
                 "tiers": [{ "id": "heavy", "exploring": true, "next": "gpt-x", "order": [{ "name": "GPT X", "id": "gpt-x", "kind": "codex", "delegations": 0 }],
                     "saved": [{ "name": "Gemini Helium", "id": "gemini-helium", "kind": "antigravity", "delegations": 8, "accepted": 0.92 }] }],
-                "axes": [{ "id": "agent", "name": "Agent coding", "tiers": [{ "id": "heavy", "order": [{ "name": "GPT X", "id": "gpt-x", "rank": 2, "left": 5 }, { "name": "Claude Fable 5.2", "id": "claude-fable-5-2", "rank": 1, "left": 2 }] }] }] },
+                "axes": [{ "id": "agent", "name": "Coding", "tiers": [{ "id": "heavy", "order": [{ "name": "GPT X", "id": "gpt-x", "rank": 2, "left": 5 }, { "name": "Claude Fable 5.2", "id": "claude-fable-5-2", "rank": 1, "left": 2 }] }] }] },
         });
         std::fs::write(dir.join("shared.json"), fixture.to_string()).unwrap();
         // 대화 탭이 쓰는 하위 에이전트 기록입니다. 3초마다 한 단계씩 늘고, PHONE_E2E_SUB 초(기본 40초) 뒤 끝납니다.

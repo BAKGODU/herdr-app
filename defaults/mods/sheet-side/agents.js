@@ -10,11 +10,25 @@ export const groupedBySpace = () => shared("agents.sort") === "grouped";
 // HERDR 한국어 판: 글자는 모두 번역표를 거칩니다. 하위 에이전트의 설명 · 모델 이름은 보이지 않는 글자(U+2060)를 앞에 붙여 그대로 둡니다.
 const raw = text => `\u2060${text ?? ""}`;
 
+// HERDR 한국어 판: 실행 명령이 띄운 에이전트의 종류입니다. 프로그램 이름만 봅니다(다른 프로그램의 인자나 할 일 글에 든 codex · claude 는 보지 않음).
+// node · env · sh -c 처럼 다른 프로그램을 띄우는 것은 건너뛰고 그다음 것을 봅니다. 폰 쪽(src/phone.rs 의 started_kind)과 같은 규칙입니다.
+const KINDS = { codex: "codex", claude: "claude", "claude-code": "claude", agy: "antigravity", antigravity: "antigravity" };
+const RUNNERS = new Set(["node", "bun", "bunx", "npx", "env", "nice", "sh", "bash", "zsh", "fish", "cmd", "powershell", "pwsh"]);
+export function startedKind(argv) {
+  for (const word of Array.isArray(argv) ? argv : []) {
+    if (/^-|^\/[a-z]$|^\w+=/i.test(word)) continue;
+    const program = word.trim().split(/\s+/)[0].split(/[\\/]/).pop().toLowerCase().replace(/\.(?:exe|cmd|bat|ps1|m?js)$/, "");
+    if (KINDS[program]) return KINDS[program];
+    if (!RUNNERS.has(program)) return null;
+  }
+  return null;
+}
+
 // HERDR 한국어 판: hc 로 띄운 에이전트의 모델과 추론 수준입니다. 실행 명령의 -m · --model 값을 읽고, 없으면 그 CLI 의 기본 모델로 봅니다.
 // 이름은 대화 mod 가 모은 계정 정보(chat.roster, 각 CLI 가 알려 준 모델 목록)의 이름을 씁니다.
 function launchedModel(k) {
   const words = [k.foreground?.argv, k.argv].flatMap(a => (Array.isArray(a) ? a : [])).join(" ");
-  const kind = /\bcodex\b/.test(words) || k.agent === "codex" ? "codex" : /\bclaude\b/.test(words) || k.agent === "claude-code" ? "claude" : /\b(?:agy|antigravity)\b/.test(words) || k.agent === "antigravity" ? "antigravity" : null;
+  const kind = startedKind(k.foreground?.argv) ?? startedKind(k.argv) ?? KINDS[k.agent] ?? null;
   if (!kind) return null;
   const roster = (shared("chat.roster")?.agents ?? []).find(a => a.kind === kind);
   const value = /(?:^|\s)(?:-m|--model)(?:\s+|=)["']?([\w.:\/\[\]-]+)/.exec(words)?.[1] ?? null;

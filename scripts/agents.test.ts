@@ -17,6 +17,22 @@ function harness(pins: string[], globals: Record<string, unknown> = {}) {
   return { agents, data, writes };
 }
 
+// HERDR 한국어 판: 왼쪽 목록은 모델을 적지 않고 띄운 에이전트에 그 CLI 의 기본 모델 이름을 붙입니다. 에이전트가 아닌 프로그램에는 붙이지 않습니다.
+test("a helper is labelled with a model only when its program is an agent, not when an argument mentions one", async () => {
+  const side = (await readFile(new URL("../defaults/mods/sheet-side/agents.js", import.meta.url), "utf8")).replace(/^import .*;\n/gm, "").replace(/^export /gm, "");
+  const roster = { agents: [{ kind: "codex", models: [{ value: "gpt-6.3-astra", label: "GPT-6.3-Astra", isDefault: true }, { value: "gpt-6.2-sol", label: "GPT-6.2-Sol" }] }, { kind: "claude", models: [{ value: "sonnet", label: "Sonnet 5.6" }] }] };
+  const launchedModel = new Function("shared", `${side}; return launchedModel;`)(() => roster);
+  expect(launchedModel({ argv: ["python3", "-I", "/w/baton.py", "--codex-notify", "t104"] })).toBeNull();
+  expect(launchedModel({ argv: ["python3", "watch.py", "codex"] })).toBeNull();
+  expect(launchedModel({ argv: ["codex", "-s", "read-only", "일"] })).toBe("GPT-6.3-Astra");
+  expect(launchedModel({ argv: ["codex", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=high"] })).toBe("GPT-6.2-Sol · high");
+  // 할 일 글에 다른 회사 이름이 있어도 띄운 프로그램의 회사입니다.
+  expect(launchedModel({ argv: ["claude", "--model", "sonnet", "codex 대화를 검토"] })).toBe("Sonnet 5.6");
+  for (const argv of [["/bin/zsh", "-lc", "claude --model sonnet"], ["env", "A=1", "claude", "--model", "sonnet"], ["cmd.exe", "/c", "C:\\x\\claude.cmd", "--model", "sonnet"], ["node", "/opt/homebrew/bin/claude", "--model", "sonnet"]]) expect(launchedModel({ argv })).toBe("Sonnet 5.6");
+  expect(launchedModel({ foreground: { argv: ["/x/versions/2.1.354", "--model", "sonnet"] }, argv: ["claude", "--model", "sonnet"] })).toBe("Sonnet 5.6");
+  expect(launchedModel({ agent: "codex" })).toBe("GPT-6.3-Astra");
+});
+
 test("legacy pins migrate once listed, retaining offline pins until their labels arrive", () => {
   const { agents, data, writes } = harness(["t1", "offline/t2"]);
   agents.migratePins([]);
