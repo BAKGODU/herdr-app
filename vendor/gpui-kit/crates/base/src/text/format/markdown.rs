@@ -2982,6 +2982,36 @@ mod tests {
     }
 
     #[test]
+    fn a_single_tilde_is_a_range_and_two_strike_through() {
+        // HERDR ko: a pair of ranges in one paragraph must not strike the text between them.
+        for (source, text, struck) in [
+            ("우리 80~100레벨이 메이플 5~6차급", "우리 80~100레벨이 메이플 5~6차급", vec![]),
+            ("~한 낱말~ 도 그대로", "~한 낱말~ 도 그대로", vec![]),
+            ("1~4회, ~~지운 글~~, 5~6회", "1~4회, 지운 글, 5~6회", vec!["지운 글"]),
+            ("1\\~4회와 5\\~6회", "1~4회와 5~6회", vec![]),
+            ("| 값 |\n|---|\n| 3~4 · 5~6 |", "", vec![]),
+        ] {
+            let document = parse(source, &mut NodeContext::default()).unwrap();
+            let BlockNode::Paragraph(paragraph) = &document.blocks[0] else {
+                assert!(document.text().contains("3~4 · 5~6"), "{}", document.text());
+                continue;
+            };
+            assert_eq!(paragraph.text(), text);
+            let runs: Vec<_> = paragraph
+                .children
+                .iter()
+                .flat_map(|node| {
+                    node.marks
+                        .iter()
+                        .filter(|(_, mark)| mark.strikethrough)
+                        .map(|(range, _)| node.text[range.clone()].to_string())
+                })
+                .collect();
+            assert_eq!(runs, struck, "{source}");
+        }
+    }
+
+    #[test]
     fn raw_html_off_keeps_html_as_text() {
         // HERDR: content inside raw HTML blocks and tag attributes stays literal
         // rather than being parsed as Markdown emphasis, entities, or images.

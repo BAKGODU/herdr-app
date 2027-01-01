@@ -480,6 +480,9 @@ impl MarkdownExtensions {
         // construct swallows a `$$` block, so a block plugin matching
         // `Node::Math` never fires and the formula renders inline.
         options.constructs.math_flow = true;
+        // HERDR ko: only `~~text~~` is struck through. Korean writes ranges with a single `~`
+        // ("80~100", "5~6"), so two ranges in one paragraph used to strike the text between them.
+        options.gfm_strikethrough_single_tilde = false;
         // HERDR: keep `html_flow` and `html_text` enabled when `disable_raw_html`
         // is set so raw HTML stays `Node::Html` in the AST and inner text like
         // `*literal*`, `&amp;`, or `![image](...)` is never parsed as Markdown.
