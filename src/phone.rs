@@ -53,6 +53,13 @@ const PING_EVERY: Duration = Duration::from_secs(15);
 const MAX_MESSAGE: usize = 256 * 1024;
 /// 대화를 처음 열 때 보내는 대화 기록의 끝 바이트 수입니다.
 const FIRST_EVENTS: u64 = 512 * 1024;
+/// 대화 기록을 앞쪽으로 읽을 때 한 번에 보낼 양입니다. 글(질문 · 답) 수나, 도구처럼 글이 아닌 줄 수나, 글자 크기 중 하나가 차면 멈춥니다.
+/// 파일 크기로만 자르면 화면에 안 보이는 도구 출력 · 그림이 많은 대화는 글이 거의 나오지 않습니다.
+const BATCH_MESSAGES: usize = 20;
+const BATCH_ROWS: usize = 200;
+const BATCH_TEXT: usize = 1024 * 1024;
+/// 보일 것이 없어도 한 번에 읽는 한도입니다. 여기서 멈추면 폰이 이어서 더 달라고 합니다.
+const BATCH_BYTES: u64 = 128 * 1024 * 1024;
 /// 첨부 한 개의 최대 크기와, 한 연결에서 동시에 받는 첨부 수입니다.
 const MAX_UPLOAD: u64 = 25 * 1024 * 1024;
 const MAX_UPLOADS: usize = 4;
@@ -1323,7 +1330,7 @@ impl Source {
         }
     }
 
-    /// 처음 열 때 읽는 끝 바이트 수입니다. 세션 파일은 도구 결과가 커서 더 많이 읽습니다.
+    /// 앞쪽으로 읽을 때 한 번에 적어도 읽는 바이트 수입니다. 세션 파일은 도구 결과가 커서 더 많이 읽습니다.
     fn first(&self) -> u64 {
         match self {
             Source::Events(_) => FIRST_EVENTS,
@@ -1749,7 +1756,7 @@ fn session_cwd(source: &Source) -> Option<String> {
     None
 }
 
-/// 대화 기록 파일을 from 바이트부터(없으면 끝 FIRST_EVENTS 바이트부터) 온전한 줄만 읽습니다.
+/// 대화 기록 파일을 from 바이트부터(없으면 끝에서 한 묶음, read_back) 온전한 줄만 읽습니다.
 /// (사건들, 다음에 읽을 위치, 파일이 줄어 처음부터 다시 읽었는지)를 돌려줍니다. 파일이 없으면 None 입니다.
 fn read_events(path: &std::path::Path, from: Option<u64>) -> Option<(Vec<Value>, u64, bool)> {
     read_events_at(path, from).map(|(events, _, next, restarted)| (events, next, restarted))
@@ -1761,27 +1768,21 @@ fn read_events_at(path: &std::path::Path, from: Option<u64>) -> Option<(Vec<Valu
 
 /// read_events 와 같고, 첫 사건이 시작하는 위치도 돌려줍니다(앞 기록 더 보기가 그 앞부터 읽음). 줄은 자료 종류에 맞게 사건으로 바꿉니다.
 fn read_source_at(source: &Source, from: Option<u64>) -> Option<(Vec<Value>, u64, u64, bool)> {
-    let path = source.path();
     use std::io::{Seek, SeekFrom};
-    let mut file = std::fs::File::open(path).ok()?;
+    let mut file = std::fs::File::open(source.path()).ok()?;
     let len = file.metadata().ok()?.len();
     // 4MB 를 넘으면 중계가 뒤 절반만 남겨 파일이 줄어듭니다. 그때는 끝부분부터 다시 보냅니다.
     let restarted = from.is_some_and(|f| f > len);
-    let start = match from {
-        Some(f) if f <= len => f,
-        _ => len.saturating_sub(source.first()),
+    let Some(start) = from.filter(|_| !restarted) else {
+        let (events, start, next) = read_back(source, len)?;
+        return Some((events, start, next, restarted));
     };
     file.seek(SeekFrom::Start(start)).ok()?;
     let mut bytes = Vec::new();
     file.take(len - start).read_to_end(&mut bytes).ok()?;
-    let mut skip = 0;
-    // 중간부터 읽으면 첫 줄은 잘린 줄일 수 있어 버립니다.
-    if (from.is_none() || restarted) && start > 0 {
-        skip = bytes.iter().position(|b| *b == b'\n').map_or(bytes.len(), |i| i + 1);
-    }
-    let end = bytes.iter().rposition(|b| *b == b'\n').map_or(skip, |i| i + 1).max(skip);
-    let events = bytes[skip..end].split(|b| *b == b'\n').flat_map(|line| source.convert(line)).collect();
-    Some((events, start + skip as u64, start + end as u64, restarted))
+    let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    let events = bytes[..end].split(|b| *b == b'\n').flat_map(|line| source.convert(line)).collect();
+    Some((events, start, start + end as u64, false))
 }
 
 /// 최근 한 시간 안에 대화에 들어간 글입니다: [{ t, at }], 오래된 것부터 20개까지. 중계의 대화 기록(4MB 까지)을 끝에서부터 모두 봅니다.
@@ -1801,22 +1802,65 @@ fn entered(record: &std::path::Path) -> Vec<Value> {
     texts
 }
 
-/// before 바이트 앞의 대화 기록을 FIRST_EVENTS 만큼 온전한 줄로 읽습니다. (사건들, 첫 사건이 시작하는 위치)입니다.
-fn read_events_before(path: &std::path::Path, before: u64) -> Option<(Vec<Value>, u64)> {
-    read_source_before(&Source::Events(path.to_path_buf()), before)
-}
-
-fn read_source_before(source: &Source, before: u64) -> Option<(Vec<Value>, u64)> {
+/// before 바이트 앞의 대화 기록을 한 묶음(BATCH_*) 읽습니다. (사건들, 첫 사건이 시작하는 위치, 마지막 사건이 끝나는 위치)입니다.
+/// 뒤에서 앞으로 한 줄씩 모으므로, 한 줄이 읽는 단위보다 길어도(그림이 든 도구 결과는 수 MB) 그 줄을 지나갑니다.
+fn read_back(source: &Source, before: u64) -> Option<(Vec<Value>, u64, u64)> {
     use std::io::{Seek, SeekFrom};
     let mut file = std::fs::File::open(source.path()).ok()?;
     let before = before.min(file.metadata().ok()?.len());
-    let start = before.saturating_sub(source.first());
-    file.seek(SeekFrom::Start(start)).ok()?;
-    let mut bytes = Vec::new();
-    file.take(before - start).read_to_end(&mut bytes).ok()?;
-    let skip = if start > 0 { bytes.iter().position(|b| *b == b'\n').map_or(bytes.len(), |i| i + 1) } else { 0 };
-    let events = bytes[skip..].split(|b| *b == b'\n').flat_map(|line| source.convert(line)).collect();
-    Some((events, start + skip as u64))
+    let (mut lines, mut messages, mut rows, mut text) = (Vec::new(), 0, 0, 0);
+    // next 는 온전한 줄이 끝나는 위치입니다. 그 뒤의 쓰는 중인 줄은 버립니다.
+    let (mut start, mut next) = (0, None);
+    // 줄머리를 아직 못 찾은 조각들입니다(뒤 조각이 먼저).
+    let mut rest: Vec<Vec<u8>> = Vec::new();
+    let mut at = before;
+    'read: while at > 0 {
+        let from = at.saturating_sub(source.first());
+        file.seek(SeekFrom::Start(from)).ok()?;
+        let mut bytes = Vec::new();
+        std::io::Read::by_ref(&mut file).take(at - from).read_to_end(&mut bytes).ok()?;
+        let mut end = bytes.len();
+        loop {
+            let newline = bytes[..end].iter().rposition(|b| *b == b'\n');
+            let head = match newline {
+                Some(i) => i + 1,
+                None if from == 0 => 0,
+                None => break,
+            };
+            if next.is_some() {
+                let mut line = bytes[head..end].to_vec();
+                rest.drain(..).rev().for_each(|part| line.extend(part));
+                let events = source.convert(&line);
+                for e in &events {
+                    match e["k"].as_str() {
+                        Some("user" | "answer") => messages += 1,
+                        Some("use" | "out" | "queued") | None => {}
+                        _ => rows += 1,
+                    }
+                    text += e["t"].as_str().map_or(0, str::len);
+                }
+                lines.push(events);
+                start = from + head as u64;
+                let read = before - start;
+                if read >= BATCH_BYTES || (read >= source.first() && (messages >= BATCH_MESSAGES || rows >= BATCH_ROWS || text >= BATCH_TEXT)) {
+                    break 'read;
+                }
+            } else {
+                rest.clear();
+                next = newline.map(|_| from + head as u64);
+                start = next.unwrap_or(0);
+            }
+            match newline {
+                Some(i) => end = i,
+                None => break 'read,
+            }
+        }
+        bytes.truncate(end);
+        rest.push(bytes);
+        at = from;
+    }
+    lines.reverse();
+    Some((lines.into_iter().flatten().collect(), start, next.unwrap_or(0)))
 }
 
 /// 대화 기록 끝부분에서 목록에 보일 미리 보기(마지막 질문 · 답의 앞부분)와 마지막 사건 시각을 뽑습니다.
@@ -2172,8 +2216,9 @@ fn act(shared: &Shared, request: &Value, state: &mut State) -> Option<Value> {
         "file-begin" | "file-part" | "file-end" => Some(upload(shared, request, state, op, target)),
         "older" => {
             let source = state.chat.clone()?;
-            let (events, start) = read_source_before(&source, request["before"].as_u64()?)?;
-            Some(json!({ "op": "older", "t": state.key, "start": start, "events": events }))
+            let before = request["before"].as_u64()?;
+            let (events, start, _) = read_back(&source, before)?;
+            Some(json!({ "op": "older", "t": state.key, "before": before, "start": start, "events": events }))
         }
         "index" => {
             ask_list_refresh(shared);
@@ -3129,12 +3174,54 @@ mod tests {
         std::fs::write(&path, &all).unwrap();
         let (first_batch, first, _, _) = read_events_at(&path, None).unwrap();
         assert!(first > 0 && !first_batch.is_empty());
-        let (older, start) = read_events_before(&path, first).unwrap();
+        let (older, start, _) = read_back(&Source::Events(path.clone()), first).unwrap();
         assert!(start < first && !older.is_empty());
         // 앞 묶음의 마지막 사건 바로 다음이 지금 묶음의 첫 사건입니다(빠지거나 겹치지 않음).
         assert_eq!(older.last().unwrap()["at"].as_u64().unwrap() + 1, first_batch[0]["at"].as_u64().unwrap());
-        let (oldest, zero) = read_events_before(&path, 0).unwrap();
+        let (oldest, zero, _) = read_back(&Source::Events(path.clone()), 0).unwrap();
         assert!(oldest.is_empty() && zero == 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 읽는 단위보다 긴 줄(그림이 든 도구 결과)이 있어도 앞 기록이 거기서 멈추지 않고, 묶음마다 글이 나옵니다.
+    #[test]
+    fn older_events_pass_lines_longer_than_one_read_and_bring_messages() {
+        let dir = scratch("older-long");
+        let path = dir.join("rollout.jsonl");
+        let source = Source::Codex(path.clone());
+        let item = |payload: Value| format!("{}\n", json!({ "timestamp": "2027-01-01T00:00:00Z", "type": "response_item", "payload": payload }));
+        let user = |n: usize| item(json!({ "type": "message", "role": "user", "content": [{ "type": "input_text", "text": format!("글 {n}") }] }));
+        let picture = item(json!({ "type": "custom_tool_call_output", "output": "x".repeat(source.first() as usize * 2 + 7) }));
+        // 글 스무 개마다 긴 출력이 하나씩 있습니다. 맨 끝은 쓰는 중인 줄이라 보내지 않습니다.
+        let all: String = (0..60).map(|n| if n % 20 == 5 { user(n) + &picture } else { user(n) }).collect();
+        std::fs::write(&path, format!("{all}{{\"type\":\"response_item\"")).unwrap();
+        let (mut got, mut at, next) = read_back(&source, u64::MAX).unwrap();
+        assert_eq!((got.len(), next), (BATCH_MESSAGES, all.len() as u64));
+        while at > 0 {
+            let (older, start, end) = read_back(&source, at).unwrap();
+            assert!(start < at && end == at, "every batch moves on: {start} {at}");
+            assert_eq!(older.len(), BATCH_MESSAGES, "every batch brings messages");
+            got = older.into_iter().chain(got).collect();
+            at = start;
+        }
+        let texts: Vec<&str> = got.iter().filter_map(|e| e["t"].as_str()).collect();
+        assert_eq!(texts, (0..60).map(|n| format!("글 {n}")).collect::<Vec<_>>(), "nothing is lost or repeated");
+        // 온전한 줄이 하나도 없는 파일입니다.
+        std::fs::write(&path, "{\"k\":\"user\"").unwrap();
+        assert_eq!(read_back(&source, u64::MAX).unwrap(), (Vec::new(), 0, 0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 글 없이 도구 줄만 이어지면 줄 수로 끊습니다.
+    #[test]
+    fn a_batch_without_messages_stops_at_the_row_limit() {
+        let dir = scratch("older-rows");
+        let path = dir.join("a.events.jsonl");
+        let row = format!("{}\n", json!({ "k": "tool", "t": "가".repeat(1000), "at": 1 }));
+        std::fs::write(&path, row.repeat(2000)).unwrap();
+        let (events, start, _) = read_back(&Source::Events(path), u64::MAX).unwrap();
+        assert_eq!(events.len(), BATCH_ROWS);
+        assert!(start > 0);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -3146,10 +3233,10 @@ mod tests {
         assert!(entered(&path).is_empty(), "no file yet");
         let now = now_ms();
         let user = |t: &str, at: u64| format!("{}\n", json!({ "k": "user", "t": t, "at": at }));
-        let out = format!("{}\n", json!({ "k": "out", "id": "1", "t": "\"user\" ".repeat(500), "at": now }));
-        std::fs::write(&path, format!("{}{}{}{}", user("두 시간 전", now - 7_200_000), user("그림을 갱신해 줘", now - 300_000), out.repeat(300), "{\"k\":\"user\",\"t\":\"쓰는 중")).unwrap();
+        let rows = format!("{}\n{}\n", json!({ "k": "tool", "id": "1", "t": "Bash ls", "at": now }), json!({ "k": "out", "id": "1", "t": "\"user\" ".repeat(500), "at": now })).repeat(300);
+        std::fs::write(&path, format!("{}{}{}{}", user("두 시간 전", now - 7_200_000), user("그림을 갱신해 줘", now - 300_000), rows, "{\"k\":\"user\",\"t\":\"쓰는 중")).unwrap();
         let (first, start, _, _) = read_events_at(&path, None).unwrap();
-        assert!(start > 0 && first.iter().all(|e| e["k"] == "out"), "the message is before the first batch");
+        assert!(start > 0 && first.iter().all(|e| e["k"] != "user"), "the message is before the first batch");
         assert_eq!(entered(&path), vec![json!({ "t": "그림을 갱신해 줘", "at": now - 300_000 })]);
         // 오래된 것부터 최근 20개까지입니다.
         std::fs::write(&path, (0..30).map(|n| user(&format!("글 {n}"), now - 1000 + n)).collect::<String>()).unwrap();
