@@ -2,6 +2,18 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.46] - 2027-01-01
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Changed
+- The model ranking now has three kinds of work. "Agent coding" and "Code writing" are merged into "Coding", and the records collected so far carry over.
+- When a chat logs a delegated result that Herdr can't read, such as a line without a model name, it is told to fix the line when the turn ends. Such results used to be dropped silently.
+- The Models tab in the sidebar and Settings › Models now say what is counted: only results of delegated work. Work a chat does itself counts only as turns.
+
+### Fixed
+- The agent list no longer shows a model name for scripts that are not agents. A command with a word like `codex` in its arguments used to show that agent's default model. The browser view is fixed too.
+
 ## [0.1.21-ko.0.1.45] - 2027-01-01
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
