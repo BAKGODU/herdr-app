@@ -901,7 +901,7 @@ export class Antigravity {
     // Model 은 "Gemini Carbon (High)" 처럼 모델 이름 뒤에 추론 수준을 붙인 값입니다.
     if (t.uncounted) return;
     const name = String(input.Model ?? "").replace(/\s*\([^)]*\)$/, "");
-    this.steerNote(inherited ? inheritedNote("invoke_subagent") : redirectNote("antigravity", this.models.find(m => m.label === name || m.value === name)?.value));
+    this.steerNote(inherited ? inheritedNote("invoke_subagent", this.model) : redirectNote("antigravity", this.models.find(m => m.label === name || m.value === name)?.value));
   }
 
   // 이 대화가 띄운 하위 에이전트의 대화들입니다: [{ id, busy, killed }]. DB 를 못 읽으면 null 입니다.

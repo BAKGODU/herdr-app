@@ -1441,8 +1441,8 @@ fn hover_only_controls_render(cx: &mut TestAppContext) {
 fn model_priority_screens_render(cx: &mut TestAppContext) {
     cx.update(herdr_shell::init);
     let staged = Staged::new();
-    let auto = r#"const terra = { kind: "codex", launch: "gpt-6.1-terra", id: "gpt-6.1-terra", name: "GPT-6.1 Terra", family: "terra", delegations: 2, explored: 2, need: 20, kinds: { agent: 2, code: 0, image: 0, reason: 0 }, rank: 2, left: 3, accepted: 1, judged: 12, reliable: 0.95, cost: 0.12, values: [["Terminal-Bench 4.1", 56.6, "Artificial Analysis"], ["Terminal-Bench 4.1", 51, "Vals AI"]], shifted: true, reset: new Date(2026, 11, 18).getTime() };
-      const sonnet = { kind: "claude", launch: "sonnet", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", family: "sonnet", delegations: 5, explored: 5, need: 20, kinds: { agent: 5, code: 0, image: 0, reason: 0 }, rank: 1, left: 0, accepted: 0.8, judged: 0, values: [["Terminal-Bench 4.1", 65.2, "Artificial Analysis"], ["Terminal-Bench 4.1", 63.6, "Vals AI"]] };
+    let auto = r#"const terra = { kind: "codex", launch: "gpt-6.1-terra", id: "gpt-6.1-terra", name: "GPT-6.1 Terra", family: "terra", delegations: 2, explored: 2, need: 15, kinds: { agent: 2, image: 0, reason: 0 }, rank: 2, left: 3, accepted: 1, judged: 12, reliable: 0.95, cost: 0.12, values: [["Terminal-Bench 4.1", 56.6, "Artificial Analysis"], ["Terminal-Bench 4.1", 51, "Vals AI"]], shifted: true, reset: new Date(2026, 11, 18).getTime() };
+      const sonnet = { kind: "claude", launch: "sonnet", id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", family: "sonnet", delegations: 5, explored: 5, need: 15, kinds: { agent: 5, image: 0, reason: 0 }, rank: 1, left: 0, accepted: 0.8, judged: 0, values: [["Terminal-Bench 4.1", 65.2, "Artificial Analysis"], ["Terminal-Bench 4.1", 63.6, "Vals AI"]] };
       const astra = { kind: "codex", launch: "gpt-6.3-astra", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", delegations: 6, accepted: 0.83, judged: 0 };
       const fable = { kind: "claude", launch: "fable", id: "claude-fable-5-2", name: "Claude Fable 5.2", delegations: 5, accepted: 0.6, judged: 0 };
       herdr.setShared("chat.model-priority-auto", { at: 1, turns: 40, delegations: 7, since: "2026-12-01", stale: true, saving: ["antigravity"], off: [{ kind: "claude", launch: "haiku", id: "claude-haiku-5-5", name: "Claude Haiku 5.5" }], delegatedTurns: 10, unlogged: 3, inherited: 6, unparsed: 2,
@@ -1451,11 +1451,11 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
         { kind: "codex", from: "gpt-6.2-astra", to: "gpt-6.3-astra", at: 6, fromName: "GPT-6.2 Astra", toName: "GPT-6.3 Astra", numbersFrom: null }],
       explore: { need: 20, got: 7, settled: 0, total: 1, per: 5 },
       tiers: [{ id: "light", exploring: true, needed: true, next: "gpt-6.1-terra", order: [terra, sonnet],
-        saved: [{ kind: "antigravity", launch: "gemini-helium", id: "gemini-helium", name: "Gemini Helium", delegations: 8, explored: 8, need: 20, kinds: { agent: 0, code: 0, image: 6, reason: 2 }, accepted: 0.75, judged: 0 },
-          { kind: "antigravity", launch: "gemini-4-neon", id: "gemini-4-neon", name: "Gemini 4 Neon", delegations: 12, explored: 12, need: 20, kinds: { agent: 5, code: 5, image: 1, reason: 1 }, accepted: 0.92, judged: 0 },
-          { kind: "claude", launch: "haiku", id: "claude-haiku-5-5", name: "Claude Haiku 5.5", family: "haiku", off: true, delegations: 3, explored: 3, need: 20, kinds: { agent: 0, code: 0, image: 0, reason: 3 }, accepted: 1, judged: 0 }] }],
+        saved: [{ kind: "antigravity", launch: "gemini-helium", id: "gemini-helium", name: "Gemini Helium", delegations: 8, explored: 8, need: 15, kinds: { agent: 0, image: 6, reason: 2 }, accepted: 0.75, judged: 0 },
+          { kind: "antigravity", launch: "gemini-4-neon", id: "gemini-4-neon", name: "Gemini 4 Neon", delegations: 12, explored: 12, need: 15, kinds: { agent: 10, image: 1, reason: 1 }, accepted: 0.92, judged: 0 },
+          { kind: "claude", launch: "haiku", id: "claude-haiku-5-5", name: "Claude Haiku 5.5", family: "haiku", off: true, delegations: 3, explored: 3, need: 15, kinds: { agent: 0, image: 0, reason: 3 }, accepted: 1, judged: 0 }] }],
       axes: [
-      { id: "agent", name: "Agent coding", share: 0.6, turns: 24, pinned: "claude", tiers: [
+      { id: "agent", name: "Coding", share: 0.6, turns: 24, pinned: "claude", tiers: [
         { id: "heavy", state: "mine", basis: "axis", order: [astra, fable] },
         { id: "medium", state: "mine", basis: "mixed", order: [{ kind: "codex", launch: "gpt-6.2-sol", id: "gpt-6.2-sol", name: "GPT-6.2 Sol", delegations: 0, explored: 0, short: 5, accepted: null, judged: 0 }] },
         { id: "light", state: "explore", basis: "mixed", order: [terra, sonnet], announced: [{ by: "antigravity", at: "2026-12", url: "https://example.com/card", test: "SWE-sweep", scores: { "gpt-6.1-terra": 6.2, "claude-sonnet-5-5": 6.1 } }] } ] },
@@ -1469,12 +1469,12 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
     let mut values = fixture(true, json!({"part":"models"}), updates("current", "current"));
     values.insert("checking".into(), json!(true));
     let tree = describe_with_values(cx, &staged, "mods/sheet-side", values, Some(auto)).unwrap();
-    // 기록을 모은 정도(백분율) · 결과가 빠진 맡김 · 등급별 채운 건수(n/20) · 칸 지도(지금 1위) · 많이 쓴 축(에이전트 코딩)의 등급별 순위와 남은 건수가 보입니다.
+    // 기록을 모은 정도(백분율) · 결과가 빠진 맡김 · 등급별 채운 건수(n/15) · 칸 지도(지금 1위) · 많이 쓴 축(코딩)의 등급별 순위와 남은 건수가 보입니다.
     for text in ["Records collected", "35%", "Filled cells 0/1", "3 delegations have no result logged", "Not ranked (no tier yet): GPT-7 Nova", "By tier", "Light tier", "Repetitive work",
-        "2/20", "5/20", "models-row-agent", "models-cell-agent-light", "Sonnet", "Top tier", "By your records", "83%", "Astra 6.3", "Collecting records", "No. 1", "No. 2", "2/5", "models-bare-agent-medium-codex", "By public figures",
+        "2/15", "5/15", "models-row-agent", "models-cell-agent-light", "Sonnet", "Top tier", "By your records", "83%", "Astra 6.3", "Collecting records", "No. 1", "No. 2", "2/5", "models-bare-agent-medium-codex", "By public figures",
         "Changed lately", "Chosen by you: Claude", "Public benchmarks are over 60 days old", "Could not save a turn record: disk full",
         // HERDR 한국어 판: 다시 쌓기(↻ · 누른 날), 못 읽은 결과 줄, 점 · 칸 · 막대의 뜻을 적은 줄입니다.
-        "↻", "Since 12-18", "2 lines of the results log could not be read", "gets the next job", "Each cell shows the model in 1st place now",
+        "↻", "Since 12-18", "2 lines of the results log could not be read", "gets the next job", "Each cell shows the model in 1st place now", "Only results of delegated work fill it. Work a chat does itself counts only as turns.",
         // HERDR 한국어 판: model 없이 띄워 대화 모델로 돈 하위 에이전트 수입니다.
         "6 subagents ran on the chat's own model (no model given)",
         // HERDR 한국어 판: 결과가 안 적힌 맡김을 넘기는 단추입니다.
@@ -1486,7 +1486,7 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
         // HERDR 한국어 판: 하나씩 뺀 모델은 이름으로 알리고, 아끼는 회사의 모델과 나눠 보입니다.
         "models-off", "Left out: Claude Haiku 5.5", "models-left-out-light", "Left out by you · not picked automatically",
         // HERDR 한국어 판: 아끼는 회사의 모델은 등급 아래에 따로 남고 기록만 보입니다.
-        "models-saved-light", "Used sparingly · not picked automatically", "Gemini Helium", "8/20", "Gemini 4 Neon", "12/20"] {
+        "models-saved-light", "Used sparingly · not picked automatically", "Gemini Helium", "8/15", "Gemini 4 Neon", "12/15"] {
         assert!(tree.contains(text), "{text}: {tree}");
     }
     // HERDR 한국어 판: 확인을 누른 뒤(chat.model-changes-ack)에 바뀐 판만 보입니다.
@@ -1521,7 +1521,7 @@ fn model_priority_screens_render(cx: &mut TestAppContext) {
     // 네 등급 모두 상태 · 순위 · 다음 모델 · 남은 건수가 보이고, 다 채운 칸 수가 보입니다.
     for text in ["st-tier-light", "st-tier-head", "st-model-agent-heavy", "st-model-agent-light", "Records collected", "35%", "Filled cells", "Results not logged", "Not ranked", "GPT-7 Nova", "Collecting records", "Next", "0/1",
         "Unreadable result lines", "Since 12-18", "↻", "Squares and numbers are delegated results per kind of work",
-        "Use first", "6 delegated", "No. 1", "No. 2", "3 to go", "By your records", "No records yet, by public figures", "Jobs that edit files and also run commands or tests.",
+        "Use first", "6 delegated", "No. 1", "No. 2", "3 to go", "By your records", "No records yet, by public figures", "Jobs that edit files, including running commands and tests.", "3 kinds of work × 4 tiers", "Work a chat does itself counts only as turns.",
         // HERDR 한국어 판: 같은 시험을 잰 두 독립 기관의 값과, 회사 발표를 펼치는 단추입니다.
         "Public figures", "Terminal-Bench 4.1", "Artificial Analysis", "56.6", "Vals AI", "63.6", "st-model-agent-light-said", "1 company figure",
         // HERDR 한국어 판: 최근 새 판은 모델 탭에서 확인했어도 여기 남습니다.

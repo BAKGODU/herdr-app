@@ -35,7 +35,7 @@ afterEach(() => { setSystemTime(); db.close(); rmSync(dir, { recursive: true, fo
 function open(reads = { sqlite: 0 }) {
   const values: Record<string, unknown> = {
     home: () => dir,
-    inheritedNote: (tool: string) => `give ${tool} a model`,
+    inheritedNote: (tool: string, model: string) => `give ${tool} a model, not ${model}`,
     redirectNote: (kind: string, id: string) => (id === "gemini-4-carbon" ? `${kind} ${id}: use the next model` : null),
     readSqlite: async (path: string, sql: string, params: any[]) => { reads.sqlite++; return db.query(sql).values(...params); },
     readLines: async (path: string, o: any = {}) => {
@@ -187,7 +187,7 @@ test("a sub-agent without a model, or on a tier whose next model is another comp
   a.spawn("call_3", { ...input, Model: "Gemini Carbon (High)" });
   a.spawn("call_4", { ...input, Model: "Gemini Carbon (Low)" });
   a.spawn("call_5", { ...input, Model: "Gemini Neon (High)" });
-  expect(a.told).toEqual(["give invoke_subagent a model", "antigravity gemini-4-carbon: use the next model"]);
+  expect(a.told).toEqual(["give invoke_subagent a model, not gemini-4-neon", "antigravity gemini-4-carbon: use the next model"]);
   a.c.begin();
   a.spawn("call_6", input);
   expect(a.told.length).toBe(3);

@@ -96,13 +96,13 @@ test("running subagents reach the phone without the chat tab being drawn", () =>
 // 대화 탭(main.js)의 실제 함수와 턴 기록(turnlog.js)을 함께 돌려 봅니다.
 const strip = (s: string) => s.replace(/^import [\s\S]*?;\n/gm, "").replace(/^export /gm, "");
 const [strengths, turnlog] = await Promise.all(["strengths", "turnlog"].map(async n => strip(await readFile(new URL(`../defaults/mods/chat/${n}.js`, import.meta.url), "utf8"))));
-function launcher(store: Map<string, any>, log: string[]) {
+function launcher(store: Map<string, any>, log: string[], unreadable: (items: any[], model: string | null, told: Set<string>) => Promise<string | null> = async () => null) {
   const take = (head: string) => { const at = source.indexOf(`\n  ${head} {`) + 1; expect(at).toBeGreaterThan(0); return source.slice(at, source.indexOf("\n  }\n", at) + 4).trim(); };
   const wrote: string[] = [];
-  const names = ["shared", "setShared", "appendTextFile", "appHome", "home", "checking", "TURNLOG_OFF", "TURNLOG_ERROR", "unloggedNote", "refreshRanking"];
+  const names = ["shared", "setShared", "appendTextFile", "appHome", "home", "checking", "TURNLOG_OFF", "TURNLOG_ERROR", "unloggedNote", "unreadableNote", "refreshRanking"];
   const methods = new Function(...names, `${strengths}\n${turnlog}\nconst asksTurn = e => e.kind === "user" && !e.into;\nreturn { ${["add(entry)", "turnParts()", "tellLaunches()", "logTurn(stats)", "answeredElsewhere(tool, allow)"].map(take).join(", ")} };`)(
     (k: string) => store.get(k) ?? null, (k: string, v: unknown) => { wrote.push(k); store.set(k, JSON.parse(JSON.stringify(v))); },
-    async (_p: string, text: string) => { log.push(text); }, () => "/app", () => "/home/me", () => false, "off", "error", () => "", async () => {});
+    async (_p: string, text: string) => { log.push(text); }, () => "/app", () => "/home/me", () => false, "off", "error", (received: number, logged: number) => `${received}건 중 ${logged}줄`, unreadable, async () => {});
   const chat = (more: any = {}) => ({ ...methods, folder: "/w/app", keys: 0, entries: [], busy: true, started: true, startedAt: 0, turn: null, chat: { kind: "claude" }, modelId: () => "claude-opus-5-6", turnWait: () => 0, waited() {}, retitle() {}, ...more });
   return { chat, wrote, names: () => (store.get("chat.launching") ?? []).map((l: any) => l.name).sort() };
 }
@@ -165,6 +165,29 @@ test("launches of a turn that leaves no record stay shared, and a turn that ends
   quiet.tellLaunches();
   await new Promise(r => setTimeout(r, 1));
   expect([log.length, names()]).toEqual([1, ["next", "quiet"]]);
+});
+
+// 못 읽는 결과 줄은 세 회사 모두 같은 길로 알립니다. 적지 않은 결과를 알리는 글이 있으면 한 번에 보냅니다.
+test("a turn that wrote unreadable result lines queues one note, together with the reminder about unlogged results", async () => {
+  const asked: any[] = [], { chat } = launcher(new Map(), [], async (items, model, told) => { asked.push([items.length, model, told]); return "못 읽는 줄 1개"; });
+  const settle = () => new Promise(r => setTimeout(r, 1));
+  const claude: any = chat({ turn: opened() });
+  claude.add(hcRun("rev", "done"));
+  claude.logTurn({ end: "ok" });
+  await settle();
+  expect(claude.unloggedText).toBe("못 읽는 줄 1개");
+  const codex: any = chat({ chat: { kind: "codex" }, turn: opened() });
+  codex.add({ kind: "tool", verb: "Agent", status: "done" });
+  codex.logTurn({ end: "ok" });
+  await settle();
+  expect(codex.unloggedText).toBe("1건 중 0줄\n\n못 읽는 줄 1개");
+  // 알린 줄은 대화마다 기억하고, 사용자가 멈춘 턴에는 알리지 않습니다.
+  codex.turn = opened();
+  codex.logTurn({ end: "ok" });
+  expect([asked.length, asked[1][2] === asked[2][2], asked[0][2] === asked[1][2]]).toEqual([3, true, false]);
+  codex.turn = opened();
+  codex.logTurn({ end: "stopped" });
+  expect(asked.length).toBe(3);
 });
 
 // 폰이 하위 에이전트를 여는 동안에만 한 일을 파일로 내보내고, 그만 보면 지웁니다. 끝나 목록에서 빠진 것도 마지막 상태까지 내보냅니다.

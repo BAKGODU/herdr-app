@@ -12,7 +12,7 @@ const translate = (s: string) => ko[s] ?? s;
 
 const stub = () => { throw new Error("not in this test"); };
 const api = new Function("appHome", "readTextFile", "exec", "knownAgents", "machines", "shared", "setShared", "claudeAccount", "claudeFacts", "codexAccount", "home", "writeTextFile", "translate",
-  `${strengths}\n${turnlog}\n${roster}; return { menuModels, launchesOf, launchesIn, delegationTally, pairsOf, pairEdge, duel, PAIR_WEIGHT, PAIR_HALF, PAIR_DAYS, PAIR_EVERY, signalsOf, axisOf, shellKind, launchesAgent, agentLaunches, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, nextModels, displayName, lowerBound, publicEdge, publicValues, companyEdge, announcedIn, ANNOUNCED, tierOf, cleanModel, byMerit, AXES, TIERS, MIN_DELEGATIONS, EXPLORE_EVERY, overrideTables, rebuildTiers, versionChanges, recentChanges, PRICES, STRENGTHS, BENCH };`)(
+  `${strengths}\n${turnlog}\n${roster}; return { menuModels, launchesOf, launchesIn, delegationTally, loggedText, wroteLine, pairsOf, pairEdge, duel, PAIR_WEIGHT, PAIR_HALF, PAIR_DAYS, PAIR_EVERY, signalsOf, axisOf, shellKind, launchesAgent, agentLaunches, familyOf, costOf, parseLines, parseDelegation, summarize, rank, candidatesOf, unknownModels, rankingText, nextModels, displayName, lowerBound, publicEdge, publicValues, companyEdge, announcedIn, ANNOUNCED, tierOf, cleanModel, byMerit, AXES, TIERS, MIN_DELEGATIONS, EXPLORE_EVERY, overrideTables, rebuildTiers, versionChanges, recentChanges, PRICES, STRENGTHS, BENCH };`)(
   stub, stub, stub, stub, stub, () => null, stub, stub, stub, stub, stub, stub, translate);
 
 const DAY = 86400000;
@@ -35,11 +35,12 @@ test("only successful edits count, shell commands are read or edit by what they 
   const edit = { kind: "tool", verb: "Edit" };
   expect(api.axisOf(api.signalsOf([{ images: ["a.png"] }], [edit, run("bun test")]))).toBe("agent");
   expect(api.axisOf(api.signalsOf([{ images: ["a.png"] }], [{ kind: "tool", verb: "Read" }]))).toBe("image");
-  expect(api.axisOf(api.signalsOf([], [edit]))).toBe("code");
+  // 고치기만 한 턴도 고치고 실행한 턴과 같은 코딩입니다.
+  expect(api.axisOf(api.signalsOf([], [edit]))).toBe("agent");
   // 실패 · 거부한 편집은 편집이 아닙니다.
   expect(api.axisOf(api.signalsOf([], [{ ...edit, status: "error" }, { ...edit, status: "denied" }, { ...edit, status: "stopped" }]))).toBe("reason");
   // Antigravity 셸 도구는 detail 이 JSON 이라 어댑터가 준 command 로 봅니다.
-  expect(api.axisOf(api.signalsOf([], [edit, { kind: "tool", verb: "Run", detail: "```json\n{\"command\":\"cat a\"}\n```", command: "cat a" }]))).toBe("code");
+  expect(api.axisOf(api.signalsOf([], [edit, { kind: "tool", verb: "Run", detail: "```json\n{\"command\":\"cat a\"}\n```", command: "cat a" }]))).toBe("agent");
   // 읽기만 하는 셸 명령(Codex 의 sed -n · rg)은 읽기, 파일을 바꾸는 셸 명령은 편집입니다.
   expect(api.shellKind("sed -n 1,20p a.js && rg foo | head")).toBe("read");
   expect(api.shellKind("cargo test 2>&1 | tail -5")).toBe("run");
@@ -182,7 +183,7 @@ test("a runner-up check keeps the ranks apart from whose turn it is", () => {
   // 기록이 없는 등급도 지금까지의 순위를 매깁니다(공개 수치로 봄).
   expect(r.tiers.find((t: any) => t.id === "heavy").state).toBe("explore");
   const heavy = r.axes.map((a: any) => a.tiers.find((t: any) => t.id === "heavy"));
-  expect(heavy.map((c: any) => [c.state, c.basis, c.order.map((m: any) => m.rank).sort()])).toEqual(Array(4).fill(["explore", "mixed", [1, 2]]));
+  expect(heavy.map((c: any) => [c.state, c.basis, c.order.map((m: any) => m.rank).sort()])).toEqual(Array(3).fill(["explore", "mixed", [1, 2]]));
 });
 
 test("Gemini Helium takes Hydrogen's place when both are listed, and an unknown Gemini without a version number is reported", () => {
@@ -319,25 +320,25 @@ test("jobs only some companies can do are logged but not ranked", () => {
 test("the ranking file names the next model for each axis and tier with its reason", () => {
   const cands = api.candidatesOf(agents, [{ value: "gemini-4-neon" }]);
   const text = api.rankingText(api.rank(cands, api.summarize([], [], NOW), {}, NOW));
-  expect(text).toContain("## 에이전트 코딩(내 턴의 0%)");
+  expect(text).toContain("## 코딩(내 턴의 0%)");
   expect(text).toMatch(/- 경량: 다음 (Claude sonnet|Codex gpt-6\.1-terra) \[탐색 중 0\/5, 지금 1위는 Claude sonnet\]/);
   expect(text).toContain("Antigravity gemini-4-neon");
   expect(text).toContain("맡긴 결과 없음");
   // 공개 수치는 잰 기관을 밝혀 적습니다.
-  expect(text).toContain("Artificial Analysis: Terminal-Bench 4.1 65.2 / Vals AI: Terminal-Bench 4.1 63.6 / Zapier: AutomationBench 71");
+  expect(text).toContain("Artificial Analysis: Terminal-Bench 4.1 65.2");
 });
 
 test("each kind of work fills its own cell, and missing results are filled in from public figures", () => {
   const cands = api.candidatesOf(agents, null);
   const dels = [
     ...Array.from({ length: 6 }, () => del("claude", "claude-sonnet-5-5", "agent", 1)),
-    ...Array.from({ length: 4 }, () => del("claude", "claude-sonnet-5-5", "code", 1)),
+    ...Array.from({ length: 4 }, () => del("claude", "claude-sonnet-5-5", "reason", 1)),
     ...Array.from({ length: 5 }, () => del("claude", "claude-sonnet-5-5", "image", 1)),
     ...Array.from({ length: 10 }, () => del("codex", "gpt-6.1-terra", "image", 1)),
   ];
   const r = api.rank(cands, api.summarize([], dels, NOW), {}, NOW);
   const light = (axis: string) => r.axes.find((a: any) => a.id === axis).tiers.find((t: any) => t.id === "light");
-  // 에이전트 코딩은 Terra 가 0건이라 다음은 Terra 이고, 순위는 공개 수치로 채워 지금까지의 1위(Sonnet)를 보입니다.
+  // 코딩은 Terra 가 0건이라 다음은 Terra 이고, 순위는 공개 수치로 채워 지금까지의 1위(Sonnet)를 보입니다.
   const agent = light("agent");
   expect([agent.state, agent.basis]).toEqual(["explore", "mixed"]);
   expect(agent.order.map((m: any) => [m.launch, m.rank, m.delegations, m.left, m.short])).toEqual([["gpt-6.1-terra", 2, 0, 5, 20], ["sonnet", 1, 6, 0, 14]]);
@@ -346,11 +347,11 @@ test("each kind of work fills its own cell, and missing results are filled in fr
   const text = api.rankingText(r);
   expect(text).toContain("- 경량: 다음 Codex gpt-6.1-terra [탐색 중 0/5, 지금 1위는 Claude sonnet] (이 축의 맡긴 결과 없음, 공개 수치를 20/20건만큼 함께 봄");
   expect(text).toContain("  - 그다음 Claude sonnet (맡긴 결과 6건 · 받아들임 100%");
-  // 전체 진행은 4종류 × 4등급 × 2후보 × 5건 = 160건 가운데 5 + 4 + 5 + 5 = 19건, 다 채운 칸은 그림 · 경량 하나입니다.
-  expect(r.explore).toEqual({ need: 160, got: 19, settled: 1, total: 16, per: 5 });
+  // 전체 진행은 3종류 × 4등급 × 2후보 × 5건 = 120건 가운데 5 + 4 + 5 + 5 = 19건, 다 채운 칸은 그림 · 경량 하나입니다.
+  expect(r.explore).toEqual({ need: 120, got: 19, settled: 1, total: 12, per: 5 });
   // 등급별 표에는 모델마다 종류별 건수를 냅니다.
   const row = r.tiers.find((t: any) => t.id === "light").order.find((m: any) => m.launch === "sonnet");
-  expect([row.kinds, row.explored, row.need]).toEqual([{ agent: 6, code: 4, image: 5, reason: 0 }, 14, 20]);
+  expect([row.kinds, row.explored, row.need]).toEqual([{ agent: 6, image: 5, reason: 4 }, 14, 15]);
 });
 
 // HERDR 한국어 판: 5건이면 한 건이 20%p 라, 몇 건의 우연이 공개 수치를 뒤집지 않게 기록이 쌓이는 만큼 넘깁니다.
@@ -389,7 +390,7 @@ test("a model that only did easy work of another kind does not lead an axis it h
   const r = api.rank(cands, api.summarize([], dels, NOW), {}, NOW);
   const cell = (id: string) => r.axes.find((a: any) => a.id === id).tiers.find((t: any) => t.id === "light").order;
   const first = Object.fromEntries(r.axes.map((a: any) => [a.id, cell(a.id).find((m: any) => m.rank === 1).launch]));
-  expect(first).toMatchObject({ agent: "sonnet", code: "sonnet", image: "gpt-6.1-terra" });
+  expect(first).toMatchObject({ agent: "sonnet", reason: "sonnet", image: "gpt-6.1-terra" });
   // 다음은 종류마다 그 종류의 기록이 적은 쪽이라, 갈린 등급은 다음 모델 하나를 내지 않습니다.
   expect(["agent", "image"].map(id => cell(id)[0].launch)).toEqual(["gpt-6.1-terra", "sonnet"]);
   expect(r.tiers.find((t: any) => t.id === "light").next).toBeNull();
@@ -397,11 +398,11 @@ test("a model that only did easy work of another kind does not lead an axis it h
 
 test("an axis whose company is pinned is left out of exploration, and a tier left with only pinned cells drops out of the total", () => {
   const cands = api.candidatesOf(agents, null);
-  const all = { agent: "codex", code: "codex", image: "codex", reason: "codex" };
+  const all = { agent: "codex", image: "codex", reason: "codex" };
   expect(api.rank(cands, api.summarize([], [], NOW), all, NOW).explore).toEqual({ need: 0, got: 0, settled: 0, total: 0, per: 5 });
   const some = api.rank(cands, api.summarize([], [], NOW), { agent: "codex" }, NOW);
-  // 4등급 × 2후보 × 남은 3종류 × 5건입니다.
-  expect(some.explore.need).toBe(120);
+  // 4등급 × 2후보 × 남은 2종류 × 5건입니다.
+  expect(some.explore.need).toBe(80);
   expect(some.axes.find((a: any) => a.id === "agent").tiers[0].state).toBe("pinned");
 });
 
@@ -418,7 +419,7 @@ test("delegations seen in turns but never logged are counted, and each tier show
   expect(r.delegations).toBe(2);
   const light = r.tiers.find((t: any) => t.id === "light");
   expect(light.exploring).toBe(true);
-  // 경량은 에이전트 코딩만 Terra 가 1건 앞서 Sonnet 이 다음이고, 나머지는 등급 전체가 적은 Sonnet 입니다. 네 종류가 같아 등급의 다음도 Sonnet 입니다.
+  // 경량은 코딩만 Terra 가 1건 앞서 Sonnet 이 다음이고, 나머지는 등급 전체가 적은 Sonnet 입니다. 세 종류가 같아 등급의 다음도 Sonnet 입니다.
   expect(light.next).toBe("claude-sonnet-5-5");
   // 최상위는 모두 0건이라 종류마다 공개 수치가 높은 쪽부터 맡깁니다. 순위도 같은 수치로 매기므로 다음이 곧 1위입니다.
   const heavy = r.axes.map((a: any) => a.tiers.find((t: any) => t.id === "heavy").order);
@@ -474,6 +475,12 @@ test("turn records and delegation results use only the app's file functions, the
   expect(records.map((r: any) => r.at).sort()).toEqual([ago(2), ago(1), ago(1)]);
   files.set("C:/Users/me/.config/herdr-core/delegations.log", "2026-12-17 | codex/gpt-6.1-terra/low | 그림 이해 | 스크린샷 | 받아들임 | 맞음\n");
   expect((await io.readDelegations()).map((d: any) => d.model)).toEqual(["gpt-6.1-terra"]);
+  // 못 읽은 줄은 세고, 그 줄도 돌려줍니다(판정 창 안의 것만).
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const bad = `${day(Date.now() - DAY)} | codex/inherited/default | 코딩 | 창 고치기 | 받아들임 | 맞음`;
+  files.set("C:/Users/me/.config/herdr-core/delegations.log", `${bad}\n${day(Date.now() - 200 * DAY)} | codex/inherited/x | 코딩 | 옛일 | 버림 | b\n`);
+  const read = await io.readDelegations();
+  expect([read.length, read.bad, read.badLines]).toEqual([0, 1, [bad]]);
   // sh 같은 다른 프로그램은 부르지 않습니다.
   expect(calls).toEqual([]);
 });
@@ -530,7 +537,7 @@ test("exploration ends by cumulative results, not by the 90-day window, and neve
   const old = [...Array.from({ length: 10 }, () => del("claude", "claude-opus-5-5", "reason", 1, 120)), ...Array.from({ length: 10 }, () => del("codex", "gpt-6.2-sol", "reason", 1, 120))];
   // 창(90일) 밖의 기록으로 다 채운 칸은 탐색으로 되돌아가지 않고, 창 안의 기록만 다시 채웁니다.
   expect(api.rank(cands, api.summarize([], old, NOW), {}, NOW).axes.find((a: any) => a.id === "reason").tiers.find((t: any) => t.id === "medium").state).toBe("refill");
-  const all = { agent: "codex", code: "codex", image: "codex", reason: "codex" };
+  const all = { agent: "codex", image: "codex", reason: "codex" };
   const pinned = api.rank(cands, api.summarize([], [], NOW), all, NOW);
   expect(pinned.tiers.every((t: any) => !t.exploring)).toBe(true);
   expect(pinned.explore).toMatchObject({ need: 0, total: 0 });
@@ -538,12 +545,12 @@ test("exploration ends by cumulative results, not by the 90-day window, and neve
 
 test("the model with the fewest results of that kind goes next, whatever it did in other kinds", () => {
   const cands = api.candidatesOf(agents, null);
-  // 경량: Sonnet 은 에이전트 코딩 3건, Terra 는 에이전트 코딩 1건 + 추론 7건입니다. 등급 전체는 Terra 가 많아도 에이전트 코딩은 Terra 가 다음입니다.
+  // 경량: Sonnet 은 코딩 3건, Terra 는 코딩 1건 + 추론 7건입니다. 등급 전체는 Terra 가 많아도 코딩은 Terra 가 다음입니다.
   const dels = [...Array.from({ length: 3 }, () => del("claude", "claude-sonnet-5-5", "agent", 1)), del("codex", "gpt-6.1-terra", "agent", 1), ...Array.from({ length: 7 }, () => del("codex", "gpt-6.1-terra", "reason", 1))];
   const r = api.rank(cands, api.summarize([], dels, NOW), {}, NOW);
   const next = Object.fromEntries(r.axes.map((a: any) => [a.id, a.tiers.find((t: any) => t.id === "light").order[0].launch]));
-  // 그 종류의 건수가 같으면(코드 · 그림 0건) 등급 전체가 적은 쪽입니다.
-  expect(next).toEqual({ agent: "gpt-6.1-terra", code: "sonnet", image: "sonnet", reason: "sonnet" });
+  // 그 종류의 건수가 같으면(그림 0건) 등급 전체가 적은 쪽입니다.
+  expect(next).toEqual({ agent: "gpt-6.1-terra", image: "sonnet", reason: "sonnet" });
   expect(r.tiers.find((t: any) => t.id === "light").next).toBeNull();
 });
 
@@ -655,7 +662,7 @@ test("result and axis cells are read with trailing notes, table or list shapes a
   const p = (l: string) => api.parseDelegation(l);
   expect(p("2026-12-17 | claude/opus | 추론/판단 | 검토 | 받아들임(확인함) | 맞음")).toMatchObject({ axis: "reason", outcome: 1 });
   expect(p("| 2026-12-17 | codex/gpt-6.2-sol | 이미지 | 그림 | 일부 고쳐 씀. | 일부 |")).toMatchObject({ axis: "image", outcome: 0.5 });
-  expect(p("- 2026-12-17 | codex/gpt-6.2-sol | 코딩 | 수정 | discard | 틀림")).toMatchObject({ axis: "code", outcome: 0 });
+  expect(p("- 2026-12-17 | codex/gpt-6.2-sol | 코딩 | 수정 | discard | 틀림")).toMatchObject({ axis: "agent", outcome: 0 });
   expect(p("2026-12-17 | codex/gpt-6.2-sol | 추론 | 받아들임")).toMatchObject({ axis: "reason", outcome: 1 });
 });
 
@@ -693,9 +700,9 @@ test("the next-model file names each tier's next model with the hc commands to l
   expect(api.nextModels(neon, [], {}, 5).tiers.medium.next).toMatchObject({ review: "agy --model gemini-4-neon --mode plan -i", work: "agy --model gemini-4-neon --mode accept-edits -i" });
   // 종류마다 다음 모델과 기록을 채우는 중인지를 같이 씁니다(훅이 description 의 [종류] 로 찾음).
   const cell = (state: string, order: any[]) => ({ id: "light", state, order });
-  const axes = [{ id: "agent", tiers: [cell("explore", auto.tiers[0].order)] }, { id: "reason", tiers: [cell("mine", [...auto.tiers[0].order].reverse())] }, { id: "code", tiers: [cell("refill", auto.tiers[0].order)] }];
+  const axes = [{ id: "agent", tiers: [cell("explore", auto.tiers[0].order)] }, { id: "reason", tiers: [cell("mine", [...auto.tiers[0].order].reverse())] }, { id: "image", tiers: [cell("refill", auto.tiers[0].order)] }];
   const light = api.nextModels({ ...auto, axes }, agents, {}, 5).tiers.light.axes;
-  expect(Object.entries(light).map(([id, x]: any) => [id, x.name, x.filling, x.next.launch])).toEqual([["agent", "Agent coding", true, "gpt-6.1-terra"], ["reason", "Reasoning", false, "sonnet"], ["code", "Code writing", true, "gpt-6.1-terra"]]);
+  expect(Object.entries(light).map(([id, x]: any) => [id, x.name, x.filling, x.next.launch])).toEqual([["agent", "Coding", true, "gpt-6.1-terra"], ["reason", "Reasoning", false, "sonnet"], ["image", "Image understanding", true, "gpt-6.1-terra"]]);
 });
 
 // HERDR 한국어 판: 앱 밖 파일(~/.config/herdr-core/strengths.json)로 강점 · 공개 수치 · 단가 표를 덮는 것(strengths.js 의 overrideTables)과
@@ -1007,6 +1014,40 @@ test("measured delegation cost breaks a tie in the accepted rate, and small diff
   const near = [...Array.from({ length: 3 }, () => m("claude", "claude-opus-5-5", 0.5)), ...Array.from({ length: 3 }, () => m("codex", "gpt-6.2-sol", 0.46))];
   expect(medium(near).order[0].launch).toBe("opus");
   expect(api.rankingText(api.rank(api.candidatesOf(agents, null), api.summarize([], dels, NOW, {}, null, cheap), {}, NOW))).toContain("$0.050");
+});
+
+// HERDR 한국어 판: 고치기만 한 일과 고치고 실행까지 한 일을 나누던 때의 기록 · 글자도 코딩으로 읽습니다.
+test("records and log lines from when coding was two kinds are read as one kind", () => {
+  const { at, ...rest } = turn("claude-opus-5-5", "code");
+  expect(api.parseLines([JSON.stringify({ at, ...rest }), JSON.stringify(turn("claude-opus-5-5", "agent")), JSON.stringify(turn("claude-opus-5-5", "cooking")), "null"].join("\n"), NOW).map((r: any) => r.axis)).toEqual(["agent", "agent"]);
+  for (const axis of ["에이전트 코딩", "코드 작성", "코딩", "Agent coding", "Code writing", "Coding", "code"]) {
+    expect(api.parseDelegation(`2026-12-17 | codex/gpt-6.2-sol/low | ${axis} | a | 받아들임 | b`)).toMatchObject({ axis: "agent", outcome: 1 });
+  }
+  expect(api.AXES.map((a: any) => a.id)).toEqual(["agent", "image", "reason"]);
+  // 표를 덮는 파일이 예전 축 이름으로 적혀 있어도 그대로 읽습니다.
+  const test = "Herdr test", row = { by: "claude", test, url: "u", axes: ["agent", "code"], scores: { a: 1, b: 2 } };
+  api.overrideTables({ announced: [row, { ...row, test: `${test} 2`, axes: ["code"] }] });
+  expect(api.ANNOUNCED.filter((x: any) => x.test.startsWith(test)).map((x: any) => x.axes)).toEqual([["agent"], ["agent"]]);
+  api.overrideTables(null);
+});
+
+// HERDR 한국어 판: 못 읽는 줄을 어느 대화가 적었는지는 그 턴의 명령 · 파일 변경에 그 줄이 들어 있는지로 가립니다.
+test("an unreadable log line is traced to the command or edit that wrote it", () => {
+  const line = "2027-01-01 | codex/inherited/default | 영상 · 소리 | 데드아이 60 새 v5 실제 영상 독립 검토 | 받아들임 | 맞음 | 지적 1/1";
+  const run = (command: string, status = "done") => ({ kind: "tool", verb: "Run", command, status });
+  const wrote = (...entries: any[]) => api.wroteLine(api.loggedText(entries), line);
+  const body = line.slice(13);
+  expect(wrote(run(`echo "${line}" >> ~/.config/herdr-core/delegations.log`))).toBe(true);
+  expect(wrote(run(`echo "$(date +%F) | ${body}" >> ~/.config/herdr-core/delegations.log`))).toBe(true);
+  // 스크립트 안의 글자에는 줄바꿈 표시가 붙습니다.
+  expect(wrote(run(`python3 - <<'PY'\np=Path.home()/'.config/herdr-core/delegations.log'\np.open('a').write('${line}\\n')\nPY`))).toBe(true);
+  expect(wrote({ kind: "tool", verb: "Edit", target: "delegations.log", status: "done", diffs: [{ path: "delegations.log", text: `+${line}` }] })).toBe(true);
+  // 다른 줄을 적었거나, 거부됐거나, 그 기록이 아닌 파일이거나, 읽기만 했으면 아닙니다.
+  expect(wrote(run('echo "2027-01-01 | codex/inherited/default | 코딩 | 다른 일 | 받아들임 | b" >> ~/.config/herdr-core/delegations.log'))).toBe(false);
+  expect(wrote(run(`echo "${line}" >> ~/.config/herdr-core/delegations.log`, "denied"))).toBe(false);
+  expect(wrote(run(`echo "${line}" >> notes.md`))).toBe(false);
+  expect(wrote(run("tail -3 ~/.config/herdr-core/delegations.log"))).toBe(false);
+  expect(api.loggedText([])).toBe("");
 });
 
 // HERDR 한국어 판: 훅이 없는 대화 탭이 결과를 받은 맡김과 적은 줄을 셉니다(hc run 은 hc read 로 읽은 것만).

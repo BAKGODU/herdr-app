@@ -16,7 +16,7 @@ import { recordTurn, statsView } from "./stats.js";
 import { END, LAUNCHING, WINDOW_DAYS, appendRecord, axisOf, cleanModel, delegationTally, launchesIn, launching, signalsOf } from "./turnlog.js";
 import { chatTargets, checkTargets, handOff, deliver, DELIVERIES, AGENT_NAMES, CONTINUE_IN, terminalArgv, claudeDir, claudeAccount, codexAccount, claudeLogin, codexLogin } from "./sessions.js";
 import { sendPicker } from "./sendpick.js";
-import { refreshRoster, refreshRanking, rankingStale, choicesChanged, coreReady, unloggedNote, TURNLOG_OFF, TURNLOG_ERROR } from "./roster.js";
+import { refreshRoster, refreshRanking, rankingStale, choicesChanged, coreReady, unloggedNote, unreadableNote, TURNLOG_OFF, TURNLOG_ERROR } from "./roster.js";
 import { menuModels } from "./strengths.js";
 import { capture, changedSince, restore } from "./checkpoints.js";
 import { activeAccount, autoSwitch, availableAccount, savedAccounts, activate, limitOf, markLimited, clearLimited, shouldMove } from "./accounts.js";
@@ -262,6 +262,7 @@ export default class Chat extends View {
           if (next) continue;
         }
         // HERDR 한국어 판: 훅이 없는 대화 탭(Codex · Antigravity)이 결과를 받은 맡김을 적지 않고 턴을 끝냈으면 한 번 적으라고 보냅니다(Claude 의 턴 끝 훅과 같음).
+        // 적은 줄을 못 읽을 때 고치라는 글도 여기서 보냅니다(logTurn).
         if (this.unloggedText && !this.busy && !this.switching && this.started && !this.waiting() && !this.loginNeeded) {
           const text = this.unloggedText;
           this.unloggedText = null;
@@ -888,6 +889,12 @@ export default class Chat extends View {
         this.unloggedAt = received;
         this.unloggedText = unloggedNote(received, logged);
       }
+    }
+    // HERDR 한국어 판: 이 턴에 적은 맡긴 결과 줄을 못 읽으면 바로 고치라고 알립니다(세 회사 모두, 같은 줄은 한 번만).
+    if (stats.end !== "stopped") {
+      unreadableNote(items, this.modelId(), this.toldLines ??= new Set()).then(note => {
+        if (note) this.unloggedText = [this.unloggedText, note].filter(Boolean).join("\n\n");
+      }, () => {});
     }
     // HERDR 한국어 판: 이 턴에 띄운 맡김(hc run · codex exec · claude -p)입니다. 재어 둔 사용량(measure.js)과 시각 · 폴더로 잇습니다.
     // 다시 붙은 턴의 지난 항목은 띄운 때를 모르므로, 앱을 끄거나 탭을 옮기기 전에 공유 값에 둔 것이 있으면 그것을 씁니다.

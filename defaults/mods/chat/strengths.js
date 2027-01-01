@@ -92,7 +92,7 @@ const PAGES = {
 const said = (page, test, axes, scores) => ({ ...PAGES[page], test, axes, scores });
 export const ANNOUNCED = [
   said("opus56", "BenchCAD", ["image"], { "claude-opus-5-6": 91.4, "claude-sonnet-5-6": 82, "claude-opus-5-5": 65.3, "claude-sonnet-5-5": 60.9, "claude-fable-5-2": 83.5, "gpt-6.2-sol": 73.1 }),
-  said("fable52", "FrontierSWE", ["agent", "code"], { "claude-fable-5-2": 69.9, "claude-opus-5-5": 62.3, "gemini-4-carbon": 61.2 }),
+  said("fable52", "FrontierSWE", ["agent"], { "claude-fable-5-2": 69.9, "claude-opus-5-5": 62.3, "gemini-4-carbon": 61.2 }),
   said("fable52", "OSWorld 2.1", ["agent"], { "claude-fable-5-2": 89.3, "claude-opus-5-5": 87.2, "gemini-4-carbon": 81.5 }),
   said("fable52", "Chartography", ["image"], { "claude-fable-5-2": 73.4, "claude-opus-5-5": 64.4, "gemini-4-carbon": 72.5 }),
   said("haiku55", "OSWorld 2.1", ["agent"], { "claude-haiku-5-5": 72.4, "gpt-6-luna": 48.9, "claude-sonnet-5-5": 83.9 }),
@@ -100,10 +100,10 @@ export const ANNOUNCED = [
   said("sol62", "Agents' Last Exam", ["agent"], { "gpt-6.2-sol": 73, "claude-opus-5-5": 71.6, "claude-fable-5-2": 72.8, "gemini-4-carbon": 77.4 }),
   said("sol62", "GDPval", ["reason"], { "gpt-6.2-sol": 46.9, "claude-opus-5-5": 43.5, "claude-fable-5-2": 44.8, "gemini-4-carbon": 48.8 }),
   said("terra61", "OSWorld 2.1", ["agent"], { "gpt-6.1-terra": 74.2, "gpt-6-luna": 55.5, "claude-sonnet-5-5": 83.9 }),
-  said("helium", "SWE-sweep", ["agent", "code"], { "gemini-helium": 9.1, "gemini-4-hydrogen": 5.3, "gpt-6.1-terra": 6.2, "claude-sonnet-5-5": 6.1 }),
+  said("helium", "SWE-sweep", ["agent"], { "gemini-helium": 9.1, "gemini-4-hydrogen": 5.3, "gpt-6.1-terra": 6.2, "claude-sonnet-5-5": 6.1 }),
   said("helium", "Agents' Last Exam", ["agent"], { "gemini-helium": 74.3, "gemini-4-hydrogen": 67.3, "gpt-6.1-terra": 65, "claude-sonnet-5-5": 68.8 }),
   said("helium", "HLE-Diamond", ["reason"], { "gemini-helium": 64.7, "gemini-4-hydrogen": 58.8, "gpt-6.1-terra": 47.3, "claude-sonnet-5-5": 53.3 }),
-  said("neon", "SWE-sweep", ["agent", "code"], { "gemini-4-neon": 12.8, "claude-opus-5-5": 3.6, "gpt-6.2-sol": 11.6 }),
+  said("neon", "SWE-sweep", ["agent"], { "gemini-4-neon": 12.8, "claude-opus-5-5": 3.6, "gpt-6.2-sol": 11.6 }),
   said("neon", "Agents' Last Exam", ["agent"], { "gemini-4-neon": 75.8, "claude-opus-5-5": 71.6, "gpt-6.2-sol": 73 }),
   said("neon", "Chartography", ["image"], { "gemini-4-neon": 73.5, "claude-opus-5-5": 66.3, "gpt-6.2-sol": 75.1 }),
   said("neon", "RiemannBench", ["reason"], { "gemini-4-neon": 84, "claude-opus-5-5": 80, "gpt-6.2-sol": 80 }),
@@ -125,7 +125,7 @@ export const FINDINGS = [
   "Company announcements also compare rivals on tests nobody else has run. They count half as much as the independent figures, half again when the announcer's own model wins, and half again when only one company made the comparison. Between current versions: Fable 5.2 beat Gemini 4 Carbon on FrontierSWE (69.9% vs 61.2%) and OSWorld 2.1 (89.3% vs 81.5%) in Anthropic's table, but lost on Agents' Last Exam (72.8% vs 77.4%) and GDPval (44.8% vs 48.8%) in OpenAI's; Haiku 5.5 beat GPT-6 Luna on OSWorld 2.1 (72.4% vs 48.9%) in Anthropic's.",
 ];
 
-// HERDR 한국어 판: 회사에 따라 아예 할 수 없는 일입니다. 순위(축 네 개)는 어느 회사나 할 수 있는 일만 견주므로, 이 일은 순위에 넣지 않고 할 수 있는 회사로 보냅니다(turnlog.js 의 MEDIA_ALIAS).
+// HERDR 한국어 판: 회사에 따라 아예 할 수 없는 일입니다. 순위는 어느 회사나 할 수 있는 일만 견주므로, 이 일은 순위에 넣지 않고 할 수 있는 회사로 보냅니다(turnlog.js 의 MEDIA_ALIAS).
 // 근거: Claude 는 그림을 읽기만 하고 만들지 못합니다(platform.claude.com/docs/en/build-with-claude/vision), 영상 · 소리 입력도 모델 안내에 없습니다.
 // OpenAI 에서 영상 · 소리를 읽는 모델은 GPT-6.3 Astra 뿐이고(developers.openai.com/api/docs/guides/audio-understanding · tools-video-understanding) Codex CLI 는 그림만 첨부합니다(codex --image).
 // Codex 는 $imagegen 으로 그림을 만듭니다(developers.openai.com/codex/image-generation). Gemini 는 그림 · 영상 · 소리를 모두 읽습니다(ai.google.dev/gemini-api/docs/models/gemini-helium). 2026-12-30 확인.
@@ -209,8 +209,8 @@ const BUILTIN = {
   prices: Object.fromEntries(Object.entries(PRICES).map(([k, v]) => [k, { ...v }])),
   announced: ANNOUNCED.map(x => ({ ...x, scores: { ...x.scores } })),
 };
-// turnlog.js 의 AXES id 와 같은 글자입니다.
-const AXIS_IDS = ["agent", "code", "image", "reason"];
+// turnlog.js 의 AXES id 와 같은 글자입니다. 표를 덮는 파일에 예전 id 인 code 로 적은 축은 agent(코딩)로 읽습니다.
+const AXIS_IDS = ["agent", "image", "reason"];
 const isObject = x => Boolean(x) && typeof x === "object" && !Array.isArray(x);
 const isNumber = x => typeof x === "number" && Number.isFinite(x);
 
@@ -262,7 +262,7 @@ export function overrideTables(v) {
     const by = companyKind(x?.by);
     if (!isObject(x) || !KINDS.includes(by) || typeof x.test !== "string" || !x.test || !isObject(x.scores)) continue;
     const row = announced.find(r => r.by === by && r.test === x.test && r.url === x.url);
-    const axes = (Array.isArray(x.axes) ? x.axes : row?.axes ?? []).filter(a => AXIS_IDS.includes(a));
+    const axes = [...new Set((Array.isArray(x.axes) ? x.axes : row?.axes ?? []).map(a => (a === "code" ? "agent" : a)))].filter(a => AXIS_IDS.includes(a));
     const scores = Object.fromEntries(Object.entries(x.scores).filter(([, v]) => isNumber(v) && v >= 0));
     if (!axes.length || !Object.keys(scores).length) continue;
     if (row) Object.assign(row, { axes, scores: { ...row.scores, ...scores } });

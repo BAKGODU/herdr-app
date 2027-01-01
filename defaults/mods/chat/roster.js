@@ -10,7 +10,7 @@ import { activeAccount } from "./accounts.js";
 import { antigravityAccount, antigravityUsage, claudeAccount, claudeFacts, codexAccount } from "./sessions.js";
 import { ABILITIES, STRENGTHS, BENCH, FINDINGS, MEASURED, ADVICE, DELEGATION_LOG, PRICES, STRENGTHS_FILE, companyKind, dropReplaced, isUnranked, overrideTables } from "./strengths.js";
 import { measureDelegations } from "./measure.js";
-import { AXES, TIERS, MIN_DELEGATIONS, PUBLIC_UNTIL, EXPLORE_EVERY, PAIR_EVERY, cleanModel, familyOf, homePath, newer, rank, readDelegations, readRecords, rebuildTiers, resolveModel, summarize, tierOf } from "./turnlog.js";
+import { AXES, TIERS, MIN_DELEGATIONS, PUBLIC_UNTIL, EXPLORE_EVERY, PAIR_EVERY, cleanModel, familyOf, homePath, loggedText, newer, rank, readDelegations, readRecords, rebuildTiers, resolveModel, summarize, tierOf, wroteLine } from "./turnlog.js";
 
 const KEY = "chat.roster";
 // HERDR 한국어 판: 축 · 등급마다 자동으로 고른 모델(turnlog.js 의 rank, 왼쪽 메뉴 모델 탭 · 설정 › 모델이 읽음)과,
@@ -444,7 +444,7 @@ export function rankingText(auto) {
     L("- One in every {} goes to a model below 1st place, to see whether the order still holds (rechecking a lower rank; in turn when there are three or more candidates).", EXPLORE_EVERY),
     L("- Pair comparisons on that axis move the accepted rate up or down by how far a model leads the others (a few comparisons count less). When that is close, wins across the tier's pair comparisons (every axis) come next, then how often turns end normally, the public figures, the measured cost of a delegation (differences within 25% count as equal) and the measured time. Cost decides only between models of similar quality."),
     L("- Pair comparison: once in every {} delegated results in a tier, give the same review or diagnosis job to two of its models and compare.", PAIR_EVERY),
-    L("- Axis: Agent coding if it edits and also runs, Code writing if it only edits, Image understanding if it handles pictures without editing, Reasoning otherwise."),
+    L("- Axis: Coding if it edits files, Image understanding if it handles pictures without editing, Reasoning otherwise."),
     L("- Jobs not every company can do are not ranked. Send them to a company that can: {}", ABILITIES.map(x => L(x)).join(" ")),
     L("- Tier: Top tier (diagnosing a stuck cause · hard design calls), Standard tier (non-overlapping edits · diff review of risky changes), Light tier (fixed repetitive edits · tidying many files · reading screenshots), Mini tier (searching · short summaries · listing)."),
   ];
@@ -459,7 +459,7 @@ export function rankingText(auto) {
     const names = (t.pairWith?.length ? t.pairWith : t.order ?? []).map(r => who(r)).join(" · ");
     lines.push(L("{} is due for a pair comparison: give its next review or diagnosis job to both {} with the same task, start the Agent description with [pair], and log both lines with the same `pair <name>` cell.", tierName(t.id), names));
   }
-  if (auto.axisBad?.length) lines.push(L("Delegation log lines {} have an axis that is not one of the four. Fix the axis to Agent coding · Code writing · Image understanding · Reasoning.", auto.axisBad.slice(-10).join(", ")));
+  if (auto.axisBad?.length) lines.push(L("Delegation log lines {} have an axis that is not one of the three. Fix the axis to Coding · Image understanding · Reasoning.", auto.axisBad.slice(-10).join(", ")));
   if (auto.unparsed) lines.push(L("The delegation log has {} lines that could not be read. Write them in the format ({}).", auto.unparsed, L("date | company/model/effort | axis | task | result | reason")));
   if (auto.inherited) lines.push(L("{} sub-agents were started without a model and inherited the chat's model (last 90 days). Always give a sub-agent a model that fits its tier.", auto.inherited));
   if (auto.unlogged) lines.push(L("The turn records show {} delegations (hc run · Agent tool), but {} delegated results are not logged. Always log one line when you receive a result, and log delegations that ended unused as unused.", auto.delegatedTurns, auto.unlogged));
@@ -542,8 +542,26 @@ export function redirectNote(kind, model) {
   return L("Herdr: The {} is still building records, and its next models are other companies' (model ranking file model-ranking.md). Give the next job of that kind to the model listed. {} Log the result you get in delegations.log as one line.",
     tierName(tier), others.map(c => L("{}: {} (read-only `{}`, to make changes `{}`, one-shot `{}`).", L(c.name), c.next.name, c.next.review ?? "-", c.next.work ?? "-", c.next.exec ?? "-")).join(" "));
 }
-export const inheritedNote = tool => L("Herdr: The sub-agent you just started has no model of its own, so it runs on this chat's model. Let it finish, and from the next one on give {} a model that fits the job's tier (next model per tier in model-ranking.md).", tool);
+export const inheritedNote = (tool, model) => L("Herdr: The sub-agent you just started has no model of its own, so it runs on this chat's model ({}). Let it finish, and write that id as the model when you log its result. From the next one on, give {} a model that fits the job's tier (next model per tier in model-ranking.md).", model || L("unknown"), tool);
 export const unloggedNote = (received, logged) => L("Herdr: {} delegations in this chat returned results, but delegations.log has {} lines for them. Write one line per result you got (date | company/model/effort | axis | task | accepted · revised · rejected · unused | one-line reason). A delegation that ended without being used (stopped · restarted) gets the result unused. If you already wrote them, you can end as is.", received, logged);
+
+// HERDR 한국어 판: 이 턴에 맡긴 결과 기록에 적은 줄 가운데 Herdr 가 못 읽는 줄(모델을 inherited 로 적음 등)을 바로 고치라고 알리는 글입니다. 없으면 null 입니다.
+// 순위 파일의 알림은 다음에 맡길 때에야 읽히고, 그때는 어떤 모델이 돌았는지 모르는 일이 많습니다.
+// items: 그 턴의 항목, model: 이 대화의 모델 id(모델 없이 띄운 하위 에이전트가 돈 모델), told: 이 대화에 이미 알린 줄(Set, 한 줄에 한 번만 알림).
+export async function unreadableNote(items, model, told) {
+  const wrote = loggedText(items);
+  if (!wrote) return null;
+  const { badLines } = await readDelegations(aliasesOf(withLiveUsage(shared(KEY))));
+  const lines = badLines.filter(l => !told.has(l) && wroteLine(wrote, l));
+  if (!lines.length) return null;
+  for (const l of lines) told.add(l);
+  return [
+    L("Herdr: {} lines you just wrote to delegations.log cannot be read, so they are not counted. Fix those lines in place without adding new ones.", lines.length),
+    ...lines.slice(0, 5).map(l => `- \`${l.length > 160 ? `${l.slice(0, 160)}…` : l}\``),
+    L("- The second cell is company/model/effort with the actual model id. inherited and default are not model ids: a sub-agent started without a model ran on this chat's model, {}.", model || L("unknown")),
+    L("- The result cell is exactly one of accepted · revised · rejected · unused. If you cannot tell which model ran, write unused."),
+  ].join("\n");
+}
 
 async function writeNextFile(next) {
   const path = homePath(NEXT_FILE);
@@ -714,10 +732,10 @@ export function hcGuide(me) {
     L("- When you receive a delegated result, append one line to `{}`: `{}`.", DELEGATION_LOG, L("date | company/model/effort | axis | task | accepted · revised · rejected · unused | one-line reason")),
     "  " + L("- Log the result after you check what you received. accepted is checked and used as is, revised is used after fixing or adding some, rejected is wrong or unusable so I redid it."),
     "  " + L("- Log work you did not check or that ended unused (the user stopped it · it was stopped and started again, etc.) as unused. It is not counted in the ranking and is used only to count unlogged delegations."),
-    "  " + L("- The axis is one of four (Agent coding · Code writing · Image understanding · Reasoning), the one you chose when you delegated. Reasoning is a single axis."),
+    "  " + L("- The axis is one of three (Coding · Image understanding · Reasoning), the one you chose when you delegated. Reasoning is a single axis."),
     "  " + L("- For making pictures write Image making as the axis, and for video or audio write Video · audio. They are logged but not ranked."),
     "  " + L("- Write the company as claude · codex · antigravity. Example: `{}`", L("2026-12-18 | codex/gpt-6.2-sol/medium | Reasoning | diff review | accepted | the problems found were right")),
-    "  " + L("- Write the model as the actual id shown in the result (like claude-sonnet-5-5); if you do not know it, write the value you used to start it. The date is YYYY-MM-DD."),
+    "  " + L("- Write the model as the actual id shown in the result (like claude-sonnet-5-5); if you do not know it, write the value you used to start it. For a sub-agent started without a model, write this chat's model id. A line with inherited or default as the model cannot be counted. The date is YYYY-MM-DD."),
     "  " + L("- The ranking reads only the date · model · axis · result and the findings · pair cells. Do not write secrets · personal information · customer names in the task · reason."),
     "  " + L("- For a review or diagnosis, add a cell `{}` after the reason: of the problems it pointed out, how many were right out of all. Unless rejected, this ratio is used as the score. If you checked only a sample, leave the cell out.", L("findings <right>/<total>")),
     "  " + L("- For a pair comparison (the ranking file says a tier is due), give the same task to the two models it names, and add the same `{}` cell to both lines. Check every problem of both in the same way, because the one that found more right problems with fewer wrong ones wins.", L("pair <name>")),

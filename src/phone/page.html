@@ -1334,7 +1334,7 @@
       for (const m of t.order || []) box.append(m.id === t.next ? row(m, " next", T("Next · {}", m.name)) : row(m, "", m.name));
       if (!(t.order || []).length) box.append(el("div", { className: "m note", textContent: T("Every model is left out. The chat does this tier's jobs itself.") }));
       // 일의 종류마다 1위와 다음에 맡길 모델입니다(기록을 모으는 동안에는 1위가 아닌 모델이 다음일 수 있음). 글자는 PC 의 모델 탭과 같은 이름입니다.
-      const KIND = { "Agent coding": T("Agent coding"), "Code writing": T("Code writing"), "Image understanding": T("Image understanding"), "Reasoning": T("Reasoning") };
+      const KIND = { "Coding": T("Coding"), "Image understanding": T("Image understanding"), "Reasoning": T("Reasoning") };
       for (const k of t.kinds || []) box.append(el("div", { className: "m kind" }, el("span", { textContent: KIND[k.name] ?? k.name }),
         el("span", { textContent: k.first === k.next ? T("1st and next · {}", k.first) : T("1st {} · next {}", k.first, k.next) })));
       // 아껴 쓰기를 켠 회사의 모델과 하나씩 뺀 모델(off)은 아래에 흐리게 두고 기록만 보입니다(PC 의 모델 탭과 같음).

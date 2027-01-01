@@ -1545,9 +1545,9 @@ const USER_CHOSEN_KO: &str = "[사용자 지정]";
 const PAIR: &str = "[pair]";
 const PAIR_KO: &str = "[짝 비교]";
 /// HERDR 한국어 판: description 앞에 적는 일의 종류(축)입니다: (축 id, 알아보는 글자). 글자 · 숫자만 남기고 소문자로 바꿔 견줍니다(`[추론 · 판단]` → 추론판단).
-const KIND_TAGS: [(&str, &[&str]); 4] = [
-    ("agent", &["agentcoding", "agent", "에이전트코딩", "에이전트"]),
-    ("code", &["codewriting", "code", "코드작성", "코드"]),
+/// 코딩을 둘로 나누던 때의 표시([에이전트 코딩] · [코드 작성])도 코딩으로 봅니다. 그때 안내를 받은 대화가 계속 쓰기 때문입니다.
+const KIND_TAGS: [(&str, &[&str]); 3] = [
+    ("agent", &["coding", "코딩", "agentcoding", "agent", "에이전트코딩", "에이전트", "codewriting", "code", "코드작성", "코드"]),
     ("image", &["imageunderstanding", "image", "그림이해", "그림"]),
     ("reason", &["reasoning", "reason", "추론판단", "추론", "판단"]),
 ];
@@ -1555,8 +1555,7 @@ const KIND_TAGS: [(&str, &[&str]); 4] = [
 /// 일의 종류의 이름입니다(defaults/mods/chat/turnlog.js 의 AXES name 과 같은 글자).
 fn kind_name(id: &str) -> &'static str {
     match id {
-        "agent" => "Agent coding",
-        "code" => "Code writing",
+        "agent" => "Coding",
         "image" => "Image understanding",
         _ => "Reasoning",
     }
@@ -2643,26 +2642,25 @@ mod tests {
             let sonnet = json!({ "kind": "claude", "name": "Claude Sonnet 5.6" });
             let mut v = json!({ "at": 1000, "limited": [], "pinned": [], "tiers": {
                 "light": { "ko": "경량", "exploring": true, "next": null, "axes": {
-                    "agent": { "name": "Agent coding", "filling": filling, "next": terra },
-                    "code": { "name": "Code writing", "filling": true, "next": sonnet },
+                    "agent": { "name": "Coding", "filling": filling, "next": terra },
+                    "image": { "name": "Image understanding", "filling": true, "next": sonnet },
                     "reason": { "name": "Reasoning", "filling": filling, "next": terra } } },
-                "medium": { "ko": "표준", "exploring": true, "next": null, "axes": { "agent": { "name": "Agent coding", "filling": true, "next": { "kind": "claude", "name": "Claude Opus 5.6" } } } } } });
+                "medium": { "ko": "표준", "exploring": true, "next": null, "axes": { "agent": { "name": "Coding", "filling": true, "next": { "kind": "claude", "name": "Claude Opus 5.6" } } } } } });
             for (k, x) in extra.as_object().unwrap() { v[k] = x.clone(); }
             v
         };
         let call = |model: &str, description: &str| json!({ "tool_name": "Agent", "tool_input": { "description": description, "prompt": "…", "model": model } }).to_string();
         let judge = |description: &str, next: &serde_json::Value| agent_model_refusal(&call("sonnet", description), Some(next), 2000);
         let filling = next("codex", true, json!({}));
-        for tag in ["[추론 · 판단] 흠 점검", "[추론] 흠 점검", "[Reasoning] review", "[에이전트 코딩] 고치기"] {
+        for tag in ["[추론 · 판단] 흠 점검", "[추론] 흠 점검", "[Reasoning] review", "[코딩] 고치기", "[Coding] fix", "[에이전트 코딩] 고치기", "[코드 작성] 함수 하나"] {
             let refused = judge(tag, &filling).unwrap();
             assert!(refused.contains("in the Light tier still needs records") && refused.contains("GPT-6.1 Terra") && refused.contains("codex --no-daemon -m gpt-6.1-terra -s read-only -a never"), "{refused}");
         }
         // 다음이 Claude 인 종류와, 채울 것이 남은 종류가 없는 칸은 통과입니다.
-        assert_eq!(judge("[코드 작성] 함수 하나", &filling), None);
         assert_eq!(judge("[그림 이해] 화면 견주기", &filling), None);
         // 종류를 적지 않으면 어느 종류가 누구 차례인지 알리고, 종류를 적어 다시 부르게 합니다.
         let asked = judge("판정", &filling).unwrap();
-        assert!(asked.contains("[Agent coding] · [Code writing] · [Image understanding] · [Reasoning]") && asked.contains("Agent coding → GPT-6.1 Terra · Reasoning → GPT-6.1 Terra") && !asked.contains("Code writing →"), "{asked}");
+        assert!(asked.contains("[Coding] · [Image understanding] · [Reasoning]") && asked.contains("Coding → GPT-6.1 Terra · Reasoning → GPT-6.1 Terra") && !asked.contains("Image understanding →"), "{asked}");
         assert_eq!(agent_model_refusal(&call("opus", "판정"), Some(&filling), 2000), None);
         for quiet in [next("codex", false, json!({})), next("codex", true, json!({ "limited": ["codex"] })), next("codex", true, json!({ "pinned": ["claude"] }))] {
             assert_eq!(judge("[추론] 판정", &quiet), None);

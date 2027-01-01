@@ -29,9 +29,10 @@ const HOUR = 3600000;
 const localDay = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
 // 성능 축입니다. metrics 는 그 축의 공개 지표(strengths.js 의 BENCH 열)이고, 기관마다 평균한 뒤 기관끼리 평균합니다(publicEdge).
+// 고치기만 한 일(예전 code)과 고치고 실행까지 한 일(agent)은 코딩 하나로 봅니다. 코드를 고치면 거의 늘 실행해 보므로, 나누면 고치기만 한 칸이 차지 않습니다.
+// id 는 쌓인 기록 · 지정한 회사와 이어지게 agent 로 두고, 예전 code 는 읽을 때 agent 로 바꿉니다(axisNow).
 export const AXES = [
-  { id: "agent", name: "Agent coding", ko: "에이전트 코딩", metrics: ["tb", "vtb", "ab"] },
-  { id: "code", name: "Code writing", ko: "코드 작성", metrics: ["fc", "tb", "vcm", "vibe"] },
+  { id: "agent", name: "Coding", ko: "코딩", metrics: ["tb", "fc", "vtb", "vcm", "vibe", "ab"] },
   { id: "image", name: "Image understanding", ko: "그림 이해", metrics: ["mmmu", "vials", "mka", "vmm"] },
   { id: "reason", name: "Reasoning", ko: "추론 · 판단", metrics: ["iq", "vidx", "vsci"] },
 ];
@@ -350,10 +351,24 @@ export function delegationTally(entries) {
   return { received: received + read.size, logged };
 }
 
-// 신호로 성능 축을 정합니다. 고치고 실행까지 했으면 에이전트 코딩, 고치기만 했으면 코드 작성,
-// 고치지 않고 그림을 다뤘으면 그림 이해, 그 밖은 추론 · 판단입니다(버그 스크린샷을 붙여 고친 턴은 코딩으로 셈).
+// HERDR 한국어 판: 맡긴 결과 기록에 적은 글(셸 명령 · 파일 변경)을 한데 모읍니다. 적은 것이 없으면 빈 글입니다.
+// 따옴표 · 역슬래시 · 빈칸을 빼고 견줍니다(스크립트 안에 적은 줄도 찾게). roster.js 의 unreadableNote 가 못 읽는 줄을 누가 적었는지 가릴 때 씁니다.
+const bareText = x => String(x ?? "").replace(/[\\'"`\s]/g, "");
+export function loggedText(entries) {
+  return (entries ?? []).filter(e => e?.kind === "tool" && e.status !== "denied").map(e => {
+    if (e.verb === "Run") return /delegations\.log/.test(commandOf(e)) ? bareText(commandOf(e)) : "";
+    return EDIT.has(e.verb) && /delegations\.log/.test(String(e.target ?? "") + String(e.path ?? "")) ? (e.diffs ?? []).map(d => bareText(d.text)).join("") : "";
+  }).join("\n").trim();
+}
+// 기록의 한 줄이 그 글에서 나온 것인지입니다. 날짜는 명령으로 넣기도 해서($(date +%F)) 빼고, 그 뒤 60자로 견줍니다.
+export const wroteLine = (wrote, line) => {
+  const body = bareText(String(line ?? "").replace(/^[^|]*\|/, "")).slice(0, 60);
+  return body.length > 10 && wrote.includes(body);
+};
+
+// 신호로 성능 축을 정합니다. 파일을 고쳤으면 코딩, 고치지 않고 그림을 다뤘으면 그림 이해, 그 밖은 추론 · 판단입니다(버그 스크린샷을 붙여 고친 턴은 코딩으로 셈).
 export function axisOf(s) {
-  if (s.edits > 0) return s.shell > 0 ? "agent" : "code";
+  if (s.edits > 0) return "agent";
   if (s.images > 0) return "image";
   return "reason";
 }
@@ -429,6 +444,9 @@ export function lowerBound(sum, n) {
   return (p + z * z / (2 * n) - z * Math.sqrt((p * (1 - p) + z * z / (4 * n)) / n)) / (1 + z * z / n);
 }
 
+// 축을 나누던 때의 id(code)를 지금 id 로 바꿉니다.
+const axisNow = id => (id === "code" ? "agent" : id);
+
 // 기록 한 줄이 읽을 만한지 봅니다. 미래 시각(하루 넘게)과 모양이 다른 줄은 뺍니다.
 export function validRecord(x, now = Date.now()) {
   if (!x || typeof x !== "object" || Array.isArray(x)) return false;
@@ -444,6 +462,7 @@ export function parseLines(text, now = Date.now()) {
     if (!l.trim()) continue;
     let x;
     try { x = JSON.parse(l); } catch { continue; }
+    if (x?.axis) x.axis = axisNow(x.axis);
     if (validRecord(x, now)) out.push(x);
   }
   return out;
@@ -453,8 +472,8 @@ export function parseLines(text, now = Date.now()) {
 const squash = x => String(x ?? "").toLowerCase().replace(/[\s·・_\-/]/g, "");
 const COMPANY_ALIAS = { claude: "claude", anthropic: "claude", codex: "codex", openai: "codex", gpt: "codex", antigravity: "antigravity", agy: "antigravity", gemini: "antigravity", google: "antigravity" };
 const AXIS_ALIAS = {
-  agent: "agent", 에이전트: "agent", 에이전트코딩: "agent", agentcoding: "agent", agentic: "agent",
-  code: "code", 코드: "code", 코드작성: "code", 코딩: "code", codewriting: "code", coding: "code",
+  coding: "agent", 코딩: "agent", agent: "agent", 에이전트: "agent", 에이전트코딩: "agent", agentcoding: "agent", agentic: "agent",
+  code: "agent", 코드: "agent", 코드작성: "agent", codewriting: "agent",
   image: "image", 그림: "image", 그림이해: "image", 이미지: "image", imageunderstanding: "image", vision: "image",
   reason: "reason", 추론: "reason", 판단: "reason", 추론판단: "reason", reasoning: "reason",
 };
@@ -479,7 +498,7 @@ const TAIL_FINDINGS = /(?:^|[\s,·(\[])(?:(?:짝|pair)(?:\s*:\s*|\s+)(\S+?)[\s,�
 // - `지적 <맞은 수>/<전체 수>`(findings): 검토 · 진단의 지적 가운데 맞은 비율입니다. 버림이 아니면 이 비율을 점수(score)로 씁니다.
 // - `짝 <이름>`(pair): 같은 일을 여러 모델에 같이 맡긴 짝 비교입니다. 같은 이름의 줄끼리 견줍니다(pairsOf).
 // 앞의 | 를 빠뜨려 이유 칸 끝에 `지적 3/4` · `지적 3/4 · 짝 r1` · `짝 r1 지적 3/4` 로 붙은 것도 읽습니다. 짝만 붙은 것은 이유 글(`짝 맺기`)과 가릴 수 없어 읽지 않습니다.
-// 축 칸이 네 축이 아니면 axisBad 를 붙입니다(순위 파일이 그 줄을 알림). 그림 만들기 · 영상과 소리(MEDIA_ALIAS)는 안 씀처럼 순위에 넣지 않고 media 를 붙입니다.
+// 축 칸이 위 AXES 가 아니면 axisBad 를 붙입니다(순위 파일이 그 줄을 알림). 그림 만들기 · 영상과 소리(MEDIA_ALIAS)는 안 씀처럼 순위에 넣지 않고 media 를 붙입니다.
 export function parseDelegation(line, aliases = {}) {
   // md 표 · 목록 모양(| … | · - …)으로 적은 줄도 읽습니다.
   const f = String(line ?? "").trim().replace(/^[-*]\s+/, "").replace(/^\|\s*/, "").replace(/\s*\|$/, "").split("|").map(x => x.trim());
@@ -679,7 +698,7 @@ export function summarize(records, delegations = [], now = Date.now(), resets = 
   return {
     at: now, turns: turns.length, delegations: counted.length, since: Number.isFinite(first) ? localDay(first) : null,
     delegatedTurns, unlogged: Math.max(0, settledTurns - loggedSince), inherited, unparsed, axes, overall,
-    // 축 칸을 네 축으로 못 읽은 결과 줄의 번호(1부터)입니다. 순위 파일이 고치라고 알립니다.
+    // 축 칸을 못 읽은 결과 줄의 번호(1부터)입니다. 순위 파일이 고치라고 알립니다.
     axisBad: delegations.filter(d => d?.axisBad && inWindow(d)).map(d => (typeof d.line === "number" ? d.line + 1 : null)).filter(x => x != null),
     // 짝 비교 차례는 누적으로 세므로 창 밖의 것까지 담고, 순위에는 rank 가 창 안의 것만 씁니다.
     pairs: pairsOf(kept),
@@ -1036,20 +1055,22 @@ export async function launchRecords(now = Date.now()) {
 }
 
 // 맡긴 결과 기록을 읽습니다. 결과마다 기록 안의 줄 번호(line, 0부터)를 붙여, 다시 쌓기를 누른 뒤 덧붙은 줄만 셀 수 있게 합니다.
-// 마지막 20000줄(한 줄 약 200바이트, 약 4 MB)만 판정에 쓰고, 못 읽은 줄 수는 배열의 bad 에 둡니다. aliases 는 resolveModel 과 같습니다.
+// 마지막 20000줄(한 줄 약 200바이트, 약 4 MB)만 판정에 쓰고, 못 읽은 줄 수는 배열의 bad 에, 그 줄은 badLines 에 둡니다. aliases 는 resolveModel 과 같습니다.
 export async function readDelegations(aliases = {}) {
   const read = await readLines(homePath(DELEGATION_LOG)).catch(() => undefined);
   const lines = read ?? [];
   const out = [];
   out.bad = 0;
+  out.badLines = [];
   // 읽기 실패면 줄 수를 모르는 것으로 둡니다(다시 쌓기 기준 줄을 0 으로 채우지 않게). 파일이 없으면 0줄입니다.
   out.total = read === undefined ? undefined : lines.length;
   const from = Date.now() - WINDOW_DAYS * DAY;
   for (let i = Math.max(0, lines.length - 20000); i < lines.length; i++) {
     const d = parseDelegation(lines[i], aliases);
     // 못 읽은 줄은 판정 창 안(날짜를 못 읽으면 셈)만 세어, 오래된 줄의 경고가 계속 남지 않게 합니다.
-    if (d?.bad) out.bad += !d.at || Date.parse(d.at) >= from ? 1 : 0;
-    else if (d) out.push({ ...d, line: i });
+    if (d?.bad) {
+      if (!d.at || Date.parse(d.at) >= from) { out.bad++; out.badLines.push(lines[i].trim()); }
+    } else if (d) out.push({ ...d, line: i });
   }
   return out;
 }

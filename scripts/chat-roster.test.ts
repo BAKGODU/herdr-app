@@ -104,7 +104,7 @@ function app(files: Record<string, string>, codexModels: () => string[], google 
     appHome: () => "/home/me/.config/herdr-app", home: () => "/home/me", coreConfigDir: () => "/home/me/.config/herdr-core", window: () => ({ platform: "macos" }),
     readTextFile: async (p: string) => written.get(p) ?? files[p] ?? null,
     writeTextFile: async (p: string, text: string) => { written.set(p, text); },
-    listDir: async () => [], readLines: async () => { throw new Error("no file"); }, removeFile: async () => true, appendTextFile: async () => {},
+    listDir: async () => [], readLines: async (p: string) => { if (files[p] == null) throw new Error("no file"); return files[p].trimEnd().split("\n"); }, removeFile: async () => true, appendTextFile: async () => {},
     knownAgents: async () => [{ key: "codex", installed: true }, { key: "antigravity", installed: google }], machines: () => [],
     shared: (k: string) => (store.has(k) ? store.get(k) : null),
     setShared: (k: string, v: unknown) => { store.set(k, v == null ? null : JSON.parse(JSON.stringify(v))); },
@@ -116,7 +116,7 @@ function app(files: Record<string, string>, codexModels: () => string[], google 
     translate: tr("ko"),
   };
   const names = Object.keys(values);
-  const api = new Function(...names, `${strengths}\n${turnlog}\n${measure}\n${roster}; return { refreshRoster, refreshRanking, rankingStale, choicesChanged, hcGuide, nextModels, redirectNote, inheritedNote };`)(...names.map(n => values[n]));
+  const api = new Function(...names, `${strengths}\n${turnlog}\n${measure}\n${roster}; return { refreshRoster, refreshRanking, rankingStale, choicesChanged, hcGuide, nextModels, redirectNote, inheritedNote, unreadableNote };`)(...names.map(n => values[n]));
   return { api, store, written, files, net, asked };
 }
 
@@ -360,5 +360,30 @@ test("a sub-agent on an exploring tier is pointed to the next model only when th
   expect(api.redirectNote("codex", "gpt-6.3-astra")).toBeNull();
   next("heavy", carbon, {}, "mine");
   expect(api.redirectNote("codex", "gpt-6.3-astra")).toBeNull();
-  expect(api.inheritedNote("invoke_subagent")).toContain("invoke_subagent 에는 일의 등급에 맞는 모델을 적습니다");
+  // 결과를 적을 때 쓸 모델 id 를 같이 알려, inherited 로 적지 않게 합니다.
+  expect(api.inheritedNote("invoke_subagent", "gemini-4-neon")).toContain("이 대화의 모델(gemini-4-neon)로 돕니다");
+  expect(api.inheritedNote("invoke_subagent", "gemini-4-neon")).toContain("invoke_subagent 에는 일의 등급에 맞는 모델을 적습니다");
+});
+
+// HERDR 한국어 판: 모델을 inherited 로 적은 줄은 세지 못합니다. 그 줄을 적은 대화에, 그 턴이 끝날 때 한 번 알려 고치게 합니다.
+test("a chat is told once to fix the unreadable lines it just wrote to the delegation log, with the model that really ran", async () => {
+  const LOG = "/home/me/.config/herdr-core/delegations.log", today = new Date().toISOString().slice(0, 10);
+  const mine = `${today} | codex/inherited/default | 코딩 | 새 창 점검 | 받아들임 | 맞음`;
+  const theirs = `${today} | codex/inherited/default | 추론 · 판단 | 다른 대화가 맡긴 일 | 버림 | 틀림`;
+  const files: Record<string, string> = { [LOG]: `${theirs}\n${today} | codex/gpt-6.2-sol/low | 코딩 | 읽히는 줄 | 받아들임 | 맞음\n${mine}\n` };
+  const { api } = app(files, () => ["gpt-6.2-sol"]);
+  const ran = (command: string) => [{ kind: "tool", verb: "Run", status: "done", command }];
+  const told = new Set<string>(), wrote = ran(`echo "${mine}" >> ~/.config/herdr-core/delegations.log`);
+  const note = await api.unreadableNote(wrote, "gpt-6.2-sol", told);
+  expect(note).toContain("delegations.log 에 적은 줄 가운데 1줄을 읽지 못해");
+  expect(note).toContain("이 대화의 모델(gpt-6.2-sol)로 돌았습니다");
+  expect(note).toContain(mine);
+  expect(note).not.toContain("다른 대화가 맡긴 일");
+  // 같은 줄은 다시 알리지 않고, 읽히는 줄만 적었거나 기록을 건드리지 않은 턴에는 알리지 않습니다.
+  expect(await api.unreadableNote(wrote, "gpt-6.2-sol", told)).toBeNull();
+  expect(await api.unreadableNote(ran(`echo "${today} | codex/gpt-6.2-sol/low | 코딩 | 읽히는 줄 | 받아들임 | 맞음" >> ~/.config/herdr-core/delegations.log`), "gpt-6.2-sol", new Set())).toBeNull();
+  expect(await api.unreadableNote(ran("bun test"), "gpt-6.2-sol", new Set())).toBeNull();
+  // 기록이 없거나 못 읽어도 오류를 내지 않습니다.
+  delete files[LOG];
+  expect(await api.unreadableNote(wrote, null, new Set())).toBeNull();
 });

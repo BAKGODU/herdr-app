@@ -2,7 +2,7 @@
 // - 맨 위: 기록을 모은 정도(막대 · 백분율), 다 채운 칸 수, 내 기록 건수, 결과가 적히지 않은 맡김 수, 새 판으로 바뀐 모델, 등급을 몰라 빠진 모델
 // - 칸 지도: 일의 종류(행) × 등급(열). 칸마다 지금 1위의 짧은 이름과 기록을 채운 막대입니다. 행을 누르면 그 종류를 아래에 펼칩니다.
 // - 고른 종류: 네 등급의 후보별 순위 · 받아들임 비율 · 맡긴 결과 수 · 남은 건수. 기록이 모자라면 공개 수치로 채워 매긴 순위입니다.
-// - 등급별: 등급(최상위 · 표준 · 경량 · 초경량)마다 맡길 일과, 후보마다 네 종류에서 채운 건수(n/20)
+// - 등급별: 등급(최상위 · 표준 · 경량 · 초경량)마다 맡길 일과, 후보마다 일의 종류를 모두 합쳐 채운 건수(n/15)
 // 점이 붙은 후보가 다음에 맡길 모델입니다. 색은 강조색 하나만 씁니다(찬 칸은 강조색, 빈 칸은 같은 색의 옅은 단계). 글자는 글자 색만 씁니다.
 // 등급별 줄 끝의 ↻ 는 그 모델의 기록을 지금부터 다시 쌓습니다(공유 값 chat.model-reset, 다시 누르면 취소). 모델이 같은 이름으로 바뀌었을 때 씁니다.
 // 묶음마다 점 · 칸 · 막대 · 글자 모양의 뜻을 한 줄로 적습니다(설정 › 모델과 같은 글자). 근거 수치는 설정 › 모델에 있습니다.
@@ -20,10 +20,10 @@ const COMPANY = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" }
 const TIER = { heavy: "Top tier", medium: "Standard tier", light: "Light tier", lightest: "Mini tier" };
 const TIER_JOB = { heavy: "Hard calls", medium: "Everyday work", light: "Repetitive work", lightest: "Quick lookups" };
 const TIERS = ["heavy", "medium", "light", "lightest"];
-const AXIS = { agent: "Agent coding", code: "Code writing", image: "Image understanding", reason: "Reasoning" };
+const AXIS = { agent: "Coding", image: "Image understanding", reason: "Reasoning" };
 // 칸 지도의 열 머리(짧은 등급 이름)와 행 머리(짧은 축 이름)입니다.
 const TIER_SHORT = { ...TIER, medium: "Std. tier" };
-const AXIS_SHORT = { agent: "Agent", code: "Code", image: "Image", reason: "Reason" };
+const AXIS_SHORT = { agent: "Coding", image: "Image", reason: "Reason" };
 // 칸의 판정 상태입니다(chat/turnlog.js 의 rank, 설정 › 모델과 같은 글자).
 const STATE = { explore: "Collecting records", refill: "Refilling records", mine: "By your records", check: "Rechecking a lower rank", pinned: "Chosen by you", only: "Only candidate" };
 const stateOf = tier => STATE[tier.state] ?? tier.state;
@@ -43,6 +43,8 @@ const NONE = "Not delegated";
 const NONE_NOTE = "Every model is left out. The chat does this tier's jobs itself.";
 // 그 축 결과가 없어 공개 수치로만 본 후보의 글자입니다(설정 › 모델과 같은 글자).
 const PUBLIC_ONLY = "No records yet, by public figures";
+// 무엇이 막대 · 칸을 채우는지입니다(설정 › 모델과 같은 글자).
+const ONLY_DELEGATED = "Only results of delegated work fill it. Work a chat does itself counts only as turns.";
 const RESET = "chat.model-reset";
 // 결과가 안 적힌 맡김을 넘긴 때입니다(mods/chat/roster.js 의 UNLOGGED_ACK). 덜 적힌 수는 그 뒤부터 다시 셉니다.
 // counting 은 defaults/mods/chat/roster.js 의 UNLOGGED_COUNTING 과 같게 둡니다(넘기기도 지금 세는 방식의 기준점).
@@ -91,7 +93,7 @@ function bar(t, ratio, w, h = 6, color = t.accent) {
     .when(fill > 0, el => el.child(div().h(h).w(Math.max(h, Math.round(w * fill))).rounded(h / 2).bg(color)));
 }
 
-// 등급별 묶음의 후보 한 줄입니다: 다음 모델 점 · 이름 · 네 종류에서 채운 막대와 n/20 · 다시 쌓기(↻).
+// 등급별 묶음의 후보 한 줄입니다: 다음 모델 점 · 이름 · 일의 종류를 모두 합쳐 채운 막대와 n/15 · 다시 쌓기(↻).
 function candidate(t, m, next, where) {
   // 다시 쌓기 표시는 공유 값을 바로 따릅니다(순위는 30초 안에 다시 매겨져, 그사이 다시 눌러 취소되지 않게).
   const reset = shared(RESET)?.[`${m.kind}:${m.id}`]?.at ?? null;
@@ -171,13 +173,13 @@ function overview(t, auto, width) {
       .child(`Not ranked (no tier yet): ${auto.unknown.map(m => m.name).join(", ")}`)));
 }
 
-// 등급별 묶음입니다. 등급마다 이름 · 맡기는 일 · 상태 한 줄, 후보마다 네 종류에서 채운 건수 한 줄입니다.
+// 등급별 묶음입니다. 등급마다 이름 · 맡기는 일 · 상태 한 줄, 후보마다 일의 종류를 모두 합쳐 채운 건수 한 줄입니다.
 // 아껴 쓰기를 켠 회사의 모델 · 하나씩 뺀 모델(tier.saved)은 그 아래에 흐리게 두고 기록만 보입니다. 다음 모델 · 순위 · 기록을 모은 정도에는 들어가지 않습니다.
 function tierCard(t, auto) {
   return v_flex().flex_none().mx(10).mb(10).px(10).py(8).gap(8).rounded(7).bg(t.raised)
     .child(v_flex().gap(2)
       .child(div().text_size(12).font_medium().text_color(t.foreground).child("By tier"))
-      .child(div().text_size(10.5).text_color(t.dim).child("Results collected over the four kinds of work, 5 each. ↻ rebuilds a model after it changes.")))
+      .child(div().text_size(10.5).text_color(t.dim).child("Results collected over the three kinds of work, 5 each. ↻ rebuilds a model after it changes.")))
     .children((auto.tiers ?? []).map(tier => v_flex().gap(3)
       .child(h_flex().gap(6).items_center().text_size(11)
         .child(div().flex_none().text_color(t.foreground).child(TIER[tier.id]))
@@ -222,7 +224,8 @@ function grid(t, auto, selected, view, width) {
   });
   return v_flex().flex_none().mx(10).mb(8).px(6).py(6).gap(2).rounded(7).bg(t.raised).child(header).children(rows)
     .child(div().pt(4).px(4).text_size(10.5).text_color(t.dim)
-      .child("Each cell shows the model in 1st place now for that kind of work and tier; the bar is how much of its records are filled. Dim: public figures only, bold: filled."));
+      .child("Each cell shows the model in 1st place now for that kind of work and tier; the bar is how much of its records are filled. Dim: public figures only, bold: filled."))
+    .child(div().px(4).text_size(10.5).text_color(t.dim).child(ONLY_DELEGATED));
 }
 
 // 고른 종류의 네 등급입니다. 등급마다 상태 한 줄과 후보마다 순위 한 줄이고, 점이 다음에 맡길 모델입니다.

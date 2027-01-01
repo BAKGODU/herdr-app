@@ -14,11 +14,10 @@ const OFF = "chat.turnlog-off";
 const SAVING = "chat.model-saving";
 const COMPANY = [["claude", "Claude"], ["codex", "Codex"], ["antigravity", "Antigravity"]];
 // 축(일의 종류)의 이름 · 표 머리에 쓰는 짧은 이름 · 어떤 일인지입니다. 축은 turnlog.js 의 AXES 와 같습니다.
-const AXIS = { agent: "Agent coding", code: "Code writing", image: "Image understanding", reason: "Reasoning" };
-const AXIS_SHORT = { agent: "Agent", code: "Code", image: "Image", reason: "Reason" };
+const AXIS = { agent: "Coding", image: "Image understanding", reason: "Reasoning" };
+const AXIS_SHORT = { agent: "Coding", image: "Image", reason: "Reason" };
 const AXIS_JOB = {
-  agent: "Jobs that edit files and also run commands or tests.",
-  code: "Jobs that only edit files.",
+  agent: "Jobs that edit files, including running commands and tests.",
   image: "Jobs that look at pictures or screens and judge them. Making pictures (Codex, Antigravity) and video or audio (Antigravity) are not ranked, because not every company can do them.",
   reason: "Everything else: reviews, diagnosis, searching and summaries.",
 };
@@ -89,7 +88,7 @@ export const modelsPage = {
     const summary = this.group(t, "Model priority", [
       this.row(t, "Records collected", "For each kind of work and tier, every model first gets 5 delegated results; the one with the fewest goes next. The ranking is shown from the start: until a model has 20 results of that kind, the missing ones are filled in from public figures. The model with the higher accepted rate goes first, then the one with better public figures, and cost decides only when those are close. Every tenth job goes to a lower rank to check the order.",
         h_flex().gap(10).items_center().child(this.meter(t, need ? got / need : 1, 140)).child(this.figure(t, pct(need ? got / need : 1)))),
-      this.row(t, "Filled cells", "4 kinds of work × 4 tiers. A cell is filled when every model in it has 5 results of that kind.", this.figure(t, `${settled}/${total}`)),
+      this.row(t, "Filled cells", "3 kinds of work × 4 tiers. A cell is filled when every model in it has 5 results of that kind. Only results of delegated work fill it. Work a chat does itself counts only as turns.", this.figure(t, `${settled}/${total}`)),
       this.row(t, "Public figures", "Three independent organisations (Artificial Analysis, Vals AI and Zapier) get one vote each. Company comparison tables are used only for tests none of them has run, and count half as much; half again when the company's own model wins, and half again when only one company made the comparison. Only the latest version of each model is compared.",
         div().text_size(12).text_color(t.muted).child(auto.checked ?? "")),
       this.row(t, "Your records", auto.since ? `Since ${auto.since}` : "None yet",
