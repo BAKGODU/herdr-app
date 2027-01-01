@@ -389,7 +389,7 @@ test("a move that couldn't start agy doesn't say it moved or send anything", asy
 });
 
 test("a message sent while the chat is moving waits in the queue", () => {
-  const submit = new Function("tsvTables", `return class { ${method("submit(cx, given = null, steer = false)")} }`)((x: string) => x).prototype.submit;
+  const submit = new Function("tsvTables", "fromAgent", `return class { ${method("submit(cx, given = null, steer = false, aim = typeof given === \"string\" || given?.note || fromAgent(given?.text) ? null : \"user\")")} }`)((x: string) => x, () => false).prototype.submit;
   const c = { started: true, switching: true, busy: false, queue: [] as any[], queueSeq: 0, images: [], files: [], tables: new Map(), composed: () => "hello", input: { set_value() {} } };
   submit.call(c, { notify() {} });
   expect(c.queue.map(x => x.text)).toEqual(["hello"]);

@@ -2737,7 +2737,7 @@ fn set_remote(shared: &Shared, request: &Value, target: Option<String>) -> Value
     }
     // HERDR 한국어 판: 되감기는 PC 탭에 그 질문의 되감기 고르는 줄을 띄웁니다(파일까지 되돌리는 일이라 고르기는 PC 에서). 질문 글로 찾습니다.
     let rewind: Option<String> = request["rewind"].as_str().map(|t| t.chars().take(4000).collect());
-    match push_remote(shared, json!({ "pane": pane, "model": pick("model"), "effort": pick("effort"), "mode": pick("mode"), "stopTask": pick("stopTask"), "queue": queue, "rewind": rewind })) {
+    match push_remote(shared, json!({ "pane": pane, "model": pick("model"), "effort": pick("effort"), "mode": pick("mode"), "finish": pick("finish"), "stopTask": pick("stopTask"), "queue": queue, "rewind": rewind })) {
         Ok(()) => json!({ "op": "done", "of": "set", "queue": queue.as_ref().map(|q| q["action"].clone()) }),
         Err(e) => fail(&crate::i18n::trf("Could not change it: {}", &[&e])),
     }

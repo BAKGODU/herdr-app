@@ -10,6 +10,7 @@
 //   HC_SESSION=hct node scripts/chat/try.mjs claude relay,queue,stop,reattach,resumeattach,move   (hc send · hc interrupt · 다시 붙기 · 옆으로 옮기기)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude midturn,picture,question   (일하는 중에 보내기 · 그림 보내기 · 질문 도구)
 //   HC_SESSION=hct node scripts/chat/try.mjs codex subagent   (하위 에이전트의 모델 표시 · 메인 턴 끝, claude · antigravity 도 됨)
+//   HC_SESSION=hct node scripts/chat/try.mjs codex finish   (끝까지 이어 하기: 스스로 이어 감 · 중지 · 다시 열기)
 //   HC_SESSION=hct node scripts/chat/try.mjs antigravity commands   (명령 줄에 보이는 글: 대화 탭 · 중계 기록 · 이어 연 뒤, claude · codex 도 됨)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude fork   (대화 목록의 복제: 같은 기록 · 다른 세션 id, codex 도 됨)
 //   HC_SESSION=hct node scripts/chat/try.mjs claude forkat   (답에서 갈래 치기: 그 답까지의 기록만, codex 도 됨)
@@ -248,6 +249,42 @@ const SCENARIOS = {
     const log = a ? await c.chat.subagentLog(a).catch(e => `실패 ${e?.message ?? e}`) : null;
     out(`agent log: ${Array.isArray(log) ? `${log.length} steps ${JSON.stringify(log.slice(-2)).slice(0, 160)}` : log}`);
     c.chat.end();
+  },
+  // 끝까지 이어 하기(Codex): 한 번에 하나씩만 하라고 시켜도 셋을 다 마치는지, 중지하면 멈추는지, 다시 열 때 스스로 시작하지 않는지 봅니다.
+  async finish() {
+    const c = await open("finish"), ask = names => `${names.join(", ")} 를 만들어 주세요. 파일마다 자기 이름을 적습니다. 한 번 답할 때 파일 하나만 만들고, 남은 것을 적고 답을 끝내세요.`;
+    c.chat.effortLevel = "low";
+    c.chat.setFinish(true);
+    const ends = [], done = c.ui.done.bind(c.ui);
+    c.ui.done = s => { ends.push(Boolean(s.more)); done(s); };
+    const say_ = text => { c.ui.add({ kind: "user", text }); return c.chat.send(text, cx, [], [], false, "user"); };
+    await say_(ask(["f1.txt", "f2.txt", "f3.txt"]));
+    await until(() => c.chat.goal === "complete" && !c.chat.turn, 120000);
+    out(`셋을 마침: ${["f1.txt", "f2.txt", "f3.txt"].map(exists)} 이어짐 ${JSON.stringify(ends)}`);
+    await say_(ask(["g1.txt", "g2.txt", "g3.txt"]));
+    await until(() => exists("g1.txt") && c.chat.chained && c.chat.turn, 120000);
+    c.chat.interrupt();
+    await until(() => !c.chat.turn);
+    await sleep(6000);
+    out(`중지: 목표 ${c.chat.goal} 도는 턴 ${c.chat.turn} 셋째 ${exists("g3.txt")}`);
+    const thread = c.chat.thread, before = c.ui.dones;
+    await c.chat.call("thread/goal/set", { threadId: thread, status: "active", origin: "user" });
+    await until(() => c.chat.turn, 20000);
+    c.chat.end();
+    const again = make("finish");
+    again.chat.finish = true;
+    again.chat.resume(thread, cx);
+    await until(() => again.ui.isReady && again.chat.thread, 60000);
+    await sleep(6000);
+    out(`다시 엶: 목표 ${again.chat.goal} 도는 턴 ${again.chat.turn} 끝난 턴 ${again.ui.dones ?? 0}`);
+    again.ui.add({ kind: "user", text: "이어서" });
+    await again.chat.send("남은 것을 이어서 마쳐 주세요.", cx, [], [], false, "user");
+    await until(() => again.chat.goal === "complete" && !again.chat.turn, 120000);
+    out(`이어서 마침: ${["g1.txt", "g2.txt", "g3.txt"].map(exists)}`);
+    again.chat.setFinish(false);
+    await sleep(1000);
+    out(`끔: 목표 ${again.chat.goal}`);
+    again.chat.end();
   },
   async basic() {
     const c = await open("basic");

@@ -1445,6 +1445,12 @@
       out.push(button(live.modelLabel || live.model || T("Model"), () => openPicker(T("Model"), "model", live.models, live.model), "chip"));
       if (live.efforts?.length) out.push(button(T("Reasoning {}", label(live.efforts, live.effort) ?? "").trim(), () => openPicker(T("Reasoning effort"), "effort", live.efforts, live.effort), "chip"));
       if (live.modes?.length) out.push(button(label(live.modes, live.mode) || T("Permission mode"), () => openPicker(T("Permission mode"), "mode", live.modes, live.mode), "chip"));
+      // 끝까지 이어 하기(Codex): PC 처럼 누르면 바로 켜고 끕니다.
+      if (typeof live.finish === "boolean") {
+        const b = button(live.finish ? T("Keep going: on") : T("Keep going: off"), () => ask({ op: "set", t: open, finish: live.finish ? "off" : "on" }), "chip");
+        if (live.finish) b.style.color = "var(--work)";
+        out.push(b);
+      }
       if (typeof live.context === "number") {
         const pct = Math.max(0, Math.min(100, live.context));
         const color = pct >= 90 ? "var(--err)" : pct >= 75 ? "var(--need)" : "var(--dim)";

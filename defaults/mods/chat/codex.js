@@ -1,7 +1,7 @@
 // HERDR 한국어 판: codex app-server 를 띄워 대화 탭(main.js)의 항목으로 옮깁니다.
 // 한 줄에 JSON-RPC 한 건("jsonrpc" 필드 없음)을 주고받습니다. 승인은 서버가 보내는 요청(item/*/requestApproval)에 답합니다.
 // codex 는 코어 터미널의 중계(relay.js)에서 돌고, 이 파일은 중계 소켓으로 같은 줄을 주고받습니다.
-import { startProcess, writeProcess, readProcess, processErrors, stopProcess } from "herdr";
+import { startProcess, writeProcess, readProcess, processErrors, stopProcess, translate } from "herdr";
 import { fence, relative, firstLine, limitResetFromText, looksLimited } from "./common.js";
 import { launch, connect, end, moving, relayError, helloLine } from "./relay.js";
 import { freshModel, hcGuide, inheritedNote, redirectNote } from "./roster.js";
@@ -18,6 +18,23 @@ const MODES = [
 
 // 생각 수준(reasoningEffort) 이름입니다. Claude 쪽과 같은 이름을 씁니다.
 const EFFORTS = { none: "No reasoning", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max", ultra: "Ultra" };
+
+// HERDR 한국어 판: "끝까지 이어 하기" 로 거는 목표입니다. Codex 가 턴을 끝낼 때마다 이 글을 보고 남은 일이 있으면 이어 합니다(목표 글은 4,000자까지).
+const GOAL_TEXT = `Finish everything the user asked for in this chat, including earlier requests that are still open and were not called off.
+
+Latest message:
+{}
+
+How to finish:
+- Do not end with a list of remaining work. Do that work now.
+- Work handed to subagents or other agents is part of this. Wait for each result, check it, then go on.
+- If the message is only a question, answering it completes the goal.
+- Work the user stopped stays stopped unless they ask for it again.
+- This goal allows nothing new. Publishing, deleting, paying and anything else that needs the user's approval still needs it.
+- If everything left needs the user's answer or approval, ask for it in one plain message and stop.`;
+const goalText = text => translate(GOAL_TEXT).replace("{}", () => String(text).slice(0, 2500));
+// Herdr 가 건 목표인지 봅니다(화면 언어를 바꿨어도 알아봄). 사용자가 codex 에서 직접 건 목표(/goal)는 건드리지 않습니다.
+const ourGoal = text => [GOAL_TEXT, translate(GOAL_TEXT)].some(x => String(text ?? "").startsWith(x.split("{}")[0]));
 
 export class Codex {
   constructor(folder, ui) {
@@ -55,6 +72,15 @@ export class Codex {
     this.spawned = false;
     this.closed = null;
     this.turnStarted = 0;
+    // HERDR 한국어 판: "끝까지 이어 하기" 입니다. finish 는 스위치, goal 은 Codex 목표(thread/goal)의 지금 상태,
+    // chained 는 지금 턴이 사람이 보낸 글이 아니라 목표로 이어진 턴인지입니다. 이어 하기는 Codex 가 스스로 하고, 여기서는 목표를 걸고 멈춥니다.
+    this.finish = false;
+    this.goal = null;
+    this.chained = false;
+    // aimed 는 마지막으로 사람이 보낸 글, aiming 은 목표를 거는 요청이 가 있는 수, halts 는 멈춘 횟수입니다(보내는 사이 멈췄으면 목표를 걸지 않음).
+    this.aimed = null;
+    this.aiming = 0;
+    this.halts = 0;
   }
 
   get rules() {
@@ -123,6 +149,8 @@ export class Codex {
     if (!this.thread) return this.open(null);
     const r = await this.call("thread/read", { threadId: this.thread, includeTurns: true });
     if (!this.ui.entries.length) this.load(r.thread?.turns ?? [], this.turn !== null);
+    // HERDR 한국어 판: 앱을 끈 사이에도 Codex 는 목표를 이어 갑니다. 지금 상태만 다시 읽습니다.
+    this.call("thread/goal/get", { threadId: this.thread }).then(g => { this.goal = g.goal?.status ?? null; }, () => {});
     this.defaults();
   }
 
@@ -180,15 +208,63 @@ export class Codex {
     const from = this.forkFrom, upTo = this.forkAt;
     this.forkFrom = null;
     this.forkAt = null;
+    // HERDR 한국어 판: 새 스레드와 되감아 만든 스레드에는 앞 스레드의 목표가 없습니다.
+    this.goal = null;
+    this.chained = false;
+    this.aimed = null;
     const r = from
       ? await this.call("thread/fork", { threadId: from, ...rules, excludeTurns: true, ...(upTo ? { lastTurnId: upTo } : {}) })
       : thread
-        ? await this.call("thread/resume", { threadId: thread, ...rules, excludeTurns: true })
+        ? await this.quietGoal(thread).then(() => this.call("thread/resume", { threadId: thread, ...rules, excludeTurns: true }))
         : await this.call("thread/start", rules);
     this.thread = r.thread?.id ?? thread;
     this.effort(r);
     this.defaults();
     this.ui.relayed(this.saved());
+  }
+
+  // HERDR 한국어 판: 목표를 건 채 닫은 대화는 다시 여는 순간 Codex 가 스스로 일을 이어 갑니다. 열어 보기만 해도 일하지 않게 열기 전에 멈춰 둡니다.
+  // 사용자가 글을 보내면(또는 계정을 옮기고 이어 하라고 보내면) 다시 겁니다(send 의 aim).
+  async quietGoal(thread) {
+    try {
+      const r = await this.call("thread/goal/get", { threadId: thread });
+      this.goal = r.goal?.status ?? null;
+      if (this.goal === "active" && ourGoal(r.goal.objective)) await this.setGoal({ status: "paused" }, thread);
+    } catch { /* 목표가 없는 옛 codex 입니다. 그대로 엽니다. */ }
+  }
+
+  async setGoal(change, threadId = this.thread) {
+    const r = await this.call("thread/goal/set", { threadId, origin: "user", ...change });
+    this.goal = r.goal?.status ?? this.goal;
+  }
+
+  // "끝까지 이어 하기" 를 켜고 끕니다. 일하는 중에 켜면 마지막으로 보낸 글(said 는 화면에 남은 글, 앱을 다시 켠 뒤에 씀)로 바로 걸고, 끄면 이 턴까지만 합니다.
+  setFinish(on, said = null) {
+    this.finish = Boolean(on);
+    this.ui.relayed(this.saved());
+    if (!this.thread || this.pid === null) return;
+    const failed = e => this.ui.notice(`goal: ${e?.message ?? e}`, "error");
+    if (!this.finish) {
+      this.chained = false;
+      if (this.goal || this.aiming) this.call("thread/goal/clear", { threadId: this.thread, origin: "user" }).then(() => { this.goal = null; }, failed);
+    } else if (this.turn && (this.aimed ?? said)) this.aimGoal("user", this.aimed ?? said);
+  }
+
+  // 보낸 글에 맞춰 목표를 겁니다. aim 은 user(사람이 보낸 글 · 그 글이 목표) · resume(한도가 풀려 이어 함 · 앞 목표 그대로)이고, 없으면 그대로 둡니다.
+  // 보낸 뒤 그사이 멈췄으면(halts 가 바뀜) 걸지 않습니다.
+  async aimGoal(aim, text, halts = this.halts) {
+    if (aim === "user" && text) this.aimed = text;
+    if (!this.finish || !aim || halts !== this.halts) return;
+    this.aiming++;
+    try {
+      if (aim === "resume" && this.goal && this.goal !== "complete") await this.setGoal({ status: "active" });
+      else if (aim === "user" && text) await this.setGoal({ objective: goalText(text), status: "active" });
+    } catch (e) {
+      // 목표를 걸지 못해도 보낸 글은 그대로 처리됩니다. 이어 하기만 되지 않습니다.
+      this.ui.notice(translate("Keep going isn't available: {}").replace("{}", () => String(e?.message ?? e)), "error");
+    } finally {
+      this.aiming--;
+    }
   }
 
   // 스레드를 열 때 받은 생각 수준을 입력 칸 아래에 보입니다. 사용자가 고른 수준이 있으면 그것을, codex 설정에 없으면 모델의 기본 수준을 씁니다.
@@ -231,7 +307,7 @@ export class Codex {
   // 대화 탭에 다시 붙을 때 쓰는 값입니다(main.js 가 창 id 와 함께 둡니다).
   // HERDR 한국어 판: account 는 이 대화를 띄운 계정 칸입니다(claude.js 의 saved 와 같음).
   saved() {
-    return this.relay ? { ...this.relay, session: this.thread, model: this.model, mode: this.mode, effort: this.effortLevel, ...(this.account !== undefined ? { account: this.account } : {}) } : null;
+    return this.relay ? { ...this.relay, session: this.thread, model: this.model, mode: this.mode, effort: this.effortLevel, finish: this.finish, ...(this.account !== undefined ? { account: this.account } : {}) } : null;
   }
 
   // 소켓만 닫습니다. 중계와 codex 는 계속 돕니다(앱을 끌 때).
@@ -288,6 +364,14 @@ export class Codex {
         return;
       case "input":
         this.ui.received(h.text ?? "");
+        // HERDR 한국어 판: 쉬는 중에 폰에서 보낸 글은 중계가 바로 턴을 엽니다. 이 탭에서 보낸 것과 같게 목표를 겁니다(다른 에이전트가 보낸 글은 걸지 않음).
+        if (!fromAgent(h.text)) this.aimGoal("user", h.text);
+        return;
+      // HERDR 한국어 판: 폰 · hc interrupt 가 멈췄습니다. 목표는 중계가 멈췄고, 보내던 글이 목표를 다시 걸지 않게 합니다.
+      case "interrupt":
+        this.chained = false;
+        this.halts++;
+        this.ui.halted?.();
         return;
       case "exited":
         this.exitErrors = h.stderr ?? "";
@@ -330,9 +414,9 @@ export class Codex {
   // 턴이 돌고 있으면 turn/steer 로 그 턴에 넣고, 그사이 끝났으면 새 턴을 엽니다. 그림은 파일 경로(localImage)로 보냅니다.
   // 붙인 파일 · 폴더는 글 끝에 경로 목록으로 적습니다. codex 가 필요하면 그 경로를 읽습니다.
   // HERDR 한국어 판: into 는 지금 턴에만 넣을 글(맡긴 일의 알림)입니다. 턴이 없거나 받지 않는 턴(압축 · 리뷰)이면 새 턴을 열지 않고 false 를 돌려줍니다.
-  async send(text, cx, images = [], files = [], into = false) {
+  async send(text, cx, images = [], files = [], into = false, aim = null) {
     if (into && !this.midTurn) return false;
-    const turn = this.turn;
+    const turn = this.turn, said = text, halts = this.halts;
     if (files.length) text = [text, `Attached files:\n${files.map(f => `- ${f.path}`).join("\n")}`].filter(Boolean).join("\n\n");
     const input = [...(text ? [{ type: "text", text, text_elements: [] }] : []), ...images.map(i => ({ type: "localImage", path: i.path }))];
     try {
@@ -343,12 +427,14 @@ export class Codex {
       if (this.turn) {
         try {
           await this.call("turn/steer", { threadId: this.thread, input, expectedTurnId: this.turn });
+          await this.aimGoal(aim, said, halts);
           return;
         } catch {
           if (into) return false;
           // 턴이 막 끝났습니다. 새 턴으로 보냅니다.
         }
       }
+      this.chained = false;
       const r = await this.call("turn/start", {
         threadId: this.thread,
         input,
@@ -357,6 +443,7 @@ export class Codex {
         ...this.turnChoices(),
       });
       this.turn = r.turn?.id ?? this.turn;
+      await this.aimGoal(aim, said, halts);
     } catch (e) {
       if (into) return false;
       this.ui.notice(String(e?.message ?? e), "error");
@@ -366,7 +453,12 @@ export class Codex {
   }
 
   interrupt() {
-    if (!this.thread || !this.turn) return;
+    if (!this.thread) return;
+    // HERDR 한국어 판: 멈추면 목표도 멈춥니다. 켜진 채 두면 대화를 다시 열 때 스스로 이어 합니다.
+    this.chained = false;
+    this.halts++;
+    if (this.goal === "active" || this.aiming) this.setGoal({ status: "paused" }).catch(() => {});
+    if (!this.turn) return;
     this.call("turn/interrupt", { threadId: this.thread, turnId: this.turn }).catch(e => this.ui.notice(`interrupt: ${e.message ?? e}`, "error"));
   }
 
@@ -406,6 +498,11 @@ export class Codex {
     }
     switch (m.method) {
       case "turn/started":
+        // HERDR 한국어 판: 하위 에이전트를 띄운 턴은 끝 알림이 없습니다. 목표로 바로 이어진 턴이 아래의 1.5초보다 먼저 오면 앞 턴을 여기서 끝냅니다.
+        if (this.spawned && this.turn && p.turn?.id && p.turn.id !== this.turn) {
+          this.closed = this.turn;
+          this.completeTurn({ status: "completed", durationMs: Date.now() - this.turnStarted });
+        }
         this.turn = p.turn?.id ?? this.turn;
         this.turnTokens = null;
         // HERDR 한국어 판: 턴 기록용 턴을 엽니다(보낸 글로 이미 열었으면 그대로, turn/steer 가 늦어 새 턴으로 보낸 글이면 그 글로 엶).
@@ -424,6 +521,16 @@ export class Codex {
             this.ui.changed(cx);
           });
         }
+        return;
+      // HERDR 한국어 판: 목표의 상태가 바뀌었습니다. 사용자의 답이 있어야 하면(blocked) 이어 하지 않고 멈춘 까닭을 알립니다.
+      case "thread/goal/updated": {
+        const before = this.goal;
+        this.goal = p.goal?.status ?? null;
+        if (this.goal === "blocked" && before !== "blocked") this.ui.notice("Keep going paused: it needs your answer. It continues after your next message.", "dim");
+        return;
+      }
+      case "thread/goal/cleared":
+        this.goal = null;
         return;
       case "item/started":
       case "item/completed":
@@ -518,7 +625,10 @@ export class Codex {
 
   // 턴이 끝났습니다(turn/completed, 또는 하위 에이전트를 띄운 턴은 메인 스레드가 쉬는 상태가 됨).
   completeTurn(turn) {
-    for (const t of [...this.items.values(), ...this.agents.values()]) if (t.status === "running") t.status = "stopped";
+    // HERDR 한국어 판: 목표가 걸려 있고 잘 끝난 턴은 Codex 가 곧바로 다음 턴을 엽니다(more). 도는 하위 에이전트는 그 턴이 기다리므로 그대로 둡니다.
+    const more = this.finish && this.goal === "active" && turn.status === "completed";
+    this.chained = more;
+    for (const t of [...this.items.values(), ...(more ? [] : this.agents.values())]) if (t.status === "running") t.status = "stopped";
     this.ui.settle();
     if (turn.status === "failed") this.ui.notice(turn.error?.message ?? "The turn failed", "error");
     else if (turn.status === "interrupted") this.ui.notice("Stopped", "dim");
@@ -531,7 +641,7 @@ export class Codex {
       uncached: tk ? Math.max(0, tk.input - tk.cached - tk.cacheWrite) : undefined, cacheRead: tk?.cached, cacheWrite: tk?.cacheWrite, reasoning: tk?.reasoning,
       end: turn.status === "failed" ? (this.limitTurns.has(turn.id) ? "limit" : "error") : turn.status === "interrupted" ? "stopped" : "ok",
       // HERDR 한국어 판: 턴 id 가 없는 끝 알림은 늦게 오는 끝 상태(amend)를 붙일 턴이 없어 비웁니다(예전 턴에 잘못 붙지 않게).
-      agentTurn: turn.id ?? null });
+      agentTurn: turn.id ?? null, more });
     this.turnTokens = null;
   }
 
@@ -736,6 +846,9 @@ export class Codex {
     }
   }
 }
+
+// HERDR 한국어 판: 다른 에이전트가 hc send 로 보낸 글이나 맡긴 일의 알림인지 봅니다. 사람의 부탁이 아니라 목표로 삼지 않습니다.
+export const fromAgent = text => /^\s*<hc[ >]/.test(String(text ?? ""));
 
 // HERDR 한국어 판: 명령 줄에 보일 [하는 일, 글]입니다. Codex 는 Claude · Antigravity 와 달리 명령의 설명을 보내지 않습니다.
 // 대신 읽기 · 찾기만 하는 명령은 나눠서 알려 주므로(commandActions) 파일 이름 · 찾는 말로 보이고, 하나라도 모르는 명령이 섞이면 명령 그대로 보입니다.

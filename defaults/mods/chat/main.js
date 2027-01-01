@@ -6,7 +6,7 @@ import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, TextView, ScrollHandle, InputState, Input, NumberInput } from "gpui-base";
 import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, settings, checking, home, window, shared, setShared, nextCommand, paneId, quitting, clipboardImages, clipboardFiles, clipboardText, droppedFiles, translate, listDir, readTextFile, writeTextFile, removeFile, appHome } from "herdr";
 import { Claude } from "./claude.js";
-import { Codex } from "./codex.js";
+import { Codex, fromAgent } from "./codex.js";
 import { Antigravity } from "./antigravity.js";
 import { fence, tail, raw, diffLines, tint, codeBlocks, plainText, FULL_OUTPUT_LINES, CONTINUE_TEXT, RESUME_TEXT, MOVED_TEXT } from "./common.js";
 import { saved, remember, alive, gone, end as endRelay, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft, rememberPrefs, sessionPrefs, renameOf, hadChat, claimFirst } from "./relay.js";
@@ -41,6 +41,8 @@ let pickedMoveAt = 0;
 const SUBAGENTS = "chat.subagents";
 // HERDR 한국어 판: 새 대화가 처음 쓸 권한 모드입니다(에이전트마다): { claude: "acceptEdits", codex: "full" }. 없으면 각 에이전트 기본값입니다.
 const DEFAULT_MODES = "chat.default-mode";
+// HERDR 한국어 판: 마지막으로 고른 "끝까지 이어 하기" 입니다. 새 Codex 대화는 이 값으로 시작합니다.
+const FINISH = "chat.finish";
 
 export default class Chat extends View {
   init(_props, cx) {
@@ -225,14 +227,14 @@ export default class Chat extends View {
                   return;
                 }
                 // 고른 계정도 한도에 걸려 있으면 continueHere 가 다음 계정이나 풀리는 시각을 정하고, 끊긴 일은 그때 같이 보냅니다.
-                if (owed) return this.continueHere() ? this.submit(cx, this.continueText()) : undefined;
+                if (owed) return this.continueHere() ? this.submit(cx, this.continueText(), false, "resume") : undefined;
                 return this.sendCut(cx);
               }
               this.notice("Usage limit reached, so this chat moved to the next account and continues.", "dim");
               // HERDR 한국어 판: agy 가 그 대화를 열지 못해 새 대화를 열었거나 로그인이 필요하면, 앞 내용을 모르는 대화에 이어 하라고 보내지 않습니다.
               if (this.chat.kind === "antigravity" && String(this.chat.session) !== String(id)) return;
               if (accountBound(before)) this.notice(BOUND_NOTE, "dim");
-              this.submit(cx, this.continueText());
+              this.submit(cx, this.continueText(), false, "resume");
             } finally {
               this.switching = false;
             }
@@ -261,6 +263,15 @@ export default class Chat extends View {
           if (before !== this.queue.length) { this.persistDraft(); cx.notify(); }
           if (next) continue;
         }
+        // HERDR 한국어 판: "끝까지 이어 하기" 로 이어지는 턴 사이에는 쉬는 틈이 없습니다. 앞 턴에 대기열로 보낸 글은 이어진 턴이 시작될 때 그 턴에 넣습니다.
+        if (this.chainedQueue && this.busy && this.queue.length && this.chat.midTurn && !this.switching && !this.queuePaused && !this.waiting()) {
+          this.chainedQueue = false;
+          const next = this.nextQueued();
+          if (next) this.submit(cx, next, true);
+          this.persistDraft();
+          cx.notify();
+          if (next) continue;
+        }
         // HERDR 한국어 판: 훅이 없는 대화 탭(Codex · Antigravity)이 결과를 받은 맡김을 적지 않고 턴을 끝냈으면 한 번 적으라고 보냅니다(Claude 의 턴 끝 훅과 같음).
         // 적은 줄을 못 읽을 때 고치라는 글도 여기서 보냅니다(logTurn).
         if (this.unloggedText && !this.busy && !this.switching && this.started && !this.waiting() && !this.loginNeeded) {
@@ -274,10 +285,15 @@ export default class Chat extends View {
           this.cutLater = false;
           this.sendCut(cx);
         }
+        // HERDR 한국어 판: 이어질 줄 알고 끝남을 알리지 않은 턴(done 의 more) 뒤로 5초 동안 새 턴이 없으면 이제 알립니다.
+        if (this.moreAt && !this.busy && Date.now() - this.moreAt > 5000) {
+          this.moreAt = null;
+          this.attention("done");
+        }
         // 한도가 풀릴 시각이 지났고 일하는 중이 아니면 멈춘 곳에서 이어 하라고 보냅니다.
         if (this.continueAt && Date.now() >= this.continueAt && !this.busy && !this.switching && !this.leavesAccount() && !this.loginNeeded && this.started) {
           this.continueAt = null;
-          if (this.continueHere()) this.submit(cx, this.continueText());
+          if (this.continueHere()) this.submit(cx, this.continueText(), false, "resume");
         }
       }
     });
@@ -425,6 +441,7 @@ export default class Chat extends View {
       if (last.mode != null) this.chat.mode = last.mode;
       if (last.effort) this.chat.effortLevel = last.effort;
     }
+    if (this.chat.setFinish) this.chat.finish = Boolean(last?.finish ?? shared(FINISH));
     if (mine?.away) this.chat.away = mine.away;
     if (mine?.title) this.title = mine.title;
     // 앱이 꺼지기 직전에 바꾼 이름도 적용합니다. 0.1.41 까지 저장한 탭에는 값이 없어 0 입니다.
@@ -562,8 +579,8 @@ export default class Chat extends View {
     }
     remember(this.pane, info);
     // 중계 없이 띄운 대화는 info 가 없습니다. 목록이 Herdr 로 연 대화로 알아보게(relay.js 의 openedChats) 그때도 남깁니다.
-    const session = info?.session ?? this.chat.session ?? this.chat.thread, from = info ?? { model: this.chat.model, mode: this.chat.mode, effort: this.chat.effortLevel };
-    if (session) rememberPrefs(this.chat.kind, session, { model: from.model ?? null, mode: from.mode ?? null, effort: from.effort ?? null });
+    const session = info?.session ?? this.chat.session ?? this.chat.thread, from = info ?? { model: this.chat.model, mode: this.chat.mode, effort: this.chat.effortLevel, finish: this.chat.finish };
+    if (session) rememberPrefs(this.chat.kind, session, { model: from.model ?? null, mode: from.mode ?? null, effort: from.effort ?? null, ...(this.chat.setFinish ? { finish: Boolean(from.finish) } : {}) });
   }
 
   // ---- 어댑터가 부르는 것 ----
@@ -704,6 +721,8 @@ export default class Chat extends View {
     // HERDR 한국어 판: 턴 기록용으로, 열린 턴이 없으면 새 턴을 엽니다(보낸 글로 이미 연 턴은 그대로).
     // 미뤄 둔 글(앞 턴이 끝난 뒤 받은 글)의 첫 글이 이 턴을 시작한 글입니다.
     if (!this.turn) this.beginTurn((this.deferredUsers ?? []).splice(0, 1));
+    this.moreAt = null;
+    this.chainedQueue = Boolean(this.chat.chained && this.queue.length);
     this.busy = true;
     this.follow = true;
   }
@@ -853,7 +872,9 @@ export default class Chat extends View {
     if (changed) parts.push(changed);
     // 파일을 바꾼 턴이면 요약 끝에 "검토"(변경 사항 검토 탭, diff 줄 메모)를 붙입니다.
     if (parts.length) this.add({ kind: "notice", tone: "meta", parts, review: Boolean(changed) });
-    this.attention("done");
+    // HERDR 한국어 판: 곧 이어질 턴(codex.js 의 more)은 끝난 것이 아니라 알리지 않습니다.
+    if (stats?.more) this.moreAt = Date.now();
+    else this.attention("done");
   }
 
   // HERDR 한국어 판: 턴이 오류로 끝났으면 대기열을 멈춥니다(이어 보내기를 눌러야 다시 보냄).
@@ -961,7 +982,7 @@ export default class Chat extends View {
   // ---- 사람이 하는 것 ----
 
   // 일하는 중에도 보냅니다. Claude 는 그 턴에 넣거나 끝난 뒤 새 턴으로, Codex 는 turn/steer 로 그 턴에 넣습니다.
-  submit(cx, given = null, steer = false) {
+  submit(cx, given = null, steer = false, aim = typeof given === "string" || given?.note || fromAgent(given?.text) ? null : "user") {
     // given 은 입력 칸 대신 보낼 글(한도 풀린 뒤 이어 하기) 또는 대기열 항목입니다. 그때는 쓰던 글 · 첨부를 건드리지 않습니다.
     const item = given && typeof given === "object" ? given : null;
     // HERDR 한국어 판: 일하는 중에 넣는 맡긴 일의 알림입니다. 사람이 보낸 것이 아니라 보던 자리 · 열린 메뉴를 그대로 둡니다.
@@ -1020,7 +1041,7 @@ export default class Chat extends View {
       try {
         if (checkpoint) asked.checkpoint = await capture(this.folder, this.chat.session ?? this.chat.thread ?? this.pane ?? "chat").catch(() => null);
         // HERDR 한국어 판: 알림은 지금 턴에만 넣습니다. 에이전트가 받지 않았으면(false) 대기열로 돌려놓습니다(그사이 되감았으면 버림).
-        if (await this.chat.send(text, cx, images, files, note) === false && rewinds === this.rewinds) this.putBack(item, asked);
+        if (await this.chat.send(text, cx, images, files, note, aim) === false && rewinds === this.rewinds) this.putBack(item, asked);
       } finally {
         this.sending--;
       }
@@ -1138,10 +1159,18 @@ export default class Chat extends View {
   }
 
   stop(cx) {
-    if (!this.busy) return;
+    // HERDR 한국어 판: 이어지는 턴 사이(moreAt)에는 도는 턴이 없어도 멈출 수 있습니다. 목표만 멈춥니다.
+    if (!this.busy && !this.moreAt) return;
     this.haltedAt = Date.now();
+    this.halted();
     this.chat.interrupt();
     cx.notify();
+  }
+
+  // HERDR 한국어 판: 여기서나 폰에서 멈췄습니다. 이어질 턴을 기다리지 않습니다.
+  halted() {
+    this.chainedQueue = false;
+    this.moreAt = null;
   }
 
   // HERDR 한국어 판: reason 은 거부하며 쓴 말입니다. 어댑터가 거부 응답에 넣지 못하면(Codex · Antigravity) 거부한 뒤 지금 턴에 보탭니다.
@@ -1192,6 +1221,8 @@ export default class Chat extends View {
       // HERDR 한국어 판: 추론 수준 · 권한 모드 이름은 PC 화면처럼 화면 언어로 옮겨 보냅니다(폰 사전에는 이 글이 없음).
       effort: this.chat.shownEffort ?? this.chat.effortLevel ?? null, efforts: (this.chat.efforts ?? []).map(e => ({ value: e.value, label: translate(e.label) })),
       mode: this.chat.mode ?? null, modes: this.chat.modes.map(m => ({ value: m.value, label: translate(m.label) })),
+      // "끝까지 이어 하기" 를 쓸 수 있는 대화(Codex)만 켜짐 · 꺼짐을 보냅니다.
+      finish: this.chat.setFinish ? Boolean(this.chat.finish) : null,
       context: typeof this.ctx?.percent === "number" ? Math.round(this.ctx.percent) : null, busy: this.busy,
       // 일하기 시작한 때(폰이 "작업 중 4:14" 로 셈)와 백그라운드 작업(명령 · 하위 에이전트, 폰에서 중지 가능)입니다.
       busySince: this.busy ? (this.busySince ??= Date.now()) : null,
@@ -1225,11 +1256,20 @@ export default class Chat extends View {
     return mine.length > 0;
   }
 
+  // HERDR 한국어 판: "끝까지 이어 하기" 를 켜고 끕니다(Codex). 고른 값은 이 대화와, 다음에 여는 새 Codex 대화에 씁니다.
+  setFinish(on) {
+    if (!this.chat.setFinish) return;
+    setShared(FINISH, Boolean(on));
+    this.chat.setFinish(on, [...this.entries].reverse().find(e => e.kind === "user" && e.text && !fromAgent(e.text))?.text ?? null);
+    this.save();
+  }
+
   applyRemoteOne(r, cx) {
     // 메뉴로 고를 때(pick)와 같은 어댑터 함수를 부르되, PC 의 입력 칸 초점은 건드리지 않습니다.
     if (r.model && this.chat.models.some(m => m.value === r.model)) this.chat.setModel(r.model);
     if (r.effort && (this.chat.efforts ?? []).some(e => e.value === r.effort)) this.chat.setEffort?.(r.effort);
     if (r.mode && this.chat.modes.some(m => m.value === r.mode)) this.chat.setMode(r.mode);
+    if (r.finish === "on" || r.finish === "off") this.setFinish(r.finish === "on");
     // 폰에서 누른 백그라운드 작업 중지입니다(PC 작업 목록의 Stop 과 같음).
     const task = r.stopTask ? this.tasks.find(x => x.id === r.stopTask) : null;
     if (task && !task.stopping) { this.chat.stopTask?.(task.id); task.stopping = true; }
@@ -1490,7 +1530,7 @@ export default class Chat extends View {
   sendCut(cx) {
     const cut = this.cutText();
     if (!cut) return;
-    this.submit(cx, `${translate(MOVED_TEXT)}\n\n${cut}`);
+    this.submit(cx, `${translate(MOVED_TEXT)}\n\n${cut}`, false, "resume");
     this.save();
   }
 
@@ -1639,6 +1679,7 @@ export default class Chat extends View {
     const model = this.chat.modelLabel ?? this.chat.models.find(m => m.value === this.chat.model)?.label ?? this.chat.model;
     add("Model", "Switch model", String(model ?? ""), cx => this.openMenu("model", cx));
     if (this.effortLabel) add("Model", "Effort", this.effortLabel, cx => this.openMenu("effort", cx), "thinking reasoning");
+    if (this.chat.setFinish) add("Model", "Keep going until done", this.chat.finish ? "On" : "Off", cx => { this.setFinish(!this.chat.finish); cx.notify(); }, "goal continue finish");
     add("Model", "Permission mode", String(this.chat.modes.find(m => m.value === this.chat.mode)?.label ?? this.chat.mode ?? ""), cx => this.openMenu("mode", cx), "plan auto");
     // 지침 · 메모리는 파일이 있으면 열고, 없으면 대화에 알립니다(Claude 지침은 폴더의 CLAUDE.md, 없으면 .claude/CLAUDE.md).
     // Antigravity 는 AGENTS.md 와 GEMINI.md 를 둘 다 읽어, 있는 것을 엽니다.
@@ -2113,7 +2154,7 @@ export default class Chat extends View {
     if (this.menu) this.menu = null;
     // HERDR 한국어 판: 활동에서 연 답을 보던 중이면 Esc 는 그것을 닫습니다(일하는 에이전트를 멈추지 않음).
     else if (this.revealing) this.closeReveal(cx);
-    else if (this.busy) this.stop(cx);
+    else if (this.busy || this.moreAt) this.stop(cx);
     else return;
     cx.stop_propagation();
     cx.notify();
@@ -2681,7 +2722,7 @@ export default class Chat extends View {
         if (e.resumeTurn) return h_flex().gap(6).items_center().text_size(12).text_color(t.dim).child(div().child(e.text))
           .child(div().id(`resume-turn-${e.key}`).px(6).rounded(4).border_1().border_color(t.border).cursor_pointer().text_color(t.foreground)
             .hover(s => s.bg(t.hover))
-            .on_click((_e, cx) => { e.resumeTurn = false; this.submit(cx, translate(RESUME_TEXT)); cx.notify(); })
+            .on_click((_e, cx) => { e.resumeTurn = false; this.submit(cx, translate(RESUME_TEXT), false, "resume"); cx.notify(); })
             .child("Continue"));
         // HERDR 한국어 판: 맡긴 일(하위 터미널) 알림에는 결과 읽기 · 열기 단추를 달고, 읽은 결과를 아래에 펼칩니다.
         if (e.child) return v_flex().gap(4)
@@ -3096,6 +3137,15 @@ export default class Chat extends View {
     const picks = [chip("chat-model", model, "model")];
     if (this.effortLabel) picks.push(chip("chat-effort", `Effort ${this.effortLabel}`, "effort"));
     picks.push(chip("chat-mode", mode, "mode"));
+    // HERDR 한국어 판: 누르면 켜고 끕니다. 켜져 있으면 답을 끝내도 남은 일이 있는 동안 Codex 가 스스로 다음 턴을 엽니다.
+    if (this.chat.setFinish) {
+      const on = Boolean(this.chat.finish);
+      picks.push(h_flex().id("chat-finish").h(20).px(6).flex_none().items_center().rounded(5).cursor_pointer()
+        .text_size(11).text_color(on ? t.accent : t.dim).hover(s => s.bg(t.hover))
+        .tooltip(on ? "On: when a reply ends with work left, Codex goes on by itself. It stops when everything is done, when it needs your answer, at the usage limit, or when you press Stop." : "Off: Codex stops when a reply ends. Turn this on to have it go on until everything you asked for is done.")
+        .on_click((_e, cx) => { this.setFinish(!on); cx.notify(); })
+        .child(on ? "Keep going: on" : "Keep going: off"));
+    }
     // 질문이 한 번 오간 세션만 다른 에이전트로 넘길 기록이 있습니다(Antigravity 는 질문 전에도 세션 id 가 있습니다).
     if ((this.chat.session ?? this.chat.thread) && this.entries.some(e => e.kind === "user")) picks.push(chip("chat-handoff", "Continue in…", "handoff"));
     const out = [];

@@ -44,10 +44,10 @@ expect(from).toBeGreaterThan(0);
 function chat(more: any = {}) {
   let now = 1_000_000;
   const list: any[] = [], sent: any[] = [];
-  const heads = ["submit(cx, given = null, steer = false)", "queuedElsewhere(text)", "launched(address)", "takesNotes()", "takeNotes()", "nextQueued()", "putBack(item, asked)", "shownQueue()", "waiting()", "lateUsers()", "watchChildren()", "stop(cx)", "pauseAfterError()", "sendAllAsOne(cx)", "moveUp(item)", "applyRemoteOne(r, cx)", "turnParts()"];
-  const names = ["terminals", "Date", "tsvTables", "panes", "mine", "short", "capture", ...Object.keys(notes)];
+  const heads = ["submit(cx, given = null, steer = false, aim = typeof given === \"string\" || given?.note || fromAgent(given?.text) ? null : \"user\")", "queuedElsewhere(text)", "launched(address)", "takesNotes()", "takeNotes()", "nextQueued()", "putBack(item, asked)", "shownQueue()", "waiting()", "lateUsers()", "watchChildren()", "stop(cx)", "halted()", "pauseAfterError()", "sendAllAsOne(cx)", "moveUp(item)", "applyRemoteOne(r, cx)", "turnParts()"];
+  const names = ["terminals", "Date", "tsvTables", "panes", "mine", "short", "capture", "fromAgent", ...Object.keys(notes)];
   const methods = new Function(...names, `${main.slice(main.indexOf("function asksTurn(e)"), main.indexOf("\n}\n", main.indexOf("function asksTurn(e)")) + 3)} return { ${heads.map(h => take(main, h)).join(", ")}, tick(cx) { for (let i = 0; i < 1; i++) {\n${loop}\n} } };`)(
-    () => list, { now: () => now }, (x: string) => `표:${x}`, () => [], () => null, (x: string) => x, async () => null, ...Object.values(notes));
+    () => list, { now: () => now }, (x: string) => `표:${x}`, () => [], () => null, (x: string) => x, async () => null, (x: string) => /^\s*<hc[ >]/.test(String(x ?? "")), ...Object.values(notes));
   const cx = { notify() {} };
   const c: any = { ...methods, started: true, busy: true, queue: [], queueSeq: 0, entries: [{ kind: "user", text: "처음" }], persistDraft() { c.drafts++; }, drafts: 0, images: [], files: [], title: "일", follow: false, menu: "model", revealing: { key: 1 }, recallAt: 3,
     turn: { users: [{ text: "처음" }], items: [] }, keys: 0, canRewind: () => false, retitle() {}, notice() {}, beginTurn(users: any[]) { this.haltedAt = null; this.turn = { users, items: [] }; }, launch: (_: any, f: any) => { c.last = f(cx); },
@@ -319,9 +319,9 @@ test("a restored queue keeps notes as notes, holds a block again and leaves what
 test("adapters put a note into the running turn only", async () => {
   const [claude, codex, antigravity] = await Promise.all(["claude", "codex", "antigravity"].map(read));
   const build = (source: string, more: any, ...heads: string[]) => Object.defineProperties(more, Object.getOwnPropertyDescriptors(
-    new Function("GUIDE_URI", "hcGuide", "STOPPED", "merge", `return { ${["get midTurn()", "async send(text, cx, images = [], files = [], into = false)", ...heads].map(h => take(source, h)).join(", ")} };`)("", () => "", stopped, (_a: any, b: any) => b)));
+    new Function("GUIDE_URI", "hcGuide", "STOPPED", "merge", `return { ${["get midTurn()", `async send(text, cx, images = [], files = [], into = false${source === codex ? ", aim = null" : ""})`, ...heads].map(h => take(source, h)).join(", ")} };`)("", () => "", stopped, (_a: any, b: any) => b)));
   const stopped = new Error("stopped"), calls: any[] = [], notices: any[] = [];
-  const x: any = build(codex, { turn: "turn-1", thread: "th", pid: 1, ready: null, rules: {}, turnChoices: () => ({}), ui: { notice: (t: string) => notices.push(t), done() {} },
+  const x: any = build(codex, { aimGoal: async () => {}, turn: "turn-1", thread: "th", pid: 1, ready: null, rules: {}, turnChoices: () => ({}), ui: { notice: (t: string) => notices.push(t), done() {} },
     call: async (method: string) => { calls.push(method); if (method === "turn/steer" && x.closed) throw new Error("not steerable"); return { turn: { id: "turn-2" } }; } });
   const note = (a: any) => a.send("n", null, [], [], true);
   expect(await note(x)).toBeUndefined();

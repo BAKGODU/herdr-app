@@ -51,7 +51,7 @@ export function sessionPrefs(kind, session) {
   if (kept) return kept;
   const info = [...Object.values(shared(SAVED) ?? {}), ...Object.values(shared(CLOSED) ?? {}).reverse()]
     .find(x => x?.kind === kind && x?.session === session);
-  return info ? { model: info.model ?? null, mode: info.mode ?? null, effort: info.effort ?? null } : null;
+  return info ? { model: info.model ?? null, mode: info.mode ?? null, effort: info.effort ?? null, ...(info.finish !== undefined ? { finish: info.finish } : {}) } : null;
 }
 
 // HERDR 한국어 판: Herdr 대화 탭으로 연 적이 있는 대화들입니다("종류:세션 id"). 목록이 한 번 맡긴 일과 나눌 때 봅니다(panel.js 의 chatsOf).

@@ -87,7 +87,12 @@ enum Order {
     Swap(Vec<String>, Value),
     /// 지금 에이전트가 끝났습니다(종료 코드).
     Exited(i32),
+    /// Codex: 목표가 걸린 턴이 끝나고 REST 가 지났습니다(rest 의 번호). 그사이 다음 턴이 없었으면 이제 끝남으로 알립니다.
+    Rested(u32),
 }
+
+/// Codex 가 목표를 이어 갈 때는 턴이 끝난 직후(0.1초쯤) 다음 턴을 엽니다. 이만큼 기다려도 없으면 정말 끝난 것입니다.
+const REST: Duration = Duration::from_secs(3);
 
 struct Host {
     kind: Kind,
@@ -123,6 +128,11 @@ struct Host {
     spawned: bool,
     /// Codex: 쉬는 상태로 먼저 끝낸 턴 id. 뒤늦게 그 턴의 turn/completed 가 오면 넘어갑니다.
     closed: Option<String>,
+    /// Codex: 목표(thread/goal, "끝까지 이어 하기")가 걸려 있는지. 걸려 있으면 턴이 끝나도 곧 다음 턴이 열립니다.
+    goal: bool,
+    /// Codex: 목표가 걸린 채 턴이 끝나 다음 턴을 기다리는지. 그동안은 일하는 중으로 둡니다.
+    resting: bool,
+    rest: u32,
     /// Codex: 터미널 입력으로 턴을 열 때 쓸 설정(모델 · 승인 정책 · 샌드박스).
     defaults: Option<Value>,
     /// 답을 기다리는 에이전트의 요청(승인 등): (id, 원래 줄). 대화 탭이 다시 붙으면 다시 보냅니다.
@@ -298,6 +308,41 @@ impl Host {
         matches!(self.state, State::Working | State::Blocked)
     }
 
+    fn new(kind: Kind, agent: ChildStdin, orders: std::sync::mpsc::Sender<Order>, argv: &[String], stderr: Arc<Mutex<String>>) -> Self {
+        Host {
+            kind,
+            agent,
+            turnover: 0,
+            orders,
+            leaving: false,
+            starting: false,
+            tag: Value::Null,
+            clients: 0,
+            owed: false,
+            renaming: false,
+            client: None,
+            state: State::Idle,
+            session: match kind { Kind::Claude => resumed(argv), Kind::Codex | Kind::Antigravity => None },
+            said: String::new(),
+            heard: String::new(),
+            fresh: true,
+            turn: None,
+            spawned: false,
+            closed: None,
+            goal: false,
+            resting: false,
+            rest: 0,
+            defaults: None,
+            pending: Vec::new(),
+            watch: Vec::new(),
+            init: None,
+            queue: Vec::new(),
+            drain_next: false,
+            next: 0,
+            stderr,
+        }
+    }
+
     fn report(&mut self, state: State) {
         self.state = state;
         let kind = if state == State::Blocked { ":kind=permission" } else { "" };
@@ -352,6 +397,8 @@ impl Host {
         self.session = resumed(argv);
         self.stderr = stderr;
         self.turn = None;
+        self.goal = false;
+        self.resting = false;
         self.init = None;
         self.pending.clear();
         self.watch.clear();
@@ -401,7 +448,8 @@ impl Host {
         let hello = json!({
             "type": "hello",
             "kind": match self.kind { Kind::Claude => "claude", Kind::Codex => "codex", Kind::Antigravity => "antigravity" },
-            "state": self.state.word(),
+            // 목표로 이어질 턴을 기다리는 3초 안에 붙은 탭에는 쉬는 중으로 알립니다. 이어지지 않으면 탭이 받을 끝 알림이 없습니다.
+            "state": if self.resting { State::Done.word() } else { self.state.word() },
             // Claude: 보낸 글의 답을 기다리는지입니다. 끊긴 일의 빈 턴만 도는 중이면 false 입니다.
             "owed": self.owed,
             "tag": self.tag,
@@ -611,9 +659,11 @@ impl Host {
             "turn/started" => {
                 self.turn = p["turn"]["id"].as_str().map(str::to_owned);
                 self.spawned = false;
+                self.resting = false;
                 if self.state != State::Blocked {
                     self.report(State::Working);
                 }
+                self.steer_queue();
             }
             "turn/completed" if self.closed.is_some() && p["turn"]["id"].as_str() == self.closed.as_deref() => {}
             "thread/status/changed" if self.spawned && p["status"]["type"] == "idle" && self.state == State::Working => {
@@ -621,15 +671,17 @@ impl Host {
                 show(&format!("  ─ {}\n\n", tr("Turn done")));
                 self.closed = self.turn.take();
                 self.spawned = false;
-                self.report(State::Done);
-                self.drain_next = true;
+                self.turn_over(State::Done);
             }
+            "thread/goal/updated" => self.goal = p["goal"]["status"] == "active",
+            "thread/goal/cleared" => self.goal = false,
             "turn/completed" => {
                 self.turn = None;
                 let failed = p["turn"]["status"] == "failed";
                 show(&format!("  ─ {}\n\n", if failed { tr("Turn failed") } else { tr("Turn done") }));
-                self.report(if failed { State::Error } else { State::Done });
-                self.drain_next = true;
+                let stopped = p["turn"]["status"] == "interrupted";
+                self.goal &= !failed && !stopped;
+                self.turn_over(if failed { State::Error } else { State::Done });
             }
             "item/started" if p["item"]["type"] == "subAgentActivity" => {
                 self.spawned = true;
@@ -998,6 +1050,46 @@ impl Host {
         self.report(State::Working);
     }
 
+    /// Codex 의 턴이 끝났습니다. 목표가 걸려 있으면 Codex 가 바로 다음 턴을 열므로, 끝남을 미루고 REST 동안 기다립니다.
+    /// 바로 알리면 이어지는 턴마다 끝남 알림이 울리고 `hc wait` 가 첫 턴에서 돌아옵니다.
+    fn turn_over(&mut self, state: State) {
+        if !self.goal {
+            self.resting = false;
+            self.report(state);
+            self.drain_next = true;
+            return;
+        }
+        self.resting = true;
+        self.rest = self.rest.wrapping_add(1);
+        let (orders, rest) = (self.orders.clone(), self.rest);
+        std::thread::spawn(move || {
+            std::thread::sleep(REST);
+            let _ = orders.send(Order::Rested(rest));
+        });
+    }
+
+    /// 목표로 이어지는 턴 사이에는 쉬는 틈이 없어, 대화 탭 없이 쥐고 있던 글(폰 · hc send)은 새로 열린 턴에 넣습니다.
+    fn steer_queue(&mut self) {
+        if !self.goal || self.queue.is_empty() {
+            return;
+        }
+        let text = std::mem::take(&mut self.queue).join("\n\n");
+        record("user", &text);
+        show(&format!("\n> {}\n", clip(&text, SHOW_MAX)));
+        self.host_line(json!({ "type": "input", "text": text }));
+        let id = self.id();
+        self.send_agent(&json!({ "id": id, "method": "turn/steer", "params": { "threadId": self.session, "expectedTurnId": self.turn, "input": [{ "type": "text", "text": text, "text_elements": [] }] } }));
+    }
+
+    /// REST 동안 다음 턴이 열리지 않았습니다.
+    fn rested(&mut self, rest: u32) {
+        if self.resting && self.rest == rest {
+            self.resting = false;
+            self.report(State::Done);
+            self.drain();
+        }
+    }
+
     fn drain(&mut self) {
         if self.queue.is_empty() || (self.kind != Kind::Claude && self.session.is_none()) {
             return;
@@ -1015,6 +1107,15 @@ impl Host {
         match self.kind {
             Kind::Claude => self.send_agent(&json!({ "type": "control_request", "request_id": id, "request": { "subtype": "interrupt" } })),
             Kind::Codex => {
+                // HERDR 한국어 판: 목표를 먼저 멈춥니다. 턴만 멈추면 목표가 남아, 다음에 온 글의 턴이 끝난 뒤 멈춘 일을 다시 이어 합니다.
+                if let (true, Some(thread)) = (self.goal, self.session.clone()) {
+                    self.goal = false;
+                    let id = self.id();
+                    self.send_agent(&json!({ "id": id, "method": "thread/goal/set", "params": { "threadId": thread, "origin": "user", "status": "paused" } }));
+                }
+                if std::mem::take(&mut self.resting) {
+                    self.report(State::Done);
+                }
                 if let (Some(thread), Some(turn)) = (self.session.clone(), self.turn.clone()) {
                     self.send_agent(&json!({ "id": id, "method": "turn/interrupt", "params": { "threadId": thread, "turnId": turn } }));
                 }
@@ -2344,35 +2445,7 @@ pub fn main(args: &[String]) -> i32 {
     let Agent { mut child, stdin, mut stdout, mut stderr, #[cfg(windows)] mut job } = first;
     let mut kept = Arc::new(Mutex::new(String::new()));
     let (orders, inbox) = std::sync::mpsc::channel::<Order>();
-    let host = Arc::new(Mutex::new(Host {
-        kind,
-        agent: stdin,
-        turnover: 0,
-        orders: orders.clone(),
-        leaving: false,
-        starting: false,
-        tag: Value::Null,
-        clients: 0,
-        owed: false,
-        renaming: false,
-        client: None,
-        state: State::Idle,
-        session: match kind { Kind::Claude => resumed(&argv), Kind::Codex | Kind::Antigravity => None },
-        said: String::new(),
-        heard: String::new(),
-        fresh: true,
-        turn: None,
-        spawned: false,
-        closed: None,
-        defaults: None,
-        pending: Vec::new(),
-        watch: Vec::new(),
-        init: None,
-        queue: Vec::new(),
-        drain_next: false,
-        next: 0,
-        stderr: kept.clone(),
-    }));
+    let host = Arc::new(Mutex::new(Host::new(kind, stdin, orders.clone(), &argv, kept.clone())));
     {
         let mut h = lock(&host);
         show(&format!("{}\n\n", trf("{} chat · text sent to this terminal with hc send arrives as a user message.", &[&match kind { Kind::Claude => "Claude", Kind::Codex => "Codex", Kind::Antigravity => "Antigravity" }])));
@@ -2451,6 +2524,7 @@ pub fn main(args: &[String]) -> i32 {
             let order = if next.is_some() { inbox.recv_timeout(Duration::from_secs(5)).ok() } else { inbox.recv().ok() };
             match order {
                 Some(Order::Exited(code)) => break code,
+                Some(Order::Rested(rest)) => lock(&host).rested(rest),
                 // 작업 개체를 못 만든 윈도우에서는 에이전트를 끝낼 수 없어 바꾸지 않습니다.
                 #[cfg(windows)]
                 Some(Order::Swap(..)) if job.is_none() => lock(&host).swap_failed(),
@@ -2566,6 +2640,86 @@ mod tests {
         assert_eq!(label(json!([{ "type": "listFiles", "command": "ls", "path": null }])), None, "nothing to name");
         assert_eq!(label(json!([read("a.md"), { "type": "unknown", "cmd": "rm a.md" }])), None, "one unknown part: show the command");
         assert_eq!((label(json!([])), label(Value::Null)), (None, None));
+    }
+
+    /// Codex 중계 하나와, 중계가 codex 에 쓴 줄을 읽는 쪽입니다. codex 대신 받은 것을 그대로 돌려주는 cat 을 씁니다.
+    #[cfg(unix)]
+    fn codex_host() -> (Host, std::sync::mpsc::Receiver<Order>, impl FnMut() -> Value, std::process::Child) {
+        let mut cat = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let (orders, inbox) = std::sync::mpsc::channel();
+        let mut host = Host::new(Kind::Codex, cat.stdin.take().unwrap(), orders, &[], Arc::default());
+        host.session = Some("th".into());
+        let mut lines = BufReader::new(cat.stdout.take().unwrap()).lines();
+        (host, inbox, move || serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap(), cat)
+    }
+
+    #[cfg(unix)]
+    fn tell(host: &mut Host, method: &str, mut params: Value) {
+        params["threadId"] = json!("th");
+        host.on_agent(&json!({ "method": method, "params": params }).to_string());
+    }
+
+    /// 실제 codex 0.177.4 가 보낸 순서입니다: 목표를 걸면 턴이 끝나고 0.1초쯤 뒤 다음 턴이 열리고, 다 하면 complete 가 턴 끝보다 먼저 옵니다.
+    #[cfg(unix)]
+    #[test]
+    fn a_codex_goal_keeps_the_chat_working_between_its_turns() {
+        let (mut host, inbox, _, mut cat) = codex_host();
+        let goal = |status: &str| json!({ "goal": { "status": status } });
+        let end = |id: &str| json!({ "turn": { "id": id, "status": "completed" } });
+        tell(&mut host, "turn/started", json!({ "turn": { "id": "1" } }));
+        tell(&mut host, "thread/goal/updated", goal("active"));
+        tell(&mut host, "turn/completed", end("1"));
+        assert!(host.state == State::Working && host.resting, "the next turn is about to start");
+        tell(&mut host, "turn/started", json!({ "turn": { "id": "2" } }));
+        let Ok(Order::Rested(first)) = inbox.recv_timeout(REST * 3) else { panic!("no rest order") };
+        host.rested(first);
+        assert!(host.state == State::Working, "the second turn is running");
+        // 이어질 줄 알았는데 열리지 않으면 그때 끝납니다.
+        tell(&mut host, "turn/completed", end("2"));
+        assert!(host.state == State::Working);
+        host.rested(first);
+        assert!(host.state == State::Working, "an old timer says nothing");
+        host.rested(host.rest);
+        assert!(host.state == State::Done);
+        // 목표를 다 했으면 바로 끝납니다.
+        tell(&mut host, "turn/started", json!({ "turn": { "id": "3" } }));
+        tell(&mut host, "thread/goal/updated", goal("complete"));
+        tell(&mut host, "turn/completed", end("3"));
+        assert!(host.state == State::Done);
+        drop(host);
+        let _ = cat.wait();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_codex_from_the_terminal_pauses_its_goal_first() {
+        let (mut host, _inbox, mut sent, mut cat) = codex_host();
+        let begin = |host: &mut Host, id: &str| {
+            tell(host, "turn/started", json!({ "turn": { "id": id } }));
+            tell(host, "thread/goal/updated", json!({ "goal": { "status": "active" } }));
+        };
+        begin(&mut host, "1");
+        host.interrupt();
+        let (pause, stop) = (sent(), sent());
+        assert_eq!((pause["method"].as_str(), pause["params"]["status"].as_str()), (Some("thread/goal/set"), Some("paused")));
+        assert_eq!((stop["method"].as_str(), stop["params"]["turnId"].as_str()), (Some("turn/interrupt"), Some("1")));
+        tell(&mut host, "turn/completed", json!({ "turn": { "id": "1", "status": "interrupted" } }));
+        assert!(host.state == State::Done);
+        // 턴과 턴 사이에 멈추면 멈출 턴이 없어 목표만 멈추고 끝납니다.
+        begin(&mut host, "2");
+        tell(&mut host, "turn/completed", json!({ "turn": { "id": "2", "status": "completed" } }));
+        host.interrupt();
+        assert_eq!(sent()["params"]["status"], "paused");
+        assert!(host.state == State::Done && !host.resting);
+        // 대화 탭 없이 쥐고 있던 글은 목표로 이어진 턴에 넣습니다.
+        begin(&mut host, "3");
+        host.submit("넷째도 해 주세요".into(), true);
+        tell(&mut host, "turn/completed", json!({ "turn": { "id": "3", "status": "completed" } }));
+        tell(&mut host, "turn/started", json!({ "turn": { "id": "4" } }));
+        let steer = sent();
+        assert_eq!((steer["method"].as_str(), steer["params"]["expectedTurnId"].as_str(), steer["params"]["input"][0]["text"].as_str()), (Some("turn/steer"), Some("4"), Some("넷째도 해 주세요")));
+        drop(host);
+        let _ = cat.wait();
     }
 
     fn events(bytes: &[u8]) -> Vec<String> {

@@ -735,3 +735,7 @@ Vals AI
 Zapier
 Artificial Analysis
 {} → {}
+
+# 대화 탭의 / 메뉴 검색 낱말과, Codex 가 준 오류 앞에 붙는 이름(defaults/mods/chat)
+goal continue finish
+goal: {}
