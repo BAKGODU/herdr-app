@@ -2,6 +2,17 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.49] - 2027-01-01
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Added
+- Codex chats have a new "Keep going until done" switch. When it is on, Codex carries on by itself if it ends a reply with work left.
+  - Turn it on or off below the message box or in the browser view. It starts off.
+  - Stop ends it. If Codex needs your answer, it asks and waits.
+  - You are notified once, when all the work is done.
+  - Codex may add one or two closing replies, so usage can go up slightly.
+
 ## [0.1.21-ko.0.1.48] - 2027-01-01
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
