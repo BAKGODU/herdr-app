@@ -2,6 +2,15 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.47] - 2027-01-01
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Changed
+- New chats no longer start with a model you left out in Settings › Models. If the default model is left out, the chat starts with another model of that company, trying the standard tier first. This works the same for Claude, Codex and Antigravity.
+  - Before, leaving a model out only stopped delegating to it, and new chats still started with it.
+  - Models you pick from the model menu and chats already in use are not changed.
+
 ## [0.1.21-ko.0.1.46] - 2027-01-01
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
