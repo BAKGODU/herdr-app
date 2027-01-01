@@ -2,6 +2,20 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.45] - 2027-01-01
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Changed
+- Notes about handed-off work (blocked, error, exited, and result reports) go straight into the running turn instead of piling up in the queue. This works the same for Claude, Codex and Antigravity.
+  - A block is passed on only when it lasts more than 8 seconds. One that clears quickly is not mentioned.
+  - When a note can't be delivered right away, such as while an approval is open, it stays in the queue, and only the latest state of each terminal is kept.
+  - Messages you write and messages from other chats still wait until the current turn ends.
+- The chat shows a line when handed-off work is waiting for approval or has finished. Before, the line appeared only when the terminal exited.
+
+### Fixed
+- Text with two or more single tildes, such as `80~100` and `5~6`, is no longer struck through. Use `~~text~~` for strikethrough.
+
 ## [0.1.21-ko.0.1.44] - 2026-12-31
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
