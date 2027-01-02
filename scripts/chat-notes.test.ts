@@ -1,4 +1,4 @@
-// HERDR 한국어 판: 맡긴 일의 알림(hc 의 상태 알림 · 하위 터미널의 보고)이 대기열에 쌓이지 않고 하던 일에 바로 들어가는지 봅니다.
+// HERDR 한국어 판: 에이전트가 보낸 글(hc 의 상태 알림 · 하위 터미널의 보고 · 다른 대화의 글)이 대기열에 쌓이지 않고 하던 일에 바로 들어가는지 봅니다.
 // 대화 탭(main.js)과 어댑터(claude.js · codex.js · antigravity.js)의 실제 함수를 돌립니다.
 import { test, expect } from "bun:test";
 import { readFile } from "node:fs/promises";
@@ -13,14 +13,15 @@ const blocked = (t: string, why = "auth") => `<hc>${t} 영상 검토 is blocked 
 const failed = (t: string) => `<hc>${t} 영상 검토 hit an error: Individual quota reached. Resets in 55h. See: hc read ${t}</hc>`;
 const report = (t: string, text = "두 곳을 고쳤습니다") => `<hc from="${t} 영상 검토" reach="hc send ${t}">${text}</hc>`;
 
-test("only hc's own notes and reports of terminals this chat started count as notes", () => {
+test("hc's own notes, reports of terminals this chat started and other chats' messages are told from what a person wrote", () => {
   const mine = (a: string) => a === "t30";
   expect(noteOf(blocked("t30"))).toEqual({ address: "t30", kind: "blocked" });
   expect(noteOf(`${failed("t30")}\n`)).toEqual({ address: "t30", kind: "status" });
   expect(noteOf('<hc>t30 검토 exited (exit 2). Last lines:\nError: it is blocked\n</hc>')).toEqual({ address: "t30", kind: "status" });
   expect(noteOf(report("t30"), mine)).toEqual({ address: "t30", kind: "report" });
-  // 다른 대화가 보낸 글, 사람이 쓴 글, 알림에 사람의 글이 붙은 것은 알림이 아닙니다.
-  for (const text of [report("t102"), "멈춰 주세요", `${blocked("t30")}\n\n그리고 그림도 고쳐 주세요`, `앞글 ${blocked("t30")}`, `${blocked("t30")} 가운데 ${blocked("t31")}`, "<hc></hc>", "", null]) expect(noteOf(text, mine)).toBeNull();
+  expect(noteOf(report("t102"), mine)).toEqual({ address: "t102", kind: "message" });
+  // 사람이 쓴 글, 알림에 사람의 글이 붙은 것은 알림이 아닙니다.
+  for (const text of ["멈춰 주세요", `${blocked("t30")}\n\n그리고 그림도 고쳐 주세요`, `앞글 ${blocked("t30")}`, `${blocked("t30")} 가운데 ${blocked("t31")}`, "<hc></hc>", "", null]) expect(noteOf(text, mine)).toBeNull();
 });
 
 test("the queue keeps the last state note per terminal and every report", () => {
@@ -87,7 +88,7 @@ test("a helper that only looks blocked while it starts is never mentioned; a rea
   expect([sent, c.queue]).toEqual([[[blocked("t31", "permission"), true]], []]);
 });
 
-test("reports of its own helpers go in at once, also after the helper is gone; other chats and people wait for the turn", async () => {
+test("reports of its own helpers and messages of other chats go in at once, also after the helper is gone; people wait for the turn", async () => {
   const { c, list, sent, pass, child, pane } = chat();
   child("t30", "working");
   child("t102", "working", "t9");
@@ -97,11 +98,61 @@ test("reports of its own helpers go in at once, also after the helper is gone; o
   c.queuedElsewhere(report("t102", "이어서 봐 주세요"));
   c.queuedElsewhere("폰에서 쓴 글");
   await pass(3000);
-  expect(sent).toEqual([[report("t30"), true]]);
-  expect(pane()).toEqual([report("t102", "이어서 봐 주세요"), "폰에서 쓴 글"]);
+  // 다른 대화의 글은 보고와 잇지 않아, 보낸 쪽이 따로 보입니다.
+  expect(sent).toEqual([[report("t30"), true], [report("t102", "이어서 봐 주세요"), true]]);
+  expect(pane()).toEqual(["폰에서 쓴 글"]);
   c.busy = false;
   await pass(1000);
-  expect(sent.at(-1)).toEqual([`표:${report("t102", "이어서 봐 주세요")}`, false]);
+  expect(sent.at(-1)).toEqual(["표:폰에서 쓴 글", false]);
+});
+
+test("messages of other chats go in one by one in the order they came, and the view stays where it was", async () => {
+  const { c, sent, pass, child } = chat();
+  child("t30", "error");
+  for (const [t, text] of [["t102", "하나"], ["t139", "둘"], ["t102", "셋"]]) c.queuedElsewhere(report(t, text));
+  c.queuedElsewhere(failed("t30"));
+  await pass(1000);
+  expect(sent).toEqual([[report("t102", "하나"), true]]);
+  await pass(3000);
+  expect(sent.map(x => x[0])).toEqual([report("t102", "하나"), report("t139", "둘"), report("t102", "셋"), failed("t30")]);
+  expect([c.queue, c.busy, c.follow, c.menu, c.revealing]).toEqual([[], true, false, "model", { key: 1 }]);
+});
+
+test("a refused message keeps later ones of the same chat behind it; other chats do not wait", async () => {
+  const { c, sent, pass } = chat();
+  c.refuse = true;
+  c.queuedElsewhere(report("t102", "하나"));
+  await pass(1000);
+  c.refuse = false;
+  c.queuedElsewhere(report("t102", "둘"));
+  c.queuedElsewhere(report("t139", "딴 대화"));
+  await pass(3000);
+  expect(sent.slice(1)).toEqual([[report("t139", "딴 대화"), true]]);
+  await pass(NOTE_RETRY);
+  expect(sent.slice(2)).toEqual([[report("t102", "하나"), true], [report("t102", "둘"), true]]);
+  expect(c.queue).toEqual([]);
+});
+
+test("a message that could not go in waits for an approval and then goes in; after the turn it opens its own turn, also when the person stopped it", async () => {
+  const { c, cx, sent, pass, child, pane } = chat();
+  const ask = { kind: "tool", ask: {} as any };
+  c.entries.push(ask);
+  c.queuedElsewhere(report("t102"));
+  await pass(NOTE_HIDE + 1000);
+  expect([sent, pane()]).toEqual([[], [report("t102")]]);
+  ask.ask.picked = "allow";
+  await pass(1000);
+  expect([sent.splice(0), pane()]).toEqual([[[report("t102"), true]], []]);
+  // 멈춘 턴에 남은 글입니다. 알림과 달리 새 턴을 열고, 알림은 그 턴에 들어갑니다.
+  child("t30", "error");
+  c.queuedElsewhere(failed("t30"));
+  c.queuedElsewhere(report("t102", "하나"));
+  c.queuedElsewhere(report("t102", "둘"));
+  c.stop(cx);
+  c.busy = false;
+  await pass(4000);
+  expect(sent).toEqual([[report("t102", "하나"), false], [failed("t30"), true], [report("t102", "둘"), true]]);
+  expect(c.queuePaused).toBe(false);
 });
 
 test("notes wait while an approval is open, a stop is under way or a move is due, and show up in the queue if that lasts", async () => {

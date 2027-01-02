@@ -23,7 +23,7 @@ import { activeAccount, autoSwitch, availableAccount, savedAccounts, activate, l
 import { ACCOUNTS_CHANGED, movedAccount, pushLimits } from "./limits.js";
 import { accountBound, BOUND_NOTE } from "./preserved.js";
 import { tsvTables, tableRows, markdownTable } from "./tsvtable.js";
-import { BLOCKED_HOLD, NOTE_HIDE, NOTE_RETRY, addNote, dueNotes, noteOf, returnNotes } from "./notes.js";
+import { BLOCKED_HOLD, NOTE_HIDE, NOTE_RETRY, addNote, dueNotes, isMessage, noteOf, returnNotes } from "./notes.js";
 
 // 화면에 그리는 마지막 항목 수입니다. 앞 항목은 숨긴 수만 알립니다.
 const SHOWN = 300;
@@ -243,15 +243,15 @@ export default class Chat extends View {
           });
           continue;
         }
-        // HERDR 한국어 판: 맡긴 일의 알림(notes.js)은 턴이 끝나기를 기다리지 않고 하던 일에 바로 넣습니다.
+        // HERDR 한국어 판: 맡긴 일의 알림과 다른 대화가 보낸 글(notes.js)은 턴이 끝나기를 기다리지 않고 하던 일에 바로 넣습니다.
         if (this.takesNotes()) {
           const before = this.queue.length, note = this.takeNotes();
           if (note) this.submit(cx, note, true);
           // 보이지 않는 탭은 그리지 않아 초안이 그대로 남습니다. 전한 알림이 다시 켠 뒤 또 가지 않게 여기서 저장합니다.
           if (before !== this.queue.length) { this.persistDraft(); cx.notify(); }
         }
-        // 사람이 멈춘 턴에 전하지 못한 알림만 남았으면 그것으로 새 턴을 열지 않습니다. 다음 글을 보내면 그 턴에 같이 들어갑니다.
-        if (this.haltedAt && !this.busy && this.queue.length && this.queue.every(q => q.note)) {
+        // 사람이 멈춘 턴에 전하지 못한 알림만 남았으면 그것으로 새 턴을 열지 않습니다. 다음 글을 보내면 그 턴에 같이 들어갑니다. 다른 대화의 글은 새 턴으로 보냅니다.
+        if (this.haltedAt && !this.busy && this.queue.length && this.queue.every(q => q.note && !isMessage(q))) {
           this.haltedAt = null;
           this.queuePaused = true;
           cx.notify();
@@ -987,7 +987,7 @@ export default class Chat extends View {
   submit(cx, given = null, steer = false, aim = typeof given === "string" || given?.note || fromAgent(given?.text) ? null : "user") {
     // given 은 입력 칸 대신 보낼 글(한도 풀린 뒤 이어 하기) 또는 대기열 항목입니다. 그때는 쓰던 글 · 첨부를 건드리지 않습니다.
     const item = given && typeof given === "object" ? given : null;
-    // HERDR 한국어 판: 일하는 중에 넣는 맡긴 일의 알림입니다. 사람이 보낸 것이 아니라 보던 자리 · 열린 메뉴를 그대로 둡니다.
+    // HERDR 한국어 판: 일하는 중에 넣는 맡긴 일의 알림 · 다른 대화의 글입니다. 사람이 보낸 것이 아니라 보던 자리 · 열린 메뉴를 그대로 둡니다.
     const note = Boolean(item?.note) && this.busy;
     if (!note) this.recallAt = null;
     // HERDR 한국어 판: 탭으로 나눈 표(엑셀 · 표 미리보기에서 복사한 칸)는 마크다운 표로 보내, 말풍선에도 표로 보입니다(tsvtable.js).
@@ -1335,7 +1335,7 @@ export default class Chat extends View {
   }
 
   // HERDR 한국어 판: 일하는 중에 중계 터미널(폰 · hc send)로 온 글입니다. 이 탭의 대기열에 넣어, 지금 턴에 보내기 · 고치기 · 빼기를 여기서(폰에서도) 할 수 있습니다.
-  // 맡긴 일의 알림(notes.js)이면 그렇게 표시해 두고, 1초 반복이 하던 일에 바로 넣습니다.
+  // 맡긴 일의 알림이나 다른 대화가 보낸 글(notes.js)이면 그렇게 표시해 두고, 1초 반복이 하던 일에 바로 넣습니다.
   queuedElsewhere(text) {
     if (!text) return;
     const item = { id: ++this.queueSeq, text, images: [], files: [] };
@@ -1364,21 +1364,23 @@ export default class Chat extends View {
   }
 
   // 지금 전할 알림을 대기열에서 꺼냅니다. 여럿이면 한 글로 잇습니다(held 는 받지 않았을 때 되돌려 놓을 원래 것들). 없으면 null 입니다.
+  // 다른 대화의 글은 잇지 않고 한 번에 하나씩 꺼내, 글마다 보낸 쪽이 보입니다. 나머지는 1초 뒤 다음 차례에 꺼냅니다.
   takeNotes() {
-    const { due, rest } = dueNotes(this.queue, Date.now(), address => {
+    const ready = dueNotes(this.queue, Date.now(), address => {
       const t = terminals().find(x => x.address === address);
       if (!t) return this.family?.has(address) ? "gone" : null;
       return t.state && t.state !== "live" ? "gone" : t.status ?? null;
     });
-    this.queue = rest;
-    if (!rest.length) this.queuePaused = false;
+    const cut = ready.due.findIndex(isMessage), due = cut < 0 ? ready.due : ready.due.slice(0, cut || 1);
+    this.queue = this.queue.filter(q => ready.rest.includes(q) || (ready.due.includes(q) && !due.includes(q)));
+    if (!this.queue.length) this.queuePaused = false;
     if (!due.length) return null;
     return { id: due[0].id, text: due.map(q => q.text).join("\n\n"), images: [], files: [], note: due[0].note, held: due };
   }
 
   // 쉬는 중에 다음으로 보낼 것입니다. 사람이나 다른 대화가 보낸 글부터 보내고(알림은 그 턴에 곧 들어감), 없으면 전할 알림을 모두 이어 한 턴으로 보냅니다.
   nextQueued() {
-    const head = this.queue.find(q => !q.note);
+    const head = this.queue.find(q => !q.note || isMessage(q));
     if (!head) return this.takeNotes();
     this.queue = this.queue.filter(q => q !== head);
     return head;

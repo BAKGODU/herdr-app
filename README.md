@@ -51,7 +51,7 @@ The linked docs under `docs/` are in Korean.
 
 - Keep several accounts per agent and switch with a click (Antigravity: on macOS). Open Claude chats move along, and their running subagents continue where they stopped. Claude and Codex chats move to the next account when a usage limit is hit.
 - Rewind to a question (with file checkpoints), or fork a new chat from an earlier answer.
-- Messages sent while the agent works wait in a queue, and Send now puts one into the current turn.
+- Messages you send while the agent works wait in a queue, and Send now puts one into the current turn.
 - The `/` menu changes the model, effort and permission mode, and opens instructions and memory.
 - Each turn records its time, tokens, cost and changed files.
 - From the chat list you can reopen, rename, duplicate, archive and delete chats.
@@ -73,7 +73,7 @@ The linked docs under `docs/` are in Korean.
   - Below, the left chat checks the docs and finds a bug in code that the right chat is working on.
   - It asks before passing it on, and your answer is just `yes`.
   - Its agent finds the other chat with `hc ls` and sends the cause and the fix with `hc send`, so you copy nothing.
-  - The message shows which chat sent it, and it waits in the queue while that chat is working.
+  - The message shows which chat sent it, and it goes straight into the work in progress if that chat is busy.
   - Every command is in [docs/chat-ko.md](docs/chat-ko.md#다른-에이전트와-주고받기) (Korean).
 
   ![The left chat asks whether to pass on a bug, gets yes, and the right chat receives it and fixes the code](docs/images/handoff-en.png)
