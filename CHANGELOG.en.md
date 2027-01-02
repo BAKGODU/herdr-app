@@ -2,6 +2,16 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.51] - 2027-01-02
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Changed
+- Messages that open chats send each other now go straight into the work in progress instead of waiting in the queue, so you no longer need to press Send now. This works the same for Claude, Codex and Antigravity.
+  - Several messages go in one at a time, in the order they were sent, each showing which chat sent it.
+  - While an approval is open or the chat is being summarized, they wait in the queue and go in by themselves afterwards.
+  - Messages you send still wait in the queue as before.
+
 ## [0.1.21-ko.0.1.50] - 2027-01-02
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
