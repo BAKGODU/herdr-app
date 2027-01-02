@@ -347,11 +347,14 @@ export class Claude {
       this.cx = cx;
       let m;
       try { m = JSON.parse(line); } catch { continue; }
+      // 시간 한도에 걸려 끊기면 catch 도 돌지 않고 이 반복이 통째로 끝납니다. 표시가 남아 있으면 main.js 가 다시 읽게 합니다(revive).
+      this.handling = true;
       try {
         if (m.herdr_host) this.host(m.herdr_host);
         else this.handle(m);
       } catch (e) { this.ui.notice(String(e?.message ?? e), "error"); }
       this.ui.changed(cx);
+      this.handling = false;
     }
     if (pid !== this.pid) return;
     // 계정을 옮기려고 claude 를 바꾸다 중계가 끝났습니다. 부르는 쪽이 중계부터 새로 띄웁니다(swap).

@@ -205,7 +205,10 @@ export function folderAt(path, base) {
 // 띄우기마다 { kind(모르면 null), via: "hc" · "exec", cwd(--cwd · -C, 없으면 null), model, effort } 입니다. 턴 기록에 남겨 재어 둔 사용량과 잇습니다(measure.js).
 // folder 는 명령을 돌린 대화의 폴더입니다. 주면 cwd 를 앞의 cd 까지 따라가 실제 폴더로 풉니다(모르면 null).
 // tree 는 새 git worktree 를 만드는 템플릿(claude-work-wt 등)이라 cwd 가 아닌 <레포 옆 .worktrees/…> 에서 돈다는 뜻입니다.
+// 맡기는 말이 없는 명령은 나누지 않고 바로 비웁니다. 글자마다 나누는 일이 느려, 긴 대화에서는 스크립트의 시간 한도에 걸립니다.
+const MAY_LAUNCH = /\bhc(?:\.exe)?["']?\s+["']?run\b|\bcodex(?:\.exe|\.cmd)?["']?\s+["']?exec\b|\b(?:claude|agy)(?:\.exe|\.cmd)?\b[^]*?\s["']?(?:-p|--print|--prompt)\b/;
 export function launchesOf(command, folder = null) {
+  if (!MAY_LAUNCH.test(String(command ?? ""))) return [];
   let here = folder;
   const placed = cwd => (folder ? folderAt(cwd, here) : cwd);
   const program = w => AGENT_PROGRAM.test(String(w ?? "").split(/[\\/]/).pop());
@@ -330,6 +333,16 @@ export const launching = () => { const kept = shared(LAUNCHING); return Array.is
 // 받은 맡김: 끝난 하위 에이전트, 끝난 한 번 실행(codex exec · claude -p · agy -p), hc run 으로 띄운 뒤 그 이름을 hc read 로 읽은 에이전트입니다.
 // 적은 줄: 맡긴 결과 기록을 고친 셸 명령 · 파일 변경에 든 "날짜 |" 로 시작하는 줄입니다.
 const LOG_LINE = /(?:^|["'\s+])(?:20\d\d-\d\d-\d\d|\$\(date[^)]*\)) \|/gm;
+// 끝난 명령에서 센 것은 기억합니다. 턴이 끝날 때마다 대화 전체를 다시 세기 때문입니다.
+const tallyMemo = new WeakMap();
+function tallyOf(e) {
+  let kept = tallyMemo.get(e);
+  if (kept) return kept;
+  const cmd = commandOf(e);
+  kept = { launches: launchesOf(cmd), reads: [...cmd.matchAll(/\bhc\s+read\b([^\n;&|]*)/g)].flatMap(m => words(m[1])), lines: /delegations\.log/.test(cmd) ? (cmd.match(LOG_LINE) ?? []).length : 0 };
+  if (["done", "error", "stopped"].includes(e.status)) tallyMemo.set(e, kept);
+  return kept;
+}
 export function delegationTally(entries) {
   let received = 0, logged = 0;
   const names = new Set(), read = new Set();
@@ -337,13 +350,13 @@ export function delegationTally(entries) {
     if (e?.kind !== "tool" || e.status === "denied" || e.uncounted) continue;
     if (e.verb === "Agent") received += e.status === "done" ? 1 : 0;
     else if (e.verb === "Run") {
-      const cmd = commandOf(e);
-      for (const l of launchesOf(cmd)) {
+      const { launches, reads, lines } = tallyOf(e);
+      for (const l of launches) {
         if (l.via === "exec") received += e.status === "done" ? 1 : 0;
         else if (l.name && e.status === "done") names.add(l.name);
       }
-      for (const m of cmd.matchAll(/\bhc\s+read\b([^\n;&|]*)/g)) for (const w of words(m[1])) if (names.has(w)) read.add(w);
-      if (/delegations\.log/.test(cmd)) logged += (cmd.match(LOG_LINE) ?? []).length;
+      for (const w of reads) if (names.has(w)) read.add(w);
+      logged += lines;
     } else if (EDIT.has(e.verb) && /delegations\.log/.test(String(e.target ?? "") + String(e.path ?? ""))) {
       for (const d of e.diffs ?? []) logged += String(d.text ?? "").split("\n").filter(l => l.startsWith("+") && !l.startsWith("+++") && /^\+\s*20\d\d-\d\d-\d\d \|/.test(l)).length;
     }

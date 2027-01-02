@@ -8,7 +8,7 @@ import { theme, props, panes, spaces, run, exec, hc, terminals, systemNotify, se
 import { Claude } from "./claude.js";
 import { Codex, fromAgent } from "./codex.js";
 import { Antigravity } from "./antigravity.js";
-import { fence, tail, raw, diffLines, tint, codeBlocks, plainText, FULL_OUTPUT_LINES, CONTINUE_TEXT, RESUME_TEXT, MOVED_TEXT } from "./common.js";
+import { fence, tail, raw, diffLines, tint, codeBlocks, plainText, FULL_OUTPUT_LINES, CONTINUE_TEXT, RESUME_TEXT, MOVED_TEXT, revive } from "./common.js";
 import { saved, remember, alive, gone, end as endRelay, moving, moved, rememberClosed, takeClosed, loadDraft, saveDraft, rememberPrefs, sessionPrefs, renameOf, hadChat, claimFirst } from "./relay.js";
 import { SessionPanel, whoText } from "./panel.js";
 import { GROUPS } from "./groups.js";
@@ -122,6 +122,8 @@ export default class Chat extends View {
             this.save();
           }
         }
+        // HERDR 한국어 판: 에이전트의 소식을 읽던 반복이 끊겼으면 되살립니다.
+        this.reread(cx);
         this.followRename();
         // HERDR 한국어 판: 이 대화가 hc 로 맡긴 일(하위 터미널)이 승인을 기다리거나 끝나면 대화에 알립니다.
         if (this.watchChildren()) cx.notify();
@@ -1189,6 +1191,14 @@ export default class Chat extends View {
     this.retitle();
     this.input.focus();
     cx.notify();
+  }
+
+  // HERDR 한국어 판: 소식을 읽던 반복이 끊겼으면 다시 읽습니다(common.js 의 revive). 턴을 마치던 중에 끊겼으면(Codex) 작업 중 표시도 마저 끝냅니다.
+  reread(cx) {
+    if (!revive(this.chat, cx)) return false;
+    if (this.busy && this.chat.kind === "codex" && !this.chat.turn) this.done({ end: "ok", started: false });
+    cx.notify();
+    return true;
   }
 
   // HERDR 한국어 판: 지금 턴이 hc run 으로 띄운 맡김을 공유 값 chat.launching 에 더합니다(바뀌었을 때만, 도는 동안 1초마다와 턴이 끝날 때).

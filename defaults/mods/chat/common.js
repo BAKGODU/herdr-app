@@ -224,3 +224,15 @@ export function queuedPrompt(prompt) {
 export const GUIDE_URI = "herdr://hc-guide";
 // 이어 열 때 agy 가 다시 보내는 사용자 글에는 붙인 파일 · 내장 자료의 내용이 이 표시 뒤에 같이 옵니다.
 export const REFERENCED = "\n--- Content from referenced ";
+
+// HERDR 한국어 판: 에이전트의 소식을 읽던 반복(pump)이 한 줄을 다루다 끊겼으면 다시 읽게 합니다. 다시 읽게 했으면 true 입니다.
+// 스크립트가 시간 한도에 걸리면 catch 도 돌지 않아, 그대로 두면 그 탭은 앱을 다시 켤 때까지 새 글을 그리지 못합니다.
+// 한 줄은 한 번에 다루므로, 다른 때(1초 타이머)에 표시(handling)가 남아 있으면 끊긴 것입니다.
+export function revive(chat, cx) {
+  if (!chat?.handling) return false;
+  chat.handling = false;
+  const pid = chat.pid;
+  if (pid === null || pid === undefined) return false;
+  cx.spawn(async cx => chat.pump(pid, cx));
+  return true;
+}

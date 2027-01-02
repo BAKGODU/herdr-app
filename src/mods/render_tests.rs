@@ -1422,6 +1422,27 @@ fn compacting_a_chat_shows_that_it_is_not_stuck(cx: &mut TestAppContext) {
     assert!(tree.contains("Could not compact the conversation: API Error: 529 overloaded") && !tree.contains(hint), "{tree}");
 }
 
+/// HERDR 한국어 판: 에이전트의 소식을 읽던 반복이 시간 한도에 걸려 끊기면 다시 읽습니다. 그대로 두면 그 탭은 앱을 다시 켤 때까지 멈춰 보입니다.
+#[gpui::test]
+fn a_chat_reads_again_after_its_reader_was_cut_off(cx: &mut TestAppContext) {
+    cx.update(herdr_shell::init);
+    let staged = Staged::new();
+    for kind in ["claude", "codex", "antigravity"] {
+        let script = r#"this.pane = "p1"; this.started = true; this.busy = true;
+          const jobs = [], fake = { spawn: f => jobs.push(f), notify: () => {} }, read = [];
+          this.chat.pid = 7; this.chat.pump = async pid => { read.push(pid); };
+          if (this.reread(fake) || jobs.length) throw new Error("a healthy reader was restarted");
+          this.chat.handling = true;
+          if (!this.reread(fake)) throw new Error("the reader stayed dead");
+          for (const f of jobs) f(fake);
+          if (read.join() !== "7") throw new Error(`read ${read}`);
+          if (this.reread(fake)) throw new Error("the reader was restarted twice");
+          if ("KIND" === "codex" && this.busy) throw new Error("the finished turn still looks busy");"#
+            .replace("KIND", kind);
+        describe(cx, &staged, "mods/chat", true, json!({"agent": kind, "folder": "/fixture/project"}), updates("current", "current"), Some(&script)).unwrap();
+    }
+}
+
 /// HERDR 한국어 판: 마우스를 올렸을 때만 그리는 단추(창 머리의 나누기 · 확대, 에이전트 줄의 고정)도 그리기 오류 없이 그려집니다.
 /// 이 단추들은 줄 위에 겹쳐 떠서 줄 안의 다른 글을 밀지 않습니다.
 #[gpui::test]
