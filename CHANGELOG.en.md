@@ -2,6 +2,14 @@
 
 English release notes for the fork. The same entries in Korean are at the top of [CHANGELOG.md](CHANGELOG.md), above the upstream changelog.
 
+## [0.1.21-ko.0.1.50] - 2027-01-02
+
+Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
+
+### Fixed
+- In long chats, the chat tab could stop showing new messages while the agent kept working.
+- If a chat tab stops reading the agent's output, it now picks up again by itself. You no longer need to restart the app.
+
 ## [0.1.21-ko.0.1.49] - 2027-01-01
 
 Built on upstream 0.1.21 plus the 16 changes that followed it, up to December 29.
